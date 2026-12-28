@@ -946,7 +946,7 @@ without fabricating per-tab or per-window attribution.
 
 # Milestone 8 — Reliability, Navigation and UX Refinement
 
-**Status: NEXT**
+**Status: IN PROGRESS**
 
 ### Objective
 
@@ -969,6 +969,12 @@ records an honest performance baseline for Milestone 9.
   existing wake-by-activation semantics.
 - Add deterministic mock regression coverage plus a real Chromium integration
   test for externally discarded tabs woken through BloodyTabs.
+- **Completed:** Root cause fixed for active/focused externally discarded tabs
+  (activation/focus were no-ops, so extension 0.4.1 explicitly reloads a tab
+  still discarded; active+discarded status displays Sleeping). Added Blood
+  pending-wake regression, real Chromium
+  `external_discard_wake_chromium_smoke.py`, and real TUI PTY coverage in
+  `tui_stabilization_chromium_pty_smoke.py`. See `BUGS.md` BUG-029.
 
 #### Milestone 8.2 — Selection lifecycle correctness
 
@@ -1027,6 +1033,12 @@ records an honest performance baseline for Milestone 9.
   documentation/tests so Milestone 9 can compare before/after changes.
 - Do not optimize blindly inside Milestone 8; use findings to prioritize
   Milestone 9 work.
+- **Initial baseline established:** `tests/integration/performance_baseline.py`,
+  `event_bench_tests.blood`, existing `search_bench_tests.blood`, and
+  `docs/PERFORMANCE.md` record measured startup/idle/input/search/sort/event/
+  metrics-collector baselines. Redraw-count instrumentation and broader
+  multi-browser/large-real-session scenarios remain to be added before closing
+  this sub-milestone.
 
 ### Verified
 
@@ -1635,10 +1647,11 @@ Verify the actual interface and keyboard interactions, not just compilation.
 
 # Current Next Action
 
-Begin **Milestone 8 — Reliability, Navigation and UX Refinement**, starting with
-Milestone 8.1 (external discard/wake reliability) before selection lifecycle,
-navigation, chronological sorting, window separators, move-picker consistency
-and the repeatable performance baseline.
+Continue **Milestone 8 — Reliability, Navigation and UX Refinement**:
+Milestone 8.1 external discard/wake reliability and the initial repeatable
+performance baseline are complete. Next investigate/fix Milestone 8.2 selection
+lifecycle correctness, then navigation, chronological sorting, window
+separators and move-picker consistency.
 
 Preserve all completed Milestone 1–7 behavior, including stabilized
 mock/Chromium operations, visual/multi-tab actions, search/sorting and honest

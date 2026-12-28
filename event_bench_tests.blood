@@ -1,0 +1,79 @@
+namespace bloodytabs
+
+priv fn event_bench_tab(index: u64) -> Tab {
+    let id = "event-tab-"
+    std.text.push_u64(mut id, index)
+    let title = "Event Bench Tab "
+    std.text.push_u64(mut title, index)
+    let window = "window-"
+    std.text.push_u64(mut window, (index % 3u64) + 1u64)
+    Tab {
+        id
+        browser_id: MOCK_BROWSER_ID
+        window_id: window
+        index: .Some(index % 400u64)
+        title: .Some(title)
+        url: .Some("https://bench.example/${index}")
+        domain: .Some("bench.example")
+        active: .Some(index == 0u64)
+        pinned: .Some(index % 17u64 == 0u64)
+        discarded: .Some(index % 13u64 == 0u64)
+        audible: .Some(false)
+        loading: .Some(false)
+        last_accessed_ms: .Some(1_700_000_000_000u64 + index * 1000u64)
+    }
+}
+
+priv fn event_bench_now() -> u64 needs { std.sys.Clock } {
+    std.sys.Clock.now()
+}
+
+@tag("bench")
+test "snapshot and event reconciliation latency for large tab collections" {
+    provide { std.sys.Clock.Live, std.sys.SystemStdio } {
+        let n = 1000u64
+        let tabs: Vec<Tab> = Vec.with_capacity<Tab>(n)
+        for i in 0..n {
+            tabs.push(event_bench_tab(i))
+        }
+        let state = AppState.new()
+        state.connected = true
+        state.browser_id = MOCK_BROWSER_ID
+        state.browser_label = MOCK_BROWSER_NAME
+        state.adapter_label = MOCK_ADAPTER_NAME
+        state.capabilities = .Some(Capabilities.full())
+        let _ = apply_envelope(mut state, Envelope {
+            version: PROTOCOL_VERSION
+            payload: .TabSnapshot { tabs: tabs.clone() }
+        })
+        assert state.tabs.len() == n
+
+        let SNAP_ITER = 5u64
+        let t0 = event_bench_now()
+        for _ in 0..SNAP_ITER {
+            let _ = apply_envelope(mut state, Envelope {
+                version: PROTOCOL_VERSION
+                payload: .TabSnapshot { tabs: tabs.clone() }
+            })
+        }
+        let snapshot_ns = (event_bench_now() - t0) / SNAP_ITER
+
+        let EVENT_ITER = 100u64
+        let e0 = event_bench_now()
+        for i in 0..EVENT_ITER {
+            let tab = event_bench_tab(i % n)
+            let _ = apply_envelope(mut state, Envelope {
+                version: PROTOCOL_VERSION
+                payload: .TabUpdated { tab }
+            })
+        }
+        let event_ns = (event_bench_now() - e0) / EVENT_ITER
+
+        let line = "BENCH snapshot_tabs=${n} snapshot_us="
+        std.text.push_u64(mut line, snapshot_ns / 1000u64)
+        line.push(" tab_event_us=")
+        std.text.push_u64(mut line, event_ns / 1000u64)
+        std.sys.Stdio.eprintln(line)
+        assert state.tabs.len() == n
+    }
+}
