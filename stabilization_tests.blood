@@ -357,6 +357,37 @@ test "move to new window option creates a window and preserves selection" {
     assert state.status_message == "Moved to new window Blood Language Guide"
 }
 
+
+test "legacy adapter without new-window capability hides option and refuses command" {
+    let caps = Capabilities.full()
+    caps.move_tab_to_new_window = false
+    let options = MockOptions { capabilities: caps, ..MockOptions.standard() }
+    let t = MockTransport.new(options)
+    let _ = t.connect()
+    let state = AppState.new()
+    while true {
+        match t.poll_to_app() {
+            .Some(envelope) => {
+                let _ = apply_envelope(mut state, move envelope)
+            }
+            .None => break
+        }
+    }
+    assert stab_press(mut state, 'm') == .Redraw
+    assert state.move_open
+    assert state.move_targets.len() == 1u64
+    assert state.move_targets[0].window_id == MOCK_WINDOW_SECONDARY
+    for target in state.move_targets {
+        assert !target.is_new_window
+    }
+    assert stab_press(mut state, terminal.KEY_ESCAPE) == .Redraw
+    assert dispatch_move_to_new_window(mut state, state.selected_id.clone())
+    assert state.outbound.len() == 0u64
+    assert state.pending.len() == 0u64
+    assert state.status_kind == .Error
+    assert state.status_message.contains("does not support moving tabs to new windows")
+}
+
 test "move to new window failure is reported without creating a window" {
     let options = MockOptions { fail_tab_ids: ["tab-1"], ..MockOptions.standard() }
     let t = MockTransport.new(options)

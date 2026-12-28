@@ -163,6 +163,7 @@ measurements.
   "activate_tab": true,
   "close_tab": true,
   "move_tab": true,
+  "move_tab_to_new_window": true,
   "pin_tab": true,
   "discard_tab": true,
   "focus_window": true,
@@ -174,10 +175,13 @@ measurements.
 ```
 
 A command for a capability reported as `false` fails with
-`unsupported_capability`; it is not silently ignored. `restore_closed` was
-added in a backwards-compatible way: older adapters that omit it decode it as
-`false`, so undo is reported as unsupported rather than breaking connection
-decoding. `move_tab_to_new_window` uses the existing `move_tab` capability.
+`unsupported_capability`; it is not silently ignored. `restore_closed` and
+`move_tab_to_new_window` were added in a backwards-compatible way: older
+adapters that omit them decode them as `false`, so undo or new-window moves are
+reported as unsupported instead of sending commands an older adapter cannot
+parse. The core uses `restore_closed` to gate `restore_closed_tab` and
+`move_tab_to_new_window` to gate `move_tab_to_new_window` and the move picker's
+New Window option.
 
 ## 5. Errors, validation, and timeouts
 
@@ -301,3 +305,53 @@ Chromium adapters form browser-instance-scoped identifiers:
 The browser instance is stored in `chrome.storage.session`, so it survives
 service-worker restarts but changes on browser restart. Old tab/window IDs are
 rejected as `stale_tab_id` and stale browser IDs are ignored by the core model.
+
+
+## 8. Chromium adapter compatibility matrix (Milestone 6.1)
+
+The v1 message union is shared by the Blood TUI, the Blood native host, the mock
+adapter, and the Chromium MV3 extension. This table lists every payload type in
+`protocol.blood` and where it is handled. `tests/integration/protocol_compat_smoke.py`
+algorithmically checks the Blood/extension type and capability sets, while
+`stabilization_chromium_smoke.py` checks runtime behavior against real Chromium.
+
+| Payload type | Direction | Blood TUI / host | Chromium extension 0.2.0 | Notes |
+| --- | --- | --- | --- | --- |
+| `client_hello` | App -> adapter | Encodes/decodes | Accepts | Sent once when the TUI bridge connection opens; triggers a snapshot. |
+| `browser_connected` | Adapter -> App | Decodes | Emits | Carries capabilities and versioned `adapter_name`. |
+| `request_capabilities` | App -> adapter | Encodes/decodes | Accepts | Returns `capabilities_report`. |
+| `capabilities_report` | Adapter -> App | Decodes | Emits | Response to `request_capabilities`. |
+| `request_snapshot` | App -> adapter | Encodes/decodes | Accepts | Returns `tab_snapshot` with the request ID. |
+| `tab_snapshot` | Adapter -> App | Decodes | Emits | Full authoritative tab replacement, including after reconnect. |
+| `tab_created` | Adapter -> App | Decodes | Emits | Also reconciles undo/restore completion. |
+| `tab_updated` | Adapter -> App | Decodes | Emits | Full tab record; core reconciles changed indices and peers. |
+| `tab_activated` | Adapter -> App | Decodes | Emits | Active-tab changes and activation confirmation. |
+| `tab_closed` | Adapter -> App | Decodes | Emits | Close confirmation and state removal. |
+| `tab_replaced` | Adapter -> App | Decodes | Emits | Chromium discard tab-ID replacement; remaps selection, visual range, marks, and pending operations. |
+| `tab_moved` | Adapter -> App | Decodes | Emits | Same-window reorder, cross-window move, and new-window move. |
+| `tab_pinned` | Adapter -> App | Decodes | Emits | Pin/unpin confirmation. |
+| `tab_discarded` | Adapter -> App | Decodes | Emits | Discard/wake confirmation. |
+| `window_focused` | Adapter -> App | Decodes | Emits | Browser window focus change. |
+| `metrics_updated` | Adapter -> App | Decodes | Not emitted | Chromium reports `resource_metrics: false`; no fabricated metrics. |
+| `activate_tab` | App -> adapter | Encodes/decodes | Accepts | `Enter`/wake activation; also focuses the browser window on Chromium. |
+| `close_tab` | App -> adapter | Encodes/decodes | Accepts | Close selected/marked tabs. |
+| `move_tab` | App -> adapter | Encodes/decodes | Accepts | Existing-window moves and `J`/`K` physical reordering. |
+| `move_tab_to_new_window` | App -> adapter | Encodes/decodes | Accepts | Gated by `move_tab_to_new_window`; calls `chrome.windows.create({tabId})`. |
+| `restore_closed_tab` | App -> adapter | Encodes/decodes | Accepts | Gated by `restore_closed`; uses `chrome.sessions` and needs the `sessions` permission. |
+| `set_pinned` | App -> adapter | Encodes/decodes | Accepts | Pin/unpin selected/marked tabs. |
+| `set_discarded` | App -> adapter | Encodes/decodes | Accepts | Discard/wake; extension verifies real discarded state after possible ID replacement. |
+| `focus_window` | App -> adapter | Encodes/decodes | Accepts | Browser-window focus command (not desktop workspace switching). |
+| `command_response` | Adapter -> App | Decodes | Emits | Correlated response; failures carry structured `error`. |
+| `error` | Both directions | Encodes/decodes | Accepts/emits | Structured protocol/command failures. Unknown incoming command types return `unknown_message_type` with the offending type in `message` and `field: "payload.type"`; malformed browser frames are forwarded to the TUI by the host. The connection remains usable. |
+| `disconnected` | Adapter -> App | Decodes | Not emitted | Chromium transport loss closes the native port/socket; the TUI marks the adapter disconnected and waits for reconnect. Used directly by the mock adapter/tests. |
+
+### Legacy extension skew (0.1.0)
+
+An unpacked extension already loaded in a running Chromium does not reliably
+pick up changed JS or manifest permissions after rebuilding the repository. A
+0.1.0 Milestone 3 extension lacked `tab_replaced`, the `sessions` permission and
+`restore_closed` capability, and the Milestone 6 commands. It therefore
+appeared to make discard/pin, undo, and New Window fail and emitted
+`unknown payload type` errors. Extension 0.2.0 adds the missing handlers and
+capabilities; it must be reloaded in `chrome://extensions` after extension
+changes. See `docs/CHROMIUM.md` for the reload and verification procedure.

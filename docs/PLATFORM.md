@@ -35,7 +35,7 @@ window ID. A future platform adapter will need a mapping strategy (window title,
 process/PID, or platform window metadata) without leaking compositor-specific
 commands into `model.blood`/`app.blood`.
 
-Implementation options for later Milestone 8 (platform integration):
+Implementation options for later Milestone 9 (platform integration):
 
 - Linux: compositor-specific adapters (Hyprland IPC, KDE KWin, GNOME Shell,
   wlroots-dependent tools) behind one Blood interface, with a no-op fallback.

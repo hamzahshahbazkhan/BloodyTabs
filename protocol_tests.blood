@@ -38,11 +38,13 @@ test "milestone 6 commands round-trip and legacy capabilities default restore_cl
     match decoded_legacy.payload {
         .BrowserConnected { capabilities, .. } => {
             assert capabilities.restore_closed == false
+            assert capabilities.move_tab_to_new_window == false
             assert capabilities.activate_tab
         }
         _ => assert false
     }
     assert Capabilities.full().restore_closed
+    assert Capabilities.full().move_tab_to_new_window
 }
 
 

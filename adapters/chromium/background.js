@@ -7,7 +7,8 @@ const PROTOCOL_VERSION = 1;
 const HOST_NAME = 'com.bloodytabs.host';
 const RECONNECT_ALARM = 'bloodytabs-reconnect';
 const RECONNECT_DELAY_MS = 1000;
-const ADAPTER_NAME = 'bloodytabs-chromium-extension';
+const EXTENSION_VERSION = '0.2.0';
+const ADAPTER_NAME = `bloodytabs-chromium-extension/${EXTENSION_VERSION}`;
 const BROWSER_NAME = 'Chromium';
 
 let activeConnection = null;
@@ -16,6 +17,19 @@ let outputQueue = Promise.resolve();
 let reconnectTimer = null;
 let reconnectAlarmArmed = false;
 
+function windowsCreateAvailable() {
+  return typeof chrome.windows !== 'undefined'
+    && chrome.windows !== null
+    && typeof chrome.windows.create === 'function';
+}
+
+function sessionsAvailable() {
+  return typeof chrome.sessions !== 'undefined'
+    && chrome.sessions !== null
+    && typeof chrome.sessions.getRecentlyClosed === 'function'
+    && typeof chrome.sessions.restore === 'function';
+}
+
 function capabilities() {
   return {
     tab_events: true,
@@ -23,10 +37,11 @@ function capabilities() {
     activate_tab: true,
     close_tab: true,
     move_tab: true,
+    move_tab_to_new_window: windowsCreateAvailable(),
     pin_tab: true,
     discard_tab: true,
     focus_window: true,
-    restore_closed: true,
+    restore_closed: sessionsAvailable(),
     resource_metrics: false,
     favicon_metadata: true,
     last_accessed: true,
@@ -183,6 +198,7 @@ function scheduleReconnect() {
 async function sendConnected(conn) {
   const browserId = await getBrowserId();
   if (activeConnection !== conn) return;
+  console.info(`BloodyTabs adapter ${EXTENSION_VERSION}: connected to host bridge`);
   postEnvelope(conn, {
     type: 'browser_connected',
     browser_id: browserId,
@@ -302,7 +318,8 @@ function validateIncoming(message) {
   }
   const type = payload.type;
   if (!APP_MESSAGE_TYPES.has(type)) {
-    return invalid('unknown_message_type', 'unknown payload type', 'payload.type');
+    const shown = type.length > 80 ? `${type.slice(0, 80)}…` : type;
+    return invalid('unknown_message_type', `unknown payload type '${shown}'`, 'payload.type');
   }
   if (type === 'error') {
     if (!isPlainObject(payload.error) || typeof payload.error.code !== 'string' || typeof payload.error.message !== 'string') {
@@ -488,6 +505,14 @@ async function handleCommand(conn, type, payload, requestId) {
     return;
   }
   if (type === 'move_tab_to_new_window') {
+    if (!windowsCreateAvailable()) {
+      await commandFailure(conn, requestId, commandError(
+        'unsupported_capability',
+        'chrome.windows.create is unavailable',
+        payload.tab_id,
+      ));
+      return;
+    }
     const resolved = await resolveTab(browserId, payload.tab_id);
     if (!resolved.ok) {
       await commandFailure(conn, requestId, commandError(resolved.code, resolved.message, payload.tab_id));
@@ -508,6 +533,13 @@ async function handleCommand(conn, type, payload, requestId) {
     return;
   }
   if (type === 'restore_closed_tab') {
+    if (!sessionsAvailable()) {
+      await commandFailure(conn, requestId, commandError(
+        'unsupported_capability',
+        'chrome.sessions API is unavailable; reload the extension and verify the sessions permission',
+      ));
+      return;
+    }
     try {
       const recentlyClosed = await chrome.sessions.getRecentlyClosed({ maxResults: 1 });
       if (!Array.isArray(recentlyClosed) || recentlyClosed.length === 0) {
@@ -638,7 +670,11 @@ async function handleNativeMessage(conn, message) {
   if (activeConnection !== conn) return;
   const validation = validateIncoming(message);
   if (!validation.ok) {
-    console.warn(`BloodyTabs adapter: rejected ${validation.code}${validation.field ? ' (' + validation.field + ')' : ''}`);
+    const attemptedType = isPlainObject(message) && isPlainObject(message.payload)
+      && typeof message.payload.type === 'string'
+      ? ` type=${message.payload.type.slice(0, 80)}`
+      : '';
+    console.warn(`BloodyTabs adapter: rejected ${validation.code}${validation.field ? ' (' + validation.field + ')' : ''}${attemptedType}: ${validation.message}`);
     const requestId = isPlainObject(message) && isNonNegativeInt(message.request_id)
       ? message.request_id
       : undefined;

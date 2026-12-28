@@ -651,7 +651,7 @@ verify risky browser operations against real Chromium.
 ### Verified
 
 - Blood compiler 0.0.23; Chromium 159 on Arch Linux x86-64.
-- `blood pkg lock --offline`, `blood check`, `blood test` (88 passed),
+- `blood pkg lock --offline`, `blood check`, `blood test` (91 passed),
   `blood lint` (0 findings), `blood build`,
   `blood build bloodytabs.host.main -o bloodytabs-host`.
 - All existing integration harnesses passed.
@@ -675,6 +675,50 @@ verify risky browser operations against real Chromium.
 - [x] Workspace focus investigation documented.
 - [x] Regression and new tests pass.
 - [x] Git commit created.
+
+---
+
+### Milestone 6.1 — Real Chromium Failure Audit and Integration Repair
+
+**Status: COMPLETE**
+
+**Trigger:** user testing of the Milestone 6 build still reported Sleep,
+Undo, New Window, and protocol failures despite passing repository tests.
+
+**Root cause:** the user's long-running normal Chromium profile had cached an
+older loaded unpacked extension (0.1.0 / Milestone 3) and never picked up the
+Milestone 4/M6 extension handlers or the new `sessions` manifest permission.
+Evidence: Preferences lacked the `sessions` granted API and the service-worker
+ScriptCache script lacked `tab_replaced`, `restore_closed`, and
+`move_tab_to_new_window`. Sleep/pin failures followed from the missing
+`tab_replaced` remap after Chromium replaced the discarded tab ID; Undo failed
+because old capabilities lacked `restore_closed`; New Window/Undo commands were
+rejected as unknown payload types. The rebuilt Blood TUI/host binaries and host
+manifest were current, and clean-profile real Chromium 159 tests passed.
+
+**Repairs and hardening:**
+
+- Extension version bumped to `0.2.0` with versioned adapter name
+  `bloodytabs-chromium-extension/0.2.0`; adapter advertised capabilities check
+  live `chrome.sessions` and `chrome.windows.create` APIs.
+- Added backwards-compatible `move_tab_to_new_window` capability (default
+  `false`); New Window picker option is hidden and command rejected clearly on
+  older adapters instead of emitting an unknown payload.
+- Unknown payload type errors now include the offending type and validation
+  context and log it; protocol errors leave the connection usable.
+- Native host forwards rejected/malformed browser frame errors to both browser
+  and TUI (and logs TUI-side rejections), instead of dropping them silently.
+- Added `protocol_compat_smoke.py` (27 payload types / 13 capabilities static
+  check), `native_host_pipe_smoke.py` error-forwarding checks, real Chromium
+  capability/unknown-command checks, and a fake legacy-adapter capability test.
+- Documented mandatory unpacked-extension Reload in `docs/CHROMIUM.md`,
+  protocol compatibility matrix in `docs/PROTOCOL.md`, and added reminder to
+  `install-chromium-host.sh`.
+
+**Verified:** all Blood checks/tests/lint/build, native-host and protocol
+compatibility tests, all real Chromium adapter/TUI suites including discard
+(pinned/unpinned/active-refusal/ID replacement), undo, reorder, New Window, and
+unknown-command handling. See `BUGS.md` BUG-013/BUG-014.
 
 ---
 

@@ -52,13 +52,19 @@ priv fn send_error_to_tui(socket: std.os.Fd, move error: ProtocolError) -> bool 
     ok
 }
 
-priv fn send_issue_to_browser(move issue: DecodeError) -> bool needs { std.sys.Stdio } {
+priv fn reject_browser_issue(socket: std.os.Fd, move issue: DecodeError) -> bool needs { std.sys.Stdio, std.sys.Net } {
     let error = decode_error_to_protocol(move issue)
-    send_error_to_browser(move error)
+    host_log("bloodytabs-host: rejected browser protocol message")
+    let browser_ok = send_error_to_browser(error.clone())
+    if !browser_ok {
+        return false
+    }
+    send_error_to_tui(socket, move error)
 }
 
-priv fn send_issue_to_tui(socket: std.os.Fd, move issue: DecodeError) -> bool needs { std.sys.Net } {
+priv fn send_issue_to_tui(socket: std.os.Fd, move issue: DecodeError) -> bool needs { std.sys.Stdio, std.sys.Net } {
     let error = decode_error_to_protocol(move issue)
+    host_log("bloodytabs-host: rejected TUI protocol message")
     send_error_to_tui(socket, move error)
 }
 
@@ -91,7 +97,7 @@ priv fn process_browser_frames(
                         }
                     }
                     .Err(issue) => {
-                        if !send_issue_to_browser(move issue) {
+                        if !reject_browser_issue(socket, move issue) {
                             return false
                         }
                     }
@@ -104,7 +110,7 @@ priv fn process_browser_frames(
             }
             .InvalidUtf8 => {
                 let issue = DecodeError.InvalidJson { detail: "frame payload is not valid UTF-8" }
-                if !send_issue_to_browser(move issue) {
+                if !reject_browser_issue(socket, move issue) {
                     return false
                 }
             }

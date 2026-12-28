@@ -107,6 +107,30 @@ def test_bridge():
         error = recv_stdout_frame(proc.stdout)
         assert error["payload"]["type"] == "error", error
         assert error["payload"]["error"]["code"] == "invalid_json", error
+        # A rejected browser frame is also surfaced to the TUI instead of
+        # silently dropping the update.
+        tui_error = recv_frame(conn)
+        assert tui_error["payload"]["type"] == "error", tui_error
+        assert tui_error["payload"]["error"]["code"] == "invalid_json", tui_error
+
+        mystery = {"version": 1, "payload": {"type": "mystery_browser_event"}}
+        proc.stdin.write(frame(mystery))
+        proc.stdin.flush()
+        error = recv_stdout_frame(proc.stdout)
+        assert error["payload"]["type"] == "error", error
+        assert error["payload"]["error"]["code"] == "unknown_message_type", error
+        assert "mystery_browser_event" in error["payload"]["error"]["message"], error
+        tui_error = recv_frame(conn)
+        assert tui_error["payload"]["type"] == "error", tui_error
+        assert tui_error["payload"]["error"]["code"] == "unknown_message_type", tui_error
+        assert "mystery_browser_event" in tui_error["payload"]["error"]["message"], tui_error
+
+        # Protocol errors must not disconnect or poison the bridge for later
+        # valid messages.
+        after_error = {"version": 1, "request_id": 8, "payload": {"type": "request_capabilities"}}
+        proc.stdin.write(frame(after_error))
+        proc.stdin.flush()
+        assert recv_frame(conn) == after_error
 
         proc.stdin.close()
         rc = proc.wait(timeout=5)

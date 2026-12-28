@@ -79,6 +79,7 @@ pub struct Capabilities {
     pub activate_tab: bool
     pub close_tab: bool
     pub move_tab: bool
+    pub move_tab_to_new_window: bool = false
     pub pin_tab: bool
     pub discard_tab: bool
     pub focus_window: bool
@@ -95,6 +96,7 @@ pub fn Capabilities.full() -> Capabilities {
         activate_tab: true
         close_tab: true
         move_tab: true
+        move_tab_to_new_window: true
         pin_tab: true
         discard_tab: true
         focus_window: true
@@ -112,6 +114,7 @@ pub fn Capabilities.none() -> Capabilities {
         activate_tab: false
         close_tab: false
         move_tab: false
+        move_tab_to_new_window: false
         pin_tab: false
         discard_tab: false
         focus_window: false

@@ -1,4 +1,4 @@
-# BloodyTabs Chromium Integration (Milestones 3–6)
+# BloodyTabs Chromium Integration (Milestones 3–6.1)
 
 Chromium support is a thin Manifest V3 extension plus the Blood native-messaging
 host. The Blood TUI remains the primary application; the extension only maps
@@ -21,6 +21,7 @@ Run integration harnesses:
 
 ```sh
 python3 tests/integration/native_host_pipe_smoke.py ./bloodytabs-host
+python3 tests/integration/protocol_compat_smoke.py
 python3 tests/integration/chromium_adapter_smoke.py ./bloodytabs-host
 python3 tests/integration/tui_chromium_pty_smoke.py
 python3 tests/integration/tui_mock_pty_smoke.py
@@ -91,9 +92,26 @@ chmod 0644 "${XDG_CONFIG_HOME:-$HOME/.config}/chromium/NativeMessagingHosts/com.
 6. Restart Chromium if the native host manifest was installed after Chromium
    started, or simply let the adapter reconnect.
 
-The extension requests only `tabs`, `nativeMessaging`, `storage`, `alarms`, and
-`sessions` (for undo/restore of closed tabs). It injects no content scripts and
-defines no browser UI.
+Verify the loaded extension card shows version **0.2.0** and its details list
+the permissions `tabs`, `nativeMessaging`, `storage`, `alarms`, and `sessions`
+(for undo/restore of closed tabs). It injects no content scripts and defines no
+browser UI.
+
+> **Important: reload unpacked extensions after every extension change.**
+> Chromium caches an unpacked extension's service-worker script and manifest
+> permissions in the profile. Rebuilding `bloodytabs`/`bloodytabs-host`, or
+> even restarting Chromium in some cases, does not reliably load new files from
+> `adapters/chromium`. After editing `background.js`, `manifest.json`, or
+> pulling a new revision, open `chrome://extensions`, find **BloodyTabs
+> Chromium Adapter**, click **Reload**, and confirm the version/status. If the
+> version still shows an older value or `sessions` is missing from permissions,
+> remove the unpacked extension and load it again.
+>
+> `./scripts/install-chromium-host.sh` updates only the native-host manifest;
+> it does not reload the extension. The native host executable is launched per
+> connection, so rebuilding `bloodytabs-host` takes effect on the next
+> extension reconnect/reload (or restart Chromium if a stale host process
+> remains).
 
 ## Launch BloodyTabs
 
@@ -179,8 +197,43 @@ and awaits correlated responses plus authoritative events or snapshots:
   tab in the same window by index/URL before reporting success. Chromium
   discard ID replacement is remapped through `tab_replaced`, and pin/unpin works
   on the replacement ID.
+- Undo and New Window are capability-gated (`restore_closed`,
+  `move_tab_to_new_window`). Extension 0.2.0 checks the live `chrome.sessions`
+  and `chrome.windows.create` APIs before advertising them, so an outdated
+  manifest fails honestly rather than claiming support. The move picker hides
+  `New Window` when the connected adapter lacks that capability.
+- The extension identifies itself as
+  `bloodytabs-chromium-extension/0.2.0`; unknown payload types return a
+  structured `unknown_message_type` error naming the offending type instead of
+  a bare "unknown payload type".
 - BUG-008 workspace focus: only Chromium window focus is implemented; workspace
   switching is deferred to a platform adapter. See `docs/PLATFORM.md`.
+
+## Troubleshooting stale extension or protocol failures
+
+Run these checks if a feature appears to fail in your normal Chromium profile:
+
+1. Open `chrome://extensions` and inspect **BloodyTabs Chromium Adapter**.
+   - Expected version: `0.2.0` (or newer).
+   - Expected permissions include `sessions`.
+   - Expected source path: `/home/friday/Projects/BloodyTabs/adapters/chromium`.
+2. Click **Reload** on the extension card. Reload the TUI (`q`, then restart
+   `./bloodytabs --chromium`) so it reconnects and receives fresh capabilities.
+3. Re-run `./scripts/install-chromium-host.sh` if `bloodytabs-host` moved or
+   was rebuilt, and confirm the manifest path is executable.
+4. Confirm the TUI is not linked to an old running process: close old
+   `bloodytabs --chromium` sessions and start one fresh session.
+
+| Symptom in old loaded extension (0.1.0 / pre-Milestone 4) | Missing behavior | Fix in repository/extension 0.2.0 |
+| --- | --- | --- |
+| `s` does not make a tab sleep; after discarding, pin/unpin says tab no longer exists | Older loaded extension did not emit `tab_replaced` when Chromium replaced the tab ID during discard; TUI kept the stale ID | 0.2.0 emits `tab_replaced`, verifies discarded state, and Blood remaps pending/selection/mark IDs |
+| `u` says the browser does not support restoring closed tabs | `restore_closed` capability and `sessions` permission absent | Manifest requests `sessions`; 0.2.0 advertises `restore_closed` only when the API is actually available |
+| `m` → New Window shows unknown payload type | Old extension did not recognize `move_tab_to_new_window` | 0.2.0 handles it; new `move_tab_to_new_window` capability gates the picker option for older adapters |
+| `changeInfo` / protocol errors were vague | Unknown types reported without the type name; host dropped rejected browser frames without telling TUI | Extension error names the payload type; host forwards rejected browser frames to both browser and TUI; connection remains usable |
+
+Real-Chromium verification should always be done in a clean temporary profile
+with the current source files loaded; the integration harnesses do this so a
+stale profile cache cannot mask failures.
 
 ## Search and sorting with live Chromium tabs
 
@@ -234,9 +287,12 @@ Blood TUI process: bloodytabs --chromium
 - Capturing tab lifecycle events is done with the `tabs` API (`onUpdated`,
   `onCreated`, `onRemoved`, `onActivated`, `onMoved`, `onAttached`, and
   `windows.onFocusChanged`); no page content is read or injected.
-- Verified on Arch Linux x86-64 Chromium 159.0.8154.112, including real
-  discard state (pinned/unpinned), tab-ID replacement, same-window reorder,
-  new-window move, and `sessions.restore` undo.
+- Verified on Arch Linux x86-64 Chromium 159.0.8154.112 with extension 0.2.0
+  in clean temporary profiles, including real discard state
+  (pinned/unpinned), tab-ID replacement, same-window reorder, new-window move,
+  and `sessions.restore` undo. Milestone 6.1 additionally verified that the
+  user's long-running Chromium had cached an earlier extension build; see
+  `BUGS.md` BUG-013 for the audit evidence.
   macOS/Windows native-host installation paths are not implemented yet.
 - Native messaging's browser-to-host limit is larger than the host's practical
   16 MiB safety cap; extremely large snapshots above that cap are rejected and

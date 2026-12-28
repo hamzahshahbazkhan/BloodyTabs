@@ -38,3 +38,8 @@ chmod 0644 "$MANIFEST"
 echo "Registered com.bloodytabs.host at $MANIFEST"
 echo "Host binary: $HOST_BIN"
 echo "Allowed origin: chrome-extension://$EXTENSION_ID/"
+echo
+echo "NOTE: this updates only the native-host manifest; it does NOT reload the"
+echo "unpacked Chromium extension. After extension changes open chrome://extensions,"
+echo "click Reload on BloodyTabs Chromium Adapter, and verify version 0.2.0 and the"
+echo "sessions permission."

@@ -171,6 +171,43 @@ def main():
             raise AssertionError("devtools endpoint never became ready")
 
         h = Harness(tui, port)
+        connected = tui.wait_for(
+            lambda msgs, _: next(
+                (m for m in msgs if m.get("payload", {}).get("type") == "browser_connected"),
+                None,
+            ),
+            label="browser_connected",
+        )
+        assert connected["payload"]["adapter_name"] == "bloodytabs-chromium-extension/0.2.0", connected
+        caps = connected["payload"]["capabilities"]
+        assert caps["restore_closed"] is True, caps
+        assert caps["move_tab_to_new_window"] is True, caps
+        # The extension rejects an adapter-originated payload sent the wrong
+        # direction with a structured, contextual error and remains usable.
+        unknown_id = h.request_id()
+        tui.send({
+            "version": 1,
+            "request_id": unknown_id,
+            "payload": {"type": "command_response", "ok": True},
+        })
+        unknown = tui.wait_for(
+            lambda msgs, _: next(
+                (
+                    m
+                    for m in msgs
+                    if m.get("request_id") == unknown_id
+                    and m.get("payload", {}).get("type") == "error"
+                ),
+                None,
+            ),
+            label="extension unsupported incoming payload error",
+        )
+        assert unknown["payload"]["error"]["code"] == "unknown_message_type", unknown
+        assert unknown["payload"]["error"]["field"] == "payload.type", unknown
+        assert "command_response" in unknown["payload"]["error"]["message"], unknown
+        assert len(h.snapshot()) >= 1
+        print("chromium stabilization: capabilities and unknown-command compatibility verified")
+
         h.new_tab("StabA")
         h.new_tab("StabB")
         h.new_tab("StabC")

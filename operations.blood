@@ -173,7 +173,7 @@ priv fn capability_ok(mut state: AppState, kind: OperationKind) -> bool {
         .Close => caps.close_tab
         .Pin => caps.pin_tab
         .Move => caps.move_tab
-        .NewWindow => caps.move_tab
+        .NewWindow => caps.move_tab_to_new_window
         .Discard => caps.discard_tab
         .Restore => caps.restore_closed
     }
@@ -182,7 +182,8 @@ priv fn capability_ok(mut state: AppState, kind: OperationKind) -> bool {
             .Activate | .Wake => "activating tabs"
             .Close => "closing tabs"
             .Pin => "pinning tabs"
-            .Move | .NewWindow => "moving tabs"
+            .Move => "moving tabs"
+            .NewWindow => "moving tabs to new windows"
             .Discard => "discarding tabs"
             .Restore => "restoring closed tabs"
         }
@@ -201,7 +202,8 @@ pub fn operation_supported(state: AppState, kind: OperationKind) -> bool {
             .Activate | .Wake => caps.activate_tab
             .Close => caps.close_tab
             .Pin => caps.pin_tab
-            .Move | .NewWindow => caps.move_tab
+            .Move => caps.move_tab
+            .NewWindow => caps.move_tab_to_new_window
             .Discard => caps.discard_tab
             .Restore => caps.restore_closed
         }
@@ -1369,12 +1371,14 @@ pub fn build_move_targets(state: AppState, source_window: str) -> Vec<MoveTarget
         let title = window_display_title(state, target.window_id)
         target.label = format_window_label(target.window_id, target.tab_count, title)
     }
-    targets.push(MoveTarget {
-        window_id: ""
-        label: "＋ New Window"
-        tab_count: 0u64
-        is_new_window: true
-    })
+    if operation_supported(state, .NewWindow) {
+        targets.push(MoveTarget {
+            window_id: ""
+            label: "＋ New Window"
+            tab_count: 0u64
+            is_new_window: true
+        })
+    }
     targets
 }
 
@@ -1399,6 +1403,10 @@ pub fn open_move_overlay(mut state: AppState) -> bool {
     let source_window = state.tabs[index].window_id.clone()
     let source_title = tab_title(state, tab_id)
     let targets = build_move_targets(state, source_window)
+    if targets.len() == 0u64 {
+        set_status(mut state, .Error, "No destination windows available")
+        return true
+    }
     state.move_open = true
     state.move_source_id = tab_id
     state.move_source_title = source_title
