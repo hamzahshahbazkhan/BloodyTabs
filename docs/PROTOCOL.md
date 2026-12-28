@@ -1,6 +1,6 @@
 # BloodyTabs Browser Protocol
 
-**Version:** `1` (`PROTOCOL_VERSION` in `protocol.blood`)
+**Version:** `1` (`PROTOCOL_VERSION` in `protocol/protocol.blood`)
 
 This document defines the browser-independent communication layer between
 BloodyTabs and browser adapters. The core application does not depend on
@@ -128,7 +128,7 @@ count rather than claimed to be a single tab.
 
 ## 3. Browser-independent tab model
 
-`tab.blood` defines `Tab`:
+`domain/tab.blood` defines `Tab`:
 
 ```json
 {
@@ -322,24 +322,23 @@ the disconnected link state.
 
 ## 6. Mock adapter
 
-`mock_adapter.blood` provides `MockTransport`, a deterministic in-memory adapter
+`adapters/mock/adapter.blood` provides `MockTransport`, a deterministic in-memory adapter
 using the exact same v1 envelope and validation code as real adapters.
 
 It supports:
 
 - `connect()` -> queues `browser_connected` and a full `tab_snapshot`.
-- `poll_to_app()` / `poll_raw_to_app()` -> returns queued envelopes as typed or encoded JSON.
-- `send_from_app(envelope)` / `send_raw_from_app(json)` -> validates, processes requests/commands, and queues responses.
-- Lifecycle emitters: `emit_tab_created`, `emit_tab_updated`, `emit_tab_activated`, `emit_tab_closed`, `emit_tab_moved`, `emit_tab_pinned`, `emit_tab_discarded`, `emit_window_focused`, `emit_metrics_updated`, `emit_metrics_snapshot`.
-- `disconnect(reason, detail)` -> emits `disconnected`, stops metric sampling, and rejects further sends.
-- `advance(delta_ms)` / `advance_to(now_ms)` -> deterministic virtual clock for delayed responses and timeout tests.
+- `poll_to_app()` / `send_from_app(envelope)` -> public transport boundary used by mock runtime and integration boundaries.
+- Package-internal/test helpers (in `adapters/mock/adapter.blood` and `tests/mock/mock_adapter_tests.blood`): raw JSON polling/sending, virtual-clock advance, lifecycle emitters (`tab_created`, `tab_updated`, `tab_activated`, `tab_closed`, `tab_moved`, `tab_pinned`, `tab_discarded`, `window_focused`, `metrics_updated`, `metrics_snapshot`) and disconnect. These remain package-internal rather than production exports.
+- `advance_to(now_ms)` -> deterministic virtual clock for delayed responses and timeout tests.
 - `MockOptions`: capabilities override, `response_delay_ms`, `event_delay_ms`,
   `response_before_event`, `fail_commands`, per-tab `fail_tab_ids`, and
   resource metrics options `metrics_delay_ms`, `metrics_interval_ms`,
   `metrics_missing`, `metrics_stale`, `metrics_estimated`.
 - `set_metrics_sampling` enables/disables deterministic synthetic browser and
   process snapshots (clearly mock data; no per-tab fixture metrics).
-  `tick_metrics(now_ms)` emits periodic snapshots deterministically.
+  `tick_metrics(now_ms)` (public runtime helper) emits periodic snapshots
+  deterministically.
 
 Simulated failures and ordering:
 
@@ -356,7 +355,7 @@ Simulated failures and ordering:
 - **Disconnection:** `disconnect(...)` emits `disconnected`; later sends return `disconnected`.
 - **Invalid incoming JSON:** `send_raw_from_app(...)` returns the mapped protocol error and queues nothing.
 
-The fixture lives in `mock.blood`; it is explicitly synthetic and separate from
+The fixture lives in `adapters/mock/fixture.blood`; it is explicitly synthetic and separate from
 real browser data. The TUI consumes the mock adapter's `browser_connected` and
 `tab_snapshot` envelopes at startup rather than reading fixture internals.
 
@@ -405,7 +404,7 @@ rejected as `stale_tab_id` and stale browser IDs are ignored by the core model.
 
 The v1 message union is shared by the Blood TUI, the Blood native host, the mock
 adapter, and the Chromium MV3 extension. This table lists every payload type in
-`protocol.blood` and where it is handled. `tests/integration/protocol_compat_smoke.py`
+`protocol/protocol.blood` and where it is handled. `tests/integration/protocol_compat_smoke.py`
 algorithmically checks the Blood/extension type and capability sets, while
 `stabilization_chromium_smoke.py` checks runtime behavior against real Chromium.
 

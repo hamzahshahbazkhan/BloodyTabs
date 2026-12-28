@@ -2,7 +2,7 @@
 
 Milestone 5 turns the tab list into a fast, keyboard-first fuzzy finder. All
 search parsing, ranking, filtering, sorting, and navigation state live in the
-Blood core (`search.blood`, `model.blood`, `app.blood`); browser adapters are
+Blood core (`core/search.blood`, `core/state.blood`, `ui/app.blood`); browser adapters are
 not involved in search or visual sorting.
 
 ## Search fields and matching
@@ -170,28 +170,9 @@ order and the selected sort mode breaks equal-score ties.
 
 ## Performance benchmark
 
-`search_bench_tests.blood` constructs synthetic collections of 100, 500, 1000,
-and 5000 tabs and measures warm fuzzy search (`ghpr`), operator/filter search
-(`is:pinned domain:github.com`), and average sort cycle latency (one full
-7-mode cycle per iteration).
-
-Run:
+The current repeatable search/sort/event/render baseline, commands and measured
+results live in `docs/PERFORMANCE.md`. Run:
 
 ```sh
-blood test -k "search and sorting latency" --show-output
 blood test --release -k "search and sorting latency" --show-output
 ```
-
-Measured on Arch Linux x86-64 with Blood 0.0.23:
-
-| Tabs | Mode | Fuzzy search | Filter search | Sort (avg/mode) |
-| ---: | --- | ---: | ---: | ---: |
-| 100 | release | 30 µs | 1 µs | 17 µs |
-| 500 | release | 144 µs | 6 µs | 102 µs |
-| 1000 | release | 378 µs | 15 µs | 221 µs |
-| 5000 | release | 1313 µs | 50 µs | 1122 µs |
-
-Default (debug) test build measurements for the same benchmark were roughly
-2–6× slower (for example 5000 tabs: ~6.8 ms fuzzy, ~0.19 ms filter, ~6.0 ms
-sort), still responsive for interactive typing. Values vary slightly run to run;
-the benchmark measures warm steady-state operations on the host machine.

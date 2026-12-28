@@ -5,6 +5,7 @@ SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 REPO_DIR=$(CDPATH= cd -- "$SCRIPT_DIR/.." && pwd)
 HOST_BIN=${1:-"$REPO_DIR/bloodytabs-host"}
 EXTENSION_ID="hbifdeolpkkkidgfmiolfhppbjnjjbeb"
+EXTENSION_VERSION=$(sed -n 's/.*"version": "\([^"]*\)".*/\1/p' "$REPO_DIR/adapters/chromium/manifest.json" | head -n 1)
 PROFILE_DIR=${BLOODYTABS_CHROMIUM_PROFILE:-"${XDG_CONFIG_HOME:-$HOME/.config}/chromium"}
 MANIFEST_DIR="$PROFILE_DIR/NativeMessagingHosts"
 MANIFEST="$MANIFEST_DIR/com.bloodytabs.host.json"
@@ -41,5 +42,5 @@ echo "Allowed origin: chrome-extension://$EXTENSION_ID/"
 echo
 echo "NOTE: this updates only the native-host manifest; it does NOT reload the"
 echo "unpacked Chromium extension. After extension changes open chrome://extensions,"
-echo "click Reload on BloodyTabs Chromium Adapter, and verify version 0.3.0 and the"
+echo "click Reload on BloodyTabs Chromium Adapter, and verify version $EXTENSION_VERSION and the"
 echo "sessions permission."

@@ -1,13 +1,13 @@
 # BloodyTabs Architecture
 
-## Current structure (audit before Milestone 8.2 refactor)
+## Structure audited before Milestone 8.2 refactor
 
 BloodyTabs is a single Blood package (`package.blood`, namespace `bloodytabs`)
 with a host entrypoint in namespace `bloodytabs.host`, a plain-JavaScript MV3
 browser extension, Python integration harnesses and shell installation support.
 
-Before the Milestone 8.2 refactor, production Blood sources, tests and mock
-fixtures were mostly flat in the repository root:
+Before the Milestone 8.2 refactor (recorded here as historical audit), production
+Blood sources, tests and mock fixtures were mostly flat in the repository root:
 
 | Area | Files | Notes |
 | --- | --- | --- |
@@ -112,7 +112,6 @@ adapters/
     fixture.blood      # Deterministic mock tab/metric fixture
     adapter.blood      # MockTransport implementation (production only)
     runtime.blood      # Mock worker driver
-    adapter_tests.blood# Mock adapter tests
 platform/
   linux/
     metrics.blood      # Linux /proc process-tree collector
@@ -125,6 +124,7 @@ host_main.blood        # Native host entrypoint
 tests/
   unit/                # Core/UI/model/operations/selection/stabilization/metrics tests
   protocol/            # Protocol + framing tests
+  mock/                # Mock adapter tests
   bench/               # Search/sort + event/snapshot benchmarks
   integration/         # Python host/browser/mock PTY/real Chromium tests + baseline script
 docs/                  # ARCHITECTURE, CHROMIUM, PROTOCOL, SEARCH, PERFORMANCE, PLATFORM, VERSIONING/RELEASING
@@ -155,6 +155,27 @@ single `AppState`/protocol coupling harder to migrate safely. Internal folders
 preserve the existing compiled package, FFI/capability declarations and runtime
 performance while establishing clear file ownership. Package boundaries can be
 introduced later when multi-browser adapters justify them.
+
+## Post-refactor structure (Milestone 8.2 implemented)
+
+The target layout above is now implemented; the historical audit table remains
+for traceability. Production files currently live under `core/`, `domain/`,
+`protocol/`, `transport/`, `adapters/mock/`, `adapters/chromium/`,
+`platform/linux/` and `ui/`, with `main.blood` and `host_main.blood` as the two
+entrypoints. Blood tests are separated into `tests/unit/`, `tests/protocol/`,
+`tests/mock/` and `tests/bench/`; Python integration/PTY/browser harnesses remain
+in `tests/integration/` with an index in `tests/integration/README.md`.
+
+The migration preserved the single `bloodytabs` package/namespace and protocol
+v1 wire contract. No behavior or protocol semantics changed during the file
+split; mock test-only helpers remain package-internal (private free wrappers)
+rather than production exports. The empty scaffold directories (`src/*` and
+unused test directories) were removed.
+
+Open-source readiness status is tracked in `README.md`, `CONTRIBUTING.md`,
+`docs/TESTING.md`, `docs/VERSIONING.md` and `docs/LICENSING.md`. The license
+file itself is intentionally not created until the maintainer approves a license
+and exact copyright holder.
 
 ## Migration plan (incremental, behavior-preserving)
 

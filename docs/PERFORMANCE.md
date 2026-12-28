@@ -1,7 +1,7 @@
 # BloodyTabs Performance Baseline
 
-This document records a repeatable baseline for Milestone 8.7 / Milestone 9
-comparisons. Measurements are actual outputs from the commands below on the
+This document records a repeatable baseline for Milestone 8.8 / Milestone 9
+comparisons (initially created under the original Milestone 8.7 ordering). Measurements are actual outputs from the commands below on the
 recorded environment; they are not targets or invented estimates. Results vary
 between runs and machines.
 
@@ -46,7 +46,7 @@ is a measured baseline, not a claim of exact zero CPU use.
 
 ## Search, filter and sort baseline (release, synthetic collections)
 
-`search_bench_tests.blood` (`BENCH` output):
+`tests/bench/search_bench_tests.blood` (`BENCH` output):
 
 | Tabs | Fuzzy search (`ghpr`) | Filter (`is:pinned domain:github.com`) | Average sort mode |
 | ---: | ---: | ---: | ---: |
@@ -57,7 +57,7 @@ is a measured baseline, not a claim of exact zero CPU use.
 
 ## Snapshot and event reconciliation baseline (release)
 
-`event_bench_tests.blood` (`BENCH` output) with a 1000-tab state:
+`tests/bench/event_bench_tests.blood` (`BENCH` output) with a 1000-tab state:
 
 | Operation | Result |
 | --- | ---: |
@@ -79,6 +79,27 @@ sampling interval) with 11 Chromium processes on the test host:
 
 Sampling stops when disabled; browser RSS values are checked against live
 `/proc` readings in the integration test.
+
+## Milestone 8.2 refactor sanity comparison
+
+File/folder modularization does not add runtime abstraction layers, but was
+measured against the baseline after refactoring (same host):
+
+| Measurement | Original baseline | Post-refactor measurement |
+| --- | ---: | ---: |
+| Mock startup | 13.3 ms | 11.7–17.7 ms across runs |
+| Idle RSS | 4.16 MB | 4.18–4.20 MB |
+| Input-to-render avg / p95 | 2.02 / 2.33 ms | 1.99–2.10 / 2.24–2.79 ms |
+| Search 5000 tabs (release) | 1438 µs original run; 2114–4342 µs on same-period rerun of pre-refactor worktree | 2146–3600 µs |
+| Sort 5000 tabs (release) | 1476 µs original run; 2305–4659 µs on same-period rerun of pre-refactor worktree | 2428–3546 µs |
+| 1000-tab snapshot apply | 3525 µs original run; 5039–7380 µs same-period pre-refactor rerun | 4920–6005 µs |
+| Single tab event apply | 517 µs original run; 816–930 µs same-period pre-refactor rerun | 808–1223 µs |
+
+The synthetic release benchmark varies significantly with shared machine load
+(observed by rerunning the pre-refactor worktree in the same session); the
+post-refactor ranges overlap the pre-refactor ranges and the interactive
+baseline remains equivalent. No claim of performance improvement is made from
+refactoring; Milestone 9 remains the measured optimization milestone.
 
 ## Scope notes
 

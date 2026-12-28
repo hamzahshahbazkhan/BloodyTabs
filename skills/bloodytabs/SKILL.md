@@ -37,6 +37,17 @@ For each task:
 6. Report files changed and test results.
 7. Identify remaining limitations.
 
+## Repository structure
+
+Read `docs/ARCHITECTURE.md` for the current module tree and dependency
+direction. Production Blood sources live under `core/`, `domain/`, `protocol/`,
+`transport/`, `adapters/` and `platform/`; TUI code lives under `ui/`. Blood
+tests are separated into `tests/unit/`, `tests/protocol/`, `tests/mock/` and
+`tests/bench/`; Python integration/PTY/browser harnesses live in
+`tests/integration/`. Docs are in `docs/` and project policies in root
+`README.md`, `CONTRIBUTING.md`, `SECURITY.md`, `CHANGELOG.md` and
+`docs/VERSIONING.md`.
+
 ## Application boundaries
 
 The core application owns:

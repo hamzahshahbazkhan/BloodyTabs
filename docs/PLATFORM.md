@@ -33,9 +33,9 @@ layer is a **platform adapter** with an optional capability interface such as:
 Chromium's browser window identity is currently scoped to Chromium's local
 window ID. A future platform adapter will need a mapping strategy (window title,
 process/PID, or platform window metadata) without leaking compositor-specific
-commands into `model.blood`/`app.blood`.
+commands into `core/state.blood`/`core/events.blood`/`ui/app.blood`.
 
-Implementation options for later Milestone 9 (platform integration):
+Implementation options for Milestone 14 (platform integration):
 
 - Linux: compositor-specific adapters (Hyprland IPC, KDE KWin, GNOME Shell,
   wlroots-dependent tools) behind one Blood interface, with a no-op fallback.

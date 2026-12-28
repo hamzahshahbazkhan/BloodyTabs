@@ -31,8 +31,13 @@ python3 tests/integration/tui_operations_chromium_pty_smoke.py
 python3 tests/integration/tui_search_sort_chromium_pty_smoke.py
 python3 tests/integration/stabilization_chromium_smoke.py ./bloodytabs-host
 python3 tests/integration/tui_stabilization_chromium_pty_smoke.py
+python3 tests/integration/tui_multitab_chromium_pty_smoke.py
 python3 tests/integration/tui_metrics_chromium_pty_smoke.py
 ```
+
+See `docs/TESTING.md` for the full test-category/CI separation and
+`tests/integration/README.md` for harness descriptions. General build commands
+are in `README.md`/`CONTRIBUTING.md`.
 
 The Chromium harnesses need `chromium` on `PATH` (or
 `CHROMIUM_BIN=/path/to/chromium`) and use headless Chromium with a temporary
