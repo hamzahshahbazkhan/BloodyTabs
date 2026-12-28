@@ -173,9 +173,12 @@ rather than production exports. The empty scaffold directories (`src/*` and
 unused test directories) were removed.
 
 Open-source readiness status is tracked in `README.md`, `CONTRIBUTING.md`,
-`docs/TESTING.md`, `docs/VERSIONING.md` and `docs/LICENSING.md`. The license
-file itself is intentionally not created until the maintainer approves a license
-and exact copyright holder.
+`docs/TESTING.md`, `docs/VERSIONING.md` and `docs/LICENSING.md`. The MIT
+License is present in `LICENSE`; its copyright-holder line remains an explicit
+placeholder requiring maintainer confirmation before the license is considered
+finalized. Source redistribution currently requires no bundled third-party
+notice file; binary-release notice requirements are documented in
+`docs/LICENSING.md`.
 
 ## Migration plan (incremental, behavior-preserving)
 
@@ -208,4 +211,5 @@ and exact copyright holder.
 - **Docs/scripts references:** `protocol_compat_smoke.py` reads `protocol.blood`
   and `tab.blood` by path; update it and documentation commands if files move.
 - **User-owned files:** never stage or modify `.gitattributes` or lowercase
-  `bugs.md`; no license file is created until explicit approval.
+  `bugs.md`; the MIT `LICENSE` uses an explicit placeholder until the maintainer
+  confirms the copyright holder.

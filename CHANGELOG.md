@@ -45,4 +45,7 @@ No tagged releases have been published yet. The application package is currently
 
 ### Licensing
 
-- License selection is pending maintainer approval; see `docs/LICENSING.md`.
+- Selected the MIT License and added `LICENSE` (copyright-holder line remains a
+  placeholder pending maintainer confirmation). Documented dependency/artifact
+  licensing and future binary-notice policy in `docs/LICENSING.md`; no
+  third-party components are currently redistributed by the source repository.

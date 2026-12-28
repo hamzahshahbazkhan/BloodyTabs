@@ -7,9 +7,10 @@ ROOT=$(CDPATH= cd -- "$SCRIPT_DIR/.." && pwd)
 
 EXPECTED_APP=""
 EXPECTED_EXT=""
+EXPECTED_TOOLCHAIN=""
 
 usage() {
-    echo "usage: $0 [--app X.Y.Z] [--extension X.Y.Z]"
+    echo "usage: $0 [--app X.Y.Z] [--extension X.Y.Z] [--toolchain X.Y.Z]"
 }
 
 while [ $# -gt 0 ]; do
@@ -22,6 +23,11 @@ while [ $# -gt 0 ]; do
         --extension)
             [ $# -ge 2 ] || { usage >&2; exit 2; }
             EXPECTED_EXT=$2
+            shift 2
+            ;;
+        --toolchain)
+            [ $# -ge 2 ] || { usage >&2; exit 2; }
+            EXPECTED_TOOLCHAIN=$2
             shift 2
             ;;
         -h|--help)
@@ -43,6 +49,7 @@ valid_semver() {
 APP_VERSION=$(sed -n 's/^[[:space:]]*version: "\([^"]*\)".*/\1/p' "$ROOT/package.blood" | head -n 1)
 MANIFEST_VERSION=$(sed -n 's/^[[:space:]]*"version": "\([^"]*\)".*/\1/p' "$ROOT/adapters/chromium/manifest.json" | head -n 1)
 JS_VERSION=$(sed -n "s/^const EXTENSION_VERSION = '\\([^']*\\)';$/\\1/p" "$ROOT/adapters/chromium/background.js" | head -n 1)
+TOOLCHAIN_VERSION=$(sed -n 's/^[[:space:]]*toolchain: "\([^"]*\)".*/\1/p' "$ROOT/package.blood" | head -n 1)
 
 if ! valid_semver "$APP_VERSION"; then
     echo "error: package.blood version is not SemVer: '$APP_VERSION'" >&2
@@ -50,6 +57,10 @@ if ! valid_semver "$APP_VERSION"; then
 fi
 if ! valid_semver "$MANIFEST_VERSION"; then
     echo "error: Chromium manifest version is not SemVer: '$MANIFEST_VERSION'" >&2
+    exit 1
+fi
+if ! valid_semver "$TOOLCHAIN_VERSION"; then
+    echo "error: package.blood toolchain pin is not SemVer: '$TOOLCHAIN_VERSION'" >&2
     exit 1
 fi
 if [ "$MANIFEST_VERSION" != "$JS_VERSION" ]; then
@@ -64,5 +75,9 @@ if [ -n "$EXPECTED_EXT" ] && [ "$MANIFEST_VERSION" != "$EXPECTED_EXT" ]; then
     echo "error: expected extension version $EXPECTED_EXT, found $MANIFEST_VERSION" >&2
     exit 1
 fi
+if [ -n "$EXPECTED_TOOLCHAIN" ] && [ "$TOOLCHAIN_VERSION" != "$EXPECTED_TOOLCHAIN" ]; then
+    echo "error: expected Blood toolchain $EXPECTED_TOOLCHAIN, found $TOOLCHAIN_VERSION" >&2
+    exit 1
+fi
 
-echo "version check ok: application=$APP_VERSION extension=$MANIFEST_VERSION"
+echo "version check ok: application=$APP_VERSION extension=$MANIFEST_VERSION toolchain=$TOOLCHAIN_VERSION"

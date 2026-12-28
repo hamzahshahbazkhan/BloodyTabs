@@ -193,8 +193,10 @@ reporting is in [SECURITY.md](SECURITY.md).
 
 ## License
 
-**License selection is pending maintainer approval; no `LICENSE` file is
-currently included.** The licensing audit and recommendation (MIT vs Apache
-2.0, Blood toolchain/dependency implications) are documented in
-[docs/LICENSING.md](docs/LICENSING.md). Do not redistribute as open source until
-a license is approved and added.
+BloodyTabs is licensed under the **MIT License**; see [LICENSE](LICENSE).
+
+**Copyright-holder confirmation is still required:** the `LICENSE` file uses
+the placeholder `[COPYRIGHT HOLDER — MAINTAINER CONFIRMATION REQUIRED]` until
+the maintainer supplies the legal name/organization. Dependency licensing,
+redistribution/notice policy and artifact audit findings are documented in
+[docs/LICENSING.md](docs/LICENSING.md).

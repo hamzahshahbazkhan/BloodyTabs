@@ -22,6 +22,10 @@ python3 tests/integration/native_host_pipe_smoke.py ./bloodytabs-host
 python3 tests/integration/tui_mock_pty_smoke.py
 ```
 
+CI also runs `scripts/check-version.sh --toolchain "$BLOOD_VERSION"`, both
+builds, and the release search/sort benchmark smoke command below. Real
+Chromium tests remain local/manual checks as described later in this guide.
+
 ### Blood test suites
 
 | Location | Responsibility |

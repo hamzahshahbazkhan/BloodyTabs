@@ -978,7 +978,7 @@ records an honest performance baseline for Milestone 9.
 
 #### Milestone 8.2 — Project Foundations, Modularization and Open-Source Readiness
 
-**Status: IN PROGRESS (implementation complete; `LICENSE` file pending maintainer approval)**
+**Status: IN PROGRESS (implementation complete; MIT `LICENSE` added with copyright-holder placeholder awaiting maintainer confirmation)**
 
 - **8.2.1 Architecture audit:** document current structure, boundaries, problems,
   proposed target structure, migration plan and risks in
@@ -995,10 +995,15 @@ records an honest performance baseline for Milestone 9.
   `docs/ARCHITECTURE.md`, `docs/TESTING.md`, `docs/VERSIONING.md`,
   `docs/LICENSING.md`, `.editorconfig`, issue/PR templates and `.gitignore`
   updates. Keep documentation accurate to implemented behavior only.
-- **8.2.4 Licensing audit and approval gate:** audit Blood toolchain/dependency
-  licensing, extension dependencies and third-party notices; present MIT vs
-  Apache-2.0 trade-offs and recommendation. Do not create `LICENSE` without
-  explicit maintainer approval; no invented copyright holder.
+- **8.2.4 Licensing audit and approval gate:** audited Blood toolchain/dependency
+  licensing, extension dependencies and third-party notices; maintainer approved
+  MIT and `LICENSE` was added with the exact placeholder
+  `[COPYRIGHT HOLDER — MAINTAINER CONFIRMATION REQUIRED]` (no inferred copyright
+  holder; 2026 matches first-publication history). Dependency/source/binary
+  redistribution policy documented in `docs/LICENSING.md`; source repository
+  currently redistributes no third-party components, so no bundled notice file
+  is required yet. Copyright-holder confirmation remains pending before the
+  license is finalized.
 - **8.2.5 CI and quality gates:** add CI-safe workflow for Blood check, tests,
   lint, TUI/host builds, version validation, protocol compatibility, native
   host pipe tests and mock PTY smoke; document real-Chromium tests as local
@@ -1084,8 +1089,13 @@ records an honest performance baseline for Milestone 9.
   versioning policy and post-refactor sanity checks verified with `blood check`,
   `blood test`, `blood lint`, builds, protocol/native/mock integration tests,
   full local real-Chromium harness suite and measured performance comparison.
-- Licensing audit/recommendation complete; final `LICENSE` intentionally pending
-  explicit approval.
+- Licensing: MIT selected by maintainer, `LICENSE` added with exact
+  copyright-holder placeholder, dependency/source/binary notice policy audited
+  and documented; copyright-holder legal name confirmation still pending.
+- CI workflow audited (pinned Blood 0.0.23, build prerequisites, lock/check/test/
+  lint/build/protocol/native-host/mock-PTY/release benchmark smoke); hosted CI
+  could not be triggered in this environment because `gh` is unauthenticated;
+  closest equivalent local and clean-worktree checks passed.
 - Each remaining sub-milestone must leave the build, Blood tests, lint and
   relevant integration tests passing.
 
@@ -1094,7 +1104,8 @@ records an honest performance baseline for Milestone 9.
 - [x] External discard/wake root cause reproduced and fixed with regression
       tests (mock + real Chromium).
 - [x] Project foundations modularization, documentation, CI and quality gates
-      implemented; license file pending approval (8.2).
+      implemented; MIT license file added with copyright-holder placeholder
+      pending maintainer confirmation (8.2).
 - [ ] Selection lifecycle correctness audited and covered (8.3).
 - [ ] Navigation improvements implemented and tested (8.4).
 - [ ] Chronological sorting both directions implemented (8.5).
@@ -1698,12 +1709,13 @@ Verify the actual interface and keyboard interactions, not just compilation.
 
 Milestone 8.1 (external discard/wake reliability) is complete. Milestone 8.2
 (project foundations, modularization, open-source documentation, CI, versioning
-policy and licensing audit) is implemented, with the `LICENSE` file and exact
-copyright holder intentionally pending explicit maintainer approval.
+policy and licensing audit) is implemented; the MIT `LICENSE` is present with
+the explicit placeholder `[COPYRIGHT HOLDER — MAINTAINER CONFIRMATION REQUIRED]`
+awaiting maintainer confirmation before the license is finalized.
 
-Next implement **Milestone 8.3 — Selection lifecycle correctness**, then
-navigation, chronological sorting, window separators, move-picker consistency
-and remaining performance-baseline/refactor observations in Milestone 8.4–8.8.
-Preserve all completed Milestone 1–7 behavior, including stabilized
-mock/Chromium operations, visual/multi-tab actions, search/sorting and honest
-resource monitoring.
+After that placeholder is confirmed, implement **Milestone 8.3 — Selection
+lifecycle correctness**, then navigation, chronological sorting, window
+separators, move-picker consistency and remaining performance-baseline/refactor
+observations in Milestone 8.4–8.8. Preserve all completed Milestone 1–7
+behavior, including stabilized mock/Chromium operations, visual/multi-tab
+actions, search/sorting and honest resource monitoring.

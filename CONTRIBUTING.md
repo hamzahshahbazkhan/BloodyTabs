@@ -176,7 +176,9 @@ profile or commit generated profiles/cache/log files.
 
 ## License and contributions
 
-License selection is pending maintainer approval; see
-[docs/LICENSING.md](docs/LICENSING.md). By contributing, do not introduce code or
-assets whose license conflicts with the project's eventual license, and include
-third-party notices where required.
+BloodyTabs uses the MIT License; see `LICENSE` and
+[docs/LICENSING.md](docs/LICENSING.md). The `LICENSE` copyright-holder line is
+still a placeholder awaiting maintainer confirmation. By contributing, do not
+introduce code or assets whose license conflicts with MIT or without clear
+provenance, and include third-party notices/license texts where required for
+redistribution.

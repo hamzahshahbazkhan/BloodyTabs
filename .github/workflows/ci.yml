@@ -17,7 +17,7 @@ jobs:
       - name: Install build prerequisites
         run: |
           sudo apt-get update
-          sudo apt-get install -y clang lld
+          sudo apt-get install -y ca-certificates curl git python3 tar clang lld
 
       - name: Install Blood toolchain
         run: |
@@ -25,8 +25,8 @@ jobs:
           sh install.sh --version "$BLOOD_VERSION"
           echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
 
-      - name: Validate versions
-        run: ./scripts/check-version.sh
+      - name: Validate versions and toolchain pin
+        run: ./scripts/check-version.sh --toolchain "$BLOOD_VERSION"
 
       - name: Resolve locked Blood dependencies
         run: blood pkg lock

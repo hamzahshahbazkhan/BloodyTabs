@@ -9,6 +9,8 @@
   `bloodytabs-chromium-extension/0.4.1`).
 - **Browser protocol:** v1 (`PROTOCOL_VERSION = 1`). Additive compatible changes
   have kept protocol v1 so far.
+- **Blood toolchain pin:** `0.0.23` (`package.blood`), validated by
+  `scripts/check-version.sh --toolchain 0.0.23` and CI.
 
 Application and extension versions are intentionally separate: the extension
 can receive adapter fixes independently of TUI releases. Do not bump either
@@ -67,14 +69,18 @@ Use `MAJOR.MINOR.PATCH`:
   application release, with extension version recorded in release notes.
 - Release artifacts should be reproducible from a clean checkout using the
   documented commands (`blood build`, `blood build bloodytabs.host.main -o
-  bloodytabs-host`), include license/third-party notices once licensing is
-  approved, and record checksums.
+  bloodytabs-host`), include the MIT `LICENSE` after replacing its
+  copyright-holder placeholder, include required upstream/third-party notices
+  for redistributed components per `docs/LICENSING.md`, and record checksums.
 
 ## Release checklist / future workflow
 
-1. Confirm exact copyright/license files and third-party notices are present.
+1. Confirm `LICENSE` copyright holder is filled in and required third-party
+   notices for the redistributed artifact type are present (see
+   `docs/LICENSING.md`).
 2. Update application/extension/changelog versions deliberately (no arbitrary
-   bumps); run `scripts/check-version.sh` and optionally pass expected versions.
+   bumps); run `scripts/check-version.sh` with expected `--app`, `--extension`
+   and `--toolchain` values where appropriate.
 3. Run `blood pkg lock`, `blood check`, `blood test`, `blood lint`, both builds,
    protocol compatibility, native host pipe, mock PTY and relevant real Chromium
    tests.
@@ -84,6 +90,6 @@ Use `MAJOR.MINOR.PATCH`:
    annotated tag and release notes only after maintainer approval.
 7. Publish only after explicit request; do not force-push or rewrite tags.
 
-Automation currently supports version consistency with
-`scripts/check-version.sh`; full automated tagging/publishing is intentionally
-not enabled in this milestone.
+Automation currently supports application/extension/toolchain version
+consistency with `scripts/check-version.sh`; full automated tagging/publishing
+is intentionally not enabled in this milestone.
