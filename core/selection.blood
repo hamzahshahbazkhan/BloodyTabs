@@ -1,0 +1,265 @@
+namespace bloodytabs
+
+pub fn find_tab_index(state: AppState, tab_id: str) -> Option<u64> {
+    for i in 0..state.tabs.len() {
+        if state.tabs[i].id == tab_id {
+            return .Some(i)
+        }
+    }
+    .None
+}
+
+pub fn tab_title(state: AppState, tab_id: str) -> str {
+    match find_tab_index(state, tab_id) {
+        .Some(index) => if index < state.rows.len() { state.rows[index].title.clone() } else { "Untitled" }
+        .None => "Untitled"
+    }
+}
+
+pub fn selected_tab_id(state: AppState) -> Option<str> {
+    if state.visible.len() == 0u64 {
+        return .None
+    }
+    if find_tab_index(state, state.selected_id).is_none() {
+        return .None
+    }
+    .Some(state.selected_id.clone())
+}
+
+pub fn is_marked(state: AppState, tab_id: str) -> bool {
+    state.marked.contains(tab_id)
+}
+
+pub fn is_marked_tab(state: AppState, tab_id: str) -> bool {
+    state.marked.contains(tab_id)
+}
+
+pub fn is_visual_tab(state: AppState, tab_id: str) -> bool {
+    state.visual_active && state.visual_selected.contains(tab_id)
+}
+
+pub fn clear_selection_state(mut state: AppState) {
+    state.marked.clear()
+    state.visual_active = false
+    state.visual_anchor_id = ""
+    state.visual_selected.clear()
+}
+
+priv fn maybe_clear_selection_after_ops(mut state: AppState, requested: bool) {
+    if requested && state.pending.len() == 0u64 && state.batches.len() == 0u64 && state.move_sequences.len() == 0u64 {
+        clear_selection_state(mut state)
+    }
+}
+
+pub fn effective_selection_ids(state: AppState) -> Vec<str> {
+    let ids: Vec<str> = Vec.with_capacity<str>(8u64)
+    for id in state.marked {
+        if find_tab_index(state, id).is_some() && !ids.contains(id) {
+            ids.push(id.clone())
+        }
+    }
+    if state.visual_active {
+        for id in state.visual_selected {
+            if find_tab_index(state, id).is_some() && !ids.contains(id) {
+                ids.push(id.clone())
+            }
+        }
+    }
+    ids
+}
+
+pub fn effective_selection_count(state: AppState) -> u64 {
+    effective_selection_ids(state).len()
+}
+
+pub fn prune_marked(mut state: AppState) {
+    let i = 0u64
+    while i < state.marked.len() {
+        let id = state.marked[i]
+        if find_tab_index(state, id).is_none() {
+            let _ = state.marked.remove(i) ?? ""
+        } else {
+            i += 1u64
+        }
+    }
+    if state.visual_active {
+        let had_visual = state.visual_selected.len() > 0u64
+        let j = 0u64
+        while j < state.visual_selected.len() {
+            let id = state.visual_selected[j]
+            if find_tab_index(state, id).is_none() {
+                let _ = state.visual_selected.remove(j) ?? ""
+            } else {
+                j += 1u64
+            }
+        }
+        if state.visual_selected.len() == 0u64 {
+            state.visual_active = false
+            state.visual_anchor_id = ""
+            if had_visual {
+                set_status(mut state, .Warning, "Visual selection cleared: tabs no longer exist")
+            }
+        } else if state.visual_anchor_id.len() > 0u64 && find_tab_index(state, state.visual_anchor_id).is_none() {
+            match selected_tab_id(state) {
+                .Some(id) if state.visual_selected.contains(id) => {
+                    state.visual_anchor_id = id
+                }
+                _ => state.visual_anchor_id = state.visual_selected[0u64].clone()
+            }
+        }
+    }
+}
+
+priv fn visible_contains_id(state: AppState, tab_id: str) -> bool {
+    let tab_index = match find_tab_index(state, tab_id) {
+        .Some(i) => i
+        .None => return false
+    }
+    for i in 0..state.visible.len() {
+        if state.visible[i] == tab_index {
+            return true
+        }
+    }
+    false
+}
+
+priv fn visible_slot_of_id(state: AppState, tab_id: str) -> Option<u64> {
+    let tab_index = match find_tab_index(state, tab_id) {
+        .Some(i) => i
+        .None => return .None
+    }
+    for pos in 0..state.visible.len() {
+        if state.visible[pos] == tab_index {
+            return .Some(pos)
+        }
+    }
+    .None
+}
+
+pub fn sync_visual_after_rebuild(mut state: AppState) {
+    if !state.visual_active {
+        return
+    }
+    // Selection is keyed by stable tab IDs and deliberately survives sorting
+    // and search/filter visibility changes. Externally removed tabs are pruned
+    // by prune_marked after browser events.
+    let _ = state
+}
+
+pub fn visual_cursor_moved(mut state: AppState) {
+    if !state.visual_active {
+        return
+    }
+    if state.visible.len() == 0u64 {
+        state.visual_selected.clear()
+        return
+    }
+    let cursor_slot = std.num.min<u64>(state.selected_slot, state.visible.len() - 1u64)
+    let anchor_slot = match visible_slot_of_id(state, state.visual_anchor_id) {
+        .Some(slot) => slot
+        .None => {
+            state.visual_anchor_id = state.selected_id.clone()
+            cursor_slot
+        }
+    }
+    let lo = std.num.min<u64>(anchor_slot, cursor_slot)
+    let hi = std.num.max<u64>(anchor_slot, cursor_slot)
+    state.visual_selected.clear()
+    for pos in lo..=hi {
+        let tab_index = state.visible[pos]
+        state.visual_selected.push(state.tabs[tab_index].id.clone())
+    }
+    let count = effective_selection_count(state)
+    let msg = "VISUAL · ${count} selected · j/k extend · v keep · Esc cancel"
+    set_status(mut state, .Info, msg)
+}
+
+pub fn start_or_exit_visual(mut state: AppState) -> bool {
+    if state.visual_active {
+        for id in state.visual_selected {
+            if find_tab_index(state, id).is_some() && !state.marked.contains(id) {
+                state.marked.push(id.clone())
+            }
+        }
+        state.visual_active = false
+        state.visual_anchor_id = ""
+        state.visual_selected.clear()
+        let count = state.marked.len()
+        if count == 0u64 {
+            set_status(mut state, .Info, "Visual selection ended")
+        } else {
+            let msg = "Visual selection kept · ${count} selected"
+            set_status(mut state, .Info, msg)
+        }
+        return true
+    }
+    let tab_id = match selected_tab_id(state) {
+        .Some(id) => id
+        .None => {
+            set_status(mut state, .Error, "No tab selected")
+            return true
+        }
+    }
+    state.visual_active = true
+    state.visual_anchor_id = tab_id.clone()
+    state.visual_selected.clear()
+    state.visual_selected.push(tab_id)
+    set_status(mut state, .Info, "VISUAL · 1 selected · j/k extend · v keep · Esc cancel")
+    true
+}
+
+pub fn cancel_visual_selection(mut state: AppState) -> bool {
+    if !state.visual_active {
+        return false
+    }
+    state.visual_active = false
+    state.visual_anchor_id = ""
+    state.visual_selected.clear()
+    set_status(mut state, .Info, "Visual selection cancelled")
+    true
+}
+
+pub fn clear_marked(mut state: AppState) -> bool {
+    if state.marked.len() == 0u64 {
+        return false
+    }
+    state.marked.clear()
+    true
+}
+
+pub fn toggle_mark_selected(mut state: AppState) -> bool {
+    let tab_id = match selected_tab_id(state) {
+        .Some(id) => id
+        .None => {
+            set_status(mut state, .Error, "No tab selected")
+            return true
+        }
+    }
+    let title = tab_title(state, tab_id)
+    let removed = false
+    let i = 0u64
+    while i < state.marked.len() {
+        if state.marked[i] == tab_id {
+            let _ = state.marked.remove(i) ?? ""
+            removed = true
+            break
+        }
+        i += 1u64
+    }
+    if !removed {
+        state.marked.push(tab_id.clone())
+    }
+    let count = if state.visual_active {
+        effective_selection_count(state)
+    } else {
+        state.marked.len()
+    }
+    if count == 0u64 {
+        set_status(mut state, .Info, "Selection cleared")
+    } else if removed {
+        set_status(mut state, .Info, "Deselected ${title} · ${count} selected")
+    } else {
+        set_status(mut state, .Info, "Selected ${title} · ${count} selected")
+    }
+    true
+}
