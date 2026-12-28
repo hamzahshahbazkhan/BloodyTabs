@@ -12,12 +12,36 @@ pub enum Msg {
     SelectRow(u64)
 }
 
-/// UI state. `visible` stores indices into `tabs`; `selected` is a stable tab
-/// index so sorting and filtering never swap out the selected record.
+@derive(Copy, Eq, Show)
+pub enum TabStatus {
+    Active,
+    Idle,
+    Sleeping,
+    Audible,
+    Loading,
+    Unknown,
+}
+
+/// Cached render-facing strings derived from protocol/tab data so the draw
+/// path does not allocate or format values per frame.
+pub struct TabRow {
+    pub index_label: str
+    pub title: str
+    pub domain: str
+    pub memory_label: str
+    pub cpu_label: str
+    pub cpu_high: bool
+    pub status: TabStatus,
+}
+
+/// UI state. `visible` stores indices into `tabs`; `selected_id` is the stable
+/// protocol tab identifier so sorting and adapter updates preserve selection.
 pub struct AppState {
-    pub tabs: Vec<MockTab>,
+    pub tabs: Vec<Tab>,
+    pub rows: Vec<TabRow>,
     pub visible: Vec<u64>,
     pub selected: u64,
+    pub selected_id: str,
     pub selected_slot: u64,
     pub sort: SortMode,
     pub searching: bool,
@@ -25,23 +49,40 @@ pub struct AppState {
     pub help_visible: bool,
     pub input: tui.TextInputState,
     pub tabs_label: str,
+    pub connected: bool,
+    pub connection_label: str,
+    pub browser_id: str,
+    pub browser_label: str,
+    pub adapter_label: str,
+    pub capabilities: Option<Capabilities>,
+    pub focused_window: Option<str>,
+    pub last_error: Option<ProtocolError>,
 }
 
 pub fn AppState.new() -> AppState {
     let input = tui.TextInputState.single_line()
     let state = AppState {
-        tabs: mock_tabs()
+        tabs: Vec.with_capacity(16u64)
+        rows: Vec.with_capacity(16u64)
         visible: Vec.with_capacity(16u64)
         selected: 0u64
+        selected_id: ""
         selected_slot: 0u64
         sort: .Manual
         searching: false
         query: ""
         help_visible: false
         input: move input
-        tabs_label: ""
+        tabs_label: "0 tabs"
+        connected: false
+        connection_label: "offline"
+        browser_id: ""
+        browser_label: ""
+        adapter_label: ""
+        capabilities: .None
+        focused_window: .None
+        last_error: .None
     }
-    rebuild_visible(mut state)
     state
 }
 
@@ -50,6 +91,17 @@ pub fn sort_label(sort: SortMode) -> str {
         .Manual => "manual",
         .NameAsc => "name A-Z",
         .NameDesc => "name Z-A",
+    }
+}
+
+pub fn status_text(status: TabStatus) -> str {
+    match status {
+        .Active => "Active"
+        .Idle => "Idle"
+        .Sleeping => "Sleeping"
+        .Audible => "Audible"
+        .Loading => "Loading"
+        .Unknown => "Unknown"
     }
 }
 
@@ -84,16 +136,128 @@ pub fn contains_ci(haystack: str, needle: str) -> bool {
     false
 }
 
-pub fn tab_matches(tab: MockTab, query: str) -> bool {
+pub fn row_matches(row: TabRow, query: str) -> bool {
     if query.len() == 0 {
         return true
     }
-    contains_ci(tab.title, query)
-        || contains_ci(tab.domain, query)
-        || contains_ci(status_text(tab.status), query)
+    contains_ci(row.title, query)
+        || contains_ci(row.domain, query)
+        || contains_ci(status_text(row.status), query)
 }
 
-priv fn cmp_titles(a: MockTab, b: MockTab) -> Ordering {
+priv fn format_index(n: u64) -> str {
+    let s = ""
+    if n < 10u64 {
+        s.push("0")
+    }
+    std.text.push_u64(mut s, n)
+    s
+}
+
+priv fn format_memory(tab: Tab) -> str {
+    match tab.metrics {
+        .Some(metrics) => match metrics.memory {
+            .Some(sample) => {
+                if sample.unit is .Bytes {
+                    let mb = (sample.value + 524288u64) / 1048576u64
+                    let s = ""
+                    std.text.push_u64(mut s, mb)
+                    s.push(" MB")
+                    s
+                } else {
+                    "—"
+                }
+            }
+            .None => "—"
+        }
+        .None => "—"
+    }
+}
+
+priv fn format_cpu(tab: Tab) -> str {
+    match tab.metrics {
+        .Some(metrics) => match metrics.cpu {
+            .Some(sample) => {
+                if sample.unit is .Permille {
+                    let whole = sample.value / 10u64
+                    let frac = sample.value % 10u64
+                    let s = ""
+                    std.text.push_u64(mut s, whole)
+                    s.push(".")
+                    std.text.push_u64(mut s, frac)
+                    s.push("%")
+                    s
+                } else {
+                    "—"
+                }
+            }
+            .None => "—"
+        }
+        .None => "—"
+    }
+}
+
+priv fn cpu_is_high(tab: Tab) -> bool {
+    match tab.metrics {
+        .Some(metrics) => match metrics.cpu {
+            .Some(sample) => sample.unit is .Permille && sample.value >= 40u64
+            .None => false
+        }
+        .None => false
+    }
+}
+
+priv fn display_status(tab: Tab) -> TabStatus {
+    if tab.active is .Some(true) {
+        .Active
+    } else if tab.audible is .Some(true) {
+        .Audible
+    } else if tab.discarded is .Some(true) {
+        .Sleeping
+    } else if tab.loading is .Some(true) {
+        .Loading
+    } else if tab.active is .Some(false) {
+        .Idle
+    } else {
+        .Unknown
+    }
+}
+
+priv fn build_row(tab: Tab, position: u64) -> TabRow {
+    let title = match tab.title {
+        .Some(text) => if text.len() > 0 { text.clone() } else { "Untitled" }
+        .None => "Untitled"
+    }
+    let domain = match tab.domain {
+        .Some(text) => if text.len() > 0 { text.clone() } else { "—" }
+        .None => "—"
+    }
+    let index_value = match tab.index {
+        .Some(index) => index + 1u64
+        .None => position + 1u64
+    }
+    let status = display_status(tab)
+    TabRow {
+        index_label: format_index(index_value)
+        title
+        domain
+        memory_label: format_memory(tab)
+        cpu_label: format_cpu(tab)
+        cpu_high: cpu_is_high(tab)
+        status
+    }
+}
+
+pub fn refresh_rows(mut state: AppState) {
+    state.rows.clear()
+    for i in 0..state.tabs.len() {
+        let tab = state.tabs[i]
+        let row = build_row(tab, i)
+        state.rows.push(row)
+    }
+}
+
+priv fn cmp_titles(a: TabRow, b: TabRow) -> Ordering {
     let ab: [u8] = a.title
     let bb: [u8] = b.title
     let common = std.num.min<u64>(ab.len(), bb.len())
@@ -116,7 +280,7 @@ priv fn cmp_titles(a: MockTab, b: MockTab) -> Ordering {
     }
 }
 
-priv fn should_swap(a: MockTab, b: MockTab, left: u64, right: u64, descending: bool) -> bool {
+priv fn should_swap(a: TabRow, b: TabRow, left: u64, right: u64, descending: bool) -> bool {
     match cmp_titles(a, b) {
         .Less => descending
         .Greater => !descending
@@ -124,7 +288,7 @@ priv fn should_swap(a: MockTab, b: MockTab, left: u64, right: u64, descending: b
     }
 }
 
-priv fn sort_visible_ids(mut ids: Vec<u64>, tabs: Vec<MockTab>, descending: bool) {
+priv fn sort_visible_ids(mut ids: Vec<u64>, rows: Vec<TabRow>, descending: bool) {
     let n = ids.len()
     let i = 1u64
     while i < n {
@@ -132,7 +296,7 @@ priv fn sort_visible_ids(mut ids: Vec<u64>, tabs: Vec<MockTab>, descending: bool
         while j > 0 {
             let left = ids[j - 1]
             let right = ids[j]
-            if should_swap(tabs[left], tabs[right], left, right, descending) {
+            if should_swap(rows[left], rows[right], left, right, descending) {
                 ids[j - 1] = right
                 ids[j] = left
                 j -= 1
@@ -147,6 +311,15 @@ priv fn sort_visible_ids(mut ids: Vec<u64>, tabs: Vec<MockTab>, descending: bool
 priv fn find_slot(ids: Vec<u64>, target: u64) -> Option<u64> {
     for i in 0..ids.len() {
         if ids[i] == target {
+            return .Some(i)
+        }
+    }
+    .None
+}
+
+priv fn find_tab_by_id(tabs: Vec<Tab>, tab_id: str) -> Option<u64> {
+    for i in 0..tabs.len() {
+        if tabs[i].id == tab_id {
             return .Some(i)
         }
     }
@@ -172,27 +345,35 @@ pub fn sync_selection(mut state: AppState) {
         state.selected_slot = 0
         return
     }
-    match find_slot(state.visible, state.selected) {
-        .Some(slot) => state.selected_slot = slot,
-        .None => {
-            state.selected_slot = 0
-            state.selected = state.visible[0]
+    let selected_tab = find_tab_by_id(state.tabs, state.selected_id)
+    match selected_tab {
+        .Some(index) => match find_slot(state.visible, index) {
+            .Some(slot) => {
+                state.selected = index
+                state.selected_slot = slot
+                return
+            }
+            .None => ()
         }
+        .None => ()
     }
+    state.selected_slot = 0
+    state.selected = state.visible[0]
+    state.selected_id = state.tabs[state.selected].id.clone()
 }
 
 pub fn rebuild_visible(mut state: AppState) {
     state.visible.clear()
     let query = state.query
-    for i in 0..state.tabs.len() {
-        if tab_matches(state.tabs[i], query) {
+    for i in 0..state.rows.len() {
+        if row_matches(state.rows[i], query) {
             state.visible.push(i)
         }
     }
     match state.sort {
         .Manual => ()
-        .NameAsc => sort_visible_ids(mut state.visible, state.tabs, false)
-        .NameDesc => sort_visible_ids(mut state.visible, state.tabs, true)
+        .NameAsc => sort_visible_ids(mut state.visible, state.rows, false)
+        .NameDesc => sort_visible_ids(mut state.visible, state.rows, true)
     }
     sync_selection(mut state)
     update_tabs_label(mut state)
@@ -216,6 +397,7 @@ pub fn move_selection(mut state: AppState, delta: i64) -> bool {
     }
     state.selected_slot = target
     state.selected = state.visible[target]
+    state.selected_id = state.tabs[state.selected].id.clone()
     true
 }
 
@@ -227,6 +409,7 @@ pub fn select_row(mut state: AppState, tab_index: u64) -> bool {
             }
             state.selected = tab_index
             state.selected_slot = slot
+            state.selected_id = state.tabs[tab_index].id.clone()
             true
         }
         .None => false,
@@ -256,4 +439,149 @@ pub fn clear_search(mut state: AppState) {
 pub fn sync_query_from_input(mut state: AppState) {
     state.query = state.input.text()
     rebuild_visible(mut state)
+}
+
+/// Applies one adapter envelope to the browser-independent core model.
+/// Returns whether visible state changed. Keeps existing tabs on disconnection
+/// so the TUI remains responsive and can show the last known snapshot.
+pub fn apply_envelope(mut state: AppState, move envelope: Envelope) -> bool {
+    if !is_supported_version(envelope.version) {
+        state.last_error = .Some(ProtocolError {
+            code: .UnsupportedProtocolVersion
+            message: "unsupported protocol version"
+        })
+        return true
+    }
+    let Envelope { error, payload, .. } = envelope
+    match error {
+        .Some(err) => state.last_error = .Some(err)
+        .None => ()
+    }
+    match move payload {
+        .BrowserConnected { browser_id, browser_name, adapter_name, capabilities } => {
+            state.connected = true
+            state.connection_label = "connected"
+            state.browser_id = browser_id
+            state.browser_label = browser_name
+            state.adapter_label = adapter_name
+            state.capabilities = .Some(capabilities)
+            true
+        }
+        .CapabilitiesReport { capabilities } => {
+            state.capabilities = .Some(capabilities)
+            true
+        }
+        .TabSnapshot { tabs } => {
+            state.tabs = move tabs
+            refresh_rows(mut state)
+            rebuild_visible(mut state)
+            true
+        }
+        .TabCreated { tab } => {
+            state.tabs.push(tab)
+            refresh_rows(mut state)
+            rebuild_visible(mut state)
+            true
+        }
+        .TabUpdated { tab } => {
+            let index = match find_tab_by_id(state.tabs, tab.id) {
+                .Some(index) => index
+                .None => return false
+            }
+            state.tabs[index] = tab
+            refresh_rows(mut state)
+            rebuild_visible(mut state)
+            true
+        }
+        .TabActivated { tab_id, window_id } => {
+            for i in 0..state.tabs.len() {
+                if state.tabs[i].window_id == window_id {
+                    state.tabs[i].active = .Some(state.tabs[i].id == tab_id)
+                }
+            }
+            state.focused_window = .Some(window_id)
+            refresh_rows(mut state)
+            rebuild_visible(mut state)
+            true
+        }
+        .TabClosed { tab_id } => {
+            let index = match find_tab_by_id(state.tabs, tab_id) {
+                .Some(index) => index
+                .None => return false
+            }
+            let _ = state.tabs.remove(index) ?? Tab { id: "", browser_id: "", window_id: "" }
+            refresh_rows(mut state)
+            rebuild_visible(mut state)
+            true
+        }
+        .TabMoved { tab_id, window_id, index } => {
+            let found = match find_tab_by_id(state.tabs, tab_id) {
+                .Some(found) => found
+                .None => return false
+            }
+            state.tabs[found].window_id = window_id
+            state.tabs[found].index = .Some(index)
+            refresh_rows(mut state)
+            rebuild_visible(mut state)
+            true
+        }
+        .TabPinned { tab_id, pinned } => {
+            let found = match find_tab_by_id(state.tabs, tab_id) {
+                .Some(found) => found
+                .None => return false
+            }
+            state.tabs[found].pinned = .Some(pinned)
+            refresh_rows(mut state)
+            rebuild_visible(mut state)
+            true
+        }
+        .TabDiscarded { tab_id, discarded } => {
+            let found = match find_tab_by_id(state.tabs, tab_id) {
+                .Some(found) => found
+                .None => return false
+            }
+            state.tabs[found].discarded = .Some(discarded)
+            refresh_rows(mut state)
+            rebuild_visible(mut state)
+            true
+        }
+        .WindowFocused { window_id } => {
+            state.focused_window = .Some(window_id)
+            true
+        }
+        .MetricsUpdated { tab_id, metrics } => {
+            let found = match find_tab_by_id(state.tabs, tab_id) {
+                .Some(found) => found
+                .None => return false
+            }
+            state.tabs[found].metrics = .Some(metrics)
+            refresh_rows(mut state)
+            rebuild_visible(mut state)
+            true
+        }
+        .Disconnected { reason: _, detail: _ } => {
+            state.connected = false
+            state.connection_label = "disconnected"
+            true
+        }
+        .Error { error } => {
+            state.last_error = .Some(error)
+            true
+        }
+        .CommandResponse { ok, message: _ } => {
+            if ok {
+                state.last_error = .None
+            }
+            true
+        }
+        .ClientHello { .. }
+        | .RequestCapabilities
+        | .RequestSnapshot
+        | .ActivateTab { .. }
+        | .CloseTab { .. }
+        | .MoveTab { .. }
+        | .SetPinned { .. }
+        | .SetDiscarded { .. }
+        | .FocusWindow { .. } => false,
+    }
 }

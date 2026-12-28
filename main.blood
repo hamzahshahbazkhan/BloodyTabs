@@ -14,7 +14,22 @@ fn run_app() -> u8 needs {
     defer terminal.WakeChannel.close(move wake)
     let inbox = std.sync.Channel.new<Msg>(16u64)
     defer std.sync.Channel.release(move inbox)
+    let transport = MockTransport.new_default()
+    let _ = transport.connect()
     let state = AppState.new()
+    while true {
+        match transport.poll_raw_to_app() {
+            .Some(text) => match decode_message(text) {
+                .Ok(envelope) => {
+                    let _ = apply_envelope(mut state, move envelope)
+                }
+                .Err(issue) => {
+                    state.last_error = .Some(decode_error_to_protocol(move issue))
+                }
+            }
+            .None => break
+        }
+    }
     let status = tui.run(
         mut rt,
         mut state,

@@ -1,0 +1,120 @@
+namespace bloodytabs
+
+/// Browser-independent tab model. Every field a browser may not expose is
+/// represented explicitly as `Option`, never as an invented default.
+@derive(std.Json, std.Eq, std.Show)
+@std.Json(deny_unknown_fields, rename_all: "snake_case")
+pub struct FaviconMetadata {
+    pub url: Option<str> = .None
+    pub mime_type: Option<str> = .None
+    pub width: Option<u16> = .None
+    pub height: Option<u16> = .None
+}
+
+@derive(std.Json, std.Eq, std.Show, Copy)
+@std.Json(rename_all: "snake_case")
+pub enum MetricUnit {
+    Bytes,
+    Permille,
+}
+
+@derive(std.Json, std.Eq, std.Show, Copy)
+@std.Json(rename_all: "snake_case")
+pub enum MetricScope {
+    Tab,
+    Window,
+    Process,
+    Browser,
+    Unknown,
+}
+
+/// One measurement sample. `estimated` and `shared` prevent a process-level
+/// value from being presented as an exact per-tab measurement.
+@derive(std.Json, std.Eq, std.Show, Copy)
+@std.Json(deny_unknown_fields, rename_all: "snake_case")
+pub struct MetricSample {
+    pub value: u64
+    pub unit: MetricUnit
+    pub scope: MetricScope
+    pub timestamp_ms: u64
+    pub estimated: bool = false
+    pub shared: bool = false
+}
+
+/// Optional metrics use `None` when unavailable; an absent metric is never 0.
+@derive(std.Json, std.Eq, std.Show, Copy)
+@std.Json(deny_unknown_fields, rename_all: "snake_case")
+pub struct TabMetrics {
+    pub memory: Option<MetricSample> = .None
+    pub cpu: Option<MetricSample> = .None
+}
+
+@derive(std.Json, std.Eq, std.Show)
+@std.Json(deny_unknown_fields, rename_all: "snake_case")
+pub struct Tab {
+    pub id: str
+    pub browser_id: str
+    pub window_id: str
+    pub index: Option<u64> = .None
+    pub title: Option<str> = .None
+    pub url: Option<str> = .None
+    pub domain: Option<str> = .None
+    pub favicon: Option<FaviconMetadata> = .None
+    pub active: Option<bool> = .None
+    pub pinned: Option<bool> = .None
+    pub discarded: Option<bool> = .None
+    pub audible: Option<bool> = .None
+    pub loading: Option<bool> = .None
+    pub last_accessed_ms: Option<u64> = .None
+    pub metrics: Option<TabMetrics> = .None
+}
+
+/// Browser capabilities reported during connection and capability discovery.
+/// Required booleans make the adapter state explicit; missing fields are errors.
+@derive(std.Json, std.Eq, std.Show, Copy)
+@std.Json(deny_unknown_fields, rename_all: "snake_case")
+pub struct Capabilities {
+    pub tab_events: bool
+    pub tab_snapshot: bool
+    pub activate_tab: bool
+    pub close_tab: bool
+    pub move_tab: bool
+    pub pin_tab: bool
+    pub discard_tab: bool
+    pub focus_window: bool
+    pub resource_metrics: bool
+    pub favicon_metadata: bool
+    pub last_accessed: bool
+}
+
+pub fn Capabilities.full() -> Capabilities {
+    Capabilities {
+        tab_events: true
+        tab_snapshot: true
+        activate_tab: true
+        close_tab: true
+        move_tab: true
+        pin_tab: true
+        discard_tab: true
+        focus_window: true
+        resource_metrics: true
+        favicon_metadata: true
+        last_accessed: true
+    }
+}
+
+pub fn Capabilities.none() -> Capabilities {
+    Capabilities {
+        tab_events: false
+        tab_snapshot: false
+        activate_tab: false
+        close_tab: false
+        move_tab: false
+        pin_tab: false
+        discard_tab: false
+        focus_window: false
+        resource_metrics: false
+        favicon_metadata: false
+        last_accessed: false
+    }
+}

@@ -1,0 +1,902 @@
+# BloodyTabs — Development Roadmap
+
+## Project Vision
+
+BloodyTabs is a lightweight, high-performance, keyboard-driven terminal application for managing browser tabs.
+
+The experience should combine:
+
+- The visual clarity of btop.
+- The navigation and search experience of Vim and Telescope.
+- The responsiveness of a native terminal application.
+- The convenience of a global desktop launcher.
+
+BloodyTabs should be:
+
+- **Blood-first:** Blood owns the application and its core logic.
+- **Browser-agnostic:** Chromium and Firefox through separate adapters.
+- **OS-agnostic:** Linux, macOS and Windows as supported platform capabilities permit.
+- **Window-manager-agnostic:** No dependency on Hyprland, KDE, GNOME or another specific environment.
+- **Terminal-agnostic:** Works in standard terminal emulators.
+- **Performance-focused:** Event-driven, lightweight, responsive and resource-conscious.
+- **Keyboard-first:** Normal operation should not require a mouse.
+
+The application must manage real browser tabs, not just display information.
+
+---
+
+# Current Status
+
+| Milestone | Description                                   | Status   |
+| --------- | --------------------------------------------- | -------- |
+| 1         | Native Blood TUI foundation                   | COMPLETE |
+| 2         | Browser protocol and mock adapter             | COMPLETE |
+| 3         | Chromium extension and native bridge          | NEXT     |
+| 4         | Real tab management operations                | PLANNED  |
+| 5         | Search, sorting and advanced interaction      | PLANNED  |
+| 6         | Resource monitoring                           | PLANNED  |
+| 7         | Firefox integration                           | PLANNED  |
+| 8         | Cross-platform launcher and focus integration | PLANNED  |
+| 9         | Performance optimization and polish           | PLANNED  |
+| 10        | Release, packaging and documentation          | PLANNED  |
+
+---
+
+# Milestone 1 — Native Blood TUI Foundation
+
+**Status: COMPLETE**
+
+### Objective
+
+Establish a functioning native terminal application using Blood.
+
+### Implemented
+
+- Branded BloodyTabs interface.
+- Header and tab count.
+- Full-width responsive tab table.
+- Columns for index, title, domain, memory, CPU and status.
+- Selected-row highlighting.
+- Mock tab dataset with explicit mock-data indicator.
+- Keyboard navigation using j/k and arrow keys.
+- Search activation using `/`.
+- Search filtering by title, domain and status.
+- Name sorting.
+- Help overlay.
+- Empty search and filtered states.
+- Responsive column hiding and viewport scrolling.
+- Terminal restoration on exit and Ctrl-C.
+- Retained rendering and allocation-conscious draw path.
+- No busy polling loop.
+
+### Verified
+
+- Blood compiler: 0.0.23.
+- `blood pkg lock --offline`
+- `blood check`
+- `blood test`
+- `blood lint`
+- `blood build`
+- PTY launch and keyboard smoke tests.
+
+All reported checks passed.
+
+### Git
+
+Commit:
+
+`9c0cdfb73ff54d3a3028668590c5d536bc0599fb`
+
+Message:
+
+`feat(tui): implement Milestone 1 native TUI foundation`
+
+### Completion criteria
+
+- [x] Native Blood application compiles.
+- [x] TUI launches.
+- [x] Keyboard interactions work.
+- [x] Terminal restores correctly.
+- [x] Tests pass.
+- [x] Git commit created.
+
+---
+
+# Milestone 2 — Browser Protocol and Mock Adapter
+
+**Status: COMPLETE**
+
+### Objective
+
+Design the communication layer between BloodyTabs and browser adapters.
+
+Before connecting an actual browser, establish a stable protocol that allows the core application to work independently of browser implementation details.
+
+### 2.1 Define the browser-independent tab model
+
+Each tab should support fields such as:
+
+- Stable tab identifier.
+- Browser identifier.
+- Window identifier.
+- Tab title.
+- URL.
+- Domain.
+- Favicon metadata, when available.
+- Active state.
+- Pinned state.
+- Discarded/sleeping state.
+- Audible state.
+- Loading state.
+- Last-accessed timestamp, when available.
+- Optional resource metrics.
+
+Do not assume every browser provides every field.
+
+Represent unavailable information explicitly rather than inventing defaults.
+
+### 2.2 Define the versioned protocol
+
+Create a documented protocol for communication between the Blood application and browser adapters.
+
+Every message should support:
+
+- Protocol version.
+- Message type.
+- Request identifier, where applicable.
+- Payload.
+- Error information, where applicable.
+
+Define messages for:
+
+- Initial browser connection.
+- Browser capability discovery.
+- Full tab snapshot.
+- Tab creation.
+- Tab update.
+- Tab activation.
+- Tab closure.
+- Tab movement.
+- Pin/unpin.
+- Discard/wake.
+- Window focus.
+- Resource metric updates.
+- Command responses.
+- Errors and disconnections.
+
+The protocol must be versioned so future browser adapters can evolve without breaking the core.
+
+### 2.3 Implement a mock browser adapter
+
+Create a mock transport that behaves like a real browser connection.
+
+It should:
+
+- Supply tab snapshots.
+- Emit tab lifecycle events.
+- Respond to tab commands.
+- Simulate browser disconnection.
+- Simulate failed commands.
+- Simulate stale tab IDs.
+- Simulate unsupported capabilities.
+- Simulate delayed responses.
+
+This allows the application to be developed and tested without requiring a browser connection for every change.
+
+### 2.4 Error handling
+
+Handle:
+
+- Invalid messages.
+- Invalid JSON.
+- Unsupported protocol versions.
+- Missing fields.
+- Unknown message types.
+- Disconnected adapters.
+- Request timeouts.
+- Failed browser commands.
+- Stale tab identifiers.
+
+The TUI must remain responsive when an adapter is unavailable.
+
+### 2.5 Tests
+
+Add tests for:
+
+- Protocol serialization and parsing.
+- Message validation.
+- Request/response correlation.
+- Tab model updates.
+- Event ordering.
+- Adapter disconnection.
+- Error handling.
+- Capability negotiation.
+
+### Implemented
+
+- Browser-independent `Tab` model with explicit optional metadata, state flags,
+  favicon information, last-accessed timestamps and optional resource metrics.
+- Metric samples record value, unit, scope, timestamp, estimated and shared flags.
+- Versioned v1 JSON protocol envelope with `version`, tagged `payload`,
+  optional `request_id`, `sequence`, and `error`.
+- Messages for connection, capability discovery, snapshots, tab lifecycle
+  events, commands, command responses, errors and disconnections.
+- Strict decode validation for invalid JSON, unknown/missing fields, unknown
+  message types and unsupported protocol versions.
+- Non-blocking request correlation and timeout tracking helpers.
+- Deterministic `MockTransport` with snapshot/tab lifecycle emitters, command
+  handling, capability checks, failed commands, stale tab IDs, delayed
+  responses, virtual clock and disconnection simulation.
+- TUI now consumes mock adapter envelopes through the protocol JSON boundary
+  and displays the adapter link state while preserving Milestone 1 behavior.
+- Protocol documentation in `docs/PROTOCOL.md`.
+- No Chromium extension or native messaging host was implemented.
+
+### Verified
+
+- Blood compiler: 0.0.23.
+- `blood check`
+- `blood test`
+- `blood lint`
+- `blood build`
+- PTY launch, keyboard interaction, resize and terminal-restoration smoke test.
+
+All reported checks passed.
+
+### Git
+
+Commit message:
+
+`feat(protocol): implement Milestone 2 browser protocol and mock adapter`
+
+### Completion criteria
+
+- [x] Browser-independent tab model implemented.
+- [x] Protocol documented and versioned.
+- [x] Mock adapter implemented.
+- [x] Command request/response flow works.
+- [x] Error handling tested.
+- [x] TUI can consume mock adapter data.
+- [x] Existing Milestone 1 functionality remains intact.
+- [x] Tests and Blood checks pass.
+- [x] Git commit created.
+
+---
+
+# Milestone 3 — Chromium Extension and Native Messaging
+
+**Status: PLANNED**
+
+### Objective
+
+Connect BloodyTabs to a real Chromium browser.
+
+The extension must be a thin browser adapter, not a second application.
+
+### 3.1 Chromium extension
+
+Build a Manifest V3 extension.
+
+Use browser APIs to:
+
+- Query open tabs.
+- Retrieve titles and URLs.
+- Retrieve window identifiers.
+- Identify active and pinned tabs.
+- Listen for tab creation.
+- Listen for tab updates.
+- Listen for tab removal.
+- Listen for tab activation.
+- Listen for tab movement.
+- Listen for window changes.
+
+The extension must send events to BloodyTabs instead of forcing the application to repeatedly request the complete tab list.
+
+### 3.2 Native Messaging host
+
+Implement the native messaging bridge.
+
+Requirements:
+
+- Communicate over stdin/stdout.
+- Use the browser's length-prefixed JSON message format.
+- Validate incoming messages.
+- Send structured responses.
+- Handle browser disconnection.
+- Handle application shutdown.
+- Avoid writing debug logs to protocol stdout.
+- Support reconnecting cleanly.
+
+Keep the bridge as small as possible.
+
+Investigate whether Blood can implement the host directly using its current standard-library capabilities. Do not introduce another runtime without demonstrating that Blood cannot reasonably support the required functionality.
+
+### 3.3 Connect the Blood application
+
+BloodyTabs should:
+
+- Discover a connected Chromium adapter.
+- Receive the initial tab snapshot.
+- Update its state from browser events.
+- Display real tabs.
+- Show connection status.
+- Handle browser restart and reconnection.
+
+### Completion criteria
+
+- [ ] Chromium extension loads successfully.
+- [ ] Native Messaging host registers correctly.
+- [ ] Blood application connects to Chromium.
+- [ ] Real tabs appear in the TUI.
+- [ ] Tab lifecycle events update the display.
+- [ ] Browser disconnection is handled.
+- [ ] Mock adapter remains available for tests.
+- [ ] Git commit created.
+
+---
+
+# Milestone 4 — Real Tab Management Operations
+
+**Status: PLANNED**
+
+### Objective
+
+Make BloodyTabs a real tab manager rather than a read-only browser monitor.
+
+### Operations
+
+Implement:
+
+- Enter: activate selected tab.
+- x: close selected tab.
+- p: pin/unpin selected tab.
+- s: discard selected tab.
+- w: activate/wake selected tab.
+- m: move selected tab to another browser window.
+- Space: toggle multi-selection.
+- Bulk close.
+- Bulk pin/unpin.
+- Bulk discard, subject to safety checks.
+
+### Important behavior
+
+Activating a tab should:
+
+1. Activate the selected tab in the browser.
+2. Focus its browser window.
+3. Request platform-level focus/workspace switching where supported.
+
+Do not assume that browser tab activation automatically changes the operating-system workspace.
+
+### Safety
+
+Before discarding tabs:
+
+- Protect the active tab.
+- Protect audible tabs.
+- Protect tabs with active downloads where detectable.
+- Handle unsupported browser states.
+- Clearly communicate failed operations.
+
+Manual user actions should be distinguishable from automatic policies.
+
+### Completion criteria
+
+- [ ] All supported single-tab operations work.
+- [ ] Multi-selection works.
+- [ ] Bulk operations work safely.
+- [ ] Browser responses update the TUI.
+- [ ] Failed operations show useful feedback.
+- [ ] Tests cover command success and failure.
+- [ ] Git commit created.
+
+---
+
+# Milestone 5 — Search, Sorting and Advanced Interaction
+
+**Status: PLANNED**
+
+### Objective
+
+Make managing large numbers of tabs fast and intuitive.
+
+### Search
+
+Implement fuzzy search.
+
+Search should support:
+
+- Tab title.
+- Domain.
+- URL.
+- Browser name.
+- Window information.
+
+Requirements:
+
+- Immediate filtering.
+- Case-insensitive matching.
+- Useful fuzzy ranking.
+- Keyboard-driven search editing.
+- Clear search without losing the selected record unnecessarily.
+- Responsive behavior with large tab collections.
+
+### Sorting
+
+Support:
+
+- Memory: highest first.
+- CPU: highest first.
+- Name: alphabetical.
+- Recent activity.
+- Browser.
+- Window.
+
+Unavailable metrics must sort consistently and remain distinguishable from zero.
+
+### Interaction
+
+Implement:
+
+- Direct keyboard actions.
+- Multi-selection.
+- Selection persistence across sorting.
+- Clear visual operation feedback.
+- A help overlay.
+- A command palette, if it improves discoverability.
+- Configurable keybindings.
+
+### Completion criteria
+
+- [ ] Fuzzy search implemented.
+- [ ] Sorting works.
+- [ ] Selection remains stable.
+- [ ] Large collections remain responsive.
+- [ ] Keyboard interactions are consistent.
+- [ ] Tests cover search and sorting.
+- [ ] Git commit created.
+
+---
+
+# Milestone 6 — Resource Monitoring
+
+**Status: PLANNED**
+
+### Objective
+
+Display useful browser resource information and enable resource-based sorting.
+
+This milestone requires careful investigation.
+
+A browser can place multiple tabs in one renderer process. Process-level memory and CPU measurements must not be presented as independent tab measurements.
+
+### Metrics
+
+Investigate available browser capabilities for:
+
+- Memory usage.
+- CPU usage.
+- Process identifiers.
+- Renderer process relationships.
+- Discarded/sleeping state.
+- Last activity.
+
+### Requirements
+
+Every metric should record:
+
+- Value.
+- Unit.
+- Measurement scope.
+- Timestamp.
+- Availability.
+- Whether it is estimated or shared.
+
+Use clear representations for:
+
+- Available.
+- Unavailable.
+- Unsupported.
+- Estimated.
+- Shared process measurement.
+
+Never fabricate per-tab measurements.
+
+### Performance
+
+- Avoid aggressive polling.
+- Prefer event-driven updates where possible.
+- Use reasonable refresh intervals for metrics that require polling.
+- Keep collection separate from rendering.
+- Avoid blocking the TUI.
+
+### Completion criteria
+
+- [ ] Available browser metrics investigated.
+- [ ] Measurement scope documented.
+- [ ] Reliable memory display implemented.
+- [ ] Reliable CPU display implemented where possible.
+- [ ] Unsupported measurements handled honestly.
+- [ ] Resource sorting works where data is available.
+- [ ] Performance impact measured.
+- [ ] Git commit created.
+
+---
+
+# Milestone 7 — Firefox Integration
+
+**Status: PLANNED**
+
+### Objective
+
+Add Firefox without changing the core application.
+
+Implement a Firefox-specific browser adapter using its supported extension and native communication APIs.
+
+### Requirements
+
+- Firefox tab discovery.
+- Tab lifecycle events.
+- Tab activation.
+- Tab closure.
+- Pin/unpin.
+- Tab movement.
+- Discard/wake where supported.
+- Capability reporting.
+- Error handling.
+- Native Messaging integration.
+
+Use the same browser-independent protocol.
+
+### Completion criteria
+
+- [ ] Firefox adapter implemented.
+- [ ] Firefox connects to BloodyTabs.
+- [ ] Real Firefox tabs appear.
+- [ ] Supported operations work.
+- [ ] Unsupported operations are reported clearly.
+- [ ] Chromium remains functional.
+- [ ] Git commit created.
+
+---
+
+# Milestone 8 — Cross-Platform Launcher and Focus Integration
+
+**Status: PLANNED**
+
+### Objective
+
+Allow BloodyTabs to be opened globally from any workspace without depending on one window manager or desktop environment.
+
+### Core requirements
+
+The application must remain independent of the launch mechanism.
+
+Implement platform adapters for:
+
+- Global shortcut registration or integration.
+- Opening the user's preferred terminal.
+- Identifying the BloodyTabs window.
+- Focusing the browser window.
+- Workspace switching where supported.
+- Returning to the previous application when BloodyTabs closes.
+
+### Linux
+
+Investigate:
+
+- Hyprland.
+- KDE Plasma.
+- GNOME.
+- Other common window managers.
+
+Do not hardcode Hyprland-specific logic into the core.
+
+Provide documented manual shortcut configuration where universal registration is unavailable.
+
+### macOS
+
+Investigate:
+
+- Supported global shortcut mechanisms.
+- Terminal launching.
+- Browser-window focus.
+- Space switching limitations.
+
+### Windows
+
+Investigate:
+
+- Global shortcut mechanisms.
+- Terminal launching.
+- Browser-window focus.
+- Virtual desktop behavior.
+
+Windows support must be tested against the actual Blood toolchain and platform APIs.
+
+### Completion criteria
+
+- [ ] Platform abstraction defined.
+- [ ] Linux launcher implemented.
+- [ ] Global shortcut works on tested Linux environments.
+- [ ] macOS support investigated and implemented where feasible.
+- [ ] Windows support investigated and implemented where feasible.
+- [ ] Browser focus works where supported.
+- [ ] Unsupported behavior documented.
+- [ ] Git commit created.
+
+---
+
+# Milestone 9 — Performance and Polish
+
+**Status: PLANNED**
+
+### Objective
+
+Make BloodyTabs feel instantaneous and keep its resource footprint low.
+
+### Performance work
+
+Measure:
+
+- Cold startup time.
+- Warm startup time.
+- Idle memory consumption.
+- CPU usage while idle.
+- Input-to-render latency.
+- Browser event processing latency.
+- Search performance.
+- Rendering performance with large tab collections.
+- Resource monitoring overhead.
+
+### Optimization
+
+Investigate:
+
+- Incremental rendering.
+- Event batching.
+- Bounded message queues.
+- Efficient tab indexing.
+- Cached display labels.
+- Allocation reduction.
+- Efficient fuzzy search.
+- Avoiding unnecessary full snapshots.
+- Avoiding unnecessary redraws.
+
+Optimize measured bottlenecks rather than guessing.
+
+### UI polish
+
+Consider:
+
+- Themes.
+- Configurable colors.
+- Compact and detailed layouts.
+- Browser indicators.
+- Favicon support where practical.
+- Better status indicators.
+- Optional detail pane.
+- Optional command palette.
+- Configuration file.
+- Persistent preferences.
+
+### Completion criteria
+
+- [ ] Performance baseline recorded.
+- [ ] Major bottlenecks profiled.
+- [ ] Measured optimizations implemented.
+- [ ] No regressions in correctness.
+- [ ] Large tab collections tested.
+- [ ] UI behavior polished.
+- [ ] Git commit created.
+
+---
+
+# Milestone 10 — Release and Packaging
+
+**Status: PLANNED**
+
+### Objective
+
+Prepare BloodyTabs for actual daily use and distribution.
+
+### Deliverables
+
+- Installation instructions.
+- Build instructions.
+- Configuration documentation.
+- Browser extension installation instructions.
+- Native Messaging registration instructions.
+- Platform-specific launcher instructions.
+- Troubleshooting guide.
+- Architecture documentation.
+- Supported browser/platform matrix.
+- Versioned release artifacts.
+
+### Quality checks
+
+- Fresh installation.
+- Clean startup.
+- Browser connection and reconnection.
+- All supported operations.
+- Error handling.
+- Shutdown and terminal restoration.
+- Platform-specific behavior.
+- Performance regression checks.
+
+### Completion criteria
+
+- [ ] README complete.
+- [ ] Installation documented.
+- [ ] Browser setup documented.
+- [ ] Platform setup documented.
+- [ ] Release build tested.
+- [ ] Known limitations documented.
+- [ ] Versioned release created.
+
+---
+
+# Development Rules
+
+## Blood-first development
+
+Blood is the primary application language.
+
+Do not move application logic into another language because it is more familiar or convenient.
+
+Before using an unfamiliar Blood feature:
+
+1. Read the official documentation.
+2. Inspect installed examples.
+3. Verify the actual API.
+4. Test the smallest example.
+5. Integrate it into BloodyTabs.
+
+Keep the compiler version pinned once a working baseline is established.
+
+## Architecture
+
+Keep these layers separate:
+
+1. Application core.
+2. Browser protocol.
+3. Browser adapters.
+4. Platform adapters.
+5. Terminal UI.
+
+The core must not directly depend on Chromium, Firefox, Hyprland or a specific terminal emulator.
+
+## Performance
+
+- Avoid busy loops.
+- Prefer event-driven updates.
+- Avoid unnecessary allocations in hot paths.
+- Cache tab state.
+- Use incremental rendering.
+- Keep I/O out of blocking UI operations.
+- Avoid excessive browser polling.
+- Measure before optimizing.
+
+## Git
+
+Git commits are mandatory at every completed milestone.
+
+Use Conventional Commits.
+
+Examples:
+
+- `feat(tui): implement native tab interface`
+- `feat(protocol): define browser communication protocol`
+- `feat(chromium): connect browser tab events`
+- `feat(tabs): implement tab management commands`
+- `perf(search): optimize fuzzy filtering`
+- `fix(platform): handle browser window focus`
+
+Before each commit:
+
+1. Inspect `git status`.
+2. Review `git diff`.
+3. Run relevant tests and checks.
+4. Stage only relevant files.
+5. Create a descriptive commit.
+
+Never:
+
+- Force-push.
+- Rewrite published history.
+- Use destructive Git commands without approval.
+- Discard unexpected user changes.
+- Commit secrets or personal browser data.
+- Claim a milestone is complete without testing it.
+
+After each task, report:
+
+- Files changed.
+- Tests executed.
+- Test results.
+- Commit hash.
+- Commit message.
+- Remaining uncommitted changes.
+
+## Milestone discipline
+
+Implement one milestone at a time.
+
+Do not start later milestones prematurely.
+
+Each milestone must preserve existing functionality.
+
+If a feature cannot be implemented using the current Blood capabilities, investigate the limitation and explain it before introducing another language or dependency.
+
+---
+
+# How to Run and Inspect BloodyTabs
+
+Run commands from the project root.
+
+## Launch the application
+
+```bash
+blood run
+```
+
+Or build and execute:
+
+```bash
+blood build
+./bloodytabs
+```
+
+## Run checks
+
+```bash
+blood check
+blood test
+blood lint
+blood build
+```
+
+## Inspect the latest changes
+
+```bash
+git status
+git diff
+git diff --stat
+```
+
+## Inspect recent commits
+
+```bash
+git log --oneline --decorate -10
+```
+
+## Inspect the latest commit
+
+```bash
+git show --stat HEAD
+git show HEAD
+```
+
+## Compare against the previous milestone
+
+```bash
+git diff HEAD~1..HEAD
+```
+
+## Run the application after every UI change
+
+```bash
+blood run
+```
+
+Verify the actual interface and keyboard interactions, not just compilation.
+
+---
+
+# Current Next Action
+
+Implement **Milestone 3 — Chromium Extension and Native Messaging**.
+
+Use the versioned protocol and mock adapter established in Milestone 2.
+
+Do not redesign the core application when connecting Chromium; keep the mock adapter available for tests.

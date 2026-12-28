@@ -23,6 +23,8 @@ priv fn status_color(status: TabStatus, th: tui.Theme) -> tui.Color {
         .Idle => th.text.foreground
         .Sleeping => th.faint.foreground
         .Audible => th.accent.foreground
+        .Loading => th.warn.foreground
+        .Unknown => th.faint.foreground
     }
 }
 
@@ -30,8 +32,10 @@ priv fn status_live(status: TabStatus) -> bool {
     match status {
         .Active => true
         .Audible => true
+        .Loading => true
         .Idle => false
         .Sleeping => false
+        .Unknown => false
     }
 }
 
@@ -115,9 +119,14 @@ priv fn draw_summary(mut v: tui.View<Msg>, state: AppState) {
             v.span("SOURCE ", tui.Style { foreground: th.quiet.foreground, bold: true })
             v.span("mock fixture", tui.Style { foreground: th.warn.foreground })
         }
+        v.rich { mut v =>
+            v.span("LINK ", tui.Style { foreground: th.quiet.foreground, bold: true })
+            let link_fg = if state.connected { th.ok.foreground } else { th.warn.foreground }
+            v.span(state.connection_label, tui.Style { foreground: link_fg, bold: true })
+        }
         v.spacer(.Fill, .fixed(1))
-        if width >= 84u16 {
-            v.text("BloodyTabs · Milestone 1", foreground: th.faint.foreground, dim: true)
+        if width >= 104u16 {
+            v.text("BloodyTabs · Milestone 2", foreground: th.faint.foreground, dim: true)
         }
     }
 }
@@ -147,24 +156,24 @@ priv fn draw_table_header(mut v: tui.View<Msg>, state: AppState, cols: Columns) 
 
 priv fn draw_tab_row(mut v: tui.View<Msg>, state: AppState, tab_index: u64, selected: bool, cols: Columns) {
     let th = v.theme()
-    let tab = state.tabs[tab_index]
+    let row = state.rows[tab_index]
     let hover_bg = if selected { tui.Color.default() } else { th.overlay }
-    v.indexed(tab.id) { mut v =>
+    v.indexed(tab_index) { mut v =>
         v.row_keyed("row", width: .Fill, height: .fixed(1), gap: 1, padding: .x(1), selected: selected, hover_background: hover_bg) { mut v =>
             v.text(if selected { "▸" } else { " " }, width: .fixed(1), height: .fixed(1), foreground: th.accent.foreground, bold: true)
-            v.text(tab.index_label, width: .fixed(4), height: .fixed(1), foreground: if selected { th.text.foreground } else { th.quiet.foreground }, align: .End)
-            v.text(tab.title, width: .Fill, height: .fixed(1), cut: .Right, foreground: th.text.foreground, bold: selected)
+            v.text(row.index_label, width: .fixed(4), height: .fixed(1), foreground: if selected { th.text.foreground } else { th.quiet.foreground }, align: .End)
+            v.text(row.title, width: .Fill, height: .fixed(1), cut: .Right, foreground: th.text.foreground, bold: selected)
             if cols.show_domain {
-                v.text(tab.domain, width: .fixed(cols.domain_w), height: .fixed(1), cut: .Right, foreground: th.quiet.foreground)
+                v.text(row.domain, width: .fixed(cols.domain_w), height: .fixed(1), cut: .Right, foreground: th.quiet.foreground)
             }
             if cols.show_memory {
-                v.text(tab.memory_label, width: .fixed(8), height: .fixed(1), foreground: th.text.foreground, align: .End)
+                v.text(row.memory_label, width: .fixed(8), height: .fixed(1), foreground: th.text.foreground, align: .End)
             }
             if cols.show_cpu {
-                let cpu_fg = if tab.cpu_tenths >= 40u64 { th.warn.foreground } else { th.quiet.foreground }
-                v.text(tab.cpu_label, width: .fixed(6), height: .fixed(1), foreground: cpu_fg, align: .End)
+                let cpu_fg = if row.cpu_high { th.warn.foreground } else { th.quiet.foreground }
+                v.text(row.cpu_label, width: .fixed(6), height: .fixed(1), foreground: cpu_fg, align: .End)
             }
-            v.text(status_text(tab.status), width: .fixed(9), height: .fixed(1), cut: .Right, foreground: status_color(tab.status, th), bold: status_live(tab.status))
+            v.text(status_text(row.status), width: .fixed(9), height: .fixed(1), cut: .Right, foreground: status_color(row.status, th), bold: status_live(row.status))
         }
         v.on_click(.SelectRow(tab_index))
     }

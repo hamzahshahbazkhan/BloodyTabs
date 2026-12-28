@@ -1,0 +1,1015 @@
+namespace bloodytabs
+
+pub struct MockOptions {
+    pub browser_id: str
+    pub browser_name: str
+    pub adapter_name: str
+    pub capabilities: Capabilities
+    pub response_delay_ms: u64
+    pub fail_commands: bool
+}
+
+pub fn MockOptions.standard() -> MockOptions {
+    MockOptions {
+        browser_id: MOCK_BROWSER_ID
+        browser_name: MOCK_BROWSER_NAME
+        adapter_name: MOCK_ADAPTER_NAME
+        capabilities: Capabilities.full()
+        response_delay_ms: 0u64
+        fail_commands: false
+    }
+}
+
+priv struct QueuedMessage {
+    priv due_ms: u64
+    priv envelope: Envelope
+}
+
+/// Deterministic mock browser transport. It speaks the same v1 protocol as a
+/// future real adapter, with no I/O and no blocking waits.
+pub struct MockTransport {
+    pub browser_id: str
+    pub browser_name: str
+    pub adapter_name: str
+    pub capabilities: Capabilities
+    pub connected: bool
+    pub response_delay_ms: u64
+    pub fail_commands: bool
+    pub now_ms: u64
+    pub focused_window: Option<str>
+    priv tabs: Vec<Tab>
+    priv queue: Vec<QueuedMessage>
+    priv next_sequence: u64
+}
+
+pub fn MockTransport.new(options: MockOptions) -> MockTransport {
+    let tabs = mock_tabs()
+    for tab in mut tabs {
+        tab.browser_id = options.browser_id.clone()
+    }
+    MockTransport {
+        browser_id: options.browser_id.clone()
+        browser_name: options.browser_name.clone()
+        adapter_name: options.adapter_name.clone()
+        capabilities: options.capabilities
+        connected: false
+        response_delay_ms: options.response_delay_ms
+        fail_commands: options.fail_commands
+        now_ms: 0u64
+        focused_window: .None
+        tabs
+        queue: Vec.with_capacity(32u64)
+        next_sequence: 1u64
+    }
+}
+
+pub fn MockTransport.new_default() -> MockTransport {
+    MockTransport.new(MockOptions.standard())
+}
+
+priv fn MockTransport.tab_count(t: MockTransport) -> u64 {
+    t.tabs.len()
+}
+
+priv fn MockTransport.advance(mut t: MockTransport, delta_ms: u64) {
+    t.now_ms += delta_ms
+}
+
+priv fn MockTransport.advance_to(mut t: MockTransport, now_ms: u64) {
+    if now_ms > t.now_ms {
+        t.now_ms = now_ms
+    }
+}
+
+priv fn MockTransport.pending_count(t: MockTransport) -> u64 {
+    t.queue.len()
+}
+
+priv fn MockTransport.find_tab(t: MockTransport, tab_id: str) -> Option<u64> {
+    for i in 0..t.tabs.len() {
+        if t.tabs[i].id == tab_id {
+            return .Some(i)
+        }
+    }
+    .None
+}
+
+priv fn empty_envelope() -> Envelope {
+    Envelope {
+        version: PROTOCOL_VERSION
+        payload: MessagePayload.Error { error: ProtocolError { code: .InternalError, message: "empty queue" } }
+    }
+}
+
+priv fn queue_message(
+    mut t: MockTransport,
+    move payload: MessagePayload,
+    request_id: Option<u64>,
+    error: Option<ProtocolError>,
+    delay_ms: u64,
+) {
+    let seq = t.next_sequence
+    t.next_sequence += 1u64
+    let envelope = Envelope {
+        version: PROTOCOL_VERSION
+        payload
+        request_id
+        sequence: .Some(seq)
+        error: error.clone()
+    }
+    t.queue.push(QueuedMessage { due_ms: t.now_ms + delay_ms, envelope })
+}
+
+priv fn queue_event(mut t: MockTransport, move payload: MessagePayload) {
+    queue_message(mut t, move payload, .None, .None, 0u64)
+}
+
+pub fn MockTransport.poll_to_app(mut t: MockTransport) -> Option<Envelope> {
+    if t.queue.len() == 0u64 {
+        return .None
+    }
+    if t.now_ms < t.queue[0u64].due_ms {
+        return .None
+    }
+    let item = t.queue.remove(0u64) ?? QueuedMessage { due_ms: 0u64, envelope: empty_envelope() }
+    .Some(item.envelope)
+}
+
+pub fn MockTransport.poll_raw_to_app(mut t: MockTransport) -> Option<str> {
+    match t.poll_to_app() {
+        .Some(envelope) => .Some(encode_message(envelope))
+        .None => .None
+    }
+}
+
+pub fn MockTransport.connect(mut t: MockTransport) -> bool {
+    if t.connected {
+        return false
+    }
+    t.connected = true
+    queue_event(mut t, .BrowserConnected {
+        browser_id: t.browser_id.clone()
+        browser_name: t.browser_name.clone()
+        adapter_name: t.adapter_name.clone()
+        capabilities: t.capabilities
+    })
+    queue_event(mut t, .TabSnapshot { tabs: t.tabs.clone() })
+    true
+}
+
+priv fn MockTransport.disconnect(mut t: MockTransport, reason: DisconnectReason, detail: Option<str>) -> bool {
+    if !t.connected {
+        return false
+    }
+    t.connected = false
+    queue_event(mut t, .Disconnected { reason, detail: detail.clone() })
+    true
+}
+
+priv fn error_response(
+    mut t: MockTransport,
+    request_id: Option<u64>,
+    code: ErrorCode,
+    message: str,
+    tab_id: Option<str>,
+) {
+    let error = ProtocolError { code, message: message.clone(), tab_id: tab_id.clone() }
+    queue_message(
+        mut t,
+        .CommandResponse { ok: false, message: .None },
+        request_id,
+        .Some(error),
+        t.response_delay_ms,
+    )
+}
+
+priv fn MockTransport.send_from_app(mut t: MockTransport, move envelope: Envelope) -> Result<(), ProtocolError> {
+    match validate_envelope(envelope) {
+        .Ok(()) => ()
+        .Err(issue) => return .Err(decode_error_to_protocol(move issue))
+    }
+    if !t.connected {
+        return .Err(ProtocolError { code: .Disconnected, message: "mock adapter is disconnected" })
+    }
+    let request_id = envelope.request_id
+    let payload = envelope.payload
+    match payload {
+        .ClientHello { .. } => .Ok(()),
+        .RequestCapabilities => {
+            queue_message(
+                mut t,
+                .CapabilitiesReport { capabilities: t.capabilities },
+                request_id,
+                .None,
+                t.response_delay_ms,
+            )
+            .Ok(())
+        }
+        .RequestSnapshot => {
+            queue_message(
+                mut t,
+                .TabSnapshot { tabs: t.tabs.clone() },
+                request_id,
+                .None,
+                t.response_delay_ms,
+            )
+            .Ok(())
+        }
+        .ActivateTab { tab_id } => {
+            if t.fail_commands {
+                error_response(mut t, request_id, .CommandFailed, "simulated command failure", .Some(tab_id.clone()))
+                return .Ok(())
+            }
+            if !t.capabilities.activate_tab {
+                error_response(mut t, request_id, .UnsupportedCapability, "activate_tab is not supported", .Some(tab_id.clone()))
+                return .Ok(())
+            }
+            let index = match t.find_tab(tab_id) {
+                .Some(i) => i
+                .None => {
+                    error_response(mut t, request_id, .StaleTabId, "tab no longer exists", .Some(tab_id.clone()))
+                    return .Ok(())
+                }
+            }
+            let target_window = t.tabs[index].window_id.clone()
+            for i in 0..t.tabs.len() {
+                if t.tabs[i].window_id == target_window {
+                    t.tabs[i].active = .Some(t.tabs[i].id == tab_id)
+                }
+            }
+            t.focused_window = .Some(target_window.clone())
+            queue_event(mut t, .TabActivated { tab_id, window_id: target_window })
+            queue_message(
+                mut t,
+                .CommandResponse { ok: true, message: .None },
+                request_id,
+                .None,
+                t.response_delay_ms,
+            )
+            .Ok(())
+        }
+        .CloseTab { tab_id } => {
+            if t.fail_commands {
+                error_response(mut t, request_id, .CommandFailed, "simulated command failure", .Some(tab_id.clone()))
+                return .Ok(())
+            }
+            if !t.capabilities.close_tab {
+                error_response(mut t, request_id, .UnsupportedCapability, "close_tab is not supported", .Some(tab_id.clone()))
+                return .Ok(())
+            }
+            let index = match t.find_tab(tab_id) {
+                .Some(i) => i
+                .None => {
+                    error_response(mut t, request_id, .StaleTabId, "tab no longer exists", .Some(tab_id.clone()))
+                    return .Ok(())
+                }
+            }
+            let _ = t.tabs.remove(index) ?? Tab {
+                id: ""
+                browser_id: ""
+                window_id: ""
+            }
+            queue_event(mut t, .TabClosed { tab_id })
+            queue_message(
+                mut t,
+                .CommandResponse { ok: true, message: .None },
+                request_id,
+                .None,
+                t.response_delay_ms,
+            )
+            .Ok(())
+        }
+        .MoveTab { tab_id, window_id, index } => {
+            if t.fail_commands {
+                error_response(mut t, request_id, .CommandFailed, "simulated command failure", .Some(tab_id.clone()))
+                return .Ok(())
+            }
+            if !t.capabilities.move_tab {
+                error_response(mut t, request_id, .UnsupportedCapability, "move_tab is not supported", .Some(tab_id.clone()))
+                return .Ok(())
+            }
+            let found = match t.find_tab(tab_id) {
+                .Some(i) => i
+                .None => {
+                    error_response(mut t, request_id, .StaleTabId, "tab no longer exists", .Some(tab_id.clone()))
+                    return .Ok(())
+                }
+            }
+            t.tabs[found].window_id = window_id.clone()
+            t.tabs[found].index = .Some(index)
+            queue_event(mut t, .TabMoved { tab_id, window_id, index })
+            queue_message(
+                mut t,
+                .CommandResponse { ok: true, message: .None },
+                request_id,
+                .None,
+                t.response_delay_ms,
+            )
+            .Ok(())
+        }
+        .SetPinned { tab_id, pinned } => {
+            if t.fail_commands {
+                error_response(mut t, request_id, .CommandFailed, "simulated command failure", .Some(tab_id.clone()))
+                return .Ok(())
+            }
+            if !t.capabilities.pin_tab {
+                error_response(mut t, request_id, .UnsupportedCapability, "pin_tab is not supported", .Some(tab_id.clone()))
+                return .Ok(())
+            }
+            let found = match t.find_tab(tab_id) {
+                .Some(i) => i
+                .None => {
+                    error_response(mut t, request_id, .StaleTabId, "tab no longer exists", .Some(tab_id.clone()))
+                    return .Ok(())
+                }
+            }
+            t.tabs[found].pinned = .Some(pinned)
+            queue_event(mut t, .TabPinned { tab_id, pinned })
+            queue_message(
+                mut t,
+                .CommandResponse { ok: true, message: .None },
+                request_id,
+                .None,
+                t.response_delay_ms,
+            )
+            .Ok(())
+        }
+        .SetDiscarded { tab_id, discarded } => {
+            if t.fail_commands {
+                error_response(mut t, request_id, .CommandFailed, "simulated command failure", .Some(tab_id.clone()))
+                return .Ok(())
+            }
+            if !t.capabilities.discard_tab {
+                error_response(mut t, request_id, .UnsupportedCapability, "discard_tab is not supported", .Some(tab_id.clone()))
+                return .Ok(())
+            }
+            let found = match t.find_tab(tab_id) {
+                .Some(i) => i
+                .None => {
+                    error_response(mut t, request_id, .StaleTabId, "tab no longer exists", .Some(tab_id.clone()))
+                    return .Ok(())
+                }
+            }
+            t.tabs[found].discarded = .Some(discarded)
+            queue_event(mut t, .TabDiscarded { tab_id, discarded })
+            queue_message(
+                mut t,
+                .CommandResponse { ok: true, message: .None },
+                request_id,
+                .None,
+                t.response_delay_ms,
+            )
+            .Ok(())
+        }
+        .FocusWindow { window_id } => {
+            if t.fail_commands {
+                error_response(mut t, request_id, .CommandFailed, "simulated command failure", .None)
+                return .Ok(())
+            }
+            if !t.capabilities.focus_window {
+                error_response(mut t, request_id, .UnsupportedCapability, "focus_window is not supported", .None)
+                return .Ok(())
+            }
+            t.focused_window = .Some(window_id.clone())
+            queue_event(mut t, .WindowFocused { window_id: window_id.clone() })
+            queue_message(
+                mut t,
+                .CommandResponse { ok: true, message: .None },
+                request_id,
+                .None,
+                t.response_delay_ms,
+            )
+            .Ok(())
+        }
+        _ => .Err(ProtocolError {
+            code: .InvalidMessage
+            message: "message is not valid for application-to-adapter direction"
+        }),
+    }
+}
+
+priv fn MockTransport.send_raw_from_app(mut t: MockTransport, text: str) -> Result<(), ProtocolError> {
+    let decoded = match decode_message(text) {
+        .Ok(envelope) => envelope
+        .Err(issue) => return .Err(decode_error_to_protocol(move issue))
+    }
+    t.send_from_app(move decoded)
+}
+
+priv fn MockTransport.emit_tab_created(mut t: MockTransport, tab: Tab) -> bool {
+    if !t.connected || t.find_tab(tab.id).is_some() {
+        return false
+    }
+    t.tabs.push(tab.clone())
+    queue_event(mut t, .TabCreated { tab: tab.clone() })
+    true
+}
+
+priv fn MockTransport.emit_tab_updated(mut t: MockTransport, tab: Tab) -> bool {
+    if !t.connected {
+        return false
+    }
+    let found = match t.find_tab(tab.id) {
+        .Some(i) => i
+        .None => return false
+    }
+    t.tabs[found] = tab.clone()
+    queue_event(mut t, .TabUpdated { tab: tab.clone() })
+    true
+}
+
+priv fn MockTransport.emit_tab_activated(mut t: MockTransport, tab_id: str, window_id: str) -> bool {
+    if !t.connected {
+        return false
+    }
+    if t.find_tab(tab_id).is_none() {
+        return false
+    }
+    for i in 0..t.tabs.len() {
+        if t.tabs[i].window_id == window_id {
+            t.tabs[i].active = .Some(t.tabs[i].id == tab_id)
+        }
+    }
+    t.focused_window = .Some(window_id.clone())
+    queue_event(mut t, .TabActivated { tab_id: tab_id.clone(), window_id: window_id.clone() })
+    true
+}
+
+priv fn MockTransport.emit_tab_closed(mut t: MockTransport, tab_id: str) -> bool {
+    if !t.connected {
+        return false
+    }
+    let found = match t.find_tab(tab_id) {
+        .Some(i) => i
+        .None => return false
+    }
+    let _ = t.tabs.remove(found) ?? Tab { id: "", browser_id: "", window_id: "" }
+    queue_event(mut t, .TabClosed { tab_id: tab_id.clone() })
+    true
+}
+
+priv fn MockTransport.emit_tab_moved(mut t: MockTransport, tab_id: str, window_id: str, index: u64) -> bool {
+    if !t.connected {
+        return false
+    }
+    let found = match t.find_tab(tab_id) {
+        .Some(i) => i
+        .None => return false
+    }
+    t.tabs[found].window_id = window_id.clone()
+    t.tabs[found].index = .Some(index)
+    queue_event(mut t, .TabMoved { tab_id: tab_id.clone(), window_id: window_id.clone(), index })
+    true
+}
+
+priv fn MockTransport.emit_tab_pinned(mut t: MockTransport, tab_id: str, pinned: bool) -> bool {
+    if !t.connected {
+        return false
+    }
+    let found = match t.find_tab(tab_id) {
+        .Some(i) => i
+        .None => return false
+    }
+    t.tabs[found].pinned = .Some(pinned)
+    queue_event(mut t, .TabPinned { tab_id: tab_id.clone(), pinned })
+    true
+}
+
+priv fn MockTransport.emit_tab_discarded(mut t: MockTransport, tab_id: str, discarded: bool) -> bool {
+    if !t.connected {
+        return false
+    }
+    let found = match t.find_tab(tab_id) {
+        .Some(i) => i
+        .None => return false
+    }
+    t.tabs[found].discarded = .Some(discarded)
+    queue_event(mut t, .TabDiscarded { tab_id: tab_id.clone(), discarded })
+    true
+}
+
+priv fn MockTransport.emit_window_focused(mut t: MockTransport, window_id: str) -> bool {
+    if !t.connected {
+        return false
+    }
+    t.focused_window = .Some(window_id.clone())
+    queue_event(mut t, .WindowFocused { window_id: window_id.clone() })
+    true
+}
+
+priv fn MockTransport.emit_metrics_updated(mut t: MockTransport, tab_id: str, metrics: TabMetrics) -> bool {
+    if !t.connected {
+        return false
+    }
+    let found = match t.find_tab(tab_id) {
+        .Some(i) => i
+        .None => return false
+    }
+    t.tabs[found].metrics = .Some(metrics)
+    queue_event(mut t, .MetricsUpdated { tab_id: tab_id.clone(), metrics })
+    true
+}
+
+priv fn mock_take(mut t: MockTransport) -> Envelope {
+    match t.poll_to_app() {
+        .Some(envelope) => envelope
+        .None => {
+            assert false
+            Envelope { version: 0u16, payload: .RequestSnapshot }
+        }
+    }
+}
+
+priv fn mock_connected() -> MockTransport {
+    let transport = MockTransport.new_default()
+    let _ = transport.connect()
+    transport
+}
+
+priv fn mock_drain_connect(mut t: MockTransport) -> (Envelope, Envelope) {
+    let connected = mock_take(mut t)
+    let snapshot = mock_take(mut t)
+    (connected, snapshot)
+}
+
+priv fn mock_state_from_transport(mut t: MockTransport) -> AppState {
+    let state = AppState.new()
+    while true {
+        match t.poll_to_app() {
+            .Some(envelope) => {
+                let _ = apply_envelope(mut state, move envelope)
+            }
+            .None => break
+        }
+    }
+    state
+}
+
+priv fn mock_metric(value: u64, unit: MetricUnit) -> MetricSample {
+    MetricSample {
+        value
+        unit
+        scope: .Tab
+        timestamp_ms: MOCK_METRIC_TIMESTAMP_MS
+        estimated: false
+        shared: false
+    }
+}
+
+test "connect emits ordered browser connection and snapshot" {
+    let t = MockTransport.new_default()
+    assert !t.connected
+    assert t.connect()
+    assert !t.connect()
+    assert t.connected
+    let (connected, snapshot) = mock_drain_connect(mut t)
+    assert connected.version == PROTOCOL_VERSION
+    assert connected.request_id is .None
+    assert connected.sequence == .Some(1u64)
+    match connected.payload {
+        .BrowserConnected { browser_id, browser_name, adapter_name, capabilities } => {
+            assert browser_id == MOCK_BROWSER_ID
+            assert browser_name == MOCK_BROWSER_NAME
+            assert adapter_name == MOCK_ADAPTER_NAME
+            assert capabilities == Capabilities.full()
+        }
+        _ => assert false
+    }
+    assert snapshot.sequence == .Some(2u64)
+    match snapshot.payload {
+        .TabSnapshot { tabs } => assert tabs.len() == 12u64
+        _ => assert false
+    }
+    assert t.poll_to_app() is .None
+}
+
+test "raw command request and response correlate by request id" {
+    let t = mock_connected()
+    let _ = mock_drain_connect(mut t)
+    let raw_command = "{\"version\":1,\"request_id\":41,\"payload\":{\"type\":\"activate_tab\",\"tab_id\":\"tab-2\"}}"
+    assert t.send_raw_from_app(raw_command) is .Ok(())
+
+    let event = mock_take(mut t)
+    assert event.request_id is .None
+    assert event.sequence == .Some(3u64)
+    match event.payload {
+        .TabActivated { tab_id, window_id } => {
+            assert tab_id == "tab-2"
+            assert window_id == MOCK_WINDOW_PRIMARY
+        }
+        _ => assert false
+    }
+    assert t.find_tab("tab-2") is .Some(1u64)
+
+    let raw_event = match t.poll_raw_to_app() {
+        .Some(text) => text
+        .None => ""
+    }
+    // The response was queued after the event; first poll_raw_to_app returns the response.
+    assert raw_event.contains("\"request_id\":41")
+    assert raw_event.contains("\"type\":\"command_response\"")
+    let response = match decode_message(raw_event) {
+        .Ok(envelope) => envelope
+        .Err(_) => Envelope { version: 0u16, payload: .RequestSnapshot }
+    }
+    assert response.request_id == .Some(41u64)
+    assert response.error is .None
+    match response.payload {
+        .CommandResponse { ok, .. } => assert ok
+        _ => assert false
+    }
+    assert t.pending_count() == 0u64
+}
+
+test "multiple commands preserve request correlation" {
+    let t = mock_connected()
+    let _ = mock_drain_connect(mut t)
+    let first = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .ActivateTab { tab_id: "tab-1" }
+        request_id: .Some(100u64)
+    }
+    let second = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .CloseTab { tab_id: "tab-12" }
+        request_id: .Some(200u64)
+    }
+    assert t.send_from_app(move first) is .Ok(())
+    assert t.send_from_app(move second) is .Ok(())
+    let _activate_event = mock_take(mut t)
+    let first_response = mock_take(mut t)
+    let _close_event = mock_take(mut t)
+    let second_response = mock_take(mut t)
+    assert first_response.request_id == .Some(100u64)
+    assert second_response.request_id == .Some(200u64)
+    assert first_response.sequence == .Some(4u64)
+    assert second_response.sequence == .Some(6u64)
+    match first_response.payload {
+        .CommandResponse { ok, .. } => assert ok
+        _ => assert false
+    }
+    match second_response.payload {
+        .CommandResponse { ok, .. } => assert ok
+        _ => assert false
+    }
+    assert t.tab_count() == 11u64
+}
+
+test "capability discovery and snapshot requests respond with correlation" {
+    let t = mock_connected()
+    let _ = mock_drain_connect(mut t)
+    let caps_request = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .RequestCapabilities
+        request_id: .Some(1u64)
+    }
+    assert t.send_from_app(move caps_request) is .Ok(())
+    let caps = mock_take(mut t)
+    assert caps.request_id == .Some(1u64)
+    match caps.payload {
+        .CapabilitiesReport { capabilities } => assert capabilities == Capabilities.full()
+        _ => assert false
+    }
+    let snap_request = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .RequestSnapshot
+        request_id: .Some(2u64)
+    }
+    assert t.send_from_app(move snap_request) is .Ok(())
+    let snapshot = mock_take(mut t)
+    assert snapshot.request_id == .Some(2u64)
+    match snapshot.payload {
+        .TabSnapshot { tabs } => assert tabs.len() == 12u64
+        _ => assert false
+    }
+}
+
+test "move, pin, discard and focus commands update adapter state" {
+    let t = mock_connected()
+    let _ = mock_drain_connect(mut t)
+    let move_cmd = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .MoveTab { tab_id: "tab-1", window_id: MOCK_WINDOW_SECONDARY, index: 3u64 }
+        request_id: .Some(11u64)
+    }
+    assert t.send_from_app(move move_cmd) is .Ok(())
+    let move_event = mock_take(mut t)
+    let move_response = mock_take(mut t)
+    assert move_event.sequence == .Some(3u64)
+    assert move_response.request_id == .Some(11u64)
+
+    let pin = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .SetPinned { tab_id: "tab-2", pinned: true }
+        request_id: .Some(12u64)
+    }
+    assert t.send_from_app(move pin) is .Ok(())
+    let pin_event = mock_take(mut t)
+    let pin_response = mock_take(mut t)
+    assert pin_event.sequence == .Some(5u64)
+    assert pin_response.request_id == .Some(12u64)
+    assert pin_response.error is .None
+
+    let discard = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .SetDiscarded { tab_id: "tab-3", discarded: true }
+        request_id: .Some(13u64)
+    }
+    assert t.send_from_app(move discard) is .Ok(())
+    let discard_event = mock_take(mut t)
+    let discard_response = mock_take(mut t)
+    assert discard_event.sequence == .Some(7u64)
+    assert discard_response.request_id == .Some(13u64)
+
+    let focus = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .FocusWindow { window_id: MOCK_WINDOW_SECONDARY }
+        request_id: .Some(14u64)
+    }
+    assert t.send_from_app(move focus) is .Ok(())
+    let focus_event = mock_take(mut t)
+    let focus_response = mock_take(mut t)
+    assert focus_event.sequence == .Some(9u64)
+    assert focus_response.request_id == .Some(14u64)
+    assert t.focused_window == .Some(MOCK_WINDOW_SECONDARY)
+
+    let state = AppState.new()
+    let initial = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabSnapshot { tabs: mock_tabs() }
+    }
+    let _ = apply_envelope(mut state, move initial)
+    let _ = apply_envelope(mut state, move move_event)
+    assert state.tabs[0].window_id == MOCK_WINDOW_SECONDARY
+    assert state.tabs[0].index == .Some(3u64)
+    assert state.rows[0].index_label == "04"
+    let _ = apply_envelope(mut state, move pin_event)
+    assert state.tabs[1].pinned == .Some(true)
+    let _ = apply_envelope(mut state, move discard_event)
+    assert state.tabs[2].discarded == .Some(true)
+    assert state.rows[2].status == .Sleeping
+    let _ = apply_envelope(mut state, move focus_event)
+    assert state.focused_window == .Some(MOCK_WINDOW_SECONDARY)
+    assert apply_envelope(mut state, move move_response)
+    assert apply_envelope(mut state, move pin_response)
+    assert apply_envelope(mut state, move discard_response)
+    assert apply_envelope(mut state, move focus_response)
+}
+
+test "failed commands, stale tab ids and unsupported capabilities are explicit errors" {
+    let failed_options = MockOptions {
+        fail_commands: true
+        ..MockOptions.standard()
+    }
+    let failed = MockTransport.new(failed_options)
+    let _ = failed.connect()
+    let _ = mock_drain_connect(mut failed)
+    let close = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .CloseTab { tab_id: "tab-1" }
+        request_id: .Some(7u64)
+    }
+    assert failed.send_from_app(move close) is .Ok(())
+    let failed_response = mock_take(mut failed)
+    assert failed_response.request_id == .Some(7u64)
+    match failed_response.error {
+        .Some(error) => assert error.code == .CommandFailed
+        .None => assert false
+    }
+    match failed_response.payload {
+        .CommandResponse { ok, .. } => assert !ok
+        _ => assert false
+    }
+    assert failed.tab_count() == 12u64
+
+    let stale = mock_connected()
+    let _ = mock_drain_connect(mut stale)
+    let activate_missing = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .ActivateTab { tab_id: "missing-tab" }
+        request_id: .Some(8u64)
+    }
+    assert stale.send_from_app(move activate_missing) is .Ok(())
+    let stale_response = mock_take(mut stale)
+    assert stale_response.request_id == .Some(8u64)
+    match stale_response.error {
+        .Some(error) => {
+            assert error.code == .StaleTabId
+            assert error.tab_id == .Some("missing-tab")
+        }
+        .None => assert false
+    }
+
+    let caps = Capabilities.full()
+    caps.close_tab = false
+    let limited_options = MockOptions {
+        capabilities: caps
+        ..MockOptions.standard()
+    }
+    let limited = MockTransport.new(limited_options)
+    let _ = limited.connect()
+    let (connected, _snapshot) = mock_drain_connect(mut limited)
+    match connected.payload {
+        .BrowserConnected { capabilities, .. } => assert !capabilities.close_tab
+        _ => assert false
+    }
+    let unsupported = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .CloseTab { tab_id: "tab-1" }
+        request_id: .Some(9u64)
+    }
+    assert limited.send_from_app(move unsupported) is .Ok(())
+    let limited_response = mock_take(mut limited)
+    match limited_response.error {
+        .Some(error) => assert error.code == .UnsupportedCapability
+        .None => assert false
+    }
+    assert limited.tab_count() == 12u64
+}
+
+test "delayed responses wait for the virtual clock and timeout tracking works" {
+    let options = MockOptions {
+        response_delay_ms: 500u64
+        ..MockOptions.standard()
+    }
+    let t = MockTransport.new(options)
+    let _ = t.connect()
+    let _ = mock_drain_connect(mut t)
+    let tracker = request_tracker_new(100u64)
+    let request_id = request_tracker_begin(mut tracker, t.now_ms)
+    let request = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .RequestCapabilities
+        request_id: .Some(request_id)
+    }
+    assert t.send_from_app(move request) is .Ok(())
+    assert t.poll_to_app() is .None
+    t.advance(100u64)
+    assert t.poll_to_app() is .None
+    assert request_tracker_take_expired(mut tracker, t.now_ms) == .Some(request_id)
+    t.advance(400u64)
+    let response = mock_take(mut t)
+    assert response.request_id == .Some(request_id)
+    match response.payload {
+        .CapabilitiesReport { .. } => ()
+        _ => assert false
+    }
+}
+
+test "raw protocol errors from the application are rejected without queueing" {
+    let t = mock_connected()
+    let _ = mock_drain_connect(mut t)
+    match t.send_raw_from_app("{") {
+        .Err(error) => assert error.code == .InvalidJson
+        .Ok(_) => assert false
+    }
+    match t.send_raw_from_app("{\"version\":1,\"payload\":{\"type\":\"request_snapshot\"}}") {
+        .Err(error) => {
+            assert error.code == .MissingField
+            assert error.field == .Some("request_id")
+        }
+        .Ok(_) => assert false
+    }
+    match t.send_raw_from_app("{\"version\":1,\"payload\":{\"type\":\"mystery\"},\"request_id\":1}") {
+        .Err(error) => assert error.code == .UnknownMessageType
+        .Ok(_) => assert false
+    }
+    match t.send_raw_from_app("{\"version\":99,\"payload\":{\"type\":\"request_snapshot\"},\"request_id\":1}") {
+        .Err(error) => assert error.code == .UnsupportedProtocolVersion
+        .Ok(_) => assert false
+    }
+    assert t.pending_count() == 0u64
+}
+
+test "lifecycle events arrive in order and update the model" {
+    let t = mock_connected()
+    let (connected, snapshot) = mock_drain_connect(mut t)
+    let state = AppState.new()
+    let _ = apply_envelope(mut state, move connected)
+    let _ = apply_envelope(mut state, move snapshot)
+    assert state.tabs.len() == 12u64
+
+    let created_tab = Tab {
+        id: "tab-13"
+        browser_id: MOCK_BROWSER_ID
+        window_id: MOCK_WINDOW_PRIMARY
+        index: .Some(12u64)
+        title: .Some("Created Tab")
+        url: .Some("https://example.test/")
+        domain: .Some("example.test")
+        active: .Some(false)
+        pinned: .Some(false)
+        discarded: .Some(false)
+        audible: .Some(false)
+        loading: .Some(false)
+    }
+    let updated_tab = created_tab.clone()
+    updated_tab.title = .Some("Updated Tab")
+    updated_tab.discarded = .Some(true)
+
+    assert t.emit_tab_created(created_tab)
+    assert t.emit_tab_updated(updated_tab)
+    assert t.emit_tab_pinned("tab-13", true)
+    assert t.emit_tab_discarded("tab-13", true)
+    assert t.emit_tab_closed("tab-13")
+
+    let created_event = mock_take(mut t)
+    let updated_event = mock_take(mut t)
+    let pinned_event = mock_take(mut t)
+    let discarded_event = mock_take(mut t)
+    let closed_event = mock_take(mut t)
+    assert created_event.sequence == .Some(3u64)
+    assert updated_event.sequence == .Some(4u64)
+    assert pinned_event.sequence == .Some(5u64)
+    assert discarded_event.sequence == .Some(6u64)
+    assert closed_event.sequence == .Some(7u64)
+
+    assert apply_envelope(mut state, move created_event)
+    assert state.tabs.len() == 13u64
+    assert state.rows[12].title == "Created Tab"
+    assert apply_envelope(mut state, move updated_event)
+    assert state.rows[12].title == "Updated Tab"
+    assert state.rows[12].status == .Sleeping
+    assert apply_envelope(mut state, move pinned_event)
+    assert state.tabs[12].pinned == .Some(true)
+    assert apply_envelope(mut state, move discarded_event)
+    assert state.tabs[12].discarded == .Some(true)
+    assert apply_envelope(mut state, move closed_event)
+    assert state.tabs.len() == 12u64
+    assert state.selected_id == "tab-1"
+}
+
+test "movement, activation, window focus and metrics events update state" {
+    let t = mock_connected()
+    let state = mock_state_from_transport(mut t)
+    assert t.emit_tab_moved("tab-1", MOCK_WINDOW_SECONDARY, 4u64)
+    assert t.emit_tab_activated("tab-1", MOCK_WINDOW_SECONDARY)
+    assert t.emit_window_focused(MOCK_WINDOW_SECONDARY)
+    let metrics = TabMetrics {
+        memory: .None
+        cpu: .Some(mock_metric(30u64, .Permille))
+    }
+    assert t.emit_metrics_updated("tab-1", metrics)
+
+    let moved = mock_take(mut t)
+    assert apply_envelope(mut state, move moved)
+    assert state.tabs[0].window_id == MOCK_WINDOW_SECONDARY
+    assert state.tabs[0].index == .Some(4u64)
+    assert state.rows[0].index_label == "05"
+
+    let activated = mock_take(mut t)
+    assert apply_envelope(mut state, move activated)
+    assert state.tabs[0].active == .Some(true)
+    assert state.tabs[10].active == .Some(false)
+    assert state.rows[0].status == .Active
+
+    let focused = mock_take(mut t)
+    assert apply_envelope(mut state, move focused)
+    assert state.focused_window == .Some(MOCK_WINDOW_SECONDARY)
+
+    let updated_metrics = mock_take(mut t)
+    assert apply_envelope(mut state, move updated_metrics)
+    assert state.rows[0].memory_label == "—"
+    assert state.rows[0].cpu_label == "3.0%"
+}
+
+test "disconnection is delivered, blocks new commands, and leaves TUI responsive" {
+    let t = mock_connected()
+    let state = mock_state_from_transport(mut t)
+    assert state.connected
+    assert t.disconnect(.BrowserClosed, .Some("browser exited"))
+    assert !t.connected
+    let disconnected = mock_take(mut t)
+    match disconnected.payload {
+        .Disconnected { reason, detail } => {
+            assert reason == .BrowserClosed
+            assert detail == .Some("browser exited")
+        }
+        _ => assert false
+    }
+    assert apply_envelope(mut state, move disconnected)
+    assert !state.connected
+    assert state.connection_label == "disconnected"
+    assert state.tabs.len() == 12u64
+
+    let app = tui.TestApp.new<Msg>(100u16, 30u16)
+    let _ = app.draw { mut v => draw(mut v, state) }
+    assert app.contains("LINK disconnected")
+    assert app.contains("Blood Language Guide")
+    assert tui.lint_layout(app.rt.view.decl, app.rt.laid).len() == 0u64
+
+    let key = terminal.Event.Key { code: 'j', mods: 0u8, kind: terminal.KEY_PRESS }
+    assert handle_key(mut state, key) == .Redraw
+    assert state.selected == 1u64
+
+    let outbound = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .RequestSnapshot
+        request_id: .Some(1u64)
+    }
+    match t.send_from_app(move outbound) {
+        .Err(error) => assert error.code == .Disconnected
+        .Ok(_) => assert false
+    }
+    assert !t.disconnect(.BrowserClosed, .None)
+}

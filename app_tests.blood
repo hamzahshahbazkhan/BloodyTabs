@@ -1,5 +1,20 @@
 namespace bloodytabs
 
+priv fn app_mock_state() -> AppState {
+    let transport = MockTransport.new_default()
+    let _ = transport.connect()
+    let state = AppState.new()
+    while true {
+        match transport.poll_to_app() {
+            .Some(envelope) => {
+                let _ = apply_envelope(mut state, move envelope)
+            }
+            .None => break
+        }
+    }
+    state
+}
+
 priv fn press_key(mut state: AppState, code: u32) -> tui.Action {
     let ev = terminal.Event.Key { code, mods: 0u8, kind: terminal.KEY_PRESS }
     handle_key(mut state, ev)
@@ -18,13 +33,14 @@ priv fn type_ascii(mut state: AppState, text: str) {
 }
 
 test "initial screen renders branded header, full table, count, and key bar" {
-    let state = AppState.new()
+    let state = app_mock_state()
     let app = tui.TestApp.new<Msg>(100u16, 30u16)
     let _ = app.draw { mut v => draw(mut v, state) }
     assert app.contains("BLOODYTABS")
     assert app.contains("MOCK DATA")
     assert app.contains("12 tabs")
     assert app.contains("mock fixture")
+    assert app.contains("LINK connected")
     assert app.contains("Idx")
     assert app.contains("Title")
     assert app.contains("Domain")
@@ -45,7 +61,7 @@ test "initial screen renders branded header, full table, count, and key bar" {
 }
 
 test "keyboard j, k, and arrow keys move selection" {
-    let state = AppState.new()
+    let state = app_mock_state()
     assert press_key(mut state, 'j') == .Redraw
     assert state.selected == 1u64
     assert press_key(mut state, terminal.KEY_DOWN) == .Redraw
@@ -59,7 +75,7 @@ test "keyboard j, k, and arrow keys move selection" {
 }
 
 test "search filters live, shows a clean empty state, and Escape clears then exits" {
-    let state = AppState.new()
+    let state = app_mock_state()
     let app = tui.TestApp.new<Msg>(100u16, 30u16)
     let _ = app.draw { mut v => draw(mut v, state) }
     assert !state.searching
@@ -74,7 +90,7 @@ test "search filters live, shows a clean empty state, and Escape clears then exi
     type_ascii(mut state, "github")
     assert state.query == "github"
     assert state.visible.len() == 1u64
-    assert state.tabs[state.selected].title == "GitHub · anomalyco/blood"
+    assert state.rows[state.selected].title == "GitHub · anomalyco/blood"
     let _ = app.draw { mut v => draw(mut v, state) }
     assert app.contains("github")
     assert app.contains("1 of 12 tabs")
@@ -103,7 +119,7 @@ test "search filters live, shows a clean empty state, and Escape clears then exi
 }
 
 test "Enter keeps an active filter while returning to navigation" {
-    let state = AppState.new()
+    let state = app_mock_state()
     let app = tui.TestApp.new<Msg>(100u16, 30u16)
     let _ = press_key(mut state, '/')
     type_ascii(mut state, "rust")
@@ -122,15 +138,15 @@ test "Enter keeps an active filter while returning to navigation" {
 }
 
 test "sorting by name keeps the selected record and updates the header" {
-    let state = AppState.new()
+    let state = app_mock_state()
     let app = tui.TestApp.new<Msg>(100u16, 30u16)
     assert select_row(mut state, 4u64)
-    let selected_title = state.tabs[state.selected].title.clone()
+    let selected_title = state.rows[state.selected].title.clone()
 
     assert press_key(mut state, 'n') == .Redraw
     assert state.sort == .NameAsc
     assert state.selected == 4u64
-    assert state.tabs[state.selected].title == selected_title
+    assert state.rows[state.selected].title == selected_title
     assert state.visible[state.selected_slot] == 4u64
     let _ = app.draw { mut v => draw(mut v, state) }
     assert app.contains("Title ↑")
@@ -144,7 +160,7 @@ test "sorting by name keeps the selected record and updates the header" {
     assert press_key(mut state, 'n') == .Redraw
     assert state.sort == .NameDesc
     assert state.selected == 4u64
-    assert state.tabs[state.selected].title == selected_title
+    assert state.rows[state.selected].title == selected_title
     assert state.visible[state.selected_slot] == 4u64
     let _ = app.draw { mut v => draw(mut v, state) }
     assert app.contains("Title ↓")
@@ -160,7 +176,7 @@ test "sorting by name keeps the selected record and updates the header" {
 }
 
 test "help overlay toggles and Escape closes it before exiting" {
-    let state = AppState.new()
+    let state = app_mock_state()
     let app = tui.TestApp.new<Msg>(100u16, 30u16)
     let _ = app.draw { mut v => draw(mut v, state) }
 
@@ -187,7 +203,7 @@ test "help overlay toggles and Escape closes it before exiting" {
 }
 
 test "resize keeps layout valid, adapts columns, and keeps selection visible" {
-    let state = AppState.new()
+    let state = app_mock_state()
     assert select_row(mut state, 11u64)
     let app = tui.TestApp.new<Msg>(100u16, 30u16)
     let _ = app.draw { mut v => draw(mut v, state) }
@@ -223,7 +239,7 @@ test "resize keeps layout valid, adapts columns, and keeps selection visible" {
 }
 
 test "clicking a visible row selects it" {
-    let state = AppState.new()
+    let state = app_mock_state()
     let app = tui.TestApp.new<Msg>(100u16, 30u16)
     let _ = app.draw { mut v => draw(mut v, state) }
     let clicked = app.click(12u16, 5u16)

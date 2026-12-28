@@ -1,0 +1,241 @@
+# BloodyTabs Browser Protocol
+
+**Version:** `1` (`PROTOCOL_VERSION` in `protocol.blood`)
+
+This document defines the browser-independent communication layer between
+BloodyTabs and browser adapters. The core application does not depend on
+Chromium, Firefox, or any transport. Native Messaging framing is a Milestone 3
+transport concern; this document defines the JSON message model carried over
+any transport.
+
+## 1. Envelope
+
+Every message is one JSON object:
+
+```json
+{
+  "version": 1,
+  "request_id": 42,
+  "sequence": 3,
+  "payload": {
+    "type": "activate_tab",
+    "tab_id": "tab-2"
+  },
+  "error": {
+    "code": "unsupported_capability",
+    "message": "activate_tab is not supported",
+    "tab_id": "tab-2"
+  }
+}
+```
+
+| Field | Required | Description |
+| --- | --- | --- |
+| `version` | Yes | Protocol version. Version `1` is the only version accepted by this implementation. Unsupported versions fail with `UnsupportedVersion`. |
+| `payload` | Yes | Tagged message payload. Its `type` field is the wire message type. |
+| `request_id` | No | Correlates commands/responses. Required for requests, commands, and `command_response`. |
+| `sequence` | No | Adapter-assigned monotonically increasing event/order number on emitted envelopes. |
+| `error` | No | Structured failure information, usually on command response failures or protocol-level error messages. |
+
+Missing optional envelope fields decode as absent (`None`). Unknown envelope
+keys, duplicate required fields, wrong types, and missing required fields are
+rejected. `error` and optional fields are omitted from encoded JSON when
+unset.
+
+## 2. Message types
+
+Message types are snake_case values in `payload.type`.
+
+### Connection and capabilities
+
+| Type | Direction | Payload fields | Purpose |
+| --- | --- | --- | --- |
+| `client_hello` | App -> adapter | `client_name`, `client_version` | Initial application identification. |
+| `browser_connected` | Adapter -> app | `browser_id`, `browser_name`, `adapter_name`, `capabilities` | Initial browser connection and capability report. |
+| `request_capabilities` | App -> adapter (request) | none | Ask for current capabilities. |
+| `capabilities_report` | Adapter -> app | `capabilities` | Capability discovery response. |
+| `disconnected` | Adapter -> app | `reason`, optional `detail` | Connection closed; reasons are `browser_closed`, `transport_closed`, `app_shutdown`, `protocol_error`. |
+
+### Snapshots and lifecycle events
+
+| Type | Payload fields | Purpose |
+| --- | --- | --- |
+| `request_snapshot` | none | Request a full tab snapshot. |
+| `tab_snapshot` | `tabs` | Full replacement snapshot; commonly also the response to `request_snapshot`. |
+| `tab_created` | `tab` | A new tab exists. |
+| `tab_updated` | `tab` | Full updated tab record. |
+| `tab_activated` | `tab_id`, `window_id` | Tab became active in a window. |
+| `tab_closed` | `tab_id` | Tab was closed. |
+| `tab_moved` | `tab_id`, `window_id`, `index` | Tab moved to a window/index. |
+| `tab_pinned` | `tab_id`, `pinned` | Pin state changed. |
+| `tab_discarded` | `tab_id`, `discarded` | Discard/sleep state changed. |
+| `window_focused` | `window_id` | Browser window became focused. |
+| `metrics_updated` | `tab_id`, `metrics` | New optional resource metric samples. |
+
+### Commands and responses
+
+Commands require `request_id`.
+
+| Type | Payload fields | Purpose |
+| --- | --- | --- |
+| `activate_tab` | `tab_id` | Activate a tab. |
+| `close_tab` | `tab_id` | Close a tab. |
+| `move_tab` | `tab_id`, `window_id`, `index` | Move a tab. |
+| `set_pinned` | `tab_id`, `pinned` | Pin or unpin a tab. |
+| `set_discarded` | `tab_id`, `discarded` | Discard or wake a tab. |
+| `focus_window` | `window_id` | Focus a browser window. |
+| `command_response` | `ok`, optional `message` | Correlated response to a command; failures also carry `error`. |
+| `error` | `error` | Adapter-originated error notification. |
+
+## 3. Browser-independent tab model
+
+`tab.blood` defines `Tab`:
+
+```json
+{
+  "id": "tab-1",
+  "browser_id": "mock-chromium",
+  "window_id": "window-1",
+  "index": 0,
+  "title": "Blood Language Guide",
+  "url": "https://docs.blood-lang.org/guide",
+  "domain": "docs.blood-lang.org",
+  "favicon": {
+    "url": "https://docs.blood-lang.org/favicon.ico",
+    "mime_type": "image/x-icon",
+    "width": 16,
+    "height": 16
+  },
+  "active": true,
+  "pinned": false,
+  "discarded": false,
+  "audible": false,
+  "loading": false,
+  "last_accessed_ms": 1767000000000,
+  "metrics": {
+    "memory": {
+      "value": 155189248,
+      "unit": "bytes",
+      "scope": "tab",
+      "timestamp_ms": 1767000000000,
+      "estimated": false,
+      "shared": false
+    },
+    "cpu": {
+      "value": 24,
+      "unit": "permille",
+      "scope": "tab",
+      "timestamp_ms": 1767000000000,
+      "estimated": false,
+      "shared": false
+    }
+  }
+}
+```
+
+Required fields: `id`, `browser_id`, `window_id`.
+
+All other fields are optional and decode as `None` when absent or `null`:
+
+- `index`, `title`, `url`, `domain`, `favicon`
+- `active`, `pinned`, `discarded`, `audible`, `loading`
+- `last_accessed_ms`, `metrics`
+
+Unavailable information is never replaced with fabricated defaults. The TUI
+displays placeholders such as `Untitled` and `—` when optional data is absent.
+Metric absence is also `None`; an absent metric is distinct from a measured
+zero. `MetricSample` records value, unit (`bytes` or `permille`), scope (`tab`,
+`window`, `process`, `browser`, `unknown`), timestamp, and `estimated`/`shared`
+flags so future process-wide metrics are not misrepresented as exact per-tab
+measurements.
+
+## 4. Capabilities
+
+`Capabilities` is required on `browser_connected` and `capabilities_report`:
+
+```json
+{
+  "tab_events": true,
+  "tab_snapshot": true,
+  "activate_tab": true,
+  "close_tab": true,
+  "move_tab": true,
+  "pin_tab": true,
+  "discard_tab": true,
+  "focus_window": true,
+  "resource_metrics": true,
+  "favicon_metadata": true,
+  "last_accessed": true
+}
+```
+
+A command for a capability reported as `false` fails with
+`unsupported_capability`; it is not silently ignored.
+
+## 5. Errors, validation, and timeouts
+
+Error codes:
+
+- `invalid_message`
+- `invalid_json`
+- `unsupported_protocol_version`
+- `missing_field`
+- `unknown_message_type`
+- `disconnected`
+- `request_timeout`
+- `command_failed`
+- `stale_tab_id`
+- `unsupported_capability`
+- `internal_error`
+
+Decode classification (`decode_message`):
+
+- Syntax errors -> `DecodeError.InvalidJson`
+- Non-object root / wrong types / unknown or duplicate fields -> `DecodeError.InvalidMessage`
+- Missing required fields -> `DecodeError.MissingField`
+- Version other than `1` -> `DecodeError.UnsupportedVersion`
+- Unknown `payload.type` -> `DecodeError.UnknownMessageType`
+- Missing `request_id` on requests/commands/responses -> `DecodeError.MissingField { field: "request_id" }`
+
+The package-internal `RequestTracker` helpers correlate non-blocking requests
+with timeouts:
+
+- `request_tracker_new(timeout_ms)`
+- `request_tracker_begin(tracker, now_ms) -> request_id` records a deadline.
+- `request_tracker_complete(tracker, request_id) -> bool` removes a completed request.
+- `request_tracker_take_expired(tracker, now_ms) -> Option<u64>` surfaces the
+  first expired request so callers can produce a `request_timeout` error
+  without blocking the UI.
+- `request_tracker_pending_count(tracker) -> u64`
+
+A disconnected adapter rejects new application messages with `disconnected`.
+The TUI keeps its last cached tab snapshot and remains responsive while showing
+the disconnected link state.
+
+## 6. Mock adapter
+
+`mock_adapter.blood` provides `MockTransport`, a deterministic in-memory adapter
+using the exact same v1 envelope and validation code as real adapters.
+
+It supports:
+
+- `connect()` -> queues `browser_connected` and a full `tab_snapshot`.
+- `poll_to_app()` / `poll_raw_to_app()` -> returns queued envelopes as typed or encoded JSON.
+- `send_from_app(envelope)` / `send_raw_from_app(json)` -> validates, processes requests/commands, and queues responses.
+- Lifecycle emitters: `emit_tab_created`, `emit_tab_updated`, `emit_tab_activated`, `emit_tab_closed`, `emit_tab_moved`, `emit_tab_pinned`, `emit_tab_discarded`, `emit_window_focused`, `emit_metrics_updated`.
+- `disconnect(reason, detail)` -> emits `disconnected` and rejects further sends.
+- `advance(delta_ms)` / `advance_to(now_ms)` -> deterministic virtual clock for delayed responses and timeout tests.
+- `MockOptions`: capabilities override, `response_delay_ms`, and `fail_commands`.
+
+Simulated failures:
+
+- **Failed command:** `fail_commands: true` returns `command_failed` with `ok: false`.
+- **Stale tab ID:** commands targeting a missing/closed tab return `stale_tab_id` with `error.tab_id`.
+- **Unsupported capability:** commands whose capability flag is `false` return `unsupported_capability`.
+- **Delayed response:** `response_delay_ms > 0` holds responses until the virtual clock advances.
+- **Disconnection:** `disconnect(...)` emits `disconnected`; later sends return `disconnected`.
+- **Invalid incoming JSON:** `send_raw_from_app(...)` returns the mapped protocol error and queues nothing.
+
+The fixture lives in `mock.blood`; it is explicitly synthetic and separate from
+real browser data. The TUI consumes the mock adapter's `browser_connected` and
+`tab_snapshot` envelopes at startup rather than reading fixture internals.

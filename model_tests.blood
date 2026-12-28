@@ -1,38 +1,109 @@
 namespace bloodytabs
 
-test "mock dataset is clearly synthetic and complete" {
+priv fn model_mock_state() -> AppState {
+    let transport = MockTransport.new_default()
+    let _ = transport.connect()
+    let state = AppState.new()
+    while true {
+        match transport.poll_to_app() {
+            .Some(envelope) => {
+                let _ = apply_envelope(mut state, move envelope)
+            }
+            .None => break
+        }
+    }
+    state
+}
+
+test "mock fixture is browser-neutral and complete" {
     let tabs = mock_tabs()
     assert tabs.len() == 12u64
     for tab in tabs {
-        assert tab.index_label.len() > 0
-        assert tab.title.len() > 0
-        assert tab.domain.len() > 0
-        assert tab.memory_label.len() > 0
-        assert tab.cpu_label.len() > 0
-        assert status_text(tab.status).len() > 0
+        assert tab.id.len() > 0
+        assert tab.browser_id == MOCK_BROWSER_ID
+        assert tab.window_id.len() > 0
+        assert tab.title is .Some(_)
+        assert tab.url is .Some(_)
+        assert tab.domain is .Some(_)
+        assert tab.metrics is .Some(_)
     }
-    assert tabs[0].title == "Blood Language Guide"
-    assert tabs[5].status == .Audible
-    assert tabs[11].status == .Sleeping
+    assert tabs[0].title == .Some("Blood Language Guide")
+    assert tabs[0].domain == .Some("docs.blood-lang.org")
+    assert tabs[0].favicon is .Some(_)
+    assert tabs[1].pinned == .Some(true)
+    assert tabs[2].last_accessed_ms is .None
+    assert tabs[3].favicon is .None
+    assert tabs[5].audible == .Some(true)
+    assert tabs[11].discarded == .Some(true)
 }
 
-test "search filters mock records case-insensitively" {
-    let state = AppState.new()
-    assert state.tabs_label == "12 tabs"
+test "app state consumes mock adapter snapshot" {
+    let state = model_mock_state()
+    assert state.connected
+    assert state.connection_label == "connected"
+    assert state.browser_id == MOCK_BROWSER_ID
+    assert state.browser_label == MOCK_BROWSER_NAME
+    assert state.adapter_label == MOCK_ADAPTER_NAME
+    assert state.capabilities is .Some(_)
+    assert state.tabs.len() == 12u64
+    assert state.rows.len() == 12u64
     assert state.visible.len() == 12u64
+    assert state.tabs_label == "12 tabs"
+    assert state.rows[0].title == "Blood Language Guide"
+    assert state.rows[0].domain == "docs.blood-lang.org"
+    assert state.rows[0].memory_label == "148 MB"
+    assert state.rows[0].cpu_label == "2.4%"
+    assert state.rows[0].status == .Active
+    assert state.rows[5].status == .Audible
+    assert state.rows[6].status == .Sleeping
+}
 
+test "unavailable tab values are explicit and render as placeholders" {
+    let transport = MockTransport.new_default()
+    let _ = transport.connect()
+    let state = AppState.new()
+    while true {
+        match transport.poll_to_app() {
+            .Some(envelope) => {
+                let _ = apply_envelope(mut state, move envelope)
+            }
+            .None => break
+        }
+    }
+    let minimal = Tab {
+        id: "tab-min"
+        browser_id: MOCK_BROWSER_ID
+        window_id: MOCK_WINDOW_PRIMARY
+    }
+    let created = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabCreated { tab: minimal }
+    }
+    assert apply_envelope(mut state, move created)
+    assert state.tabs.len() == 13u64
+    let row = state.rows[12]
+    assert row.title == "Untitled"
+    assert row.domain == "—"
+    assert row.memory_label == "—"
+    assert row.cpu_label == "—"
+    assert row.status == .Unknown
+}
+
+test "search filters browser-independent rows case-insensitively" {
+    let state = model_mock_state()
     state.query = "github"
     rebuild_visible(mut state)
     assert state.visible.len() == 1u64
-    assert state.tabs[state.visible[0]].title.contains("GitHub")
+    assert state.rows[state.visible[0]].title.contains("GitHub")
     assert state.selected == state.visible[0]
+    assert state.selected_id == "tab-2"
     assert state.tabs_label == "1 of 12 tabs"
 
     state.query = "SLEEPING"
     rebuild_visible(mut state)
     assert state.visible.len() == 3u64
     for i in 0..state.visible.len() {
-        assert state.tabs[state.visible[i]].status == .Sleeping
+        assert state.rows[state.visible[i]].status == .Sleeping
     }
 
     state.query = "no-such-tab"
@@ -47,45 +118,50 @@ test "search filters mock records case-insensitively" {
 }
 
 test "name sort updates ordering without corrupting selected record" {
-    let state = AppState.new()
+    let state = model_mock_state()
     assert select_row(mut state, 4u64)
-    let selected_title = state.tabs[state.selected].title.clone()
+    let selected_id = state.selected_id.clone()
+    let selected_title = state.rows[state.selected].title.clone()
 
     cycle_sort(mut state)
     assert state.sort == .NameAsc
+    assert state.selected_id == selected_id
     assert state.selected == 4u64
     assert state.selected_slot < state.visible.len()
     assert state.visible[state.selected_slot] == 4u64
-    assert state.tabs[state.selected].title == selected_title
+    assert state.rows[state.selected].title == selected_title
     assert state.visible[0] == 0u64
     assert state.visible[11] == 5u64
 
     cycle_sort(mut state)
     assert state.sort == .NameDesc
+    assert state.selected_id == selected_id
     assert state.selected == 4u64
     assert state.visible[state.selected_slot] == 4u64
-    assert state.tabs[state.selected].title == selected_title
+    assert state.rows[state.selected].title == selected_title
     assert state.visible[0] == 5u64
     assert state.visible[11] == 0u64
 
     cycle_sort(mut state)
     assert state.sort == .Manual
+    assert state.selected_id == selected_id
     assert state.selected == 4u64
     assert state.selected_slot == 4u64
-    assert state.tabs[state.selected].title == selected_title
     for i in 0..12u64 {
         assert state.visible[i] == i
     }
 }
 
 test "selection movement clamps at both ends" {
-    let state = AppState.new()
+    let state = model_mock_state()
     assert !move_selection(mut state, -1i64)
     assert state.selected == 0u64
     assert move_selection(mut state, 1i64)
     assert state.selected == 1u64
+    assert state.selected_id == "tab-2"
     assert move_selection(mut state, -1i64)
     assert state.selected == 0u64
+    assert state.selected_id == "tab-1"
     for _ in 0..20u64 {
         let _ = move_selection(mut state, 1i64)
     }
@@ -95,14 +171,68 @@ test "selection movement clamps at both ends" {
 }
 
 test "selecting a filtered-out row is rejected" {
-    let state = AppState.new()
+    let state = model_mock_state()
     assert select_row(mut state, 5u64)
     state.query = "github"
     rebuild_visible(mut state)
     assert state.selected == 1u64
+    assert state.selected_id == "tab-2"
     assert state.selected_slot == 0u64
     assert !select_row(mut state, 0u64)
     assert !select_row(mut state, 5u64)
     assert state.selected == 1u64
     assert state.selected_slot == 0u64
+}
+
+test "adapter updates keep selection stable by tab id" {
+    let state = model_mock_state()
+    assert select_row(mut state, 4u64)
+    let original_id = state.selected_id.clone()
+
+    let updated = Tab {
+        id: "tab-5"
+        browser_id: MOCK_BROWSER_ID
+        window_id: MOCK_WINDOW_PRIMARY
+        index: .Some(4u64)
+        title: .Some("Linear · Renamed")
+        url: .Some("https://linear.app/issues")
+        domain: .Some("linear.app")
+        active: .Some(false)
+        pinned: .Some(false)
+        discarded: .Some(true)
+        audible: .Some(false)
+        loading: .Some(false)
+        last_accessed_ms: .Some(MOCK_METRIC_TIMESTAMP_MS)
+        metrics: mock_metrics_for_test()
+    }
+    let event = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabUpdated { tab: updated }
+    }
+    assert apply_envelope(mut state, move event)
+    assert state.selected_id == original_id
+    assert state.selected == 4u64
+    assert state.rows[4].title == "Linear · Renamed"
+    assert state.rows[4].status == .Sleeping
+}
+
+priv fn mock_metrics_for_test() -> Option<TabMetrics> {
+    .Some(TabMetrics {
+        memory: .Some(MetricSample {
+            value: 200u64 * 1048576u64
+            unit: .Bytes
+            scope: .Tab
+            timestamp_ms: MOCK_METRIC_TIMESTAMP_MS
+            estimated: false
+            shared: false
+        })
+        cpu: .Some(MetricSample {
+            value: 12u64
+            unit: .Permille
+            scope: .Tab
+            timestamp_ms: MOCK_METRIC_TIMESTAMP_MS
+            estimated: false
+            shared: false
+        })
+    })
 }

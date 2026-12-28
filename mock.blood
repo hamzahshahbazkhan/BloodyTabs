@@ -1,157 +1,252 @@
 namespace bloodytabs
 
-/// Synthetic tab state used only by Milestone 1. No browser process feeds these
-/// records; `mock_tabs()` is a fixed, self-contained fixture.
-@derive(Copy, Eq, Show)
-pub enum TabStatus {
-    Active,
-    Idle,
-    Sleeping,
-    Audible,
-}
+/// Fixed browser-neutral fixture used by the Milestone 2 mock adapter.
+/// Values are clearly synthetic and never come from a real browser process.
+pub const MOCK_BROWSER_ID: str = "mock-chromium"
+pub const MOCK_BROWSER_NAME: str = "Mock Chromium"
+pub const MOCK_ADAPTER_NAME: str = "bloodytabs-mock-adapter"
+pub const MOCK_WINDOW_PRIMARY: str = "window-1"
+pub const MOCK_WINDOW_SECONDARY: str = "window-2"
+pub const MOCK_METRIC_TIMESTAMP_MS: u64 = 1_767_000_000_000u64
 
-pub struct MockTab {
-    pub id: u64,
-    pub index_label: str,
-    pub title: str,
-    pub domain: str,
-    pub memory_label: str,
-    pub cpu_label: str,
-    pub cpu_tenths: u64,
-    pub status: TabStatus,
-}
-
-pub fn status_text(status: TabStatus) -> str {
-    match status {
-        .Active => "Active",
-        .Idle => "Idle",
-        .Sleeping => "Sleeping",
-        .Audible => "Audible",
+priv fn sample_metric(
+    value: u64,
+    unit: MetricUnit,
+    scope: MetricScope,
+    estimated: bool,
+    shared: bool,
+) -> MetricSample {
+    MetricSample {
+        value
+        unit
+        scope
+        timestamp_ms: MOCK_METRIC_TIMESTAMP_MS
+        estimated
+        shared
     }
 }
 
-/// Mock records intentionally ordered by hand so that sorting changes are visible.
-pub fn mock_tabs() -> Vec<MockTab> {
-    let tabs: Vec<MockTab> = Vec.with_capacity(12u64)
-    tabs.push(MockTab {
-        id: 1u64
-        index_label: "01"
-        title: "Blood Language Guide"
-        domain: "docs.blood-lang.org"
-        memory_label: "148 MB"
-        cpu_label: "2.4%"
-        cpu_tenths: 24u64
-        status: .Active
+priv fn mock_metrics(memory_mb: u64, cpu_permille: u64) -> Option<TabMetrics> {
+    .Some(TabMetrics {
+        memory: .Some(sample_metric(memory_mb * 1048576u64, .Bytes, .Tab, false, false))
+        cpu: .Some(sample_metric(cpu_permille, .Permille, .Tab, false, false))
     })
-    tabs.push(MockTab {
-        id: 2u64
-        index_label: "02"
-        title: "GitHub · anomalyco/blood"
-        domain: "github.com"
-        memory_label: "96 MB"
-        cpu_label: "0.8%"
-        cpu_tenths: 8u64
-        status: .Idle
+}
+
+priv fn mock_favicon(domain: str) -> Option<FaviconMetadata> {
+    .Some(FaviconMetadata {
+        url: .Some("https://${domain}/favicon.ico")
+        mime_type: .Some("image/x-icon")
+        width: .Some(16u16)
+        height: .Some(16u16)
     })
-    tabs.push(MockTab {
-        id: 3u64
-        index_label: "03"
-        title: "Hacker News"
-        domain: "news.ycombinator.com"
-        memory_label: "44 MB"
-        cpu_label: "0.2%"
-        cpu_tenths: 2u64
-        status: .Idle
+}
+
+pub fn mock_tabs() -> Vec<Tab> {
+    let tabs: Vec<Tab> = Vec.with_capacity(12u64)
+    tabs.push(Tab {
+        id: "tab-1"
+        browser_id: MOCK_BROWSER_ID
+        window_id: MOCK_WINDOW_PRIMARY
+        index: .Some(0u64)
+        title: .Some("Blood Language Guide")
+        url: .Some("https://docs.blood-lang.org/guide")
+        domain: .Some("docs.blood-lang.org")
+        favicon: mock_favicon("docs.blood-lang.org")
+        active: .Some(true)
+        pinned: .Some(false)
+        discarded: .Some(false)
+        audible: .Some(false)
+        loading: .Some(false)
+        last_accessed_ms: .Some(MOCK_METRIC_TIMESTAMP_MS)
+        metrics: mock_metrics(148u64, 24u64)
     })
-    tabs.push(MockTab {
-        id: 4u64
-        index_label: "04"
-        title: "Terminal Graphics Protocols"
-        domain: "sw.kovidgoyal.net"
-        memory_label: "118 MB"
-        cpu_label: "3.1%"
-        cpu_tenths: 31u64
-        status: .Active
+    tabs.push(Tab {
+        id: "tab-2"
+        browser_id: MOCK_BROWSER_ID
+        window_id: MOCK_WINDOW_PRIMARY
+        index: .Some(1u64)
+        title: .Some("GitHub · anomalyco/blood")
+        url: .Some("https://github.com/anomalyco/blood")
+        domain: .Some("github.com")
+        favicon: mock_favicon("github.com")
+        active: .Some(false)
+        pinned: .Some(true)
+        discarded: .Some(false)
+        audible: .Some(false)
+        loading: .Some(false)
+        last_accessed_ms: .Some(MOCK_METRIC_TIMESTAMP_MS)
+        metrics: mock_metrics(96u64, 8u64)
     })
-    tabs.push(MockTab {
-        id: 5u64
-        index_label: "05"
-        title: "Linear · Active Issues"
-        domain: "linear.app"
-        memory_label: "214 MB"
-        cpu_label: "1.2%"
-        cpu_tenths: 12u64
-        status: .Idle
+    tabs.push(Tab {
+        id: "tab-3"
+        browser_id: MOCK_BROWSER_ID
+        window_id: MOCK_WINDOW_PRIMARY
+        index: .Some(2u64)
+        title: .Some("Hacker News")
+        url: .Some("https://news.ycombinator.com/")
+        domain: .Some("news.ycombinator.com")
+        favicon: mock_favicon("news.ycombinator.com")
+        active: .Some(false)
+        pinned: .Some(false)
+        discarded: .Some(false)
+        audible: .Some(false)
+        loading: .Some(false)
+        last_accessed_ms: .None
+        metrics: mock_metrics(44u64, 2u64)
     })
-    tabs.push(MockTab {
-        id: 6u64
-        index_label: "06"
-        title: "YouTube Music"
-        domain: "music.youtube.com"
-        memory_label: "386 MB"
-        cpu_label: "5.6%"
-        cpu_tenths: 56u64
-        status: .Audible
+    tabs.push(Tab {
+        id: "tab-4"
+        browser_id: MOCK_BROWSER_ID
+        window_id: MOCK_WINDOW_PRIMARY
+        index: .Some(3u64)
+        title: .Some("Terminal Graphics Protocols")
+        url: .Some("https://sw.kovidgoyal.net/kitty/graphics-protocol/")
+        domain: .Some("sw.kovidgoyal.net")
+        favicon: .None
+        active: .Some(false)
+        pinned: .Some(false)
+        discarded: .Some(false)
+        audible: .Some(false)
+        loading: .Some(false)
+        last_accessed_ms: .Some(MOCK_METRIC_TIMESTAMP_MS)
+        metrics: mock_metrics(118u64, 31u64)
     })
-    tabs.push(MockTab {
-        id: 7u64
-        index_label: "07"
-        title: "Wikipedia"
-        domain: "en.wikipedia.org"
-        memory_label: "52 MB"
-        cpu_label: "0.0%"
-        cpu_tenths: 0u64
-        status: .Sleeping
+    tabs.push(Tab {
+        id: "tab-5"
+        browser_id: MOCK_BROWSER_ID
+        window_id: MOCK_WINDOW_PRIMARY
+        index: .Some(4u64)
+        title: .Some("Linear · Active Issues")
+        url: .Some("https://linear.app/issues")
+        domain: .Some("linear.app")
+        favicon: mock_favicon("linear.app")
+        active: .Some(false)
+        pinned: .Some(false)
+        discarded: .Some(false)
+        audible: .Some(false)
+        loading: .Some(false)
+        last_accessed_ms: .Some(MOCK_METRIC_TIMESTAMP_MS)
+        metrics: mock_metrics(214u64, 12u64)
     })
-    tabs.push(MockTab {
-        id: 8u64
-        index_label: "08"
-        title: "Figma · BloodyTabs Mockups"
-        domain: "figma.com"
-        memory_label: "278 MB"
-        cpu_label: "1.8%"
-        cpu_tenths: 18u64
-        status: .Idle
+    tabs.push(Tab {
+        id: "tab-6"
+        browser_id: MOCK_BROWSER_ID
+        window_id: MOCK_WINDOW_PRIMARY
+        index: .Some(5u64)
+        title: .Some("YouTube Music")
+        url: .Some("https://music.youtube.com/")
+        domain: .Some("music.youtube.com")
+        favicon: mock_favicon("music.youtube.com")
+        active: .Some(false)
+        pinned: .Some(false)
+        discarded: .Some(false)
+        audible: .Some(true)
+        loading: .Some(false)
+        last_accessed_ms: .Some(MOCK_METRIC_TIMESTAMP_MS)
+        metrics: mock_metrics(386u64, 56u64)
     })
-    tabs.push(MockTab {
-        id: 9u64
-        index_label: "09"
-        title: "Proton Mail"
-        domain: "mail.proton.me"
-        memory_label: "88 MB"
-        cpu_label: "0.4%"
-        cpu_tenths: 4u64
-        status: .Idle
+    tabs.push(Tab {
+        id: "tab-7"
+        browser_id: MOCK_BROWSER_ID
+        window_id: MOCK_WINDOW_PRIMARY
+        index: .Some(6u64)
+        title: .Some("Wikipedia")
+        url: .Some("https://en.wikipedia.org/")
+        domain: .Some("en.wikipedia.org")
+        favicon: mock_favicon("en.wikipedia.org")
+        active: .Some(false)
+        pinned: .Some(false)
+        discarded: .Some(true)
+        audible: .Some(false)
+        loading: .Some(false)
+        last_accessed_ms: .Some(MOCK_METRIC_TIMESTAMP_MS)
+        metrics: mock_metrics(52u64, 0u64)
     })
-    tabs.push(MockTab {
-        id: 10u64
-        index_label: "10"
-        title: "MDN Web Docs"
-        domain: "developer.mozilla.org"
-        memory_label: "74 MB"
-        cpu_label: "0.0%"
-        cpu_tenths: 0u64
-        status: .Sleeping
+    tabs.push(Tab {
+        id: "tab-8"
+        browser_id: MOCK_BROWSER_ID
+        window_id: MOCK_WINDOW_PRIMARY
+        index: .Some(7u64)
+        title: .Some("Figma · BloodyTabs Mockups")
+        url: .Some("https://figma.com/file/bloodytabs")
+        domain: .Some("figma.com")
+        favicon: mock_favicon("figma.com")
+        active: .Some(false)
+        pinned: .Some(false)
+        discarded: .Some(false)
+        audible: .Some(false)
+        loading: .Some(false)
+        last_accessed_ms: .Some(MOCK_METRIC_TIMESTAMP_MS)
+        metrics: mock_metrics(278u64, 18u64)
     })
-    tabs.push(MockTab {
-        id: 11u64
-        index_label: "11"
-        title: "Localhost · BloodyTabs Dev"
-        domain: "localhost:3000"
-        memory_label: "134 MB"
-        cpu_label: "0.9%"
-        cpu_tenths: 9u64
-        status: .Active
+    tabs.push(Tab {
+        id: "tab-9"
+        browser_id: MOCK_BROWSER_ID
+        window_id: MOCK_WINDOW_SECONDARY
+        index: .Some(0u64)
+        title: .Some("Proton Mail")
+        url: .Some("https://mail.proton.me/")
+        domain: .Some("mail.proton.me")
+        favicon: mock_favicon("mail.proton.me")
+        active: .Some(false)
+        pinned: .Some(false)
+        discarded: .Some(false)
+        audible: .Some(false)
+        loading: .Some(false)
+        last_accessed_ms: .Some(MOCK_METRIC_TIMESTAMP_MS)
+        metrics: mock_metrics(88u64, 4u64)
     })
-    tabs.push(MockTab {
-        id: 12u64
-        index_label: "12"
-        title: "Rust std::collections"
-        domain: "doc.rust-lang.org"
-        memory_label: "66 MB"
-        cpu_label: "0.0%"
-        cpu_tenths: 0u64
-        status: .Sleeping
+    tabs.push(Tab {
+        id: "tab-10"
+        browser_id: MOCK_BROWSER_ID
+        window_id: MOCK_WINDOW_SECONDARY
+        index: .Some(1u64)
+        title: .Some("MDN Web Docs")
+        url: .Some("https://developer.mozilla.org/")
+        domain: .Some("developer.mozilla.org")
+        favicon: mock_favicon("developer.mozilla.org")
+        active: .Some(false)
+        pinned: .Some(false)
+        discarded: .Some(true)
+        audible: .Some(false)
+        loading: .Some(false)
+        last_accessed_ms: .Some(MOCK_METRIC_TIMESTAMP_MS)
+        metrics: mock_metrics(74u64, 0u64)
+    })
+    tabs.push(Tab {
+        id: "tab-11"
+        browser_id: MOCK_BROWSER_ID
+        window_id: MOCK_WINDOW_SECONDARY
+        index: .Some(2u64)
+        title: .Some("Localhost · BloodyTabs Dev")
+        url: .Some("http://localhost:3000/")
+        domain: .Some("localhost:3000")
+        favicon: .None
+        active: .Some(true)
+        pinned: .Some(false)
+        discarded: .Some(false)
+        audible: .Some(false)
+        loading: .Some(false)
+        last_accessed_ms: .Some(MOCK_METRIC_TIMESTAMP_MS)
+        metrics: mock_metrics(134u64, 9u64)
+    })
+    tabs.push(Tab {
+        id: "tab-12"
+        browser_id: MOCK_BROWSER_ID
+        window_id: MOCK_WINDOW_SECONDARY
+        index: .Some(3u64)
+        title: .Some("Rust std::collections")
+        url: .Some("https://doc.rust-lang.org/std/collections/")
+        domain: .Some("doc.rust-lang.org")
+        favicon: mock_favicon("doc.rust-lang.org")
+        active: .Some(false)
+        pinned: .Some(false)
+        discarded: .Some(true)
+        audible: .Some(false)
+        loading: .Some(false)
+        last_accessed_ms: .Some(MOCK_METRIC_TIMESTAMP_MS)
+        metrics: mock_metrics(66u64, 0u64)
     })
     tabs
 }

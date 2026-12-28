@@ -1,0 +1,341 @@
+namespace bloodytabs
+
+/// Current BloodyTabs browser protocol version. Envelope-level version checks
+/// let future adapters evolve without silently changing v1 semantics.
+pub const PROTOCOL_VERSION: u16 = 1u16
+
+@derive(std.Json, std.Eq, std.Show, Copy)
+@std.Json(rename_all: "snake_case")
+pub enum ErrorCode {
+    InvalidMessage,
+    InvalidJson,
+    UnsupportedProtocolVersion,
+    MissingField,
+    UnknownMessageType,
+    Disconnected,
+    RequestTimeout,
+    CommandFailed,
+    StaleTabId,
+    UnsupportedCapability,
+    InternalError,
+}
+
+@derive(std.Json, std.Eq, std.Show)
+@std.Json(deny_unknown_fields, rename_all: "snake_case")
+pub struct ProtocolError {
+    pub code: ErrorCode
+    pub message: str
+    @std.Json(omit_empty)
+    pub tab_id: Option<str> = .None
+    @std.Json(omit_empty)
+    pub field: Option<str> = .None
+}
+
+@derive(std.Json, std.Eq, std.Show, Copy)
+@std.Json(rename_all: "snake_case")
+pub enum DisconnectReason {
+    BrowserClosed,
+    TransportClosed,
+    AppShutdown,
+    ProtocolError,
+}
+
+/// Wire payload union. `type` is the message type tag on the wire.
+@derive(std.Json, std.Eq, std.Show)
+@std.Json(tag: "type", rename_all: "snake_case", deny_unknown_fields)
+pub enum MessagePayload {
+    ClientHello { client_name: str, client_version: str },
+    BrowserConnected {
+        browser_id: str
+        browser_name: str
+        adapter_name: str
+        capabilities: Capabilities
+    },
+    RequestCapabilities,
+    CapabilitiesReport { capabilities: Capabilities },
+    RequestSnapshot,
+    TabSnapshot { tabs: Vec<Tab> },
+    TabCreated { tab: Tab },
+    TabUpdated { tab: Tab },
+    TabActivated { tab_id: str, window_id: str },
+    TabClosed { tab_id: str },
+    TabMoved { tab_id: str, window_id: str, index: u64 },
+    TabPinned { tab_id: str, pinned: bool },
+    TabDiscarded { tab_id: str, discarded: bool },
+    WindowFocused { window_id: str },
+    MetricsUpdated { tab_id: str, metrics: TabMetrics },
+    ActivateTab { tab_id: str },
+    CloseTab { tab_id: str },
+    MoveTab { tab_id: str, window_id: str, index: u64 },
+    SetPinned { tab_id: str, pinned: bool },
+    SetDiscarded { tab_id: str, discarded: bool },
+    FocusWindow { window_id: str },
+    CommandResponse {
+        ok: bool
+        @std.Json(omit_empty)
+        message: Option<str> = .None
+    },
+    Error { error: ProtocolError },
+    Disconnected {
+        reason: DisconnectReason
+        @std.Json(omit_empty)
+        detail: Option<str> = .None
+    },
+}
+
+/// Every protocol message carries `version`, a typed `payload`, and optional
+/// `request_id` (commands/responses), `sequence` (adapter event order), and
+/// `error` (failure details).
+@derive(std.Json, std.Eq, std.Show)
+@std.Json(deny_unknown_fields, rename_all: "snake_case")
+pub struct Envelope {
+    pub version: u16
+    pub payload: MessagePayload
+    @std.Json(omit_empty)
+    pub request_id: Option<u64> = .None
+    @std.Json(omit_empty)
+    pub sequence: Option<u64> = .None
+    @std.Json(omit_empty)
+    pub error: Option<ProtocolError> = .None
+}
+
+@derive(std.Eq, std.Show)
+pub enum DecodeError {
+    InvalidJson { detail: str }
+    UnsupportedVersion { version: u16 }
+    MissingField { field: str }
+    UnknownMessageType { kind: str }
+    InvalidMessage { detail: str }
+}
+
+pub fn is_supported_version(version: u16) -> bool {
+    version == PROTOCOL_VERSION
+}
+
+priv fn is_known_message_type(kind: str) -> bool {
+    kind == "client_hello"
+        || kind == "browser_connected"
+        || kind == "request_capabilities"
+        || kind == "capabilities_report"
+        || kind == "request_snapshot"
+        || kind == "tab_snapshot"
+        || kind == "tab_created"
+        || kind == "tab_updated"
+        || kind == "tab_activated"
+        || kind == "tab_closed"
+        || kind == "tab_moved"
+        || kind == "tab_pinned"
+        || kind == "tab_discarded"
+        || kind == "window_focused"
+        || kind == "metrics_updated"
+        || kind == "activate_tab"
+        || kind == "close_tab"
+        || kind == "move_tab"
+        || kind == "set_pinned"
+        || kind == "set_discarded"
+        || kind == "focus_window"
+        || kind == "command_response"
+        || kind == "error"
+        || kind == "disconnected"
+}
+
+priv fn requires_request_id(payload: MessagePayload) -> bool {
+    match payload {
+        .RequestCapabilities => true
+        .RequestSnapshot => true
+        .ActivateTab { .. } => true
+        .CloseTab { .. } => true
+        .MoveTab { .. } => true
+        .SetPinned { .. } => true
+        .SetDiscarded { .. } => true
+        .FocusWindow { .. } => true
+        .CommandResponse { .. } => true
+        .ClientHello { .. } => false
+        .BrowserConnected { .. } => false
+        .CapabilitiesReport { .. } => false
+        .TabSnapshot { .. } => false
+        .TabCreated { .. } => false
+        .TabUpdated { .. } => false
+        .TabActivated { .. } => false
+        .TabClosed { .. } => false
+        .TabMoved { .. } => false
+        .TabPinned { .. } => false
+        .TabDiscarded { .. } => false
+        .WindowFocused { .. } => false
+        .MetricsUpdated { .. } => false
+        .Error { .. } => false
+        .Disconnected { .. } => false
+    }
+}
+
+pub fn validate_envelope(envelope: Envelope) -> Result<(), DecodeError> {
+    if !is_supported_version(envelope.version) {
+        return .Err(.UnsupportedVersion { version: envelope.version })
+    }
+    if requires_request_id(envelope.payload) && envelope.request_id.is_none() {
+        return .Err(.MissingField { field: "request_id" })
+    }
+    .Ok(())
+}
+
+priv fn classify_bad(move bad: std.json.Bad) -> DecodeError {
+    if bad.found == std.json.Token.Missing {
+        match bad.path() {
+            .Some(field) => return .MissingField { field }
+            .None => ()
+        }
+    }
+    .InvalidMessage { detail: bad.format() }
+}
+
+pub fn encode_message(envelope: Envelope) -> str {
+    std.json.encode(envelope)
+}
+
+pub fn decode_message(text: str) -> Result<Envelope, DecodeError> {
+    let doc_result: Result<std.json.Doc, std.json.Bad> = try {
+        .Ok(std.json.Doc.parse(text)?)
+    } catch {
+        bad => .Err(bad)
+    }
+    let doc = match doc_result {
+        .Ok(doc) => doc
+        .Err(bad) => return .Err(.InvalidJson { detail: bad.format() })
+    }
+    let root = doc.root()
+    if !root.is_object() {
+        return .Err(.InvalidMessage { detail: "protocol message must be a JSON object" })
+    }
+
+    let version_node = match root.get("version") {
+        .Some(node) => node
+        .None => return .Err(.MissingField { field: "version" })
+    }
+    let version_raw = match version_node.as_u64() {
+        .Some(v) => v
+        .None => return .Err(.InvalidMessage { detail: "version must be an unsigned integer" })
+    }
+    if version_raw > std.u16.MAX.to_u64() {
+        return .Err(.InvalidMessage { detail: "version is out of range" })
+    }
+    let version = version_raw.to_u16()
+    if !is_supported_version(version) {
+        return .Err(.UnsupportedVersion { version })
+    }
+
+    let payload_node = match root.get("payload") {
+        .Some(node) => node
+        .None => return .Err(.MissingField { field: "payload" })
+    }
+    if !payload_node.is_object() {
+        return .Err(.InvalidMessage { detail: "payload must be a JSON object" })
+    }
+    let type_node = match payload_node.get("type") {
+        .Some(node) => node
+        .None => return .Err(.MissingField { field: "payload.type" })
+    }
+    let kind = match type_node.as_str() {
+        .Some(kind) => kind
+        .None => return .Err(.InvalidMessage { detail: "payload.type must be a string" })
+    }
+    if !is_known_message_type(kind) {
+        return .Err(.UnknownMessageType { kind })
+    }
+
+    let decoded: Result<Envelope, std.json.Bad> = try {
+        .Ok(doc.decode<Envelope>()?)
+    } catch {
+        bad => .Err(bad)
+    }
+    let envelope = match decoded {
+        .Ok(envelope) => envelope
+        .Err(bad) => return .Err(classify_bad(move bad))
+    }
+    match validate_envelope(envelope) {
+        .Ok(()) => .Ok(envelope)
+        .Err(issue) => .Err(issue)
+    }
+}
+
+/// Converts a decoded protocol failure to the wire error shape.
+pub fn decode_error_to_protocol(move issue: DecodeError) -> ProtocolError {
+    match move issue {
+        .InvalidJson { detail } => ProtocolError {
+            code: .InvalidJson
+            message: detail
+        }
+        .UnsupportedVersion { version: _ } => ProtocolError {
+            code: .UnsupportedProtocolVersion
+            message: "unsupported protocol version"
+            field: .Some("version")
+        }
+        .MissingField { field } => ProtocolError {
+            code: .MissingField
+            message: "required field is missing"
+            field: .Some(field)
+        }
+        .UnknownMessageType { kind } => ProtocolError {
+            code: .UnknownMessageType
+            message: "unknown payload type ${kind}"
+            field: .Some("payload.type")
+        }
+        .InvalidMessage { detail } => ProtocolError {
+            code: .InvalidMessage
+            message: detail
+        }
+    }
+}
+
+@derive(std.Eq, std.Show, Copy)
+pub struct PendingRequest {
+    pub id: u64
+    pub deadline_ms: u64
+}
+
+/// Request/response correlation and deadline tracking for asynchronous adapters.
+/// Callers never block waiting for a browser response; expired entries are
+/// surfaced explicitly so they can carry `RequestTimeout` errors.
+pub struct RequestTracker {
+    pub timeout_ms: u64
+    pub next_id: u64
+    pub pending: Vec<PendingRequest>
+}
+
+priv fn request_tracker_new(timeout_ms: u64) -> RequestTracker {
+    RequestTracker {
+        timeout_ms
+        next_id: 1u64
+        pending: Vec.with_capacity(8u64)
+    }
+}
+
+priv fn request_tracker_begin(mut tracker: RequestTracker, now_ms: u64) -> u64 {
+    let id = tracker.next_id
+    tracker.next_id += 1u64
+    tracker.pending.push(PendingRequest { id, deadline_ms: now_ms + tracker.timeout_ms })
+    id
+}
+
+priv fn request_tracker_complete(mut tracker: RequestTracker, request_id: u64) -> bool {
+    for i in 0..tracker.pending.len() {
+        if tracker.pending[i].id == request_id {
+            let _ = tracker.pending.remove(i) ?? PendingRequest { id: 0u64, deadline_ms: 0u64 }
+            return true
+        }
+    }
+    false
+}
+
+priv fn request_tracker_take_expired(mut tracker: RequestTracker, now_ms: u64) -> Option<u64> {
+    for i in 0..tracker.pending.len() {
+        if tracker.pending[i].deadline_ms <= now_ms {
+            let item = tracker.pending.remove(i) ?? PendingRequest { id: 0u64, deadline_ms: 0u64 }
+            return .Some(item.id)
+        }
+    }
+    .None
+}
+
+priv fn request_tracker_pending_count(tracker: RequestTracker) -> u64 {
+    tracker.pending.len()
+}

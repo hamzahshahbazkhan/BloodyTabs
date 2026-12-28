@@ -1,0 +1,183 @@
+namespace bloodytabs
+
+priv fn proto_decode_error(text: str) -> DecodeError {
+    match decode_message(text) {
+        .Err(issue) => issue
+        .Ok(_) => DecodeError.InvalidMessage { detail: "unexpected decode success" }
+    }
+}
+
+test "protocol round-trips browser connection envelope" {
+    let caps = Capabilities.full()
+    let original = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .BrowserConnected {
+            browser_id: "mock-chromium"
+            browser_name: "Mock Chromium"
+            adapter_name: "mock-adapter"
+            capabilities: caps
+        }
+        sequence: .Some(1u64)
+    }
+    let encoded = encode_message(original)
+    assert encoded.contains("\"version\":1")
+    assert encoded.contains("\"type\":\"browser_connected\"")
+    assert encoded.contains("\"sequence\":1")
+    let decoded = match decode_message(encoded) {
+        .Ok(envelope) => envelope
+        .Err(_) => Envelope { version: 0u16, payload: .RequestSnapshot }
+    }
+    assert decoded == original
+}
+
+test "protocol round-trips tab snapshot preserving unavailable fields" {
+    let tab = Tab {
+        id: "tab-a"
+        browser_id: "mock-chromium"
+        window_id: "window-1"
+    }
+    let original = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabSnapshot { tabs: [tab] }
+        request_id: .Some(7u64)
+    }
+    let decoded = match decode_message(encode_message(original)) {
+        .Ok(envelope) => envelope
+        .Err(_) => Envelope { version: 0u16, payload: .RequestSnapshot }
+    }
+    assert decoded == original
+    assert decoded.request_id == .Some(7u64)
+    match decoded.payload {
+        .TabSnapshot { tabs } => {
+            assert tabs.len() == 1u64
+            assert tabs[0].title is .None
+            assert tabs[0].url is .None
+            assert tabs[0].favicon is .None
+            assert tabs[0].active is .None
+            assert tabs[0].last_accessed_ms is .None
+            assert tabs[0].metrics is .None
+        }
+        _ => assert false
+    }
+}
+
+test "protocol round-trips command, response and error information" {
+    let command = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .SetPinned { tab_id: "tab-2", pinned: true }
+        request_id: .Some(42u64)
+    }
+    let decoded = match decode_message(encode_message(command)) {
+        .Ok(envelope) => envelope
+        .Err(_) => Envelope { version: 0u16, payload: .RequestSnapshot }
+    }
+    assert decoded == command
+
+    let failure = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .CommandResponse { ok: false, message: .None }
+        request_id: .Some(42u64)
+        error: .Some(ProtocolError {
+            code: .StaleTabId
+            message: "tab no longer exists"
+            tab_id: .Some("tab-2")
+        })
+    }
+    let encoded = encode_message(failure)
+    assert encoded.contains("\"code\":\"stale_tab_id\"")
+    let decoded_failure = match decode_message(encoded) {
+        .Ok(envelope) => envelope
+        .Err(_) => Envelope { version: 0u16, payload: .RequestSnapshot }
+    }
+    assert decoded_failure == failure
+    assert decoded_failure.error is .Some(_)
+}
+
+test "protocol reports invalid JSON and malformed envelopes" {
+    let invalid_json = proto_decode_error("{")
+    match invalid_json {
+        .InvalidJson { .. } => ()
+        _ => assert false
+    }
+    let not_object = proto_decode_error("[]")
+    match not_object {
+        .InvalidMessage { .. } => ()
+        _ => assert false
+    }
+    let missing_version = proto_decode_error("{\"payload\":{\"type\":\"request_snapshot\"}}")
+    match missing_version {
+        .MissingField { field } => assert field == "version"
+        _ => assert false
+    }
+    let wrong_version_type = proto_decode_error("{\"version\":\"1\",\"payload\":{\"type\":\"request_snapshot\"}}")
+    match wrong_version_type {
+        .InvalidMessage { .. } => ()
+        _ => assert false
+    }
+    let unknown_field = proto_decode_error("{\"version\":1,\"extra\":true,\"payload\":{\"type\":\"request_snapshot\"},\"request_id\":1}")
+    match unknown_field {
+        .InvalidMessage { .. } => ()
+        _ => assert false
+    }
+}
+
+test "protocol reports version, missing field and unknown message errors" {
+    let unsupported = proto_decode_error("{\"version\":99,\"payload\":{\"type\":\"request_snapshot\"},\"request_id\":1}")
+    match unsupported {
+        .UnsupportedVersion { version } => assert version == 99u16
+        _ => assert false
+    }
+    let missing_payload = proto_decode_error("{\"version\":1}")
+    match missing_payload {
+        .MissingField { field } => assert field == "payload"
+        _ => assert false
+    }
+    let missing_type = proto_decode_error("{\"version\":1,\"payload\":{}}")
+    match missing_type {
+        .MissingField { field } => assert field == "payload.type"
+        _ => assert false
+    }
+    let unknown_type = proto_decode_error("{\"version\":1,\"payload\":{\"type\":\"mystery\"}}")
+    match unknown_type {
+        .UnknownMessageType { kind } => assert kind == "mystery"
+        _ => assert false
+    }
+    let missing_tab_id = proto_decode_error("{\"version\":1,\"payload\":{\"type\":\"activate_tab\"},\"request_id\":1}")
+    match missing_tab_id {
+        .MissingField { field } => assert field == "tab_id"
+        _ => assert false
+    }
+    let missing_request_id = proto_decode_error("{\"version\":1,\"payload\":{\"type\":\"request_snapshot\"}}")
+    match missing_request_id {
+        .MissingField { field } => assert field == "request_id"
+        _ => assert false
+    }
+}
+
+test "decode errors map to wire protocol errors" {
+    let issue = DecodeError.UnknownMessageType { kind: "mystery" }
+    let wire = decode_error_to_protocol(issue)
+    assert wire.code == .UnknownMessageType
+    assert wire.message.contains("mystery")
+    assert wire.field == .Some("payload.type")
+
+    let invalid = decode_error_to_protocol(DecodeError.InvalidJson { detail: "bad json" })
+    assert invalid.code == .InvalidJson
+    assert invalid.message == "bad json"
+}
+
+test "request tracker correlates ids and expires timed-out requests" {
+    let tracker = request_tracker_new(100u64)
+    let id1 = request_tracker_begin(mut tracker, 1000u64)
+    let id2 = request_tracker_begin(mut tracker, 1010u64)
+    assert id1 == 1u64
+    assert id2 == 2u64
+    assert request_tracker_pending_count(tracker) == 2u64
+    assert request_tracker_complete(mut tracker, id1)
+    assert !request_tracker_complete(mut tracker, id1)
+    assert request_tracker_pending_count(tracker) == 1u64
+    assert request_tracker_take_expired(mut tracker, 1099u64) is .None
+    assert request_tracker_take_expired(mut tracker, 1110u64) == .Some(2u64)
+    assert request_tracker_pending_count(tracker) == 0u64
+    assert request_tracker_take_expired(mut tracker, 2000u64) is .None
+}
