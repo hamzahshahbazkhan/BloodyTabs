@@ -7,7 +7,7 @@ const PROTOCOL_VERSION = 1;
 const HOST_NAME = 'com.bloodytabs.host';
 const RECONNECT_ALARM = 'bloodytabs-reconnect';
 const RECONNECT_DELAY_MS = 1000;
-const EXTENSION_VERSION = '0.3.0';
+const EXTENSION_VERSION = '0.4.0';
 const ADAPTER_NAME = `bloodytabs-chromium-extension/${EXTENSION_VERSION}`;
 const BROWSER_NAME = 'Chromium';
 
@@ -43,6 +43,7 @@ function capabilities() {
     focus_window: true,
     restore_closed: sessionsAvailable(),
     resource_metrics: false,
+    host_metrics: false,
     favicon_metadata: true,
     last_accessed: true,
   };
@@ -337,6 +338,7 @@ const APP_MESSAGE_TYPES = new Set([
   'set_pinned',
   'set_discarded',
   'focus_window',
+  'set_metrics_sampling',
   'error',
 ]);
 
@@ -390,6 +392,12 @@ function validateIncoming(message) {
     return invalid('missing_field', 'required field is missing', 'request_id');
   }
   if (type === 'request_capabilities' || type === 'request_snapshot') {
+    return { ok: true, type };
+  }
+  if (type === 'set_metrics_sampling') {
+    if (typeof payload.enabled !== 'boolean') {
+      return invalid('missing_field', 'required field is missing', 'enabled');
+    }
     return { ok: true, type };
   }
   if (type === 'activate_tab' || type === 'close_tab') {
@@ -484,6 +492,13 @@ async function handleCommand(conn, type, payload, requestId) {
   }
   if (type === 'request_snapshot') {
     await sendSnapshot(conn, requestId);
+    return;
+  }
+  if (type === 'set_metrics_sampling') {
+    await commandFailure(conn, requestId, commandError(
+      'unsupported_capability',
+      'host resource metrics sampling is handled by the native host',
+    ));
     return;
   }
   if (type === 'activate_tab') {

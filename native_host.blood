@@ -14,6 +14,28 @@ priv fn host_log(message: str) needs { std.sys.Stdio } {
     std.sys.Stdio.eprintln(message)
 }
 
+struct HostMetricsState {
+    enabled: bool
+    interval_ms: u64
+    next_due_ms: u64
+    collector: LinuxMetricsCollector
+}
+
+priv fn send_envelope_to_tui(socket: std.os.Fd, move envelope: Envelope) -> bool needs { std.sys.Net } {
+    let json = encode_message(envelope)
+    let frame = match encode_frame(json, NATIVE_INCOMING_LIMIT) {
+        .Ok(frame) => frame
+        .Err(_) => return false
+    }
+    let ok = try {
+        std.sys.Net.send(socket, frame.view_of())?
+        true
+    } catch {
+        std.sys.IoError { .. } => false
+    }
+    ok
+}
+
 priv fn send_error_to_browser(move error: ProtocolError) -> bool needs { std.sys.Stdio } {
     let envelope = Envelope {
         version: PROTOCOL_VERSION
@@ -71,14 +93,45 @@ priv fn send_issue_to_tui(socket: std.os.Fd, move issue: DecodeError) -> bool ne
 priv fn process_browser_frames(
     mut buffer: std.bytes.Bytes,
     socket: std.os.Fd,
-) -> bool needs { std.sys.Stdio, std.sys.Net } {
+) -> bool needs { std.sys.Stdio, std.sys.Net, std.sys.Fs } {
     while true {
         match pop_frame(mut buffer, NATIVE_INCOMING_LIMIT) {
             .NeedMore => return true
             .Message { body } => {
                 match decode_message(body) {
                     .Ok(envelope) => {
-                        let json = encode_message(envelope)
+                        let Envelope { version, payload, request_id, sequence, error } = envelope
+                        let forwarded = match payload {
+                            .BrowserConnected { browser_id, browser_name, adapter_name, capabilities } => Envelope {
+                                version
+                                payload: .BrowserConnected {
+                                    browser_id
+                                    browser_name
+                                    adapter_name
+                                    capabilities: Capabilities {
+                                        host_metrics: linux_metrics_available()
+                                        ..capabilities
+                                    }
+                                }
+                                request_id
+                                sequence
+                                error
+                            }
+                            .CapabilitiesReport { capabilities } => Envelope {
+                                version
+                                payload: .CapabilitiesReport {
+                                    capabilities: Capabilities {
+                                        host_metrics: linux_metrics_available()
+                                        ..capabilities
+                                    }
+                                }
+                                request_id
+                                sequence
+                                error
+                            }
+                            other => Envelope { version, payload: other, request_id, sequence, error }
+                        }
+                        let json = encode_message(forwarded)
                         let frame = match encode_frame(json, NATIVE_INCOMING_LIMIT) {
                             .Ok(frame) => frame
                             .Err(_) => {
@@ -122,37 +175,62 @@ priv fn process_browser_frames(
 priv fn process_tui_frames(
     mut buffer: std.bytes.Bytes,
     socket: std.os.Fd,
-) -> bool needs { std.sys.Stdio, std.sys.Net } {
+    mut metrics: HostMetricsState,
+) -> bool needs { std.sys.Stdio, std.sys.Net, std.sys.Fs, std.sys.Clock } {
     while true {
         match pop_frame(mut buffer, NATIVE_INCOMING_LIMIT) {
             .NeedMore => return true
             .Message { body } => {
                 match decode_message(body) {
                     .Ok(envelope) => {
-                        let json = encode_message(envelope)
-                        let frame = match encode_frame(json, NATIVE_OUTGOING_LIMIT) {
-                            .Ok(frame) => frame
-                            .Err(error) => {
-                                match error {
-                                    .TooLarge { .. } => {
-                                        let issue_error = ProtocolError {
-                                            code: .CommandFailed
-                                            message: "response exceeds native messaging host limit"
-                                        }
-                                        return send_error_to_tui(socket, issue_error)
+                        let Envelope { version, payload, request_id, sequence, error } = envelope
+                        match payload {
+                            .SetMetricsSampling { enabled } => {
+                                let now_ms = std.sys.Clock.now() / 1_000_000u64
+                                metrics.enabled = enabled
+                                metrics.collector.set_enabled(enabled)
+                                metrics.next_due_ms = if enabled { now_ms } else { 0u64 }
+                                let ack = Envelope {
+                                    version: PROTOCOL_VERSION
+                                    payload: .CommandResponse {
+                                        ok: true
+                                        message: .Some(if enabled { "host metrics sampling enabled" } else { "host metrics sampling disabled" })
+                                        restored: .None
                                     }
-                                    .Empty => return true
+                                    request_id
+                                }
+                                if !send_envelope_to_tui(socket, move ack) {
+                                    return false
                                 }
                             }
-                        }
-                        let sent = try {
-                            std.sys.Stdio.write_out(frame.view_of())?
-                            true
-                        } catch {
-                            std.sys.IoError { .. } => false
-                        }
-                        if !sent {
-                            return false
+                            other => {
+                                let forwarded = Envelope { version, payload: other, request_id, sequence, error }
+                                let json = encode_message(forwarded)
+                                let frame = match encode_frame(json, NATIVE_OUTGOING_LIMIT) {
+                                    .Ok(frame) => frame
+                                    .Err(error) => {
+                                        match error {
+                                            .TooLarge { .. } => {
+                                                let issue_error = ProtocolError {
+                                                    code: .CommandFailed
+                                                    message: "response exceeds native messaging host limit"
+                                                }
+                                                return send_error_to_tui(socket, issue_error)
+                                            }
+                                            .Empty => return true
+                                        }
+                                    }
+                                }
+                                let sent = try {
+                                    std.sys.Stdio.write_out(frame.view_of())?
+                                    true
+                                } catch {
+                                    std.sys.IoError { .. } => false
+                                }
+                                if !sent {
+                                    return false
+                                }
+                            }
                         }
                     }
                     .Err(issue) => {
@@ -184,6 +262,8 @@ priv fn process_tui_frames(
 /// go to stderr; stdout carries only framed JSON protocol messages.
 pub fn run_native_host() -> u8 needs {
     std.sys.Env,
+    std.sys.Fs,
+    std.sys.Clock,
     std.sys.Stdio,
     std.sys.Unix,
     std.sys.Net,
@@ -254,11 +334,24 @@ pub fn run_native_host() -> u8 needs {
     let events = Vec.with_capacity<std.sys.PollEvent>(8u64)
     let browser_in = std.bytes.Bytes.with_capacity(4096u64)
     let tui_in = std.bytes.Bytes.with_capacity(4096u64)
+    let metrics = HostMetricsState {
+        enabled: false
+        interval_ms: configured_metrics_interval_ms()
+        next_due_ms: 0u64
+        collector: LinuxMetricsCollector.new()
+    }
     let status: u8 = 0u8
     let running = true
     while running {
+        let wait_ns: Option<u64> = if metrics.enabled {
+            let now_ms = std.sys.Clock.now() / 1_000_000u64
+            let remaining_ms = if metrics.next_due_ms > now_ms { metrics.next_due_ms - now_ms } else { 0u64 }
+            .Some(remaining_ms * 1_000_000u64)
+        } else {
+            .None
+        }
         let ready = try {
-            std.sys.Poll.wait(mut poller, mut events, .None)?
+            std.sys.Poll.wait(mut poller, mut events, wait_ns)?
         } catch {
             std.sys.IoError { .. } => {
                 host_log("bloodytabs-host: poll failed")
@@ -266,61 +359,76 @@ pub fn run_native_host() -> u8 needs {
                 break
             }
         }
-        if ready == 0u64 {
-            continue
+        if ready > 0u64 {
+            for i in 0..events.len() {
+                let event = events[i]
+                if event.token == stdin_token {
+                    if event.readable || event.hangup {
+                        let got = try {
+                            std.sys.Stdio.read_in(mut browser_in)?
+                        } catch {
+                            std.sys.IoError { .. } => {
+                                host_log("bloodytabs-host: stdin read failed")
+                                status = 1u8
+                                0u64
+                            }
+                        }
+                        if got == 0u64 {
+                            running = false
+                            break
+                        }
+                        if !process_browser_frames(mut browser_in, socket) {
+                            status = 1u8
+                            running = false
+                            break
+                        }
+                    } else if event.error {
+                        status = 1u8
+                        running = false
+                        break
+                    }
+                } else if event.token == socket_token {
+                    if event.readable || event.hangup {
+                        let got = try {
+                            std.sys.Net.recv(socket, mut tui_in)?
+                        } catch {
+                            std.sys.IoError { .. } => {
+                                host_log("bloodytabs-host: TUI socket read failed")
+                                status = 1u8
+                                0u64
+                            }
+                        }
+                        if got == 0u64 {
+                            running = false
+                            break
+                        }
+                        if !process_tui_frames(mut tui_in, socket, mut metrics) {
+                            status = 1u8
+                            running = false
+                            break
+                        }
+                    } else if event.error {
+                        status = 1u8
+                        running = false
+                        break
+                    }
+                }
+            }
         }
-        for i in 0..events.len() {
-            let event = events[i]
-            if event.token == stdin_token {
-                if event.readable || event.hangup {
-                    let got = try {
-                        std.sys.Stdio.read_in(mut browser_in)?
-                    } catch {
-                        std.sys.IoError { .. } => {
-                            host_log("bloodytabs-host: stdin read failed")
-                            status = 1u8
-                            0u64
-                        }
-                    }
-                    if got == 0u64 {
-                        running = false
-                        break
-                    }
-                    if !process_browser_frames(mut browser_in, socket) {
-                        status = 1u8
-                        running = false
-                        break
-                    }
-                } else if event.error {
+        if running && metrics.enabled {
+            let now_ms = std.sys.Clock.now() / 1_000_000u64
+            if now_ms >= metrics.next_due_ms {
+                let snapshot = metrics.collector.collect(now_ms)
+                let envelope = Envelope {
+                    version: PROTOCOL_VERSION
+                    payload: .MetricsSnapshot { metrics: snapshot }
+                }
+                if !send_envelope_to_tui(socket, move envelope) {
                     status = 1u8
                     running = false
                     break
                 }
-            } else if event.token == socket_token {
-                if event.readable || event.hangup {
-                    let got = try {
-                        std.sys.Net.recv(socket, mut tui_in)?
-                    } catch {
-                        std.sys.IoError { .. } => {
-                            host_log("bloodytabs-host: TUI socket read failed")
-                            status = 1u8
-                            0u64
-                        }
-                    }
-                    if got == 0u64 {
-                        running = false
-                        break
-                    }
-                    if !process_tui_frames(mut tui_in, socket) {
-                        status = 1u8
-                        running = false
-                        break
-                    }
-                } else if event.error {
-                    status = 1u8
-                    running = false
-                    break
-                }
+                metrics.next_due_ms = now_ms + metrics.interval_ms
             }
         }
     }

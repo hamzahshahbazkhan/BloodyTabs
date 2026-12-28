@@ -9,28 +9,76 @@ pub const MOCK_WINDOW_PRIMARY: str = "window-1"
 pub const MOCK_WINDOW_SECONDARY: str = "window-2"
 pub const MOCK_METRIC_TIMESTAMP_MS: u64 = 1_767_000_000_000u64
 
-priv fn sample_metric(
-    value: u64,
-    unit: MetricUnit,
-    scope: MetricScope,
+priv fn mock_resource_metrics(
+    timestamp_ms: u64,
+    sample_index: u64,
+    missing: bool,
     estimated: bool,
-    shared: bool,
-) -> MetricSample {
-    MetricSample {
-        value
-        unit
-        scope
-        timestamp_ms: MOCK_METRIC_TIMESTAMP_MS
-        estimated
-        shared
+) -> ResourceMetrics {
+    let processes: Vec<ProcessMetrics> = Vec.with_capacity<ProcessMetrics>(5u64)
+    if missing {
+        return ResourceMetrics {
+            timestamp_ms
+            browser_memory: .None
+            browser_cpu: .None
+            process_count: .None
+            processes
+        }
     }
-}
-
-priv fn mock_metrics(memory_mb: u64, cpu_permille: u64) -> Option<TabMetrics> {
-    .Some(TabMetrics {
-        memory: .Some(sample_metric(memory_mb * 1048576u64, .Bytes, .Tab, false, false))
-        cpu: .Some(sample_metric(cpu_permille, .Permille, .Tab, false, false))
-    })
+    let base_mib: [u64] = [160u64, 80u64, 40u64, 180u64, 160u64]
+    let pids: [u64] = [1000u64, 1001u64, 1002u64, 1003u64, 1004u64]
+    let types: [str] = ["browser", "gpu", "utility", "renderer", "renderer"]
+    let cpu_values: [u64] = [20u64, 45u64, 5u64, 50u64, 15u64]
+    let total_memory = 0u64
+    let total_cpu = 0u64
+    for i in 0..5u64 {
+        let mib = base_mib[i] + sample_index
+        let bytes = mib * 1048576u64
+        total_memory += bytes
+        let cpu_value = cpu_values[i] + ((sample_index % 3u64) * 2u64)
+        total_cpu += cpu_value
+        processes.push(ProcessMetrics {
+            pid: pids[i]
+            process_type: types[i].clone()
+            memory: .Some(MetricSample {
+                value: bytes
+                unit: .Bytes
+                scope: .Process
+                timestamp_ms
+                estimated
+                shared: true
+            })
+            cpu: .Some(MetricSample {
+                value: cpu_value
+                unit: .Permille
+                scope: .Process
+                timestamp_ms
+                estimated
+                shared: true
+            })
+        })
+    }
+    ResourceMetrics {
+        timestamp_ms
+        browser_memory: .Some(MetricSample {
+            value: total_memory
+            unit: .Bytes
+            scope: .Browser
+            timestamp_ms
+            estimated
+            shared: true
+        })
+        browser_cpu: .Some(MetricSample {
+            value: total_cpu
+            unit: .Permille
+            scope: .Browser
+            timestamp_ms
+            estimated
+            shared: true
+        })
+        process_count: .Some(5u64)
+        processes
+    }
 }
 
 priv fn mock_favicon(domain: str) -> Option<FaviconMetadata> {
@@ -59,7 +107,7 @@ pub fn mock_tabs() -> Vec<Tab> {
         audible: .Some(false)
         loading: .Some(false)
         last_accessed_ms: .Some(MOCK_METRIC_TIMESTAMP_MS)
-        metrics: mock_metrics(148u64, 24u64)
+        metrics: .None
     })
     tabs.push(Tab {
         id: "tab-2"
@@ -76,7 +124,7 @@ pub fn mock_tabs() -> Vec<Tab> {
         audible: .Some(false)
         loading: .Some(false)
         last_accessed_ms: .Some(MOCK_METRIC_TIMESTAMP_MS)
-        metrics: mock_metrics(96u64, 8u64)
+        metrics: .None
     })
     tabs.push(Tab {
         id: "tab-3"
@@ -93,7 +141,7 @@ pub fn mock_tabs() -> Vec<Tab> {
         audible: .Some(false)
         loading: .Some(false)
         last_accessed_ms: .None
-        metrics: mock_metrics(44u64, 2u64)
+        metrics: .None
     })
     tabs.push(Tab {
         id: "tab-4"
@@ -110,7 +158,7 @@ pub fn mock_tabs() -> Vec<Tab> {
         audible: .Some(false)
         loading: .Some(false)
         last_accessed_ms: .Some(MOCK_METRIC_TIMESTAMP_MS)
-        metrics: mock_metrics(118u64, 31u64)
+        metrics: .None
     })
     tabs.push(Tab {
         id: "tab-5"
@@ -127,7 +175,7 @@ pub fn mock_tabs() -> Vec<Tab> {
         audible: .Some(false)
         loading: .Some(false)
         last_accessed_ms: .Some(MOCK_METRIC_TIMESTAMP_MS)
-        metrics: mock_metrics(214u64, 12u64)
+        metrics: .None
     })
     tabs.push(Tab {
         id: "tab-6"
@@ -144,7 +192,7 @@ pub fn mock_tabs() -> Vec<Tab> {
         audible: .Some(true)
         loading: .Some(false)
         last_accessed_ms: .Some(MOCK_METRIC_TIMESTAMP_MS)
-        metrics: mock_metrics(386u64, 56u64)
+        metrics: .None
     })
     tabs.push(Tab {
         id: "tab-7"
@@ -161,7 +209,7 @@ pub fn mock_tabs() -> Vec<Tab> {
         audible: .Some(false)
         loading: .Some(false)
         last_accessed_ms: .Some(MOCK_METRIC_TIMESTAMP_MS)
-        metrics: mock_metrics(52u64, 0u64)
+        metrics: .None
     })
     tabs.push(Tab {
         id: "tab-8"
@@ -178,7 +226,7 @@ pub fn mock_tabs() -> Vec<Tab> {
         audible: .Some(false)
         loading: .Some(false)
         last_accessed_ms: .Some(MOCK_METRIC_TIMESTAMP_MS)
-        metrics: mock_metrics(278u64, 18u64)
+        metrics: .None
     })
     tabs.push(Tab {
         id: "tab-9"
@@ -195,7 +243,7 @@ pub fn mock_tabs() -> Vec<Tab> {
         audible: .Some(false)
         loading: .Some(false)
         last_accessed_ms: .Some(MOCK_METRIC_TIMESTAMP_MS)
-        metrics: mock_metrics(88u64, 4u64)
+        metrics: .None
     })
     tabs.push(Tab {
         id: "tab-10"
@@ -212,7 +260,7 @@ pub fn mock_tabs() -> Vec<Tab> {
         audible: .Some(false)
         loading: .Some(false)
         last_accessed_ms: .Some(MOCK_METRIC_TIMESTAMP_MS)
-        metrics: mock_metrics(74u64, 0u64)
+        metrics: .None
     })
     tabs.push(Tab {
         id: "tab-11"
@@ -229,7 +277,7 @@ pub fn mock_tabs() -> Vec<Tab> {
         audible: .Some(false)
         loading: .Some(false)
         last_accessed_ms: .Some(MOCK_METRIC_TIMESTAMP_MS)
-        metrics: mock_metrics(134u64, 9u64)
+        metrics: .None
     })
     tabs.push(Tab {
         id: "tab-12"
@@ -246,7 +294,7 @@ pub fn mock_tabs() -> Vec<Tab> {
         audible: .Some(false)
         loading: .Some(false)
         last_accessed_ms: .Some(MOCK_METRIC_TIMESTAMP_MS)
-        metrics: mock_metrics(66u64, 0u64)
+        metrics: .None
     })
     tabs
 }

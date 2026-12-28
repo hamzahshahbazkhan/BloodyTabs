@@ -8,6 +8,7 @@ JSON handling, invalid frame lengths, and clean EOF shutdown.
 
 import json
 import os
+import select
 import shutil
 import socket
 import struct
@@ -61,12 +62,16 @@ def make_socket_dir():
     return root, path, server
 
 
-def spawn_host(path, server):
+def spawn_host(path, server, extra_env=None):
+    env = os.environ.copy()
+    if extra_env:
+        env.update(extra_env)
     proc = subprocess.Popen(
         [HOST_BIN, "--socket", path],
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
+        env=env,
     )
     conn, _ = server.accept()
     conn.settimeout(5)
@@ -148,6 +153,90 @@ def test_bridge():
         shutil.rmtree(root, ignore_errors=True)
 
 
+def test_host_metrics_interception():
+    root, path, server = make_socket_dir()
+    proc = None
+    conn = None
+    try:
+        proc, conn = spawn_host(path, server, {"BLOODYTABS_METRICS_INTERVAL_MS": "500"})
+        enable = {
+            "version": 1,
+            "request_id": 90,
+            "payload": {"type": "set_metrics_sampling", "enabled": True},
+        }
+        conn.sendall(frame(enable))
+        ack = recv_frame(conn)
+        assert ack.get("request_id") == 90, ack
+        assert ack["payload"]["type"] == "command_response", ack
+        assert ack["payload"]["ok"] is True, ack
+        # The host intercepts metrics control: it is not forwarded to Chromium.
+        ready, _, _ = select.select([proc.stdout], [], [], 0.15)
+        assert not ready, "set_metrics_sampling leaked to browser stdout"
+
+        first = recv_frame(conn)
+        assert first["payload"]["type"] == "metrics_snapshot", first
+        metrics = first["payload"]["metrics"]
+        assert metrics["process_count"] >= 1, metrics
+        assert len(metrics["processes"]) == metrics["process_count"], metrics
+        assert metrics["browser_memory"]["unit"] == "bytes", metrics
+        assert metrics["browser_memory"]["scope"] == "browser", metrics
+        assert metrics["browser_memory"]["value"] > 0, metrics
+        assert metrics["browser_memory"]["shared"] is True, metrics
+        assert metrics["browser_cpu"] is None, metrics
+
+        # A later sample calculates CPU from the delta instead of cumulative ticks.
+        second = None
+        deadline = time.time() + 3.0
+        while time.time() < deadline:
+            message = recv_frame(conn)
+            if message.get("payload", {}).get("type") == "metrics_snapshot":
+                second = message
+                break
+            assert message.get("payload", {}).get("type") != "disconnected", message
+        assert second is not None
+        second_metrics = second["payload"]["metrics"]
+        assert second_metrics["browser_cpu"] is not None, second_metrics
+        assert second_metrics["browser_cpu"]["unit"] == "permille", second_metrics
+        assert second_metrics["browser_cpu"]["scope"] == "browser", second_metrics
+        assert second_metrics["browser_cpu"]["shared"] is True, second_metrics
+        assert second_metrics["timestamp_ms"] > metrics["timestamp_ms"], second_metrics
+        for process in second_metrics["processes"]:
+            if process.get("memory") is not None:
+                assert process["memory"]["scope"] == "process", process
+                assert process["memory"]["unit"] == "bytes", process
+                assert process["memory"]["shared"] is True, process
+
+        disable = {
+            "version": 1,
+            "request_id": 91,
+            "payload": {"type": "set_metrics_sampling", "enabled": False},
+        }
+        conn.sendall(frame(disable))
+        ack2 = None
+        deadline = time.time() + 2.0
+        while time.time() < deadline:
+            message = recv_frame(conn)
+            if message.get("request_id") == 91:
+                ack2 = message
+                break
+        assert ack2 is not None and ack2["payload"]["ok"] is True, ack2
+        ready, _, _ = select.select([conn], [], [], 0.8)
+        assert not ready, "host continued emitting metrics after disable"
+
+        proc.stdin.close()
+        rc = proc.wait(timeout=5)
+        assert rc == 0, f"host exited {rc}: {proc.stderr.read().decode()}"
+        print("native host metrics interception test: ok")
+    finally:
+        if proc and proc.poll() is None:
+            proc.kill()
+            proc.wait()
+        if conn:
+            conn.close()
+        server.close()
+        shutil.rmtree(root, ignore_errors=True)
+
+
 def test_invalid_frame_length():
     # Invalid browser-side frame length must terminate with an error.
     root, path, server = make_socket_dir()
@@ -193,6 +282,7 @@ def main():
         print(f"error: native host binary not executable: {HOST_BIN}", file=sys.stderr)
         return 2
     test_bridge()
+    test_host_metrics_interception()
     test_invalid_frame_length()
     print("all native host integration tests passed")
     return 0

@@ -25,7 +25,7 @@ test "mock fixture is browser-neutral and complete" {
         assert tab.title is .Some(_)
         assert tab.url is .Some(_)
         assert tab.domain is .Some(_)
-        assert tab.metrics is .Some(_)
+        assert tab.metrics is .None
     }
     assert tabs[0].title == .Some("Blood Language Guide")
     assert tabs[0].domain == .Some("docs.blood-lang.org")
@@ -54,8 +54,8 @@ test "app state consumes mock adapter snapshot" {
     assert state.tabs_label == "12 tabs"
     assert state.rows[0].title == "Blood Language Guide"
     assert state.rows[0].domain == "docs.blood-lang.org"
-    assert state.rows[0].memory_label == "148 MB"
-    assert state.rows[0].cpu_label == "2.4%"
+    assert state.rows[0].memory_label == "—"
+    assert state.rows[0].cpu_label == "—"
     assert state.rows[0].status == .Active
     assert state.rows[5].status == .Audible
     assert state.rows[6].status == .Sleeping

@@ -152,6 +152,22 @@ order and the selected sort mode breaks equal-score ties.
   failures, disappeared destinations and externally closed/moved tabs are
   reported without false success or duplicate dispatch.
 
+## Resource monitoring view and sorting
+
+- Press `r` in normal mode to toggle the dedicated `RESOURCE MONITOR` view.
+  It shows browser process-tree CPU/memory totals, process count, freshness
+  (`LIVE`/`STALE`/`WAITING`/`DISCONNECTED`/`UNSUPPORTED`), and a process table.
+  `m`, `c`, and `t` sort the process table by memory descending, CPU descending,
+  or PID ascending. Missing or stale values sort after fresh values; ties use
+  PID. Process CPU/memory rows are marked as shared; browser-wide metrics are
+  never labeled as per-tab values.
+- Per-tab CPU/memory remains unavailable on Chromium (no reliable tab↔renderer
+  attribution), so tab row resource columns stay `—`/`N/A` and no per-tab
+  resource sort or search operator is offered. Existing tab search/sort/navigation
+  and selection behavior are unchanged.
+- The dashboard stops host sampling when left, works at narrow/wide terminal
+  sizes, and updates once per second for age/freshness display only while open.
+
 ## Performance benchmark
 
 `search_bench_tests.blood` constructs synthetic collections of 100, 500, 1000,

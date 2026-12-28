@@ -1,0 +1,645 @@
+namespace bloodytabs
+
+priv fn metrics_state() -> AppState {
+    let t = MockTransport.new_default()
+    let _ = t.connect()
+    let state = AppState.new()
+    while true {
+        match t.poll_to_app() {
+            .Some(envelope) => {
+                let _ = apply_envelope(mut state, move envelope)
+            }
+            .None => break
+        }
+    }
+    state
+}
+
+priv fn metrics_state_from_options(options: MockOptions) -> AppState {
+    let t = MockTransport.new(options)
+    let _ = t.connect()
+    let state = AppState.new()
+    while true {
+        match t.poll_to_app() {
+            .Some(envelope) => {
+                let _ = apply_envelope(mut state, move envelope)
+            }
+            .None => break
+        }
+    }
+    state
+}
+
+priv fn metrics_press(mut state: AppState, code: u32) -> tui.Action {
+    let ev = terminal.Event.Key { code, mods: 0u8, kind: terminal.KEY_PRESS }
+    handle_key(mut state, ev)
+}
+
+priv fn metrics_sample(
+    value: u64,
+    unit: MetricUnit,
+    scope: MetricScope,
+    timestamp_ms: u64,
+    estimated: bool,
+    shared: bool,
+) -> MetricSample {
+    MetricSample { value, unit, scope, timestamp_ms, estimated, shared }
+}
+
+priv fn metrics_process(
+    pid: u64,
+    process_type: str,
+    memory: Option<MetricSample>,
+    cpu: Option<MetricSample>,
+) -> ProcessMetrics {
+    ProcessMetrics { pid, process_type: process_type.clone(), memory, cpu }
+}
+
+priv fn metrics_apply_snapshot(mut state: AppState, move metrics: ResourceMetrics) -> bool {
+    apply_envelope(mut state, Envelope {
+        version: PROTOCOL_VERSION
+        payload: .MetricsSnapshot { metrics }
+    })
+}
+
+test "CPU delta calculations handle first sample, valid deltas, zero, reset, restart and invalid intervals" {
+    assert cpu_permille_from_delta(500_000_000u64, 2000u64) == .Some(250u64)
+    assert cpu_permille_from_delta(2_000_000_000u64, 2000u64) == .Some(1000u64)
+    assert cpu_permille_from_delta(0u64, 1000u64) == .Some(0u64)
+    assert cpu_permille_from_delta(100u64, 0u64) is .None
+    assert cpu_permille_from_delta(std.u64.MAX, 1000u64) is .None
+    assert cpu_permille_from_delta(100u64, std.u64.MAX) is .None
+
+    assert cpu_delta_outcome(false, 10u64, 100u64, 10u64, 200u64, 1000u64) is .FirstSample
+    assert cpu_delta_outcome(true, 10u64, 100u64, 10u64, 600_000_100u64, 2000u64) == .Valid { permille: 300u64 }
+    assert cpu_delta_outcome(true, 10u64, 100u64, 10u64, 100u64, 1000u64) == .Valid { permille: 0u64 }
+    assert cpu_delta_outcome(true, 10u64, 200u64, 10u64, 100u64, 1000u64) is .CounterReset
+    assert cpu_delta_outcome(true, 10u64, 200u64, 11u64, 900u64, 1000u64) is .ProcessRestart
+    assert cpu_delta_outcome(true, 10u64, 200u64, 10u64, 900u64, 0u64) is .InvalidInterval
+}
+
+test "metric model preserves units, scopes, estimated/shared flags and freshness timestamps" {
+    let sample = metrics_sample(0u64, .Bytes, .Browser, 1000u64, true, true)
+    assert sample.unit is .Bytes
+    assert sample.scope is .Browser
+    assert sample.estimated
+    assert sample.shared
+    assert sample_fresh(sample, 1000u64)
+    assert sample_fresh(sample, 7000u64)
+    assert !sample_fresh(sample, 7001u64)
+    assert sample_fresh(sample, 500u64)
+
+    let future = metrics_sample(5u64, .Permille, .Process, 5000u64, false, true)
+    assert sample_fresh(future, 1000u64)
+
+    let processes: Vec<ProcessMetrics> = Vec.with_capacity<ProcessMetrics>(0u64)
+    let metrics = ResourceMetrics {
+        timestamp_ms: 2000u64
+        browser_memory: .None
+        browser_cpu: .Some(sample)
+        process_count: .Some(0u64)
+        processes
+    }
+    assert metrics_fresh(metrics, 8000u64)
+    assert !metrics_fresh(metrics, 8001u64)
+    assert format_metric_bytes(0u64) == "0 B"
+    assert format_metric_bytes(2048u64) == "2 KB"
+    assert format_metric_bytes(1572864u64) == "1.5 MB"
+    assert format_metric_bytes(1610612736u64) == "1.5 GB"
+    assert format_metric_permille(0u64) == "0.0%"
+    assert format_metric_permille(123u64) == "12.3%"
+    assert format_metric_age(500u64) == "500 ms ago"
+    assert format_metric_age(1250u64) == "1.2s ago"
+    assert format_metric_age(62000u64) == "1m 2s ago"
+
+    // Protocol round-trip preserves scope/unit/flags and optional missing values.
+    let wire = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .MetricsSnapshot { metrics }
+    }
+    let decoded = match decode_message(encode_message(wire)) {
+        .Ok(value) => value
+        .Err(_) => Envelope { version: 0u16, payload: .RequestSnapshot }
+    }
+    match decoded.payload {
+        .MetricsSnapshot { metrics: got } => {
+            assert got.timestamp_ms == 2000u64
+            assert got.browser_memory is .None
+            assert got.process_count == .Some(0u64)
+            match got.browser_cpu {
+                .Some(cpu) => {
+                    assert cpu.value == 0u64
+                    assert cpu.unit is .Bytes
+                    assert cpu.scope is .Browser
+                    assert cpu.estimated && cpu.shared
+                }
+                .None => assert false
+            }
+        }
+        _ => assert false
+    }
+
+    let command = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .SetMetricsSampling { enabled: true }
+        request_id: .Some(77u64)
+    }
+    let command_decoded = match decode_message(encode_message(command)) {
+        .Ok(value) => value
+        .Err(_) => Envelope { version: 0u16, payload: .RequestSnapshot }
+    }
+    assert command_decoded == command
+}
+
+test "Linux /proc parsers handle spaces, missing values and malformed data" {
+    let proc_stat = "1234 (chrome renderer (test)) R 1000 1000 1000 0 -1 4194304 127 0 0 0 10 20 0 0 20 0 1 0 2697298 0 0"
+    match parse_proc_stat(proc_stat) {
+        .Some(info) => {
+            assert info.ppid == 1000u64
+            assert info.start_time == 2697298u64
+        }
+        .None => assert false
+    }
+    assert parse_proc_stat("1234 no closing paren") is .None
+    assert parse_proc_stat("1234 (short) R 1 2") is .None
+    assert parse_proc_stat("1234 (bad) R x 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19") is .None
+
+    let children = parse_children_pids(" 12 34  56 \n")
+    assert children == [12u64, 34u64, 56u64]
+    assert parse_children_pids("").len() == 0u64
+
+    assert parse_statm_rss_pages("1550 548 520 7 0 151 0\n") == .Some(548u64)
+    assert parse_statm_rss_pages("1550") is .None
+    assert parse_statm_rss_pages("1550 nope 0") is .None
+    let auxv: [u8] = [
+        6u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+        0u8, 16u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+        0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+        0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+    ]
+    assert parse_auxv_page_size(auxv) == .Some(4096u64)
+    assert parse_auxv_page_size("bad") is .None
+
+    assert parse_schedstat_runtime_ns("1398030 85498 2\n") == .Some(1398030u64)
+    assert parse_schedstat_runtime_ns("") is .None
+    assert parse_schedstat_runtime_ns("bad 1 2") is .None
+
+    assert parse_u64_token(" 42 ") == .Some(42u64)
+    assert parse_u64_token("-1") is .None
+    assert parse_u64_token("") is .None
+    assert parse_u64_token("12x") is .None
+    assert parse_u64_token("999999999999999999999") is .None
+
+    assert classify_process_type("chromium --type=renderer --foo") == "renderer"
+    assert classify_process_type("chromium --type=gpu-process") == "gpu"
+    assert classify_process_type("chromium --type=utility --utility-sub-type=x") == "utility"
+    assert classify_process_type("chromium --type=zygote") == "zygote"
+    assert classify_process_type("chromium") == "browser"
+    assert classify_process_type("chromium --type=other") == "other"
+
+    assert clamp_metrics_interval_ms(0u64) == MIN_METRICS_INTERVAL_MS
+    assert clamp_metrics_interval_ms(2000u64) == 2000u64
+    assert clamp_metrics_interval_ms(999999u64) == MAX_METRICS_INTERVAL_MS
+}
+
+test "mock adapter emits deterministic browser/process metrics only when sampling is enabled" {
+    let options = MockOptions {
+        metrics_interval_ms: 1000u64
+        metrics_delay_ms: 250u64
+        ..MockOptions.standard()
+    }
+    let t = MockTransport.new(options)
+    assert t.connect()
+    let _ = t.poll_to_app()
+    let _ = t.poll_to_app()
+    t.advance_to(10_000u64)
+    let request = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .SetMetricsSampling { enabled: true }
+        request_id: .Some(50u64)
+    }
+    assert t.send_from_app(move request) is .Ok(())
+    let ack = match t.poll_to_app() { .Some(value) => value, .None => Envelope { version: 0u16, payload: .RequestSnapshot } }
+    assert ack.request_id == .Some(50u64)
+    assert ack.payload is .CommandResponse { ok: true, .. }
+    // Sampling delay keeps the first snapshot pending until the virtual clock advances.
+    assert t.poll_to_app() is .None
+    t.advance_to(10_250u64)
+    let first = match t.poll_to_app() { .Some(value) => value, .None => Envelope { version: 0u16, payload: .RequestSnapshot } }
+    match first.payload {
+        .MetricsSnapshot { metrics } => {
+            assert metrics.timestamp_ms == 10_000u64
+            assert metrics.process_count == .Some(5u64)
+            assert metrics.processes.len() == 5u64
+            match metrics.browser_memory {
+                .Some(mem) => {
+                    assert mem.unit is .Bytes && mem.scope is .Browser && mem.shared
+                    assert mem.value > 0u64
+                }
+                .None => assert false
+            }
+            match metrics.browser_cpu {
+                .Some(cpu) => assert cpu.unit is .Permille && cpu.scope is .Browser && cpu.shared
+                .None => assert false
+            }
+            for process in metrics.processes {
+                assert process.memory is .Some(_)
+                assert process.cpu is .Some(_)
+                match process.memory {
+                    .Some(sample) => assert sample.unit is .Bytes && sample.scope is .Process && sample.shared,
+                    .None => assert false
+                }
+            }
+        }
+        _ => assert false
+    }
+    assert t.tick_metrics(10_500u64) == false
+    assert t.tick_metrics(11_000u64)
+    t.advance_to(11_250u64)
+    let second = match t.poll_to_app() { .Some(value) => value, .None => Envelope { version: 0u16, payload: .RequestSnapshot } }
+    match second.payload {
+        .MetricsSnapshot { metrics } => {
+            assert metrics.timestamp_ms == 11_000u64
+            // Values update deterministically between samples.
+            match metrics.browser_memory {
+                .Some(mem) => assert mem.value > 0u64,
+                .None => assert false
+            }
+        }
+        _ => assert false
+    }
+    let disable = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .SetMetricsSampling { enabled: false }
+        request_id: .Some(51u64)
+    }
+    assert t.send_from_app(move disable) is .Ok(())
+    let disabled_ack = match t.poll_to_app() { .Some(value) => value, .None => Envelope { version: 0u16, payload: .RequestSnapshot } }
+    assert disabled_ack.request_id == .Some(51u64)
+    assert !t.tick_metrics(12_000u64)
+    assert t.poll_to_app() is .None
+}
+
+test "mock metrics support missing, stale, estimated, disconnect and reconnect" {
+    let no_metrics_options = MockOptions {
+        metrics_missing: true
+        ..MockOptions.standard()
+    }
+    let mt = MockTransport.new(no_metrics_options)
+    let _ = mt.connect()
+    let _ = mt.poll_to_app()
+    let _ = mt.poll_to_app()
+    let req = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .SetMetricsSampling { enabled: true }
+        request_id: .Some(60u64)
+    }
+    assert mt.send_from_app(move req) is .Ok(())
+    let _ = mt.poll_to_app() // ack
+    let missing = match mt.poll_to_app() { .Some(value) => value, .None => Envelope { version: 0u16, payload: .RequestSnapshot } }
+    match missing.payload {
+        .MetricsSnapshot { metrics } => {
+            assert metrics.browser_memory is .None
+            assert metrics.browser_cpu is .None
+            assert metrics.process_count is .None
+            assert metrics.processes.len() == 0u64
+        }
+        _ => assert false
+    }
+
+    let stale_options = MockOptions {
+        metrics_stale: true
+        metrics_estimated: true
+        ..MockOptions.standard()
+    }
+    let t = MockTransport.new(stale_options)
+    let _ = t.connect()
+    let _ = t.poll_to_app()
+    let _ = t.poll_to_app()
+    t.advance_to(100_000u64)
+    let req2 = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .SetMetricsSampling { enabled: true }
+        request_id: .Some(61u64)
+    }
+    assert t.send_from_app(move req2) is .Ok(())
+    let _ = t.poll_to_app()
+    let stale = match t.poll_to_app() { .Some(value) => value, .None => Envelope { version: 0u16, payload: .RequestSnapshot } }
+    match stale.payload {
+        .MetricsSnapshot { metrics } => {
+            assert metrics.timestamp_ms == 40_000u64
+            match metrics.browser_cpu {
+                .Some(cpu) => assert cpu.estimated && cpu.shared,
+                .None => assert false
+            }
+            match metrics.browser_memory {
+                .Some(mem) => assert mem.estimated && mem.shared,
+                .None => assert false
+            }
+        }
+        _ => assert false
+    }
+    assert !metrics_fresh(match stale.payload { .MetricsSnapshot { metrics } => metrics, _ => ResourceMetrics { timestamp_ms: 0u64, processes: Vec.with_capacity<ProcessMetrics>(0u64) } }, 100_000u64)
+}
+
+test "application metrics snapshot preserves tabs, selection, visual state and avoids duplicate redraws" {
+    let state = metrics_state()
+    assert select_row(mut state, 2u64)
+    assert metrics_press(mut state, 'v') == .Redraw
+    assert metrics_press(mut state, 'j') == .Redraw
+    assert metrics_press(mut state, 'v') == .Redraw // retain as marks
+    let selected_id = state.selected_id.clone()
+    let marked = state.marked.clone()
+    state.now_ms = 100_000u64
+    let processes: Vec<ProcessMetrics> = Vec.with_capacity<ProcessMetrics>(1u64)
+    processes.push(metrics_process(
+        123u64,
+        "browser",
+        .Some(metrics_sample(50u64 * 1048576u64, .Bytes, .Process, 100_000u64, false, true)),
+        .None,
+    ))
+    let snapshot = ResourceMetrics {
+        timestamp_ms: 100_000u64
+        browser_memory: .Some(metrics_sample(50u64 * 1048576u64, .Bytes, .Browser, 100_000u64, false, true))
+        browser_cpu: .None
+        process_count: .Some(1u64)
+        processes
+    }
+    assert metrics_apply_snapshot(mut state, move snapshot)
+    assert state.tabs.len() == 12u64
+    assert state.selected_id == selected_id
+    assert state.marked == marked
+    assert state.visible.len() == 12u64
+    assert state.metrics is .Some(_)
+    assert state.process_order == [0u64]
+
+    assert metrics_press(mut state, 'r') == .Redraw
+    assert state.resource_view
+    assert state.outbound.len() == 1u64
+    match state.outbound[0].payload {
+        .SetMetricsSampling { enabled } => assert enabled,
+        _ => assert false
+    }
+    assert state.outbound[0].request_id is .Some(_)
+    // Same-state enter/sync does not send duplicate control requests.
+    assert !sync_metrics_subscription(mut state)
+    assert state.outbound.len() == 1u64
+
+    // Dashboard clock redraw is throttled to once per second.
+    state.now_ms = 100_000u64
+    state.last_resource_tick_ms = 100_000u64
+    assert handle_msg(mut state, .Tick(100_000u64)) == .None
+    assert handle_msg(mut state, .Tick(100_500u64)) == .None
+    assert handle_msg(mut state, .Tick(101_000u64)) == .Redraw
+    assert handle_msg(mut state, .Tick(101_000u64)) == .None
+
+    assert metrics_press(mut state, terminal.KEY_ESCAPE) == .Redraw
+    assert !state.resource_view
+    assert state.outbound.len() == 2u64
+    match state.outbound[1].payload {
+        .SetMetricsSampling { enabled } => assert !enabled,
+        _ => assert false
+    }
+    assert state.marked == marked
+}
+
+test "process sorting uses fresh values, puts missing/stale last and supports pid/memory/cpu keys" {
+    let state = metrics_state()
+    state.now_ms = 100_000u64
+    let fresh = 100_000u64
+    let stale = 1_000u64
+    let processes: Vec<ProcessMetrics> = Vec.with_capacity<ProcessMetrics>(5u64)
+    processes.push(metrics_process(30u64, "utility", .Some(metrics_sample(50u64 * 1048576u64, .Bytes, .Process, stale, false, true)), .Some(metrics_sample(999u64, .Permille, .Process, stale, false, true))))
+    processes.push(metrics_process(5u64, "browser", .None, .Some(metrics_sample(100u64, .Permille, .Process, fresh, false, true))))
+    processes.push(metrics_process(20u64, "gpu", .Some(metrics_sample(100u64 * 1048576u64, .Bytes, .Process, fresh, false, true)), .Some(metrics_sample(200u64, .Permille, .Process, fresh, false, true))))
+    processes.push(metrics_process(10u64, "renderer", .Some(metrics_sample(50u64 * 1048576u64, .Bytes, .Process, fresh, false, true)), .None))
+    processes.push(metrics_process(40u64, "renderer", .Some(metrics_sample(0u64, .Bytes, .Process, fresh, false, true)), .Some(metrics_sample(0u64, .Permille, .Process, fresh, false, true))))
+    let snapshot = ResourceMetrics {
+        timestamp_ms: fresh
+        browser_memory: .Some(metrics_sample(200u64 * 1048576u64, .Bytes, .Browser, fresh, false, true))
+        browser_cpu: .Some(metrics_sample(300u64, .Permille, .Browser, fresh, false, true))
+        process_count: .Some(5u64)
+        processes
+    }
+    assert metrics_apply_snapshot(mut state, move snapshot)
+    // Default pid ascending: pids 5,10,20,30,40 -> indices 1,3,2,0,4.
+    assert state.process_order == [1u64, 3u64, 2u64, 0u64, 4u64]
+    assert set_process_sort(mut state, .Memory)
+    // Fresh memory desc: 20 (100MB), 10 (50MB), 40 (0), then missing/stale pid 5 and 30.
+    assert state.process_order == [2u64, 3u64, 4u64, 1u64, 0u64]
+    assert set_process_sort(mut state, .Cpu)
+    // Fresh CPU desc: 20 (200), 5 (100), 40 (0), then missing pid 10 and stale pid 30.
+    assert state.process_order == [2u64, 1u64, 4u64, 3u64, 0u64]
+    assert move_process_selection(mut state, 1i64)
+    assert state.process_selected == 1u64
+    for _ in 0..10u64 {
+        let _ = move_process_selection(mut state, 1i64)
+    }
+    assert state.process_selected == 4u64
+    assert !move_process_selection(mut state, 1i64)
+    assert move_process_selection(mut state, -1i64)
+    assert state.process_selected == 3u64
+}
+
+test "resource dashboard renders live, waiting, stale, missing, unsupported and disconnect states" {
+    let state = metrics_state()
+    let app = tui.TestApp.new<Msg>(110u16, 34u16)
+    assert metrics_press(mut state, 'r') == .Redraw
+    state.now_ms = 50_000u64
+    state.last_resource_tick_ms = 50_000u64
+    let _ = app.draw { mut v => draw(mut v, state) }
+    assert app.contains("RESOURCE MONITOR")
+    assert app.contains("WAITING")
+    assert app.contains("BROWSER CPU")
+    assert app.contains("BROWSER MEMORY")
+    assert app.contains("PROCESSES")
+    assert app.contains("N/A")
+    assert app.contains("Per-tab CPU/memory: N/A")
+    assert tui.lint_layout(app.rt.view.decl, app.rt.laid).len() == 0u64
+
+    let processes: Vec<ProcessMetrics> = Vec.with_capacity<ProcessMetrics>(2u64)
+    processes.push(metrics_process(1000u64, "browser", .Some(metrics_sample(160u64 * 1048576u64, .Bytes, .Process, 50_000u64, false, true)), .Some(metrics_sample(25u64, .Permille, .Process, 50_000u64, false, true))))
+    processes.push(metrics_process(1001u64, "renderer", .None, .None))
+    let snapshot = ResourceMetrics {
+        timestamp_ms: 50_000u64
+        browser_memory: .Some(metrics_sample(160u64 * 1048576u64, .Bytes, .Browser, 50_000u64, true, true))
+        browser_cpu: .Some(metrics_sample(25u64, .Permille, .Browser, 50_000u64, false, true))
+        process_count: .Some(2u64)
+        processes
+    }
+    assert metrics_apply_snapshot(mut state, move snapshot)
+    let _ = app.draw { mut v => draw(mut v, state) }
+    assert app.contains("LIVE")
+    assert app.contains("2.5%")
+    assert app.contains("160.0 MB")
+    assert app.contains("renderer")
+    assert app.contains("N/A")
+    assert app.contains("~160.0 MB")
+    assert tui.lint_layout(app.rt.view.decl, app.rt.laid).len() == 0u64
+
+    // Sort keys work in the dashboard and keep selection/layout valid.
+    assert metrics_press(mut state, 'm') == .Redraw
+    assert state.process_sort is .Memory
+    assert metrics_press(mut state, 'c') == .Redraw
+    assert state.process_sort is .Cpu
+    assert metrics_press(mut state, 't') == .Redraw
+    assert state.process_sort is .Pid
+    assert metrics_press(mut state, 'c') == .Redraw
+    assert metrics_press(mut state, 'c') == .None
+    assert metrics_press(mut state, 'j') == .Redraw
+    assert metrics_press(mut state, 'k') == .Redraw
+
+    // Resize ultra-narrow, narrow and wide keeps the dashboard lint-clean.
+    app.resize(20u16, 5u16)
+    let _ = app.draw { mut v => draw(mut v, state) }
+    assert tui.lint_layout(app.rt.view.decl, app.rt.laid).len() == 0u64
+    app.resize(46u16, 14u16)
+    let _ = app.draw { mut v => draw(mut v, state) }
+    assert tui.lint_layout(app.rt.view.decl, app.rt.laid).len() == 0u64
+    app.resize(120u16, 28u16)
+    let _ = app.draw { mut v => draw(mut v, state) }
+    assert tui.lint_layout(app.rt.view.decl, app.rt.laid).len() == 0u64
+
+    // Help overlay opens from resource view and closes back to resource view.
+    app.resize(120u16, 34u16)
+    assert metrics_press(mut state, '?') == .Redraw
+    assert state.help_visible
+    let _ = app.draw { mut v => draw(mut v, state) }
+    assert app.contains("Resource monitor")
+    assert metrics_press(mut state, terminal.KEY_ESCAPE) == .Redraw
+    assert !state.help_visible && state.resource_view
+
+    // Stale snapshot is labeled explicitly; disconnected clears cached metrics.
+    state.now_ms = 62_000u64
+    let _ = app.draw { mut v => draw(mut v, state) }
+    assert app.contains("STALE")
+    assert app.contains("stale")
+    let disconnected = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .Disconnected { reason: .BrowserClosed, detail: .None }
+    }
+    assert apply_envelope(mut state, move disconnected)
+    assert state.metrics is .None
+    assert !state.metrics_sampling_active
+    let _ = app.draw { mut v => draw(mut v, state) }
+    assert app.contains("DISCONNECTED")
+    assert app.contains("metrics unavailable")
+    assert tui.lint_layout(app.rt.view.decl, app.rt.laid).len() == 0u64
+
+    // Missing metrics (None) render N/A and never zero.
+    let connected = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .BrowserConnected {
+            browser_id: MOCK_BROWSER_ID
+            browser_name: MOCK_BROWSER_NAME
+            adapter_name: MOCK_ADAPTER_NAME
+            capabilities: Capabilities.full()
+        }
+    }
+    assert apply_envelope(mut state, move connected)
+    assert state.metrics_sampling_active
+    let missing = ResourceMetrics {
+        timestamp_ms: 63_000u64
+        browser_memory: .None
+        browser_cpu: .None
+        process_count: .None
+        processes: Vec.with_capacity<ProcessMetrics>(0u64)
+    }
+    assert metrics_apply_snapshot(mut state, move missing)
+    let _ = app.draw { mut v => draw(mut v, state) }
+    assert app.contains("N/A")
+    assert app.contains("No process measurements available")
+    assert tui.lint_layout(app.rt.view.decl, app.rt.laid).len() == 0u64
+
+    // An adapter without metrics capability emits no subscription request.
+    let caps = Capabilities.full()
+    caps.resource_metrics = false
+    caps.host_metrics = false
+    let unsupported_state = metrics_state_from_options(MockOptions {
+        capabilities: caps
+        ..MockOptions.standard()
+    })
+    assert metrics_press(mut unsupported_state, 'r') == .Redraw
+    assert unsupported_state.resource_view
+    assert unsupported_state.outbound.len() == 0u64
+    let _ = app.draw { mut v => draw(mut v, unsupported_state) }
+    assert app.contains("UNSUPPORTED")
+    assert app.contains("not supported by this adapter")
+    assert tui.lint_layout(app.rt.view.decl, app.rt.laid).len() == 0u64
+}
+
+test "browser restart clears metrics and resubscribes while dashboard remains open" {
+    let state = metrics_state()
+    assert metrics_press(mut state, 'r') == .Redraw
+    state.outbound.clear()
+    state.now_ms = 20_000u64
+    let processes: Vec<ProcessMetrics> = Vec.with_capacity<ProcessMetrics>(0u64)
+    let snapshot = ResourceMetrics {
+        timestamp_ms: 20_000u64
+        browser_memory: .Some(metrics_sample(1024u64, .Bytes, .Browser, 20_000u64, false, true))
+        browser_cpu: .None
+        process_count: .Some(0u64)
+        processes
+    }
+    assert metrics_apply_snapshot(mut state, move snapshot)
+    assert state.metrics is .Some(_)
+    let connected = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .BrowserConnected {
+            browser_id: "browser-restarted"
+            browser_name: "Chromium"
+            adapter_name: "bloodytabs-chromium-extension/0.4.0"
+            capabilities: Capabilities.full()
+        }
+    }
+    assert apply_envelope(mut state, move connected)
+    assert state.tabs.len() == 0u64
+    assert state.metrics is .None
+    assert state.resource_view
+    assert state.outbound.len() == 1u64
+    match state.outbound[0].payload {
+        .SetMetricsSampling { enabled } => assert enabled,
+        _ => assert false
+    }
+}
+
+test "mock metrics events preserve large tab lists and existing selection" {
+    let state = metrics_state()
+    // Extend the fixture to a larger tab set without changing the metrics code path.
+    for i in 0..80u64 {
+        let tab = Tab {
+            id: "extra-${i}"
+            browser_id: MOCK_BROWSER_ID
+            window_id: MOCK_WINDOW_PRIMARY
+            index: .Some(12u64 + i)
+            title: .Some("Extra ${i}")
+            url: .Some("https://extra.test/${i}")
+            domain: .Some("extra.test")
+            active: .Some(false)
+            pinned: .Some(false)
+            discarded: .Some(false)
+            audible: .Some(false)
+            loading: .Some(false)
+        }
+        let event = Envelope { version: PROTOCOL_VERSION, payload: .TabCreated { tab } }
+        let _ = apply_envelope(mut state, move event)
+    }
+    assert state.tabs.len() == 92u64
+    assert select_row(mut state, 50u64)
+    let selected = state.selected_id.clone()
+    state.now_ms = 50_000u64
+    let processes: Vec<ProcessMetrics> = Vec.with_capacity<ProcessMetrics>(1u64)
+    processes.push(metrics_process(1u64, "renderer", .None, .None))
+    let snapshot = ResourceMetrics {
+        timestamp_ms: 50_000u64
+        browser_memory: .None
+        browser_cpu: .None
+        process_count: .Some(1u64)
+        processes
+    }
+    assert metrics_apply_snapshot(mut state, move snapshot)
+    assert state.selected_id == selected
+    assert state.tabs.len() == 92u64
+    assert state.visible.len() == 92u64
+    assert state.rows.len() == 92u64
+}

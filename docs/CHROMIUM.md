@@ -1,4 +1,4 @@
-# BloodyTabs Chromium Integration (Milestones 3–6.3)
+# BloodyTabs Chromium Integration (Milestones 3–7)
 
 Chromium support is a thin Manifest V3 extension plus the Blood native-messaging
 host. The Blood TUI remains the primary application; the extension only maps
@@ -23,12 +23,14 @@ Run integration harnesses:
 python3 tests/integration/native_host_pipe_smoke.py ./bloodytabs-host
 python3 tests/integration/protocol_compat_smoke.py
 python3 tests/integration/chromium_adapter_smoke.py ./bloodytabs-host
+python3 tests/integration/chromium_metrics_smoke.py ./bloodytabs-host
 python3 tests/integration/tui_chromium_pty_smoke.py
 python3 tests/integration/tui_mock_pty_smoke.py
 python3 tests/integration/tui_operations_chromium_pty_smoke.py
 python3 tests/integration/tui_search_sort_chromium_pty_smoke.py
 python3 tests/integration/stabilization_chromium_smoke.py ./bloodytabs-host
 python3 tests/integration/tui_stabilization_chromium_pty_smoke.py
+python3 tests/integration/tui_metrics_chromium_pty_smoke.py
 ```
 
 The Chromium harnesses need `chromium` on `PATH` (or
@@ -92,7 +94,7 @@ chmod 0644 "${XDG_CONFIG_HOME:-$HOME/.config}/chromium/NativeMessagingHosts/com.
 6. Restart Chromium if the native host manifest was installed after Chromium
    started, or simply let the adapter reconnect.
 
-Verify the loaded extension card shows version **0.3.0** and its details list
+Verify the loaded extension card shows version **0.4.0** and its details list
 the permissions `tabs`, `nativeMessaging`, `storage`, `alarms`, and `sessions`
 (for undo/restore of closed tabs). It injects no content scripts and defines no
 browser UI.
@@ -165,6 +167,7 @@ and awaits correlated responses plus authoritative events or snapshots:
 | `J` / `K` | Physically move selected tab down/up in Chromium order (`move_tab`) |
 | `m` → `New Window` | Create a Chromium window and move the tab (`move_tab_to_new_window`) |
 | `u` | Undo last closed tab/window (`restore_closed_tab` via `chrome.sessions`) |
+| `r` | Toggle resource monitor dashboard; `m`/`c`/`t` sort processes by memory/CPU/PID |
 
 - Multi-selection stores protocol tab IDs, so sorting and filtering cannot
   select the wrong row; closed tabs and replaced IDs are pruned/remapped.
@@ -209,12 +212,12 @@ and awaits correlated responses plus authoritative events or snapshots:
   discard ID replacement is remapped through `tab_replaced`, and pin/unpin works
   on the replacement ID.
 - Undo and New Window are capability-gated (`restore_closed`,
-  `move_tab_to_new_window`). Extension 0.3.0 checks the live `chrome.sessions`
+  `move_tab_to_new_window`). Extension 0.4.0 checks the live `chrome.sessions`
   and `chrome.windows.create` APIs before advertising them, so an outdated
   manifest fails honestly rather than claiming support. The move picker hides
   `New Window` when the connected adapter lacks that capability.
 - The extension identifies itself as
-  `bloodytabs-chromium-extension/0.3.0`; unknown payload types return a
+  `bloodytabs-chromium-extension/0.4.0`; unknown payload types return a
   structured `unknown_message_type` error naming the offending type instead of
   a bare "unknown payload type".
 - BUG-008 workspace focus: only Chromium window focus is implemented; workspace
@@ -225,7 +228,7 @@ and awaits correlated responses plus authoritative events or snapshots:
 Run these checks if a feature appears to fail in your normal Chromium profile:
 
 1. Open `chrome://extensions` and inspect **BloodyTabs Chromium Adapter**.
-   - Expected version: `0.3.0` (or newer).
+   - Expected version: `0.4.0` (or newer).
    - Expected permissions include `sessions`.
    - Expected source path: `/home/friday/Projects/BloodyTabs/adapters/chromium`.
 2. Click **Reload** on the extension card. Reload the TUI (`q`, then restart
@@ -235,11 +238,11 @@ Run these checks if a feature appears to fail in your normal Chromium profile:
 4. Confirm the TUI is not linked to an old running process: close old
    `bloodytabs --chromium` sessions and start one fresh session.
 
-| Symptom in old loaded extension (0.1.0 / pre-Milestone 4) | Missing behavior | Fix in repository/extension 0.3.0 |
+| Symptom in old loaded extension (0.1.0 / pre-Milestone 4) | Missing behavior | Fix in repository/extension 0.4.0 |
 | --- | --- | --- |
-| `s` does not make a tab sleep; after discarding, pin/unpin says tab no longer exists | Older loaded extension did not emit `tab_replaced` when Chromium replaced the tab ID during discard; TUI kept the stale ID | 0.3.0 emits `tab_replaced`, verifies discarded state, and Blood remaps pending/selection/mark IDs |
-| `u` says the browser does not support restoring closed tabs | `restore_closed` capability and `sessions` permission absent | Manifest requests `sessions`; 0.3.0 advertises `restore_closed` only when the API is actually available |
-| `m` → New Window shows unknown payload type | Old extension did not recognize `move_tab_to_new_window` | 0.3.0 handles it; new `move_tab_to_new_window` capability gates the picker option for older adapters |
+| `s` does not make a tab sleep; after discarding, pin/unpin says tab no longer exists | Older loaded extension did not emit `tab_replaced` when Chromium replaced the tab ID during discard; TUI kept the stale ID | 0.4.0 emits `tab_replaced`, verifies discarded state, and Blood remaps pending/selection/mark IDs |
+| `u` says the browser does not support restoring closed tabs | `restore_closed` capability and `sessions` permission absent | Manifest requests `sessions`; 0.4.0 advertises `restore_closed` only when the API is actually available |
+| `m` → New Window shows unknown payload type | Old extension did not recognize `move_tab_to_new_window` | 0.4.0 handles it; new `move_tab_to_new_window` capability gates the picker option for older adapters |
 | `changeInfo` / protocol errors were vague | Unknown types reported without the type name; host dropped rejected browser frames without telling TUI | Extension error names the payload type; host forwards rejected browser frames to both browser and TUI; connection remains usable |
 
 Real-Chromium verification should always be done in a clean temporary profile
@@ -255,6 +258,53 @@ browser calls or snapshots. `tui_search_sort_chromium_pty_smoke.py` verifies
 fuzzy search, Backspace editing, `is:pinned` and `domain:` filters,
 Enter-to-activate, all sort modes, selection stability, and terminal
 restoration against real Chromium tabs served from two local HTTP origins.
+
+## Resource monitoring (Milestone 7)
+
+Verified against Chromium 159 on Arch Linux x86-64 and Linux `/proc`:
+
+- **Chromium extension APIs:** the MV3 service worker has no `chrome.processes`
+  API (Chrome Apps only / absent here), no `chrome.system` API without extra
+  `system.cpu`/`system.memory` permissions (host-wide, not browser-specific),
+  and no useful `performance.memory` (undefined in the service worker). There is
+  no reliable public mapping from tabs to renderer PIDs: site isolation may
+  split one tab across processes, multiple tabs often share a renderer, service
+  workers/utility processes are separate, and Chromium replaces renderer
+  processes dynamically. Per-tab and per-window CPU/memory attribution is
+  therefore unavailable and is displayed as `N/A`/`—`, never as browser totals.
+- **Native host Linux collector:** on Linux, the Blood native host reads
+  `/proc` for the process tree rooted at its parent PID (the main Chromium
+  browser process in real Chromium runs). It emits `metrics_snapshot` events only
+  after the TUI requests `set_metrics_sampling {enabled: true}` while the
+  resource view is open, and stops when disabled, disconnected, or shut down.
+  The default interval is 2000 ms; `BLOODYTABS_METRICS_INTERVAL_MS` overrides it
+  (clamped 500–60000 ms) for diagnostics. A sample scans only the browser tree
+  (`/proc/<pid>/task/<pid>/children`) and reads `/proc/<pid>/stat`,
+  `/proc/<pid>/cmdline`, `/proc/<pid>/schedstat`, and `/proc/<pid>/statm`.
+- **Browser totals:** CPU is the delta sum of process CPU runtime nanoseconds
+  from `/proc/<pid>/schedstat` divided by wall elapsed time, expressed in
+  permille of one CPU core (1000 = 100% of one core over the interval). First
+  sample has no baseline and reports CPU unavailable rather than cumulative
+  ticks. Memory is the sum of per-process RSS (`statm` resident pages × real
+  Linux page size from `/proc/self/auxv`), in bytes; because RSS can double-count
+  shared pages, the browser aggregate is marked `estimated: true` and
+  `shared: true`. Individual process values are RSS in bytes, `scope: process`,
+  `shared: true` (a renderer process may serve multiple tabs). Browser memory is
+  a process-tree RSS upper bound, not PSS/private memory.
+- **Process count:** verified count of `/proc` processes in the parent browser
+  process tree at sample time, including browser, zygote, GPU, utility,
+  renderer, and any other child processes present. No process list means
+  unavailable (`null`), never zero.
+- **Freshness:** timestamps are monotonic milliseconds from the host Linux
+  clock; snapshots older than 6000 ms are marked `STALE` in the TUI. Process
+  sorting (memory/CPU) treats stale/missing samples predictably (missing last).
+- **Overhead:** measured on the Arch Linux test machine at the default 2000 ms
+  interval, host collector CPU was about 0.2% of one CPU core (0.67% at the
+  500 ms diagnostic interval), with ~50 ms initial snapshot latency including
+  IPC. Collection uses one non-busy poller timeout and no scans while disabled.
+- **Mock adapter:** deterministic synthetic browser/process snapshots are
+  produced only on demand in mock mode and are clearly labeled `MOCK DATA`.
+  Mock fixture tabs have no fabricated per-tab metrics.
 
 ## Architecture
 
@@ -285,12 +335,18 @@ Blood TUI process: bloodytabs --chromium
 - Tab state is keyed by browser-instance-scoped IDs. A browser restart gets a
   new `browser_id` from `chrome.storage.session`; stale events/IDs cannot mutate
   the new session's state.
-- Chromium does not expose per-tab memory/CPU metrics, so `resource_metrics` is
-  reported as `false` and `metrics` stays `null` (never fabricated).
+- Chromium's extension APIs do not expose reliable per-tab or per-window
+  memory/CPU attribution. The extension keeps `resource_metrics: false` and
+  every tab's `metrics` stays `null` (never fabricated). Browser/process-tree
+  metrics on Linux are collected separately by the native host (`host_metrics`
+  capability) and shown in the `r` resource dashboard; see Resource monitoring
+  below.
 
 ## Chromium limitations in this milestone
 
-- Resource metrics are unavailable from the extension API.
+- The extension API itself cannot measure browser processes; Linux browser-tree
+  metrics come from the native host's `/proc` collector only while the resource
+  dashboard is open.
 - Discard true uses `chrome.tabs.discard`; Chromium 159 assigns the discarded
   tab a new local ID and emits `tabs.onReplaced`, handled through the v1
   `tab_replaced` event. Wake (`discarded: false`) activates and focuses the tab,
@@ -298,7 +354,7 @@ Blood TUI process: bloodytabs --chromium
 - Capturing tab lifecycle events is done with the `tabs` API (`onUpdated`,
   `onCreated`, `onRemoved`, `onActivated`, `onMoved`, `onAttached`, and
   `windows.onFocusChanged`); no page content is read or injected.
-- Verified on Arch Linux x86-64 Chromium 159.0.8154.112 with extension 0.3.0
+- Verified on Arch Linux x86-64 Chromium 159.0.8154.112 with extension 0.4.0
   in clean temporary profiles, including real discard state
   (pinned/unpinned), tab-ID replacement, same-window reorder, new-window move,
   `sessions.restore` undo (tab and multi-tab window metadata), and peer-index

@@ -52,6 +52,7 @@ pub fn mock_worker(
     while running && stop_flag.load(std.sync.Ordering.Relaxed) == false {
         let now_ms = std.sys.Clock.now() / 1_000_000u64
         transport.advance_to(now_ms)
+        let _ = transport.tick_metrics(now_ms)
         if !drain_mock_transport(mut transport, sink, waker) {
             break
         }

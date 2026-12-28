@@ -428,6 +428,7 @@ def main():
         )
         assert caps["payload"]["capabilities"]["tab_events"] is True
         assert caps["payload"]["capabilities"]["resource_metrics"] is False
+        assert caps["payload"]["capabilities"]["host_metrics"] is True
 
         tui.send({
             "version": 1,

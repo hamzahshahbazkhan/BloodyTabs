@@ -10,6 +10,11 @@ pub struct MockOptions {
     pub response_before_event: bool
     pub fail_commands: bool
     pub fail_tab_ids: Vec<str>
+    pub metrics_delay_ms: u64
+    pub metrics_interval_ms: u64
+    pub metrics_missing: bool
+    pub metrics_stale: bool
+    pub metrics_estimated: bool
 }
 
 pub fn MockOptions.standard() -> MockOptions {
@@ -23,6 +28,11 @@ pub fn MockOptions.standard() -> MockOptions {
         response_before_event: false
         fail_commands: false
         fail_tab_ids: Vec.with_capacity<str>(0u64)
+        metrics_delay_ms: 0u64
+        metrics_interval_ms: 2000u64
+        metrics_missing: false
+        metrics_stale: false
+        metrics_estimated: false
     }
 }
 
@@ -46,6 +56,14 @@ pub struct MockTransport {
     pub fail_tab_ids: Vec<str>
     pub now_ms: u64
     pub focused_window: Option<str>
+    pub metrics_delay_ms: u64
+    pub metrics_interval_ms: u64
+    pub metrics_missing: bool
+    pub metrics_stale: bool
+    pub metrics_estimated: bool
+    pub metrics_enabled: bool
+    pub next_metrics_ms: u64
+    pub metrics_sample_index: u64
     priv tabs: Vec<Tab>
     priv closed_tabs: Vec<Tab>
     priv queue: Vec<QueuedMessage>
@@ -71,6 +89,14 @@ pub fn MockTransport.new(options: MockOptions) -> MockTransport {
         fail_tab_ids: options.fail_tab_ids.clone()
         now_ms: 0u64
         focused_window: .None
+        metrics_delay_ms: options.metrics_delay_ms
+        metrics_interval_ms: options.metrics_interval_ms
+        metrics_missing: options.metrics_missing
+        metrics_stale: options.metrics_stale
+        metrics_estimated: options.metrics_estimated
+        metrics_enabled: false
+        next_metrics_ms: 0u64
+        metrics_sample_index: 0u64
         tabs
         closed_tabs: Vec.with_capacity(8u64)
         queue: Vec.with_capacity(32u64)
@@ -303,6 +329,8 @@ priv fn MockTransport.disconnect(mut t: MockTransport, reason: DisconnectReason,
         return false
     }
     t.connected = false
+    t.metrics_enabled = false
+    t.next_metrics_ms = 0u64
     queue_event(mut t, .Disconnected { reason, detail: detail.clone() })
     true
 }
@@ -354,6 +382,48 @@ pub fn MockTransport.send_from_app(mut t: MockTransport, move envelope: Envelope
                 .None,
                 t.response_delay_ms,
             )
+            .Ok(())
+        }
+        .SetMetricsSampling { enabled } => {
+            if !t.capabilities.resource_metrics && !t.capabilities.host_metrics {
+                error_response(mut t, request_id, .UnsupportedCapability, "resource metrics are not supported", .None)
+                return .Ok(())
+            }
+            t.metrics_enabled = enabled
+            if enabled {
+                t.metrics_sample_index = 0u64
+                t.next_metrics_ms = t.now_ms + t.metrics_interval_ms
+            } else {
+                t.next_metrics_ms = 0u64
+                let i = 0u64
+                while i < t.queue.len() {
+                    let is_metrics = match t.queue[i].envelope.payload {
+                        .MetricsSnapshot { .. } => true
+                        _ => false
+                    }
+                    if is_metrics {
+                        let _ = t.queue.remove(i) ?? QueuedMessage { due_ms: 0u64, envelope: empty_envelope() }
+                    } else {
+                        i += 1u64
+                    }
+                }
+            }
+            queue_message(
+                mut t,
+                .CommandResponse { ok: true, message: .Some("mock metrics sampling updated"), restored: .None },
+                request_id,
+                .None,
+                t.response_delay_ms,
+            )
+            if enabled {
+                queue_message(
+                    mut t,
+                    .MetricsSnapshot { metrics: t.next_metrics_snapshot() },
+                    .None,
+                    .None,
+                    t.metrics_delay_ms,
+                )
+            }
             .Ok(())
         }
         .ActivateTab { tab_id } => {
@@ -783,6 +853,48 @@ priv fn MockTransport.send_raw_from_app(mut t: MockTransport, text: str) -> Resu
         .Err(issue) => return .Err(decode_error_to_protocol(move issue))
     }
     t.send_from_app(move decoded)
+}
+
+pub fn MockTransport.emit_metrics_snapshot(mut t: MockTransport, move metrics: ResourceMetrics) -> bool {
+    if !t.connected {
+        return false
+    }
+    queue_event(mut t, .MetricsSnapshot { metrics })
+    true
+}
+
+priv fn MockTransport.next_metrics_snapshot(t: MockTransport) -> ResourceMetrics {
+    let now_ms = t.now_ms
+    let timestamp_ms = if t.metrics_stale {
+        if now_ms > 60000u64 { now_ms - 60000u64 } else { 0u64 }
+    } else {
+        now_ms
+    }
+    mock_resource_metrics(timestamp_ms, t.metrics_sample_index, t.metrics_missing, t.metrics_estimated)
+}
+
+/// Queues a deterministic periodic MetricsSnapshot while sampling is enabled.
+pub fn MockTransport.tick_metrics(mut t: MockTransport, now_ms: u64) -> bool {
+    if !t.connected || !t.metrics_enabled {
+        return false
+    }
+    if now_ms < t.next_metrics_ms {
+        return false
+    }
+    if now_ms > t.now_ms {
+        t.now_ms = now_ms
+    }
+    let snapshot = t.next_metrics_snapshot()
+    queue_message(
+        mut t,
+        .MetricsSnapshot { metrics: snapshot },
+        .None,
+        .None,
+        t.metrics_delay_ms,
+    )
+    t.metrics_sample_index += 1u64
+    t.next_metrics_ms = now_ms + t.metrics_interval_ms
+    true
 }
 
 priv fn MockTransport.emit_tab_created(mut t: MockTransport, tab: Tab) -> bool {

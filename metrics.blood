@@ -1,0 +1,325 @@
+namespace bloodytabs
+
+/// A metrics snapshot is considered stale when no newer sample has arrived
+/// within this window. The native host samples every 2 seconds by default.
+pub const METRICS_STALE_AFTER_MS: u64 = 6000u64
+pub const RESOURCE_UI_TICK_MS: u64 = 1000u64
+
+@derive(Copy, Eq, Show)
+pub enum ProcessSort {
+    Pid,
+    Memory,
+    Cpu,
+}
+
+pub fn process_sort_label(sort: ProcessSort) -> str {
+    match sort {
+        .Pid => "pid"
+        .Memory => "memory"
+        .Cpu => "cpu"
+    }
+}
+
+/// Converts CPU runtime nanoseconds over a wall-clock interval to permille of
+/// one CPU core. Returns None for a zero/invalid interval instead of guessing.
+pub fn cpu_permille_from_delta(delta_ns: u64, elapsed_ms: u64) -> Option<u64> {
+    if elapsed_ms == 0u64 {
+        return .None
+    }
+    if elapsed_ms > std.u64.MAX / 1_000_000u64 {
+        return .None
+    }
+    let elapsed_ns = elapsed_ms * 1_000_000u64
+    if elapsed_ns == 0u64 || delta_ns > std.u64.MAX / 1000u64 {
+        return .None
+    }
+    .Some((delta_ns * 1000u64) / elapsed_ns)
+}
+
+@derive(Copy, Eq, Show)
+pub enum CpuDeltaOutcome {
+    FirstSample,
+    Valid { permille: u64 },
+    CounterReset,
+    ProcessRestart,
+    InvalidInterval,
+}
+
+/// Pure CPU delta transition used by both the Linux collector and tests.
+/// Counter resets, PID reuse/process restarts, and invalid intervals never
+/// produce fabricated or cumulative percentages.
+pub fn cpu_delta_outcome(
+    has_previous: bool,
+    previous_start_time: u64,
+    previous_runtime_ns: u64,
+    current_start_time: u64,
+    current_runtime_ns: u64,
+    elapsed_ms: u64,
+) -> CpuDeltaOutcome {
+    if !has_previous {
+        return .FirstSample
+    }
+    if current_start_time != previous_start_time {
+        return .ProcessRestart
+    }
+    if current_runtime_ns < previous_runtime_ns {
+        return .CounterReset
+    }
+    if elapsed_ms == 0u64 {
+        return .InvalidInterval
+    }
+    let delta = current_runtime_ns - previous_runtime_ns
+    match cpu_permille_from_delta(delta, elapsed_ms) {
+        .Some(permille) => .Valid { permille }
+        .None => .InvalidInterval
+    }
+}
+
+pub fn sample_fresh(sample: MetricSample, now_ms: u64) -> bool {
+    let age = if now_ms >= sample.timestamp_ms { now_ms - sample.timestamp_ms } else { 0u64 }
+    age <= METRICS_STALE_AFTER_MS
+}
+
+pub fn metrics_fresh(metrics: ResourceMetrics, now_ms: u64) -> bool {
+    let age = if now_ms >= metrics.timestamp_ms { now_ms - metrics.timestamp_ms } else { 0u64 }
+    age <= METRICS_STALE_AFTER_MS
+}
+
+pub fn metric_age_ms(timestamp_ms: u64, now_ms: u64) -> u64 {
+    if now_ms >= timestamp_ms { now_ms - timestamp_ms } else { 0u64 }
+}
+
+pub fn format_metric_permille(value: u64) -> str {
+    let s = ""
+    std.text.push_u64(mut s, value / 10u64)
+    s.push(".")
+    std.text.push_u64(mut s, value % 10u64)
+    s.push("%")
+    s
+}
+
+pub fn format_metric_bytes(value: u64) -> str {
+    let s = ""
+    if value >= 1073741824u64 {
+        let whole = value / 1073741824u64
+        let frac = ((value % 1073741824u64) * 10u64) / 1073741824u64
+        std.text.push_u64(mut s, whole)
+        s.push(".")
+        std.text.push_u64(mut s, frac)
+        s.push(" GB")
+    } else if value >= 1048576u64 {
+        let whole = value / 1048576u64
+        let frac = ((value % 1048576u64) * 10u64) / 1048576u64
+        std.text.push_u64(mut s, whole)
+        s.push(".")
+        std.text.push_u64(mut s, frac)
+        s.push(" MB")
+    } else if value >= 1024u64 {
+        std.text.push_u64(mut s, value / 1024u64)
+        s.push(" KB")
+    } else {
+        std.text.push_u64(mut s, value)
+        s.push(" B")
+    }
+    s
+}
+
+pub fn format_metric_age(age_ms: u64) -> str {
+    let s = ""
+    if age_ms < 1000u64 {
+        std.text.push_u64(mut s, age_ms)
+        s.push(" ms ago")
+    } else if age_ms < 60000u64 {
+        let seconds = age_ms / 1000u64
+        let tenths = (age_ms % 1000u64) / 100u64
+        std.text.push_u64(mut s, seconds)
+        s.push(".")
+        std.text.push_u64(mut s, tenths)
+        s.push("s ago")
+    } else {
+        let minutes = age_ms / 60000u64
+        let seconds = (age_ms % 60000u64) / 1000u64
+        std.text.push_u64(mut s, minutes)
+        s.push("m ")
+        std.text.push_u64(mut s, seconds)
+        s.push("s ago")
+    }
+    s
+}
+
+pub fn metrics_supported(state: AppState) -> bool {
+    match state.capabilities {
+        .Some(caps) => caps.resource_metrics || caps.host_metrics
+        .None => false
+    }
+}
+
+pub fn clear_resource_metrics(mut state: AppState) {
+    state.metrics = .None
+    state.process_order.clear()
+    state.process_selected = 0u64
+}
+
+/// Requests host/adapter sampling only while the resource view is visible and
+/// the browser connection supports metrics. Sending false stops host timers.
+pub fn sync_metrics_subscription(mut state: AppState) -> bool {
+    let want = state.resource_view && state.connected && metrics_supported(state)
+    if want == state.metrics_sampling_active {
+        return false
+    }
+    state.metrics_sampling_active = want
+    let id = state.next_control_request_id
+    state.next_control_request_id += 1u64
+    state.outbound.push(Envelope {
+        version: PROTOCOL_VERSION
+        payload: .SetMetricsSampling { enabled: want }
+        request_id: .Some(id)
+    })
+    true
+}
+
+pub fn set_resource_view(mut state: AppState, enabled: bool) -> bool {
+    if state.resource_view == enabled {
+        return false
+    }
+    state.resource_view = enabled
+    if enabled {
+        state.process_selected = 0u64
+        state.last_resource_tick_ms = state.now_ms
+        rebuild_process_order(mut state)
+    }
+    let _ = sync_metrics_subscription(mut state)
+    true
+}
+
+@derive(Copy)
+struct ProcessSortKey {
+    index: u64,
+    missing: bool,
+    value: u64,
+    pid: u64,
+}
+
+priv fn compare_process_keys(a: ProcessSortKey, b: ProcessSortKey) -> Ordering {
+    if a.missing != b.missing {
+        if a.missing { return .Greater }
+        return .Less
+    }
+    if !a.missing {
+        if a.value > b.value { return .Less }
+        if a.value < b.value { return .Greater }
+    }
+    if a.pid < b.pid { return .Less }
+    if a.pid > b.pid { return .Greater }
+    if a.index < b.index { return .Less }
+    if a.index > b.index { return .Greater }
+    .Equal
+}
+
+pub fn rebuild_process_order(mut state: AppState) {
+    state.process_order.clear()
+    let sort = state.process_sort
+    let now_ms = state.now_ms
+    let n = match state.metrics {
+        .Some(metrics) => metrics.processes.len()
+        .None => 0u64
+    }
+    if n == 0u64 {
+        state.process_selected = 0u64
+        return
+    }
+    let keys: Vec<ProcessSortKey> = Vec.with_capacity(n)
+    for i in 0..n {
+        let key = match state.metrics {
+            .Some(metrics) => {
+                let process = metrics.processes[i]
+                let pid = process.pid
+                let missing = true
+                let value = 0u64
+                if sort is .Memory {
+                    match process.memory {
+                        .Some(sample) => if sample_fresh(sample, now_ms) && sample.unit is .Bytes {
+                            value = sample.value
+                            missing = false
+                        }
+                        .None => ()
+                    }
+                } else if sort is .Cpu {
+                    match process.cpu {
+                        .Some(sample) => if sample_fresh(sample, now_ms) && sample.unit is .Permille {
+                            value = sample.value
+                            missing = false
+                        }
+                        .None => ()
+                    }
+                } else {
+                    value = pid
+                    missing = false
+                }
+                ProcessSortKey { index: i, missing, value, pid }
+            }
+            .None => ProcessSortKey { index: i, missing: true, value: 0u64, pid: 0u64 }
+        }
+        keys.push(key)
+    }
+    if sort is .Pid {
+        keys.sort_by { (a: ProcessSortKey, b: ProcessSortKey) -> Ordering =>
+            if a.pid < b.pid { .Less } else if a.pid > b.pid { .Greater } else if a.index < b.index { .Less } else if a.index > b.index { .Greater } else { .Equal }
+        }
+    } else {
+        keys.sort_by(compare_process_keys)
+    }
+    for key in keys {
+        state.process_order.push(key.index)
+    }
+    if state.process_selected >= n {
+        state.process_selected = n - 1u64
+    }
+}
+
+pub fn set_process_sort(mut state: AppState, sort: ProcessSort) -> bool {
+    if state.process_sort == sort {
+        return false
+    }
+    state.process_sort = sort
+    rebuild_process_order(mut state)
+    true
+}
+
+pub fn move_process_selection(mut state: AppState, delta: i64) -> bool {
+    let n = state.process_order.len()
+    if n == 0u64 {
+        return false
+    }
+    let pos = std.num.min<u64>(state.process_selected, n - 1u64)
+    let target = if delta > 0i64 {
+        if pos + 1u64 < n { pos + 1u64 } else { pos }
+    } else if delta < 0i64 {
+        if pos > 0u64 { pos - 1u64 } else { pos }
+    } else {
+        pos
+    }
+    if target == state.process_selected {
+        return false
+    }
+    state.process_selected = target
+    true
+}
+
+pub fn tick_resource_view(mut state: AppState, now_ms: u64) -> bool {
+    if !state.resource_view {
+        return false
+    }
+    if now_ms < state.last_resource_tick_ms + RESOURCE_UI_TICK_MS {
+        return false
+    }
+    state.last_resource_tick_ms = now_ms
+    rebuild_process_order(mut state)
+    true
+}
+
+pub fn apply_metrics_snapshot(mut state: AppState, move metrics: ResourceMetrics) -> bool {
+    state.metrics = .Some(metrics)
+    rebuild_process_order(mut state)
+    true
+}

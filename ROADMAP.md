@@ -36,7 +36,7 @@ The application must manage real browser tabs, not just display information.
 | 5         | Search, sorting and advanced interaction      | COMPLETE |
 | 6         | Stabilization, bug fixes and visual selection | COMPLETE |
 | 6.4       | Multi-tab operations and direct visual actions | COMPLETE |
-| 7         | Resource monitoring                           | NEXT     |
+| 7         | Resource monitoring                           | COMPLETE |
 | 8         | Firefox integration                           | PLANNED  |
 | 9         | Cross-platform launcher and focus integration | PLANNED  |
 | 10        | Performance optimization and polish           | PLANNED  |
@@ -842,66 +842,63 @@ multi-tab PTY smoke. See `docs/SEARCH.md` and `BUGS.md` BUG-028.
 
 # Milestone 7 — Resource Monitoring
 
-**Status: PLANNED**
+**Status: COMPLETE**
 
 ### Objective
 
-Display useful browser resource information and enable resource-based sorting.
+Display useful browser resource information and enable resource-based sorting
+without fabricating per-tab or per-window attribution.
 
-This milestone requires careful investigation.
+### Implemented
 
-A browser can place multiple tabs in one renderer process. Process-level memory and CPU measurements must not be presented as independent tab measurements.
+- **Feasibility verified on Chromium 159:** extension APIs expose no
+  `chrome.processes`/`chrome.system` in this context and no reliable tab↔renderer
+  PID mapping (`performance.memory` is undefined in the MV3 service worker).
+  Per-tab/per-window metrics remain unavailable and are shown as `N/A`/`—`.
+- **Linux native-host collector:** `/proc` process-tree collection rooted at the
+  native host's parent Chromium browser process; browser CPU from schedstat
+  deltas in permille of one core; browser memory as process-tree RSS sum (marked
+  estimated/shared; individual process RSS values shared); verified process
+  count and process types (browser/zygote/gpu/utility/renderer/other).
+- **Protocol additions:** `set_metrics_sampling` (App→host/adapter control),
+  `metrics_snapshot` (host/adapter→App), `ResourceMetrics`/`ProcessMetrics`
+  using existing `MetricSample`, and optional backwards-compatible
+  `host_metrics` capability (default false; Linux host supplies true).
+- **Low-overhead sampling:** host timer only runs while resource view is open;
+  default 2000 ms (clamped env override 500–60000 ms), no busy polling or
+  process scans while disabled; ~0.2% of one core measured at default interval.
+- **Resource dashboard (`r`):** browser CPU/memory, process count, freshness
+  (`LIVE`/`STALE`/`WAITING`/`DISCONNECTED`/`UNSUPPORTED`), unavailable
+  explanations, process table sorted by `m` memory / `c` CPU / `t` PID with
+  missing/stale values last, responsive narrow/wide layout, per-tab attribution
+  limitation note. Mock adapter provides deterministic synthetic snapshots only
+  on demand and no fabricated fixture tab metrics.
+- **Tests/docs:** Blood tests for CPU deltas/first sample/counter reset/process
+  restart/zero/invalid intervals, metric freshness/units/flags, parsers, mock
+  missing/stale/estimated/delayed sampling, sorting, dashboard states,
+  disconnect/reconnect/restart, large tab lists and redraw throttling; native
+  host pipe test; real Chromium/Linux `/proc` collector integration and PTY
+  dashboard test; updated `docs/CHROMIUM.md`, `docs/SEARCH.md`, `BUGS.md`.
 
-### Metrics
+### Deferred / limitations
 
-Investigate available browser capabilities for:
-
-- Memory usage.
-- CPU usage.
-- Process identifiers.
-- Renderer process relationships.
-- Discarded/sleeping state.
-- Last activity.
-
-### Requirements
-
-Every metric should record:
-
-- Value.
-- Unit.
-- Measurement scope.
-- Timestamp.
-- Availability.
-- Whether it is estimated or shared.
-
-Use clear representations for:
-
-- Available.
-- Unavailable.
-- Unsupported.
-- Estimated.
-- Shared process measurement.
-
-Never fabricate per-tab measurements.
-
-### Performance
-
-- Avoid aggressive polling.
-- Prefer event-driven updates where possible.
-- Use reasonable refresh intervals for metrics that require polling.
-- Keep collection separate from rendering.
-- Avoid blocking the TUI.
+- Reliable per-tab and per-window resource attribution remains unsupported by
+  Chromium's public APIs; no fake tab metrics are displayed.
+- Browser memory is a process-tree RSS sum upper bound (estimated due shared
+  pages), not PSS/private memory; CPU is sampled over the interval, not
+  cumulative counters.
+- Non-Linux native hosts do not supply host resource metrics yet.
 
 ### Completion criteria
 
-- [ ] Available browser metrics investigated.
-- [ ] Measurement scope documented.
-- [ ] Reliable memory display implemented.
-- [ ] Reliable CPU display implemented where possible.
-- [ ] Unsupported measurements handled honestly.
-- [ ] Resource sorting works where data is available.
-- [ ] Performance impact measured.
-- [ ] Git commit created.
+- [x] Available browser metrics investigated.
+- [x] Measurement scope documented.
+- [x] Reliable memory display implemented.
+- [x] Reliable CPU display implemented where possible.
+- [x] Unsupported measurements handled honestly.
+- [x] Resource sorting works where data is available.
+- [x] Performance impact measured.
+- [x] Git commit created.
 
 ---
 

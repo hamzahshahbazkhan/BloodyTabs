@@ -83,6 +83,8 @@ pub enum MessagePayload {
     TabDiscarded { tab_id: str, discarded: bool },
     WindowFocused { window_id: str },
     MetricsUpdated { tab_id: str, metrics: TabMetrics },
+    MetricsSnapshot { metrics: ResourceMetrics },
+    SetMetricsSampling { enabled: bool },
     ActivateTab { tab_id: str },
     CloseTab { tab_id: str },
     MoveTab { tab_id: str, window_id: str, index: u64 },
@@ -152,6 +154,8 @@ priv fn is_known_message_type(kind: str) -> bool {
         || kind == "tab_discarded"
         || kind == "window_focused"
         || kind == "metrics_updated"
+        || kind == "metrics_snapshot"
+        || kind == "set_metrics_sampling"
         || kind == "activate_tab"
         || kind == "close_tab"
         || kind == "move_tab"
@@ -177,6 +181,7 @@ priv fn requires_request_id(payload: MessagePayload) -> bool {
         .SetPinned { .. } => true
         .SetDiscarded { .. } => true
         .FocusWindow { .. } => true
+        .SetMetricsSampling { .. } => true
         .CommandResponse { .. } => true
         .ClientHello { .. } => false
         .BrowserConnected { .. } => false
@@ -192,6 +197,7 @@ priv fn requires_request_id(payload: MessagePayload) -> bool {
         .TabDiscarded { .. } => false
         .WindowFocused { .. } => false
         .MetricsUpdated { .. } => false
+        .MetricsSnapshot { .. } => false
         .Error { .. } => false
         .Disconnected { .. } => false
     }

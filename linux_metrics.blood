@@ -1,0 +1,476 @@
+namespace bloodytabs
+
+/// Linux `/proc` collector used by the native messaging host. This file is the
+/// only platform-specific metrics code; the core model and TUI consume the
+/// browser-independent ResourceMetrics snapshot.
+pub const DEFAULT_METRICS_INTERVAL_MS: u64 = 2000u64
+pub const MIN_METRICS_INTERVAL_MS: u64 = 500u64
+pub const MAX_METRICS_INTERVAL_MS: u64 = 60000u64
+
+@derive(Eq, Show, Copy)
+pub struct ProcStatInfo {
+    pub ppid: u64
+    pub start_time: u64
+}
+
+@derive(Eq, Show, Copy)
+pub struct ProcessBaseline {
+    pub pid: u64
+    pub start_time: u64
+    pub runtime_ns: u64,
+}
+
+@derive(Eq, Show)
+pub struct LinuxMetricsCollector {
+    pub root_pid: u64
+    pub last_sample_ms: u64
+    pub has_last_sample: bool
+    pub page_size: u64
+    pub baselines: Vec<ProcessBaseline>,
+}
+
+priv fn parse_decimal_u64(text: str) -> Option<u64> {
+    let bytes: [u8] = text
+    if bytes.len() == 0u64 {
+        return .None
+    }
+    let value = 0u64
+    for b in bytes {
+        if b < 48u8 || b > 57u8 {
+            return .None
+        }
+        let digit = (b - 48u8).to_u64()
+        if value > (std.u64.MAX - digit) / 10u64 {
+            return .None
+        }
+        value = value * 10u64 + digit
+    }
+    .Some(value)
+}
+
+pub fn parse_u64_token(text: str) -> Option<u64> {
+    parse_decimal_u64(text.trim())
+}
+
+priv fn split_whitespace_tokens(text: str) -> Vec<str> {
+    let tokens: Vec<str> = Vec.with_capacity(8u64)
+    let bytes: [u8] = text
+    let i = 0u64
+    while i < bytes.len() {
+        while i < bytes.len() && (bytes[i] == 32u8 || bytes[i] == 9u8 || bytes[i] == 10u8 || bytes[i] == 13u8) {
+            i += 1u64
+        }
+        if i >= bytes.len() {
+            break
+        }
+        let start = i
+        while i < bytes.len() && !(bytes[i] == 32u8 || bytes[i] == 9u8 || bytes[i] == 10u8 || bytes[i] == 13u8) {
+            i += 1u64
+        }
+        tokens.push(text[start..i].clone())
+    }
+    tokens
+}
+
+pub fn parse_proc_stat(text: str) -> Option<ProcStatInfo> {
+    let bytes: [u8] = text
+    let last_paren = 0u64
+    let found = false
+    for i in 0..bytes.len() {
+        if bytes[i] == 41u8 {
+            last_paren = i
+            found = true
+        }
+    }
+    if !found || last_paren + 2u64 >= bytes.len() {
+        return .None
+    }
+    let rest = text[last_paren + 1u64..bytes.len()].trim()
+    let parts = split_whitespace_tokens(rest)
+    if parts.len() <= 19u64 {
+        return .None
+    }
+    let ppid = match parse_decimal_u64(parts[1]) {
+        .Some(value) => value
+        .None => return .None
+    }
+    let start_time = match parse_decimal_u64(parts[19]) {
+        .Some(value) => value
+        .None => return .None
+    }
+    .Some(ProcStatInfo { ppid, start_time })
+}
+
+pub fn parse_children_pids(text: str) -> Vec<u64> {
+    let pids: Vec<u64> = Vec.with_capacity(4u64)
+    for token in split_whitespace_tokens(text) {
+        match parse_decimal_u64(token) {
+            .Some(pid) => if !pids.contains(pid) {
+                pids.push(pid)
+            }
+            .None => ()
+        }
+    }
+    pids
+}
+
+pub fn parse_statm_rss_pages(text: str) -> Option<u64> {
+    let tokens = split_whitespace_tokens(text)
+    if tokens.len() < 2u64 {
+        return .None
+    }
+    parse_decimal_u64(tokens[1])
+}
+
+priv fn read_le_u64(bytes: [u8], at: u64) -> u64 {
+    bytes[at].to_u64()
+        | (bytes[at + 1u64].to_u64() << 8u64)
+        | (bytes[at + 2u64].to_u64() << 16u64)
+        | (bytes[at + 3u64].to_u64() << 24u64)
+        | (bytes[at + 4u64].to_u64() << 32u64)
+        | (bytes[at + 5u64].to_u64() << 40u64)
+        | (bytes[at + 6u64].to_u64() << 48u64)
+        | (bytes[at + 7u64].to_u64() << 56u64)
+}
+
+/// Reads AT_PAGESZ (6) from the Linux auxiliary vector representation.
+pub fn parse_auxv_page_size(bytes: [u8]) -> Option<u64> {
+    let i = 0u64
+    while i + 16u64 <= bytes.len() {
+        let kind = read_le_u64(bytes, i)
+        if kind == 0u64 {
+            break
+        }
+        if kind == 6u64 {
+            let page_size = read_le_u64(bytes, i + 8u64)
+            if page_size >= 4096u64 && page_size <= 1048576u64 {
+                return .Some(page_size)
+            }
+            return .None
+        }
+        i += 16u64
+    }
+    .None
+}
+
+pub fn parse_schedstat_runtime_ns(text: str) -> Option<u64> {
+    let tokens = split_whitespace_tokens(text)
+    if tokens.len() == 0u64 {
+        return .None
+    }
+    parse_decimal_u64(tokens[0])
+}
+
+pub fn classify_process_type(cmdline: str) -> str {
+    if cmdline.contains("--type=renderer") {
+        "renderer"
+    } else if cmdline.contains("--type=gpu-process") {
+        "gpu"
+    } else if cmdline.contains("--type=utility") {
+        "utility"
+    } else if cmdline.contains("--type=zygote") {
+        "zygote"
+    } else if cmdline.contains("--type=crashpad-handler") {
+        "crashpad"
+    } else if cmdline.contains("--type=") {
+        "other"
+    } else {
+        "browser"
+    }
+}
+
+pub fn clamp_metrics_interval_ms(value: u64) -> u64 {
+    if value < MIN_METRICS_INTERVAL_MS { MIN_METRICS_INTERVAL_MS }
+    else if value > MAX_METRICS_INTERVAL_MS { MAX_METRICS_INTERVAL_MS }
+    else { value }
+}
+
+pub fn configured_metrics_interval_ms() -> u64 needs { std.sys.Env } {
+    match std.sys.Env.var("BLOODYTABS_METRICS_INTERVAL_MS") {
+        .Some(text) => match parse_u64_token(text) {
+            .Some(value) => clamp_metrics_interval_ms(value)
+            .None => DEFAULT_METRICS_INTERVAL_MS
+        }
+        .None => DEFAULT_METRICS_INTERVAL_MS
+    }
+}
+
+priv fn proc_path_exists(path: str) -> bool needs { std.sys.Fs } {
+    std.sys.Fs.exists(path) ?? false
+}
+
+pub fn linux_metrics_available() -> bool needs { std.sys.Fs } {
+    proc_path_exists("/proc/self/stat")
+        && proc_path_exists("/proc/self/smaps_rollup")
+        && proc_path_exists("/proc/self/task")
+}
+
+priv fn read_proc_text(path: str) -> Option<str> needs { std.sys.Fs } {
+    let result: Result<str, str> = try {
+        .Ok(std.sys.Fs.read_text(path)?)
+    } catch {
+        std.sys.IoError { .. } => .Err("")
+        std.Malformed { .. } => .Err("")
+    }
+    match result {
+        .Ok(text) => .Some(text)
+        .Err(_) => .None
+    }
+}
+
+priv fn read_self_parent_pid() -> u64 needs { std.sys.Fs } {
+    match read_proc_text("/proc/self/stat") {
+        .Some(text) => match parse_proc_stat(text) {
+            .Some(stat) => stat.ppid
+            .None => 0u64
+        }
+        .None => 0u64
+    }
+}
+
+priv fn discover_page_size() -> u64 needs { std.sys.Fs } {
+    let result: Result<Vec<u8>, std.sys.IoError> = try {
+        .Ok(std.sys.Fs.read("/proc/self/auxv")?)
+    } catch {
+        error => .Err(error)
+    }
+    match result {
+        .Ok(bytes) => match parse_auxv_page_size(bytes.view_of()) {
+            .Some(size) => size
+            .None => 4096u64
+        }
+        .Err(_) => 4096u64
+    }
+}
+
+pub fn LinuxMetricsCollector.new() -> LinuxMetricsCollector needs { std.sys.Fs } {
+    LinuxMetricsCollector {
+        root_pid: read_self_parent_pid()
+        last_sample_ms: 0u64
+        has_last_sample: false
+        page_size: 4096u64
+        baselines: Vec.with_capacity<ProcessBaseline>(32u64)
+    }
+}
+
+pub fn LinuxMetricsCollector.reset(mut c: LinuxMetricsCollector) {
+    c.baselines.clear()
+    c.last_sample_ms = 0u64
+    c.has_last_sample = false
+}
+
+pub fn LinuxMetricsCollector.set_enabled(mut c: LinuxMetricsCollector, enabled: bool) needs { std.sys.Fs } {
+    c.reset()
+    if enabled {
+        c.page_size = discover_page_size()
+    }
+    if c.root_pid == 0u64 {
+        c.root_pid = read_self_parent_pid()
+    }
+}
+
+priv fn find_baseline_idx(c: LinuxMetricsCollector, pid: u64, start_time: u64) -> Option<u64> {
+    for i in 0..c.baselines.len() {
+        if c.baselines[i].pid == pid && c.baselines[i].start_time == start_time {
+            return .Some(i)
+        }
+    }
+    .None
+}
+
+pub fn LinuxMetricsCollector.collect(mut c: LinuxMetricsCollector, now_ms: u64) -> ResourceMetrics needs { std.sys.Fs } {
+    if c.root_pid == 0u64 {
+        c.root_pid = read_self_parent_pid()
+    }
+    let pids: Vec<u64> = Vec.with_capacity<u64>(32u64)
+    if c.root_pid > 0u64 {
+        pids.push(c.root_pid)
+    }
+    let cursor = 0u64
+    while cursor < pids.len() {
+        let pid = pids[cursor]
+        let children_path = "/proc/${pid}/task/${pid}/children"
+        match read_proc_text(children_path) {
+            .Some(text) => {
+                for child in parse_children_pids(text) {
+                    if !pids.contains(child) && pids.len() < 512u64 {
+                        pids.push(child)
+                    }
+                }
+            }
+            .None => ()
+        }
+        cursor += 1u64
+    }
+
+    let elapsed_valid = c.has_last_sample && now_ms > c.last_sample_ms
+    let elapsed_ms = if elapsed_valid { now_ms - c.last_sample_ms } else { 0u64 }
+    let old_baseline_count = c.baselines.len()
+    let matched_old = 0u64
+    let tree_changed = false
+    let cpu_delta_sum = 0u64
+    let cpu_valid_count = 0u64
+    let memory_sum = 0u64
+    let memory_count = 0u64
+    let processes: Vec<ProcessMetrics> = Vec.with_capacity<ProcessMetrics>(pids.len())
+    let new_baselines: Vec<ProcessBaseline> = Vec.with_capacity<ProcessBaseline>(pids.len())
+
+    for pid in pids {
+        let stat_text = match read_proc_text("/proc/${pid}/stat") {
+            .Some(text) => text
+            .None => continue
+        }
+        let stat = match parse_proc_stat(stat_text) {
+            .Some(value) => value
+            .None => continue
+        }
+        let cmdline = match read_proc_text("/proc/${pid}/cmdline") {
+            .Some(text) => text
+            .None => ""
+        }
+        let process_type = classify_process_type(cmdline)
+        let runtime_ns: Option<u64> = match read_proc_text("/proc/${pid}/schedstat") {
+            .Some(text) => parse_schedstat_runtime_ns(text)
+            .None => .None
+        }
+
+        let memory_sample: Option<MetricSample> = match read_proc_text("/proc/${pid}/statm") {
+            .Some(text) => match parse_statm_rss_pages(text) {
+                .Some(pages) => {
+                    let bytes = if pages <= std.u64.MAX / c.page_size { pages * c.page_size } else { 0u64 }
+                    if bytes == 0u64 {
+                        .None
+                    } else {
+                        memory_sum += bytes
+                        memory_count += 1u64
+                        .Some(MetricSample {
+                            value: bytes
+                            unit: .Bytes
+                            scope: .Process
+                            timestamp_ms: now_ms
+                            estimated: false
+                            shared: true
+                        })
+                    }
+                }
+                .None => .None
+            }
+            .None => .None
+        }
+
+        let cpu_sample: Option<MetricSample> = match runtime_ns {
+            .Some(runtime) => {
+                match find_baseline_idx(c, pid, stat.start_time) {
+                    .Some(idx) => {
+                        matched_old += 1u64
+                        let old_runtime = c.baselines[idx].runtime_ns
+                        let old_start = c.baselines[idx].start_time
+                        match cpu_delta_outcome(true, old_start, old_runtime, stat.start_time, runtime, elapsed_ms) {
+                            .Valid { permille } => {
+                                cpu_delta_sum += runtime - old_runtime
+                                cpu_valid_count += 1u64
+                                .Some(MetricSample {
+                                    value: permille
+                                    unit: .Permille
+                                    scope: .Process
+                                    timestamp_ms: now_ms
+                                    estimated: false
+                                    shared: true
+                                })
+                            }
+                            .CounterReset => {
+                                // A counter reset is not a real negative CPU use.
+                                tree_changed = true
+                                .None
+                            }
+                            .ProcessRestart => {
+                                tree_changed = true
+                                .None
+                            }
+                            _ => .None
+                        }
+                    }
+                    .None => {
+                        if c.has_last_sample {
+                            tree_changed = true
+                        }
+                        .None
+                    }
+                }
+            }
+            .None => .None
+        }
+
+        match runtime_ns {
+            .Some(runtime) => new_baselines.push(ProcessBaseline {
+                pid
+                start_time: stat.start_time
+                runtime_ns: runtime
+            })
+            .None => ()
+        }
+
+        processes.push(ProcessMetrics {
+            pid
+            process_type
+            memory: memory_sample
+            cpu: cpu_sample
+        })
+    }
+
+    if matched_old < old_baseline_count {
+        tree_changed = true
+    }
+
+    let browser_memory: Option<MetricSample> = if memory_count > 0u64 {
+        .Some(MetricSample {
+            value: memory_sum
+            unit: .Bytes
+            scope: .Browser
+            timestamp_ms: now_ms
+            // RSS summed per process can double-count shared pages; mark the
+            // aggregate as estimated while individual process values stay exact.
+            estimated: true
+            shared: true
+        })
+    } else {
+        .None
+    }
+
+    let browser_cpu: Option<MetricSample> = if elapsed_valid && cpu_valid_count > 0u64 {
+        match cpu_permille_from_delta(cpu_delta_sum, elapsed_ms) {
+            .Some(permille) => .Some(MetricSample {
+                value: permille
+                unit: .Permille
+                scope: .Browser
+                timestamp_ms: now_ms
+                estimated: tree_changed
+                shared: true
+            })
+            .None => .None
+        }
+    } else {
+        .None
+    }
+
+    let process_count: Option<u64> = if processes.len() > 0u64 { .Some(processes.len()) } else { .None }
+    c.baselines.clear()
+    for baseline in new_baselines {
+        c.baselines.push(move baseline)
+    }
+    if processes.len() > 0u64 {
+        c.last_sample_ms = now_ms
+        c.has_last_sample = true
+    } else {
+        c.last_sample_ms = 0u64
+        c.has_last_sample = false
+    }
+
+    ResourceMetrics {
+        timestamp_ms: now_ms
+        browser_memory
+        browser_cpu
+        process_count
+        processes
+    }
+}

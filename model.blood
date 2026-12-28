@@ -123,6 +123,14 @@ pub struct AppState {
     pub move_selected_ids: Vec<str>,
     pub move_sequences: Vec<MoveSequence>,
     pub next_move_sequence_id: u64,
+    pub metrics: Option<ResourceMetrics>,
+    pub metrics_sampling_active: bool,
+    pub resource_view: bool,
+    pub process_sort: ProcessSort,
+    pub process_order: Vec<u64>,
+    pub process_selected: u64,
+    pub last_resource_tick_ms: u64,
+    pub next_control_request_id: u64,
 }
 
 pub fn AppState.new() -> AppState {
@@ -180,6 +188,14 @@ pub fn AppState.new() -> AppState {
         replaced_aliases: Vec.with_capacity<ReplacedTabAlias>(8u64)
         move_sequences: Vec.with_capacity<MoveSequence>(2u64)
         next_move_sequence_id: 1u64
+        metrics: .None
+        metrics_sampling_active: false
+        resource_view: false
+        process_sort: .Pid
+        process_order: Vec.with_capacity<u64>(16u64)
+        process_selected: 0u64
+        last_resource_tick_ms: 0u64
+        next_control_request_id: 1_000_000_000u64
     }
     state
 }
@@ -728,6 +744,8 @@ pub fn mark_adapter_disconnected(mut state: AppState) -> bool {
     let had_pending = state.pending.len() > 0u64
     state.connected = false
     state.connection_label = "disconnected"
+    state.metrics_sampling_active = false
+    clear_resource_metrics(mut state)
     clear_reconciliation_caches(mut state)
     close_interaction_overlays(mut state)
     if had_pending {
@@ -760,6 +778,8 @@ priv fn clear_tabs(mut state: AppState) {
     state.move_selected_ids.clear()
     state.move_sequences.clear()
     state.next_move_sequence_id = 1u64
+    state.metrics_sampling_active = false
+    clear_resource_metrics(mut state)
     clear_reconciliation_caches(mut state)
     close_interaction_overlays(mut state)
 }
@@ -1149,12 +1169,16 @@ pub fn apply_envelope(mut state: AppState, move envelope: Envelope) -> bool {
             state.capabilities = .Some(capabilities)
             state.last_error = .None
             if had_session || browser_changed {
+                clear_resource_metrics(mut state)
+                state.metrics_sampling_active = false
                 set_status(mut state, .Info, "Browser reconnected")
             }
+            let _ = sync_metrics_subscription(mut state)
             true
         }
         .CapabilitiesReport { capabilities } => {
             state.capabilities = .Some(capabilities)
+            let _ = sync_metrics_subscription(mut state)
             true
         }
         .TabSnapshot { tabs } => {
@@ -1362,10 +1386,13 @@ pub fn apply_envelope(mut state: AppState, move envelope: Envelope) -> bool {
             rebuild_visible(mut state)
             true
         }
+        .MetricsSnapshot { metrics } => apply_metrics_snapshot(mut state, move metrics),
         .Disconnected { reason: _, detail } => {
             let had_pending = state.pending.len() > 0u64
             state.connected = false
             state.connection_label = "disconnected"
+            state.metrics_sampling_active = false
+            clear_resource_metrics(mut state)
             clear_reconciliation_caches(mut state)
             close_interaction_overlays(mut state)
             if had_pending {
@@ -1403,6 +1430,7 @@ pub fn apply_envelope(mut state: AppState, move envelope: Envelope) -> bool {
         | .RestoreClosedTab
         | .SetPinned { .. }
         | .SetDiscarded { .. }
-        | .FocusWindow { .. } => false,
+        | .FocusWindow { .. }
+        | .SetMetricsSampling { .. } => false,
     }
 }

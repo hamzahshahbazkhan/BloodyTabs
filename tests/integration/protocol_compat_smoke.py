@@ -29,7 +29,7 @@ def main():
         camel_to_snake(match.group(1))
         for match in re.finditer(r"^\s{4}([A-Z][A-Za-z0-9]+)", enum_body, re.M)
     }
-    assert len(protocol_types) == 27, sorted(protocol_types)
+    assert len(protocol_types) == 29, sorted(protocol_types)
 
     accepts_match = re.search(r"const APP_MESSAGE_TYPES = new Set\(\[(.*?)\]\);", background, re.S)
     accepts = set(re.findall(r"'([a-z_]+)'", accepts_match.group(1)))
@@ -37,7 +37,7 @@ def main():
     assert accepts <= protocol_types, sorted(accepts - protocol_types)
     assert emits <= protocol_types, sorted(emits - protocol_types)
     unused = protocol_types - (accepts | emits)
-    assert unused == {"disconnected", "metrics_updated"}, sorted(unused)
+    assert unused == {"disconnected", "metrics_updated", "metrics_snapshot"}, sorted(unused)
 
     cap_body = re.search(r"pub struct Capabilities \{(.*?)\n\}", tab, re.S).group(1)
     cap_fields = {

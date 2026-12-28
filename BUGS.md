@@ -85,12 +85,27 @@ general bug-fixing pass.
 - **Description:** User report: "memory and cpu display".
 - **Expected behavior:** Resource columns should show real browser resource
   values when the browser exposes them.
-- **Actual behavior:** Chromium reports `resource_metrics: false`; the TUI
-  displays `—` rather than fabricating per-tab values.
+- **Actual behavior:** Chromium's extension API does not expose reliable
+  per-tab/per-window CPU or memory attribution (`resource_metrics: false`), so
+  tab rows continue to display `—` rather than fabricating per-tab values.
+- **Milestone 7 implementation:** The `r` resource dashboard now displays real
+  Linux host measurements for the Chromium browser process tree collected by
+  the native host from `/proc`: browser CPU from schedstat deltas (permille of
+  one core, first sample unavailable until baseline), browser memory as
+  process-tree RSS sum (estimated/shared because RSS can double-count shared
+  pages), verified process count, and shared per-process browser/zygote/GPU/
+  utility/renderer RSS/CPU rows. Per-tab attribution remains unavailable and
+  is displayed as `N/A`/`—`; no browser total is shown as a per-tab value.
+- **Verification:** Deterministic mock tests for CPU deltas/reset/restart,
+  freshness, missing/stale/estimated/shared values and sorting; real Chromium
+  159 + Linux `/proc` test `chromium_metrics_smoke.py` (browser/process RSS
+  matched live `/proc` readings within tolerance; second-sample CPU delta;
+  disable stops sampling); TUI dashboard PTY tests in mock and real Chromium. Collector
+  overhead measured ~0.2% of one core at default 2 s interval.
 - **Severity:** P2 — UX and polish
-- **Affected component:** Resource metrics / Chromium adapter
-- **Status:** deferred (Resource Monitoring milestone; not part of
-  stabilization scope)
+- **Affected component:** Resource metrics / Chromium adapter / Linux native host
+- **Status:** fixed (Milestone 7; per-tab/window attribution remains an honest
+  Chromium API limitation)
 
 ### BUG-006 — Better sorting modes are needed
 
@@ -640,8 +655,10 @@ for follow-up planning.
 - Configurable keybindings and a command palette are not implemented.
 - Platform/window-manager focus switching is not implemented; only Chromium
   browser-level window focus is requested.
-- Chromium does not expose per-tab memory/CPU metrics through the extension
-  APIs; those columns remain unavailable rather than estimated.
+- Chromium does not expose reliable per-tab/per-window memory or CPU metrics
+  through the extension APIs; those tab columns remain unavailable (`—`) rather
+  than estimated. Milestone 7 adds real browser/process-tree metrics on Linux
+  through the native host resource dashboard (`r`).
 - Native host installation automation targets Linux/Chromium.
 
 ## Audit inventory — potential issues requiring reproduction
@@ -676,8 +693,10 @@ tab-group vs window shape in Chromium `sessions`).
 
 ## Audit inventory — intentional limitations / optional improvements
 
-- **Intentional:** Chromium does not expose per-tab memory/CPU through extension
-  APIs, so metrics stay unavailable rather than estimated (BUG-005); OS
+- **Intentional:** Chromium does not expose reliable per-tab/per-window
+  memory/CPU through extension APIs, so tab columns stay unavailable rather
+  than estimated; Linux browser process-tree metrics are collected separately
+  by the native host and shown in the resource dashboard (BUG-005); OS
   workspace switching is deferred behind a future platform adapter (BUG-008);
   unpacked extensions must be reloaded after updates (BUG-013).
 - **Optional performance improvements (not user-visible bugs):** `refresh_rows`

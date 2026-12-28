@@ -71,7 +71,9 @@ Message types are snake_case values in `payload.type`.
 | `tab_pinned` | `tab_id`, `pinned` | Pin state changed. |
 | `tab_discarded` | `tab_id`, `discarded` | Discard/sleep state changed. |
 | `window_focused` | `window_id` | Browser window became focused. |
-| `metrics_updated` | `tab_id`, `metrics` | New optional resource metric samples. |
+| `metrics_updated` | `tab_id`, `metrics` | Optional per-tab metric samples for adapters that can genuinely attribute them. Chromium does not emit this. |
+| `metrics_snapshot` | `metrics: ResourceMetrics` | Browser/process resource snapshot from the Linux native host or deterministic mock adapter. |
+| `set_metrics_sampling` | `enabled: bool` | App -> host/adapter command requesting start/stop of resource sampling. Acknowledged by host/mock. |
 
 ### Commands and responses
 
@@ -111,7 +113,7 @@ restored tabs (new IDs after restoration); `window_id` is optional. The field
 is optional for backwards compatibility: older adapters that omit it still
 decode, and the TUI falls back to accepting their correlated success response
 without using unrelated `tab_created` events as proof. Because the v1 decoder
-rejects unknown fields, this extension 0.3.0 change should be deployed together
+rejects unknown fields, extension 0.4.0 changes should be deployed together
 with the matching updated TUI/host binaries. When metadata is present,
 the TUI waits until every reported restored tab ID is observed through
 `tab_created` or is present in an authoritative snapshot before confirming the
@@ -186,6 +188,52 @@ zero. `MetricSample` records value, unit (`bytes` or `permille`), scope (`tab`,
 flags so future process-wide metrics are not misrepresented as exact per-tab
 measurements.
 
+### Resource snapshot metrics (Milestone 7)
+
+`metrics_snapshot` carries:
+
+```json
+{
+  "timestamp_ms": 27024525,
+  "browser_memory": {
+    "value": 255753216, "unit": "bytes", "scope": "browser",
+    "timestamp_ms": 27024525, "estimated": true, "shared": true
+  },
+  "browser_cpu": {
+    "value": 49, "unit": "permille", "scope": "browser",
+    "timestamp_ms": 27025025, "estimated": false, "shared": true
+  },
+  "process_count": 11,
+  "processes": [
+    {
+      "pid": 357146,
+      "process_type": "browser",
+      "memory": {
+        "value": 118926336, "unit": "bytes", "scope": "process",
+        "timestamp_ms": 27025025, "estimated": false, "shared": true
+      },
+      "cpu": {
+        "value": 12, "unit": "permille", "scope": "process",
+        "timestamp_ms": 27025025, "estimated": false, "shared": true
+      }
+    }
+  ]
+}
+```
+
+- `timestamp_ms` is the sampler's monotonic millisecond clock; the TUI treats a
+  snapshot older than 6000 ms as stale.
+- `process_count` and optional samples are absent (`null`) when unavailable,
+  never fabricated as zero.
+- On Linux, `bytes` means RSS from `/proc/<pid>/statm` (multiplied by the real
+  page size); process memory is exact RSS for that process, while the browser
+  sum is marked `estimated: true` because RSS can double-count shared pages.
+  `permille` means thousandths of one CPU core over the interval derived from
+  `/proc/<pid>/schedstat` runtime deltas; the first sample has no baseline and
+  reports `browser_cpu: null`/`cpu: null`.
+- Process rows are always `shared: true` (a process may serve multiple tabs);
+  no tab or window metric is inferred from them.
+
 ## 4. Capabilities
 
 `Capabilities` is required on `browser_connected` and `capabilities_report`:
@@ -203,6 +251,7 @@ measurements.
   "focus_window": true,
   "restore_closed": true,
   "resource_metrics": true,
+  "host_metrics": true,
   "favicon_metadata": true,
   "last_accessed": true
 }
@@ -210,12 +259,17 @@ measurements.
 
 A command for a capability reported as `false` fails with
 `unsupported_capability`; it is not silently ignored. `restore_closed` and
-`move_tab_to_new_window` were added in a backwards-compatible way: older
-adapters that omit them decode them as `false`, so undo or new-window moves are
-reported as unsupported instead of sending commands an older adapter cannot
-parse. The core uses `restore_closed` to gate `restore_closed_tab` and
-`move_tab_to_new_window` to gate `move_tab_to_new_window` and the move picker's
-New Window option.
+`move_tab_to_new_window` and `host_metrics` were added in a
+backwards-compatible way: older adapters that omit them decode them as `false`,
+so undo/new-window moves are reported as unsupported instead of sending commands
+an older adapter cannot parse, and older adapters do not receive metrics
+subscription requests. The core uses `restore_closed` to gate
+`restore_closed_tab`, `move_tab_to_new_window` to gate `move_tab_to_new_window`
+and the move picker's New Window option, and `resource_metrics || host_metrics`
+to decide whether the resource dashboard can request sampling. Chromium's
+extension reports `resource_metrics: false`; on Linux the native host augments
+`host_metrics: true` on `browser_connected` when `/proc` collection is
+available.
 
 ## 5. Errors, validation, and timeouts
 
@@ -276,11 +330,16 @@ It supports:
 - `connect()` -> queues `browser_connected` and a full `tab_snapshot`.
 - `poll_to_app()` / `poll_raw_to_app()` -> returns queued envelopes as typed or encoded JSON.
 - `send_from_app(envelope)` / `send_raw_from_app(json)` -> validates, processes requests/commands, and queues responses.
-- Lifecycle emitters: `emit_tab_created`, `emit_tab_updated`, `emit_tab_activated`, `emit_tab_closed`, `emit_tab_moved`, `emit_tab_pinned`, `emit_tab_discarded`, `emit_window_focused`, `emit_metrics_updated`.
-- `disconnect(reason, detail)` -> emits `disconnected` and rejects further sends.
+- Lifecycle emitters: `emit_tab_created`, `emit_tab_updated`, `emit_tab_activated`, `emit_tab_closed`, `emit_tab_moved`, `emit_tab_pinned`, `emit_tab_discarded`, `emit_window_focused`, `emit_metrics_updated`, `emit_metrics_snapshot`.
+- `disconnect(reason, detail)` -> emits `disconnected`, stops metric sampling, and rejects further sends.
 - `advance(delta_ms)` / `advance_to(now_ms)` -> deterministic virtual clock for delayed responses and timeout tests.
 - `MockOptions`: capabilities override, `response_delay_ms`, `event_delay_ms`,
-  `response_before_event`, `fail_commands`, and per-tab `fail_tab_ids`.
+  `response_before_event`, `fail_commands`, per-tab `fail_tab_ids`, and
+  resource metrics options `metrics_delay_ms`, `metrics_interval_ms`,
+  `metrics_missing`, `metrics_stale`, `metrics_estimated`.
+- `set_metrics_sampling` enables/disables deterministic synthetic browser and
+  process snapshots (clearly mock data; no per-tab fixture metrics).
+  `tick_metrics(now_ms)` emits periodic snapshots deterministically.
 
 Simulated failures and ordering:
 
@@ -350,7 +409,7 @@ adapter, and the Chromium MV3 extension. This table lists every payload type in
 algorithmically checks the Blood/extension type and capability sets, while
 `stabilization_chromium_smoke.py` checks runtime behavior against real Chromium.
 
-| Payload type | Direction | Blood TUI / host | Chromium extension 0.3.0 | Notes |
+| Payload type | Direction | Blood TUI / host | Chromium extension 0.4.0 | Notes |
 | --- | --- | --- | --- | --- |
 | `client_hello` | App -> adapter | Encodes/decodes | Accepts | Sent once when the TUI bridge connection opens; triggers a snapshot. |
 | `browser_connected` | Adapter -> App | Decodes | Emits | Carries capabilities and versioned `adapter_name`. |
@@ -367,7 +426,9 @@ algorithmically checks the Blood/extension type and capability sets, while
 | `tab_pinned` | Adapter -> App | Decodes | Emits | Pin/unpin confirmation. |
 | `tab_discarded` | Adapter -> App | Decodes | Emits | Discard/wake confirmation. Blood buffers out-of-order discard state until replacement reconciliation. |
 | `window_focused` | Adapter -> App | Decodes | Emits | Browser window focus change. |
-| `metrics_updated` | Adapter -> App | Decodes | Not emitted | Chromium reports `resource_metrics: false`; no fabricated metrics. |
+| `metrics_updated` | Adapter -> App | Decodes | Not emitted | Chromium reports `resource_metrics: false`; no fabricated per-tab metrics. |
+| `metrics_snapshot` | Host/adapter -> App | Decodes | Not emitted by extension; Linux native host emits | Real Linux `/proc` browser/process snapshots on request; mock emits synthetic snapshots. |
+| `set_metrics_sampling` | App -> host/adapter | Encodes | Accepted/no-op error if forwarded | Linux native host intercepts, controls `/proc` sampling, and acknowledges; mock handles directly. |
 | `activate_tab` | App -> adapter | Encodes/decodes | Accepts | `Enter`/wake activation; also focuses the browser window on Chromium. |
 | `close_tab` | App -> adapter | Encodes/decodes | Accepts | Close selected/marked tabs. |
 | `move_tab` | App -> adapter | Encodes/decodes | Accepts | Existing-window moves and `J`/`K` physical reordering. |
@@ -387,7 +448,7 @@ pick up changed JS or manifest permissions after rebuilding the repository. A
 0.1.0 Milestone 3 extension lacked `tab_replaced`, the `sessions` permission and
 `restore_closed` capability, and the Milestone 6 commands. It therefore
 appeared to make discard/pin, undo, and New Window fail and emitted
-`unknown payload type` errors. Extension 0.3.0 includes those handlers,
+`unknown payload type` errors. Extension 0.4.0 includes those handlers,
 capabilities, and restore metadata; it must be reloaded in
 `chrome://extensions` after extension changes. See `docs/CHROMIUM.md` for the
 reload and verification procedure.
