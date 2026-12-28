@@ -103,6 +103,7 @@ pub struct AppState {
     pub visual_active: bool,
     pub visual_anchor_id: str,
     pub visual_selected: Vec<str>,
+    pub visual_session: u64,
     pub move_open: bool,
     pub move_source_id: str,
     pub move_source_title: str,
@@ -111,6 +112,7 @@ pub struct AppState {
     pub move_selected: u64,
     pub confirm_open: bool,
     pub confirm_ids: Vec<str>,
+    pub suppress_enter_until_event: bool,
     pub status_message: str,
     pub status_kind: StatusKind,
     pub search_error: str,
@@ -168,6 +170,7 @@ pub fn AppState.new() -> AppState {
         visual_active: false
         visual_anchor_id: ""
         visual_selected: Vec.with_capacity<str>(8u64)
+        visual_session: 0u64
         move_open: false
         move_source_id: ""
         move_source_title: ""
@@ -177,6 +180,7 @@ pub fn AppState.new() -> AppState {
         move_selected_ids: Vec.with_capacity<str>(4u64)
         confirm_open: false
         confirm_ids: Vec.with_capacity<str>(8u64)
+        suppress_enter_until_event: false
         status_message: ""
         status_kind: .Info
         search_error: ""

@@ -138,10 +138,18 @@ order and the selected sort mode breaks equal-score ties.
 - Visual actions work directly on the selected range: `x` close (confirmation
   for multiple tabs), `p` pin/unpin, `s` discard eligible tabs, `m` move,
   `u` undo, and `J`/`K` reorder. Space marks and visual range combine into one
-  effective selection without changing the distinction in the UI. After an
-  action finishes, selected tabs are automatically unselected and the UI
-  returns to base mode; selection remains visible during confirmation and
-  pending browser work.
+  effective selection without changing the distinction in the UI.
+- Selection lifecycle is consumption-based and stable-ID keyed: selection
+  stays visible during confirmation and pending browser work, cancellation
+  never executes or clears it, and only IDs successfully acted upon are
+  removed when the operation completes. Full success exits visual mode to the
+  base list; partial success consumes successful IDs and exits visual mode
+  while preserving failed/skipped selections as independent marks; total
+  failure preserves the retryable/inspectable selection (including visual mode).
+  Unrelated marks are not blindly cleared, restore exits the active visual
+  session without consuming independent Space marks, replaced tab IDs remap
+  both selection and pending consumed-ID tracking, and duplicate confirmation
+  keys cannot redispatch an operation.
 - Bulk close/pin/discard keep existing safety guards and report aggregate
   success/failure/skip counts. Bulk move sends selected stable IDs in physical
   source order to an existing window or, through one `move_tab_to_new_window`

@@ -22,7 +22,8 @@ pub struct MoveSequence {
     pub current_tab_id: str
     pub pending_request_id: u64
     pub cancel_reason: str
-    pub clear_selection: bool
+    pub succeeded_ids: Vec<str>
+    pub visual_session: u64
 }
 
 @derive(Eq, Show)
@@ -202,7 +203,8 @@ priv fn empty_move_sequence() -> MoveSequence {
         current_tab_id: ""
         pending_request_id: 0u64
         cancel_reason: ""
-        clear_selection: false
+        succeeded_ids: Vec.with_capacity<str>(0u64)
+        visual_session: 0u64
     }
 }
 
@@ -329,7 +331,15 @@ priv fn finalize_move_sequence(mut state: AppState, idx: u64) {
         StatusKind.Success
     }
     set_status(mut state, status_kind, msg)
-    maybe_clear_selection_after_ops(mut state, seq.clear_selection)
+    if seq.moved > 0u64 {
+        remove_selection_ids(mut state, seq.succeeded_ids)
+        if state.visual_active && seq.visual_session != 0u64 && seq.visual_session == state.visual_session {
+            keep_visual_as_marks_and_exit(mut state)
+        }
+    }
+    if state.pending.len() == 0u64 && state.batches.len() == 0u64 && state.move_sequences.len() == 0u64 {
+        state.suppress_enter_until_event = false
+    }
 }
 
 priv fn handle_move_sequence_result(
@@ -350,6 +360,9 @@ priv fn handle_move_sequence_result(
     match outcome {
         .Success => {
             state.move_sequences[idx].moved += 1u64
+            if tab_id.len() > 0u64 && !state.move_sequences[idx].succeeded_ids.contains(tab_id) {
+                state.move_sequences[idx].succeeded_ids.push(tab_id.clone())
+            }
             if state.move_sequences[idx].kind is .NewWindow && state.move_sequences[idx].destination_window.len() == 0u64 {
                 let new_window = if observed_window.len() > 0u64 {
                     observed_window.clone()
@@ -603,7 +616,6 @@ priv fn start_move_sequence(
     }
     let sequence_id = state.next_move_sequence_id
     state.next_move_sequence_id += 1u64
-    let clear_selection = state.visual_active || state.marked.len() > 0u64
     state.move_sequences.push(MoveSequence {
         id: sequence_id
         kind
@@ -618,7 +630,8 @@ priv fn start_move_sequence(
         current_tab_id: ""
         pending_request_id: 0u64
         cancel_reason: ""
-        clear_selection
+        succeeded_ids: Vec.with_capacity<str>(ordered.len())
+        visual_session: if state.visual_active { state.visual_session } else { 0u64 }
     })
     advance_move_sequence(mut state, sequence_id)
     true
@@ -635,6 +648,12 @@ pub fn dispatch_move_tabs_existing(mut state: AppState, ids: Vec<str>, window_id
     if has_active_move_sequence(state) {
         set_status(mut state, .Info, "Move operation already pending")
         return true
+    }
+    for i in 0..ids.len() {
+        if has_pending_for(state, .Move, ids[i]) || has_pending_for(state, .NewWindow, ids[i]) {
+            set_status(mut state, .Info, "Move operation already pending")
+            return true
+        }
     }
     if !state_has_window(state, window_id) {
         set_status(mut state, .Error, "Move failed: destination window no longer exists")
@@ -658,6 +677,12 @@ pub fn dispatch_move_tabs_new_window(mut state: AppState, ids: Vec<str>) -> bool
     if has_active_move_sequence(state) {
         set_status(mut state, .Info, "Move operation already pending")
         return true
+    }
+    for i in 0..ids.len() {
+        if has_pending_for(state, .Move, ids[i]) || has_pending_for(state, .NewWindow, ids[i]) {
+            set_status(mut state, .Info, "Move operation already pending")
+            return true
+        }
     }
     if !operation_supported(state, .Move) {
         set_status(mut state, .Error, "This browser does not support moving tabs")
@@ -858,6 +883,12 @@ pub fn open_move_overlay(mut state: AppState) -> bool {
         set_status(mut state, .Error, "No tab selected")
         return true
     }
+    for i in 0..ids.len() {
+        if has_pending_for(state, .Move, ids[i]) || has_pending_for(state, .NewWindow, ids[i]) {
+            set_status(mut state, .Info, "Move operation already pending")
+            return true
+        }
+    }
     let source_id = match selected_tab_id(state) {
         .Some(id) if ids.contains(id) => id,
         _ => ids[0u64].clone()
@@ -1008,6 +1039,7 @@ pub fn confirm_move_overlay(mut state: AppState) -> bool {
     let window_id = target.window_id.clone()
     let is_new_window = target.is_new_window
     close_move_overlay(mut state)
+    state.suppress_enter_until_event = true
     if ids.len() == 0u64 {
         if fallback_id.len() == 0u64 {
             set_status(mut state, .Error, "Move failed: no tab selected")

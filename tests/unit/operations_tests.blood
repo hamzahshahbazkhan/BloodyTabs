@@ -343,9 +343,9 @@ test "bulk close requires confirmation and reports partial failures" {
     assert state.status_kind == .Error
     assert state.status_message.contains("1 of 2 tabs")
     assert state.status_message.contains("1 failed")
-    // The action cleared both the visual/independent selection state after
-    // completion, even though one close failed.
-    assert state.marked.len() == 0u64
+    // Only the successfully closed tab is consumed; the failed tab remains
+    // selected for inspection/retry.
+    assert state.marked == ["tab-2"]
     assert !state.visual_active
 }
 

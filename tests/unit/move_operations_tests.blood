@@ -1,6 +1,6 @@
 namespace bloodytabs
 
-test "bulk pin partial failure clears selection and reports aggregate" {
+test "bulk pin partial failure consumes success and preserves failed mark" {
     let options = MockOptions {
         fail_tab_ids: ["tab-4"]
         ..MockOptions.standard()
@@ -21,7 +21,7 @@ test "bulk pin partial failure clears selection and reports aggregate" {
     assert state.status_kind == .Error
     assert state.status_message.contains("Pinned 1 of 2 tabs")
     assert state.status_message.contains("1 failed")
-    assert state.marked.len() == 0u64
+    assert state.marked == ["tab-4"]
     assert !state.visual_active
 }
 
@@ -121,7 +121,7 @@ test "bulk move partial failure reports outcome and preserves failed tab" {
     assert state.status_kind == .Error
     assert state.status_message.contains("Moved 1 of 2 tabs")
     assert state.status_message.contains("1 failed")
-    assert state.marked.len() == 0u64
+    assert state.marked == ["tab-4"]
 }
 
 test "bulk move destination disappearance cancels remaining tabs safely" {
@@ -150,7 +150,8 @@ test "bulk move destination disappearance cancels remaining tabs safely" {
     ops_run_until_idle(mut state, mut t)
     assert state.move_sequences.len() == 0u64
     assert state.pending.len() == 0u64
-    assert state.marked.len() == 0u64
+    // Total failure preserves both selected IDs for inspection/retry.
+    assert state.marked == ["tab-3", "tab-4"]
     let i3 = match find_tab_index(state, "tab-3") { .Some(i) => i, .None => 0u64 }
     let i4 = match find_tab_index(state, "tab-4") { .Some(i) => i, .None => 0u64 }
     assert state.tabs[i3].window_id == MOCK_WINDOW_PRIMARY
@@ -288,9 +289,10 @@ test "bulk reorder contiguous selection moves together and respects pinned block
     assert state.status_message.contains("2 skipped")
     assert state.tabs[0].index == .Some(0u64)
     assert state.tabs[1].index == .Some(1u64)
-    assert state.marked.len() == 0u64
+    assert state.marked == ["tab-1", "tab-2"]
 
     // Unpinned tabs cannot move up across the pinned block either.
+    state.marked.clear()
     state.marked.push("tab-3")
     state.marked.push("tab-4")
     assert ops_press(mut state, 'K') == .Redraw
@@ -299,7 +301,7 @@ test "bulk reorder contiguous selection moves together and respects pinned block
     assert state.status_message.contains("Moved 0 of 2 tabs up")
     assert state.tabs[2].index == .Some(2u64)
     assert state.tabs[3].index == .Some(3u64)
-    assert state.marked.len() == 0u64
+    assert state.marked == ["tab-3", "tab-4"]
 }
 
 test "bulk reorder non-contiguous selection is stable and preserves relative order" {
@@ -388,7 +390,9 @@ test "visual mode discard action skips ineligible tabs and clears selection" {
     assert state.tabs[0].discarded == .Some(false)
     assert !state.visual_active
     assert state.visual_selected.len() == 0u64
-    assert state.marked.len() == 0u64
+    // Successful visual members are consumed; the skipped active tab is
+    // preserved as an independent mark for inspection.
+    assert state.marked == ["tab-1"]
     assert state.status_kind == .Warning
     assert state.status_message.contains("2 of 3 tabs")
     assert state.status_message.contains("1 skipped")
@@ -462,7 +466,7 @@ test "bulk move to new window partial failure continues and reports counts" {
     assert state.status_kind == .Error
     assert state.status_message.contains("Moved 1 of 2 tabs to new window")
     assert state.status_message.contains("1 failed")
-    assert state.marked.len() == 0u64
+    assert state.marked == ["tab-3"]
 }
 
 test "bulk reorder tab closure during pending operation reports failure and continues" {

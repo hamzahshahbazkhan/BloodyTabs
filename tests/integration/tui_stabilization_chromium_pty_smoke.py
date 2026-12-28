@@ -239,6 +239,16 @@ def main():
         wait_until(lambda _t: len(dot_lines()) == 3, "three red dots")
         send(b"k")
         wait_until(lambda _t: len(dot_lines()) == 2, "range shrinks upward")
+        # Opening and cancelling bulk-close confirmation must not clear or
+        # leak keys into the visual selection.
+        send(b"x")
+        wait_for("Close 2 selected tabs?")
+        wait_until(lambda _t: len(dot_lines()) == 2 and "VISUAL" in _t, "visual selection kept under confirmation")
+        send(b"\x1b")
+        wait_until(
+            lambda t: "Close 2 selected tabs?" not in t and "VISUAL" in t and len(dot_lines()) == 2,
+            "visual selection preserved after confirmation cancel",
+        )
         # v again exits visual mode and retains selected tabs.
         send(b"v")
         wait_until(lambda _t: "VISUAL" not in _t and len(dot_lines()) == 2, "visual retained as marks")
@@ -388,6 +398,33 @@ def main():
         wait_for("Restored closed tab")
         wait_until(lambda _t: row_has_title("TUI Alpha"), "Alpha restored by undo")
         print("chromium tui stabilization: undo close verified")
+
+        # --- External closure prunes visual range without leaving visual mode ---
+        http_new_tab(debug_port, "TUI Temp")
+        wait_for("TUI Temp")
+        search_select("TUI Temp")
+        wait_until(lambda _t: "TUI Temp" in selected_line(), "TUI Temp selected")
+        send(b"v")
+        wait_until(lambda _t: "VISUAL" in _t and len(dot_lines()) == 1, "visual on TUI Temp")
+        # The newly created tab is the last physical row, so extend upward.
+        send(b"k")
+        wait_until(lambda _t: len(dot_lines()) == 2, "visual range includes neighbor")
+        closed = sw_eval(
+            debug_port,
+            "(async()=>{const ts=await chrome.tabs.query({});"
+            "const t=ts.find(x=>x.title==='TUI Temp');"
+            "if(!t)return false;"
+            "await chrome.tabs.remove(t.id);return true;})()",
+        )
+        assert closed is True, closed
+        wait_until(lambda _t: not row_has_title("TUI Temp"), "TUI Temp externally closed")
+        wait_until(
+            lambda _t: "VISUAL" in _t and len(dot_lines()) == 1,
+            "visual mode retained with surviving selected tab",
+        )
+        send(b"\x1b")
+        wait_until(lambda _t: "VISUAL" not in _t and len(dot_lines()) == 0, "visual cancelled after external close")
+        print("chromium tui stabilization: external closure prunes visual selection verified")
 
         send(b"q")
         drain(0.5)

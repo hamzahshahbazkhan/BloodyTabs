@@ -101,6 +101,28 @@ post-refactor ranges overlap the pre-refactor ranges and the interactive
 baseline remains equivalent. No claim of performance improvement is made from
 refactoring; Milestone 9 remains the measured optimization milestone.
 
+## Milestone 8.3 selection-lifecycle sanity comparison
+
+Selection lifecycle cleanup walks only selected-ID lists/maps at terminal
+operation outcomes and adds no per-event tab scans, rebuilds, polling or
+render-path allocation. Measured after Milestone 8.3 on the same host:
+
+| Measurement | Milestone 8.2 range | Milestone 8.3 run range |
+| --- | ---: | ---: |
+| Mock startup | 11.7–17.7 ms | 11.6–12.7 ms (4 runs) |
+| Idle RSS | 4.18–4.20 MB | 4.17–4.18 MB |
+| Input-to-render avg / p95 | 1.99–2.10 / 2.24–2.79 ms | 2.01–2.10 / 2.50–2.58 ms (one first run 2.69 / 3.28 ms) |
+| Search 5000 tabs (release) | 2146–3600 µs | 1503 µs (one run) |
+| Sort 5000 tabs (release) | 2428–3546 µs | 2094 µs (one run) |
+| 1000-tab snapshot apply | 4920–6005 µs | 3378 µs (one run) |
+| Single tab event apply | 808–1223 µs | 532 µs (one run) |
+
+The interactive ranges overlap the prior baseline (the first input run showed a
+shared-machine outlier, then settled into the prior range); release benchmark
+runs remain noisy across sessions. No performance improvement is claimed for
+this correctness milestone; these are sanity checks against the existing
+baseline.
+
 ## Scope notes
 
 - This baseline covers startup, idle resource usage, input-to-render latency,

@@ -40,15 +40,90 @@ pub fn is_visual_tab(state: AppState, tab_id: str) -> bool {
 
 pub fn clear_selection_state(mut state: AppState) {
     state.marked.clear()
+    if state.visual_active {
+        state.visual_session += 1u64
+    }
     state.visual_active = false
     state.visual_anchor_id = ""
     state.visual_selected.clear()
 }
 
-priv fn maybe_clear_selection_after_ops(mut state: AppState, requested: bool) {
-    if requested && state.pending.len() == 0u64 && state.batches.len() == 0u64 && state.move_sequences.len() == 0u64 {
-        clear_selection_state(mut state)
+pub fn selection_contains_id(state: AppState, tab_id: str) -> bool {
+    if state.marked.contains(tab_id) {
+        return true
     }
+    state.visual_active && state.visual_selected.contains(tab_id)
+}
+
+/// Remove only the selected IDs consumed by a completed operation while
+/// preserving independent marks and unacted/failed selections.
+pub fn remove_selection_ids(mut state: AppState, ids: Vec<str>) {
+    if ids.len() == 0u64 {
+        return
+    }
+    let consumed: Map<str, bool> = Map.new<str, bool>()
+    for k in 0..ids.len() {
+        if ids[k].len() > 0u64 {
+            consumed.insert(ids[k].clone(), true)
+        }
+    }
+    let i = 0u64
+    while i < state.marked.len() {
+        if consumed.contains(state.marked[i]) {
+            let _ = state.marked.remove(i) ?? ""
+        } else {
+            i += 1u64
+        }
+    }
+    if state.visual_active {
+        let j = 0u64
+        while j < state.visual_selected.len() {
+            if consumed.contains(state.visual_selected[j]) {
+                let _ = state.visual_selected.remove(j) ?? ""
+            } else {
+                j += 1u64
+            }
+        }
+        if state.visual_selected.len() == 0u64 {
+            state.visual_active = false
+            state.visual_anchor_id = ""
+            state.visual_session += 1u64
+        } else if !state.visual_selected.contains(state.visual_anchor_id) {
+            match selected_tab_id(state) {
+                .Some(id) if state.visual_selected.contains(id) => {
+                    state.visual_anchor_id = id
+                }
+                _ => state.visual_anchor_id = state.visual_selected[0u64].clone()
+            }
+        }
+    }
+}
+
+/// Exit visual mode without consuming independent Space marks.
+pub fn exit_visual_selection(mut state: AppState) {
+    if state.visual_active {
+        state.visual_session += 1u64
+    }
+    state.visual_active = false
+    state.visual_anchor_id = ""
+    state.visual_selected.clear()
+}
+
+/// Preserve remaining visual selections as independent marks when an operation
+/// partially completes or succeeds with non-target visual IDs still selected.
+pub fn keep_visual_as_marks_and_exit(mut state: AppState) {
+    if !state.visual_active {
+        return
+    }
+    for id in state.visual_selected {
+        if find_tab_index(state, id).is_some() && !state.marked.contains(id) {
+            state.marked.push(id.clone())
+        }
+    }
+    state.visual_active = false
+    state.visual_anchor_id = ""
+    state.visual_selected.clear()
+    state.visual_session += 1u64
 }
 
 pub fn effective_selection_ids(state: AppState) -> Vec<str> {
@@ -96,6 +171,7 @@ pub fn prune_marked(mut state: AppState) {
         if state.visual_selected.len() == 0u64 {
             state.visual_active = false
             state.visual_anchor_id = ""
+            state.visual_session += 1u64
             if had_visual {
                 set_status(mut state, .Warning, "Visual selection cleared: tabs no longer exist")
             }
@@ -184,6 +260,7 @@ pub fn start_or_exit_visual(mut state: AppState) -> bool {
         state.visual_active = false
         state.visual_anchor_id = ""
         state.visual_selected.clear()
+        state.visual_session += 1u64
         let count = state.marked.len()
         if count == 0u64 {
             set_status(mut state, .Info, "Visual selection ended")
@@ -204,6 +281,7 @@ pub fn start_or_exit_visual(mut state: AppState) -> bool {
     state.visual_anchor_id = tab_id.clone()
     state.visual_selected.clear()
     state.visual_selected.push(tab_id)
+    state.visual_session += 1u64
     set_status(mut state, .Info, "VISUAL · 1 selected · j/k extend · v keep · Esc cancel")
     true
 }
@@ -215,6 +293,7 @@ pub fn cancel_visual_selection(mut state: AppState) -> bool {
     state.visual_active = false
     state.visual_anchor_id = ""
     state.visual_selected.clear()
+    state.visual_session += 1u64
     set_status(mut state, .Info, "Visual selection cancelled")
     true
 }

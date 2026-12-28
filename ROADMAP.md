@@ -1019,6 +1019,8 @@ records an honest performance baseline for Milestone 9.
 
 #### Milestone 8.3 — Selection lifecycle correctness
 
+**Status: COMPLETE**
+
 - Audit visual mode, Space marks, effective selection and pending/confirmed
   bulk operations across sort/filter/event/rebuild changes.
 - Ensure actions auto-return to base mode only after completion, cancellation
@@ -1026,6 +1028,22 @@ records an honest performance baseline for Milestone 9.
   externally closed/replaced IDs never leave phantom selection.
 - Cover hidden/filtered selections, duplicate action keys, browser
   disconnect/reconnect and destination disappearance.
+- **Completed:** Replaced blanket `clear_selection` behavior with consumed-ID
+  lifecycle tracking on single pending operations, bulk batches and move/
+  reorder sequences (including replacement remapping and visual session
+  tokens). Full success consumes only succeeded IDs and returns to base mode;
+  partial success removes successful IDs and preserves failed/skipped
+  selections as marks; total failure/cancel/pending preserve retryable
+  selection; restore exits visual mode without clearing independent Space
+  marks; unrelated marks stay untouched. Close/move overlays isolate keys,
+  cancels preserve selection, repeated confirmation Enter/action keys cannot
+  duplicate-dispatch or fall through, pending move targets reject duplicate
+  overlays, and disconnect/reconnect/snapshot/external-closure/pending races
+  keep stable selection IDs and clear status outcomes. Added focused
+  deterministic coverage in `tests/unit/selection_lifecycle_tests.blood`,
+  updated existing partial-failure expectations, and extended real Chromium
+  PTY coverage for confirmation cancel + external closure pruning. See
+  `BUGS.md` BUG-030/BUG-031 and `docs/SEARCH.md`.
 
 #### Milestone 8.4 — Navigation improvements
 
@@ -1089,6 +1107,11 @@ records an honest performance baseline for Milestone 9.
   versioning policy and post-refactor sanity checks verified with `blood check`,
   `blood test`, `blood lint`, builds, protocol/native/mock integration tests,
   full local real-Chromium harness suite and measured performance comparison.
+- Milestone 8.3 selection lifecycle correctness verified with `blood check`,
+  `blood test` (full unit/protocol/mock/bench scope including new selection
+  lifecycle regressions), `blood lint`, builds, protocol/native/mock
+  integration tests, real Chromium stabilization PTY coverage and repeatable
+  performance baseline comparison.
 - Licensing: MIT selected by maintainer, `LICENSE` added with exact
   copyright-holder placeholder, dependency/source/binary notice policy audited
   and documented; copyright-holder legal name confirmation still pending.
@@ -1106,7 +1129,7 @@ records an honest performance baseline for Milestone 9.
 - [x] Project foundations modularization, documentation, CI and quality gates
       implemented; MIT license file added with copyright-holder placeholder
       pending maintainer confirmation (8.2).
-- [ ] Selection lifecycle correctness audited and covered (8.3).
+- [x] Selection lifecycle correctness audited and covered (8.3).
 - [ ] Navigation improvements implemented and tested (8.4).
 - [ ] Chronological sorting both directions implemented (8.5).
 - [ ] Window separators implemented without breaking selectable rows (8.6).
@@ -1116,7 +1139,7 @@ records an honest performance baseline for Milestone 9.
 - [ ] Existing tab/multi-tab/visual/search/sort/metrics behavior preserved
       through remaining Milestone 8 changes.
 - [x] `blood check`, `blood test`, `blood lint`, builds and integration tests
-      pass for completed 8.1/8.2 work.
+      pass for completed 8.1/8.2/8.3 work.
 - [x] Git commit(s) created for completed work.
 
 ---
@@ -1707,15 +1730,16 @@ Verify the actual interface and keyboard interactions, not just compilation.
 
 # Current Next Action
 
-Milestone 8.1 (external discard/wake reliability) is complete. Milestone 8.2
-(project foundations, modularization, open-source documentation, CI, versioning
-policy and licensing audit) is implemented; the MIT `LICENSE` is present with
-the explicit placeholder `[COPYRIGHT HOLDER — MAINTAINER CONFIRMATION REQUIRED]`
+Milestone 8.1 (external discard/wake reliability), Milestone 8.2
+implementation (project foundations, modularization, open-source documentation,
+CI, versioning policy and licensing audit), and Milestone 8.3 (selection
+lifecycle correctness) are complete. The MIT `LICENSE` still contains the
+explicit placeholder `[COPYRIGHT HOLDER — MAINTAINER CONFIRMATION REQUIRED]`
 awaiting maintainer confirmation before the license is finalized.
 
-After that placeholder is confirmed, implement **Milestone 8.3 — Selection
-lifecycle correctness**, then navigation, chronological sorting, window
-separators, move-picker consistency and remaining performance-baseline/refactor
-observations in Milestone 8.4–8.8. Preserve all completed Milestone 1–7
-behavior, including stabilized mock/Chromium operations, visual/multi-tab
-actions, search/sorting and honest resource monitoring.
+Next implement **Milestone 8.4 — Navigation improvements**, then chronological
+sorting, window separators, move-picker consistency and remaining
+performance-baseline/refactor observations in Milestone 8.5–8.8. Preserve all
+completed Milestone 1–7 behavior, including stabilized mock/Chromium
+operations, visual/multi-tab actions, search/sorting and honest resource
+monitoring.

@@ -196,7 +196,13 @@ and awaits correlated responses plus authoritative events or snapshots:
 - Visual mode stores stable tab IDs for its range: sorting preserves selected
   IDs, search filtering never selects hidden/unrelated rows, and `v` retains
   the range while `Esc` cancels only the visual session (pre-existing Space
-  marks are preserved).
+  marks are preserved). Operation completion consumes only successfully acted
+  IDs: full success returns to base mode, partial success keeps failed/skipped
+  selections as marks, total failure preserves the selection for retry, and
+  restore exits visual mode without clearing independent Space marks. Pending
+  work, disconnect/reconnect, tab replacement, external closure and repeated
+  confirmation keys cannot prematurely clear or duplicate-dispatch selection-
+  based operations.
 - Stable window order plus physical `tab.index` ordering keep Manual sort
   aligned with Chromium's real tab order after `J`/`K` reorders, window moves,
   tab insertion/restoration, and tab closure. Peer indices are reconciled from

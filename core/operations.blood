@@ -59,10 +59,10 @@ pub struct PendingOp {
     pub restore_expected_ids: Vec<str>
     pub restore_observed_ids: Vec<str>
     pub sequence_id: u64
-    pub clear_selection: bool
+    pub visual_session: u64
 }
 
-@derive(Copy, Eq, Show)
+@derive(Eq, Show)
 pub struct BulkBatch {
     pub id: u64
     pub action: BulkAction
@@ -72,7 +72,8 @@ pub struct BulkBatch {
     pub ok: u64
     pub failed: u64
     pub skipped: u64
-    pub clear_selection: bool
+    pub succeeded_ids: Vec<str>
+    pub visual_session: u64
 }
 
 
@@ -94,7 +95,7 @@ priv fn pending_dummy() -> PendingOp {
         restore_expected_ids: Vec.with_capacity<str>(0u64)
         restore_observed_ids: Vec.with_capacity<str>(0u64)
         sequence_id: 0u64
-        clear_selection: false
+        visual_session: 0u64
     }
 }
 
@@ -108,7 +109,8 @@ priv fn empty_batch() -> BulkBatch {
         ok: 0u64
         failed: 0u64
         skipped: 0u64
-        clear_selection: false
+        succeeded_ids: Vec.with_capacity<str>(0u64)
+        visual_session: 0u64
     }
 }
 
@@ -312,7 +314,7 @@ priv fn begin_pending_sequenced(
         restore_expected_ids: Vec.with_capacity<str>(0u64)
         restore_observed_ids: Vec.with_capacity<str>(0u64)
         sequence_id
-        clear_selection: batch_id == 0u64 && sequence_id == 0u64 && (state.visual_active || state.marked.len() > 0u64)
+        visual_session: if state.visual_active { state.visual_session } else { 0u64 }
     })
     state.outbound.push(Envelope {
         version: PROTOCOL_VERSION
@@ -334,7 +336,8 @@ priv fn new_batch(mut state: AppState, action: BulkAction, target_pin: bool, tot
         ok: 0u64
         failed: 0u64
         skipped: 0u64
-        clear_selection: state.visual_active || state.marked.len() > 0u64
+        succeeded_ids: Vec.with_capacity<str>(total)
+        visual_session: if state.visual_active { state.visual_session } else { 0u64 }
     })
     id
 }
@@ -390,7 +393,15 @@ priv fn finalize_batch(mut state: AppState, index: u64) {
         StatusKind.Success
     }
     set_status(mut state, kind, msg)
-    maybe_clear_selection_after_ops(mut state, batch.clear_selection)
+    if batch.ok > 0u64 {
+        remove_selection_ids(mut state, batch.succeeded_ids)
+        if state.visual_active && batch.visual_session != 0u64 && batch.visual_session == state.visual_session {
+            keep_visual_as_marks_and_exit(mut state)
+        }
+    }
+    if state.pending.len() == 0u64 && state.batches.len() == 0u64 && state.move_sequences.len() == 0u64 {
+        state.suppress_enter_until_event = false
+    }
 }
 
 priv fn refresh_batch_status(mut state: AppState, batch_id: u64) {
@@ -416,7 +427,7 @@ priv fn refresh_batch_status(mut state: AppState, batch_id: u64) {
     set_status(mut state, .Pending, msg)
 }
 
-priv fn batch_add_outcome(mut state: AppState, batch_id: u64, outcome: PendingOutcome) {
+priv fn batch_add_outcome(mut state: AppState, batch_id: u64, tab_id: str, outcome: PendingOutcome) {
     if batch_id == 0u64 {
         return
     }
@@ -425,7 +436,12 @@ priv fn batch_add_outcome(mut state: AppState, batch_id: u64, outcome: PendingOu
         .None => return
     }
     match outcome {
-        .Success => state.batches[index].ok += 1u64
+        .Success => {
+            state.batches[index].ok += 1u64
+            if tab_id.len() > 0u64 && !state.batches[index].succeeded_ids.contains(tab_id) {
+                state.batches[index].succeeded_ids.push(tab_id.clone())
+            }
+        }
         .Failure => state.batches[index].failed += 1u64
         .Skipped => state.batches[index].skipped += 1u64
     }
@@ -481,12 +497,8 @@ priv fn finish_pending_at(
             if state.batches[batch_index].pending > 0u64 {
                 state.batches[batch_index].pending -= 1u64
             }
-            match outcome {
-                .Success => state.batches[batch_index].ok += 1u64
-                .Failure => state.batches[batch_index].failed += 1u64
-                .Skipped => state.batches[batch_index].skipped += 1u64
-            }
         }
+        batch_add_outcome(mut state, op.batch_id, op.tab_id, outcome)
         let bi = match find_batch_index(state, op.batch_id) {
             .Some(i) => i
             .None => return
@@ -517,7 +529,26 @@ priv fn finish_pending_at(
             set_status(mut state, .Error, msg)
         }
     }
-    maybe_clear_selection_after_ops(mut state, op.clear_selection)
+    match outcome {
+        .Success => {
+            if op.kind is .Restore {
+                if state.visual_active && op.visual_session != 0u64 && op.visual_session == state.visual_session {
+                    exit_visual_selection(mut state)
+                }
+            } else if op.tab_id.len() > 0u64 {
+                let consumed: Vec<str> = Vec.with_capacity<str>(1u64)
+                consumed.push(op.tab_id.clone())
+                remove_selection_ids(mut state, consumed)
+                if state.visual_active && op.visual_session != 0u64 && op.visual_session == state.visual_session {
+                    keep_visual_as_marks_and_exit(mut state)
+                }
+            }
+        }
+        .Failure | .Skipped => ()
+    }
+    if state.pending.len() == 0u64 && state.batches.len() == 0u64 && state.move_sequences.len() == 0u64 {
+        state.suppress_enter_until_event = false
+    }
 }
 
 priv fn pending_index_by_request(state: AppState, request_id: u64) -> Option<u64> {
@@ -796,11 +827,21 @@ priv fn last_error_message(state: AppState) -> str {
 }
 
 pub fn fail_all_pending(mut state: AppState, detail: str) {
-    state.move_sequences.clear()
+    // Cancel queued sequence members before failing in-flight operations so a
+    // disconnected or restarted browser cannot dispatch follow-up commands.
+    for seq in mut state.move_sequences {
+        let remaining = seq.remaining_ids.len()
+        seq.skipped += remaining
+        seq.remaining_ids.clear()
+        if seq.cancel_reason.len() == 0u64 {
+            seq.cancel_reason = detail.clone()
+        }
+    }
     while state.pending.len() > 0u64 {
         finish_pending_at(mut state, 0u64, .Failure, detail)
     }
     state.outbound.clear()
+    state.suppress_enter_until_event = false
 }
 
 pub fn tick_operations(mut state: AppState, now_ms: u64) -> bool {
@@ -892,7 +933,7 @@ pub fn dispatch_close_tabs(mut state: AppState, ids: Vec<str>) -> bool {
         let index = find_tab_index(state, tab_id)
         if index is .None {
             if batch_id != 0u64 {
-                batch_add_outcome(mut state, batch_id, .Failure)
+                batch_add_outcome(mut state, batch_id, tab_id, .Failure)
             } else {
                 set_status(mut state, .Error, "Close failed: tab no longer exists")
             }
@@ -900,7 +941,7 @@ pub fn dispatch_close_tabs(mut state: AppState, ids: Vec<str>) -> bool {
         }
         if has_pending_for(state, .Close, tab_id) {
             if batch_id != 0u64 {
-                batch_add_outcome(mut state, batch_id, .Skipped)
+                batch_add_outcome(mut state, batch_id, tab_id, .Skipped)
             } else {
                 set_status(mut state, .Info, "Close already pending")
             }
@@ -954,7 +995,7 @@ pub fn dispatch_pin_tabs(mut state: AppState, ids: Vec<str>, target_override: Op
             .Some(i) => i
             .None => {
                 if batch_id != 0u64 {
-                    batch_add_outcome(mut state, batch_id, .Failure)
+                    batch_add_outcome(mut state, batch_id, tab_id, .Failure)
                 } else {
                     set_status(mut state, .Error, "Pin failed: tab no longer exists")
                 }
@@ -966,12 +1007,12 @@ pub fn dispatch_pin_tabs(mut state: AppState, ids: Vec<str>, target_override: Op
             .None => state.tabs[index].pinned != .Some(true)
         }
         if batch_id != 0u64 && state.tabs[index].pinned == .Some(desired) {
-            batch_add_outcome(mut state, batch_id, .Success)
+            batch_add_outcome(mut state, batch_id, tab_id, .Success)
             continue
         }
         if has_pending_for(state, .Pin, tab_id) {
             if batch_id != 0u64 {
-                batch_add_outcome(mut state, batch_id, .Skipped)
+                batch_add_outcome(mut state, batch_id, tab_id, .Skipped)
             } else {
                 set_status(mut state, .Info, "Pin operation already pending")
             }
@@ -1060,7 +1101,7 @@ pub fn dispatch_discard_tabs(mut state: AppState, ids: Vec<str>) -> bool {
             .Some(i) => i
             .None => {
                 if batch_id != 0u64 {
-                    batch_add_outcome(mut state, batch_id, .Failure)
+                    batch_add_outcome(mut state, batch_id, tab_id, .Failure)
                 } else {
                     set_status(mut state, .Error, "Discard failed: tab no longer exists")
                 }
@@ -1071,7 +1112,7 @@ pub fn dispatch_discard_tabs(mut state: AppState, ids: Vec<str>) -> bool {
         match discard_block(state.tabs[index]) {
             .Some(reason) => {
                 if batch_id != 0u64 {
-                    batch_add_outcome(mut state, batch_id, .Skipped)
+                    batch_add_outcome(mut state, batch_id, tab_id, .Skipped)
                 } else {
                     set_status(mut state, .Warning, "Cannot discard ${title}: ${reason}")
                 }
@@ -1081,7 +1122,7 @@ pub fn dispatch_discard_tabs(mut state: AppState, ids: Vec<str>) -> bool {
         }
         if has_pending_for(state, .Discard, tab_id) {
             if batch_id != 0u64 {
-                batch_add_outcome(mut state, batch_id, .Skipped)
+                batch_add_outcome(mut state, batch_id, tab_id, .Skipped)
             } else {
                 set_status(mut state, .Info, "Discard already pending")
             }
@@ -1140,6 +1181,9 @@ pub fn open_close_confirmation(mut state: AppState, ids: Vec<str>) -> bool {
         set_status(mut state, .Error, "No tab selected")
         return true
     }
+    if all_tabs_pending_for(state, .Close, ids) {
+        return true
+    }
     state.confirm_open = true
     state.confirm_ids = ids.clone()
     set_status(mut state, .Warning, "Confirm close of selected tabs")
@@ -1163,6 +1207,7 @@ pub fn confirm_close_confirmation(mut state: AppState) -> bool {
     let ids: Vec<str> = std.mem.take(mut state.confirm_ids)
     state.confirm_ids = Vec.with_capacity<str>(8u64)
     state.confirm_open = false
+    state.suppress_enter_until_event = true
     dispatch_close_tabs(mut state, ids)
     true
 }

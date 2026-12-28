@@ -37,6 +37,11 @@ No tagged releases have been published yet. The application package is currently
 
 ### Fixed
 
+- Selection lifecycle now consumes only successfully acted tab IDs: bulk and
+  move/reorder operations preserve failed/skipped selections on partial or
+  total failure, full success exits visual mode to base, restore preserves
+  independent Space marks, pending/reconnect/replacement/closure races keep
+  selection accurate, and repeated confirmation keys cannot dispatch twice.
 - Externally/browser-discarded active/focused Chromium tabs now wake reliably
   (`w`/`set_discarded:false`) by explicitly reloading a tab that remains
   discarded after activation/focus; active+discarded tabs display as Sleeping.

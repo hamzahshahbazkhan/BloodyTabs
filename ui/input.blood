@@ -89,6 +89,15 @@ pub fn handle_key(mut state: AppState, ev: terminal.Event) -> tui.Action {
     if is_ctrl_c(ev) {
         return .Quit
     }
+    if state.suppress_enter_until_event {
+        if state.pending.len() == 0u64 && state.batches.len() == 0u64 && state.move_sequences.len() == 0u64 {
+            state.suppress_enter_until_event = false
+        } else if key_is(ev, terminal.KEY_ENTER) {
+            return .None
+        } else {
+            state.suppress_enter_until_event = false
+        }
+    }
     if state.help_visible {
         if symbol_key_is(ev, '?') || key_is(ev, terminal.KEY_ESCAPE) {
             state.help_visible = false

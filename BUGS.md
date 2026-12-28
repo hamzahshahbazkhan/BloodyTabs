@@ -679,6 +679,82 @@ general bug-fixing pass.
 - **Affected component:** Chromium extension activation/wake / Blood wake pending
 - **Status:** fixed (Milestone 8.1)
 
+### BUG-030 — Selection lifecycle blindly cleared failed, skipped and unrelated selections
+
+- **Severity:** P1 — Functional (selection/retry correctness)
+- **Description:** Pending operations, bulk batches and move/reorder sequences
+  stored a boolean `clear_selection` set whenever any selection existed. Every
+  finalizer called `clear_selection_state`, clearing all Space marks and the
+  entire visual range after any completion, including partial/total failures,
+  skipped tabs and operations (activate/wake/restore) that did not act on the
+  selected tabs.
+- **Expected behavior:** Only selection IDs successfully consumed by the
+  operation are removed. Full success clears the consumed selection and exits
+  visual/base mode; partial success consumes successful IDs and preserves
+  failed/skipped selections for inspection/retry; total failure preserves the
+  retryable/inspectable selection; cancellation and pending work preserve it;
+  restore exits any active visual session without clearing independent Space
+  marks; unrelated marks remain untouched; replaced stable IDs remap consumed
+  tracking.
+- **Reproduced/regression coverage:** Deterministic Blood tests in
+  `tests/unit/selection_lifecycle_tests.blood` cover single success with
+  unrelated mark, failure/timeout/late-response preservation, visual total
+  failure retry, visual and mark partial failure with failed-mark conversion,
+  unrelated-mark preservation, pending duplicate suppression and unrelated
+  events, confirmation/move overlay cancel and key isolation, repeated confirm
+  Enter, restore success/failure with independent marks, external closure
+  during pending visual batch, replacement during pending batch, disconnect and
+  partial move-sequence interruption, filtered hidden selections, visual
+  partial move failure, snapshot reconciliation, and old visual session
+  completion not exiting a new visual session. Updated existing partial-failure
+  expectations in `tests/unit/operations_tests.blood` and
+  `tests/unit/move_operations_tests.blood`. Real Chromium PTY coverage in
+  `tests/integration/tui_stabilization_chromium_pty_smoke.py` verifies
+  confirmation cancel preserving visual selection and external closure pruning
+  a visual range without leaving visual mode.
+- **Fix:** Added consumed-ID tracking to `BulkBatch`/`MoveSequence` (succeeded
+  IDs remapped on `tab_replaced`), target-ID consumption for single operations,
+  visual session tokens so unrelated new visual sessions are untouched, and
+  selective selection helpers (`remove_selection_ids`,
+  `exit_visual_selection`, `keep_visual_as_marks_and_exit`). Pending selection
+  stays intact until terminal outcomes; disconnect cancels queued sequence
+  members before failing pending operations; TabClosed processing prunes/checks
+  selection before pending outcomes so operation failure status is not hidden
+  behind a visual-prune warning.
+- **Remaining limitation:** Skipped tabs (for example an active tab skipped by
+  discard safety) remain selected for inspection/retry even if not currently
+  eligible; they are pruned normally when externally closed/replaced.
+- **Status:** fixed (Milestone 8.3)
+
+### BUG-031 — Repeated confirmation/overlay keys could reopen or leak into base actions
+
+- **Severity:** P2 — Interaction reliability (duplicate/overlay key leak)
+- **Description:** Pressing `x` again while a bulk close was pending reopened
+  the close confirmation because the pending check never ran before opening the
+  overlay. Repeated `Enter` after confirming an overlay could fall through to a
+  base `Enter` activation before the operation settled. Opening the move
+  picker for tabs with a pending move still accepted an overlay that could not
+  dispatch.
+- **Expected behavior:** Confirmation/move overlays consume keys, never mutate
+  selection while open, cancel without side effects, and cannot reopen or
+  redispatch duplicate commands while the same operation is pending. Repeated
+  confirm Enter must not trigger the next base action before the operation
+  settles.
+- **Reproduced/regression coverage:** Deterministic tests in
+  `tests/unit/selection_lifecycle_tests.blood` (repeated confirm Enter,
+  repeated x while pending, move overlay cancel/duplicate Enter/m while
+  pending) plus existing duplicate-dispatch tests.
+- **Fix:** `open_close_confirmation` ignores selections whose close is already
+  pending; `open_move_overlay` and bulk move dispatchers reject pending move
+  targets; a small `suppress_enter_until_event` guard consumes repeated Enter
+  immediately after overlay confirmation until the operation settles, another
+  key is pressed, or dispatch is idle. No new confirmation framework was added.
+- **Remaining limitation:** `Esc` still cascades one layer per press (cancel
+  overlay/visual, then clear marks, then quit) because that layered behavior is
+  existing and intentionally covered by tests; only duplicate dispatch/leak of
+  `Enter` and action keys is suppressed.
+- **Status:** fixed (Milestone 8.3)
+
 ## Known limitations observed in code and tests
 
 These are not confirmed defects; they are honest current limitations recorded

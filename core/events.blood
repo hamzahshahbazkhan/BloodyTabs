@@ -21,6 +21,7 @@ priv fn close_interaction_overlays(mut state: AppState) {
         state.confirm_open = false
         state.confirm_ids.clear()
     }
+    state.suppress_enter_until_event = false
 }
 
 pub fn mark_adapter_disconnected(mut state: AppState) -> bool {
@@ -55,6 +56,9 @@ priv fn clear_tabs(mut state: AppState) {
     state.search_error = ""
     state.search_hits.clear()
     state.marked.clear()
+    if state.visual_active {
+        state.visual_session += 1u64
+    }
     state.visual_active = false
     state.visual_anchor_id = ""
     state.visual_selected.clear()
@@ -144,6 +148,23 @@ priv fn remap_tab_references(mut state: AppState, old_tab_id: str, new_tab_id: s
         if state.pending[i].tab_id == old_tab_id {
             state.pending[i].tab_id = new_tab_id.clone()
         }
+        for j in 0..state.pending[i].restore_expected_ids.len() {
+            if state.pending[i].restore_expected_ids[j] == old_tab_id {
+                state.pending[i].restore_expected_ids[j] = new_tab_id.clone()
+            }
+        }
+        for j in 0..state.pending[i].restore_observed_ids.len() {
+            if state.pending[i].restore_observed_ids[j] == old_tab_id {
+                state.pending[i].restore_observed_ids[j] = new_tab_id.clone()
+            }
+        }
+    }
+    for i in 0..state.batches.len() {
+        for j in 0..state.batches[i].succeeded_ids.len() {
+            if state.batches[i].succeeded_ids[j] == old_tab_id {
+                state.batches[i].succeeded_ids[j] = new_tab_id.clone()
+            }
+        }
     }
     if state.move_source_id == old_tab_id {
         state.move_source_id = new_tab_id.clone()
@@ -190,6 +211,11 @@ priv fn remap_tab_references(mut state: AppState, old_tab_id: str, new_tab_id: s
         for j in 0..state.move_sequences[i].member_ids.len() {
             if state.move_sequences[i].member_ids[j] == old_tab_id {
                 state.move_sequences[i].member_ids[j] = new_tab_id.clone()
+            }
+        }
+        for j in 0..state.move_sequences[i].succeeded_ids.len() {
+            if state.move_sequences[i].succeeded_ids[j] == old_tab_id {
+                state.move_sequences[i].succeeded_ids[j] = new_tab_id.clone()
             }
         }
         if state.move_sequences[i].current_tab_id == old_tab_id {
@@ -290,9 +316,12 @@ priv fn apply_tab_closed_at(mut state: AppState, index: u64, event_tab_id: str) 
     }
     refresh_rows(mut state)
     rebuild_visible(mut state)
+    prune_marked(mut state)
     prune_confirm_ids(mut state)
+    refresh_move_targets(mut state)
+    // Pending-operation outcomes are reported last so external closure cannot
+    // hide the operation failure/success behind a visual-prune warning.
     confirm_tab_closed(mut state, event_tab_id)
-    refresh_move_targets_after_tabs(mut state)
 }
 
 priv fn tab_id_in_list(tabs: [Tab], tab_id: str) -> bool {
