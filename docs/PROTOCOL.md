@@ -239,3 +239,43 @@ Simulated failures:
 The fixture lives in `mock.blood`; it is explicitly synthetic and separate from
 real browser data. The TUI consumes the mock adapter's `browser_connected` and
 `tab_snapshot` envelopes at startup rather than reading fixture internals.
+
+## 7. Native Messaging framing and local bridge (Milestone 3)
+
+The v1 JSON envelope remains unchanged when carried by Chromium Native
+Messaging. Each message is framed as:
+
+- 4-byte little-endian unsigned length (native byte order on all supported
+  Blood targets)
+- UTF-8 JSON envelope bytes
+
+Limits enforced by the Blood native host:
+
+- host -> browser: 1 MiB (`NATIVE_OUTGOING_LIMIT`), matching Chromium's
+  native-host outgoing limit
+- browser -> host: 16 MiB safety cap (`NATIVE_INCOMING_LIMIT`); Chromium allows
+  larger browser-to-host messages, but the local host rejects frames above the
+  safety bound rather than allocating unbounded memory
+
+The Blood native host (`bloodytabs-host`, built from
+`bloodytabs.host.main`) reads framed envelopes from Chromium stdin, validates
+them with `decode_message`, and forwards canonical framed JSON over a per-user
+Unix-domain socket to the Blood TUI. It performs the same validation in the
+reverse direction before writing to stdout. Diagnostics go to stderr only;
+stdout carries framed protocol JSON exclusively.
+
+The local socket is created with mode `0600` at
+`$XDG_RUNTIME_DIR/bloodytabs/chromium.sock` when `XDG_RUNTIME_DIR` is set, or
+`/tmp/bloodytabs-<uid>/chromium.sock` otherwise (or at `--socket PATH` /
+`BLOODYTABS_SOCKET`). The TUI checks peer effective UID and
+the host refuses malformed frames or disconnects cleanly. This local socket is
+not a network listener.
+
+Chromium adapters form browser-instance-scoped identifiers:
+
+- `<browser_instance>:tab:<chromium_tab_id>`
+- `<browser_instance>:win:<chromium_window_id>`
+
+The browser instance is stored in `chrome.storage.session`, so it survives
+service-worker restarts but changes on browser restart. Old tab/window IDs are
+rejected as `stale_tab_id` and stale browser IDs are ignored by the core model.

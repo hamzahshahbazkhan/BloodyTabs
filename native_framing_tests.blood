@@ -1,0 +1,135 @@
+namespace bloodytabs
+
+priv fn frame_test_push(mut buffer: std.bytes.Bytes, bytes: [u8]) {
+    buffer.push_bytes(bytes)
+}
+
+test "native frame encodes four-byte little-endian length and UTF-8 payload" {
+    let frame = match encode_frame("{\"a\":1}", 1024u64) {
+        .Ok(bytes) => bytes
+        .Err(_) => std.bytes.Bytes.new()
+    }
+    assert frame.len() == 11u64
+    let raw = frame.view_of()
+    assert raw[0] == 7u8 && raw[1] == 0u8 && raw[2] == 0u8 && raw[3] == 0u8
+    let buffer = frame
+    match pop_frame(mut buffer, 1024u64) {
+        .Message { body } => assert body == "{\"a\":1}"
+        _ => assert false
+    }
+    assert buffer.len() == 0u64
+}
+
+test "native framing handles partial reads across one byte chunks" {
+    let frame = match encode_frame("{\"type\":\"client_hello\"}", 1024u64) {
+        .Ok(bytes) => bytes
+        .Err(_) => std.bytes.Bytes.new()
+    }
+    let raw = frame.view_of()
+    let input = std.bytes.Bytes.with_capacity(64u64)
+    let got = false
+    for i in 0..raw.len() {
+        frame_test_push(mut input, raw[i..i + 1u64])
+        if i + 1u64 < raw.len() {
+            match pop_frame(mut input, 1024u64) {
+                .NeedMore => ()
+                _ => assert false
+            }
+        } else {
+            match pop_frame(mut input, 1024u64) {
+                .Message { body } => {
+                    assert body == "{\"type\":\"client_hello\"}"
+                    got = true
+                }
+                _ => assert false
+            }
+        }
+    }
+    assert got
+    assert input.len() == 0u64
+}
+
+test "native framing decodes multiple messages in one stream in order" {
+    let input = std.bytes.Bytes.with_capacity(128u64)
+    let f1 = match encode_frame("{\"n\":1}", 1024u64) {
+        .Ok(bytes) => bytes
+        .Err(_) => std.bytes.Bytes.new()
+    }
+    let f2 = match encode_frame("{\"n\":2}", 1024u64) {
+        .Ok(bytes) => bytes
+        .Err(_) => std.bytes.Bytes.new()
+    }
+    frame_test_push(mut input, f1.view_of())
+    frame_test_push(mut input, f2.view_of())
+    let bodies: Vec<str> = []
+    while true {
+        match pop_frame(mut input, 1024u64) {
+            .NeedMore => break
+            .Message { body } => bodies.push(body)
+            _ => assert false
+        }
+    }
+    assert bodies.len() == 2u64
+    assert bodies[0] == "{\"n\":1}"
+    assert bodies[1] == "{\"n\":2}"
+    assert input.len() == 0u64
+}
+
+test "native framing rejects zero and oversized lengths without consuming" {
+    let zero = std.bytes.Bytes.with_capacity(8u64)
+    zero.push_u32_le(0u32)
+    match pop_frame(mut zero, 1024u64) {
+        .InvalidLength { length } => assert length == 0u64
+        _ => assert false
+    }
+    assert zero.len() == 4u64
+
+    let huge = std.bytes.Bytes.with_capacity(8u64)
+    huge.push_u32_le(1025u32)
+    match pop_frame(mut huge, 1024u64) {
+        .InvalidLength { length } => assert length == 1025u64
+        _ => assert false
+    }
+    assert huge.len() == 4u64
+}
+
+test "native framing rejects invalid UTF-8 and invalid JSON cleanly" {
+    let bad_utf8 = std.bytes.Bytes.with_capacity(16u64)
+    bad_utf8.push_u32_le(2u32)
+    bad_utf8.push_byte(0xFFu8)
+    bad_utf8.push_byte(0xFEu8)
+    match pop_frame(mut bad_utf8, 1024u64) {
+        .InvalidUtf8 => ()
+        _ => assert false
+    }
+    assert bad_utf8.len() == 0u64
+
+    let invalid_json = std.bytes.Bytes.with_capacity(32u64)
+    let frame = match encode_frame("{", 1024u64) {
+        .Ok(bytes) => bytes
+        .Err(_) => std.bytes.Bytes.new()
+    }
+    invalid_json.push_bytes(frame.view_of())
+    let body = match pop_frame(mut invalid_json, 1024u64) {
+        .Message { body } => body
+        _ => ""
+    }
+    match decode_message(body) {
+        .Err(.InvalidJson { .. }) => ()
+        _ => assert false
+    }
+}
+
+test "native framing enforces outgoing size limit and empty payload" {
+    match encode_frame("", 1024u64) {
+        .Err(.Empty) => ()
+        _ => assert false
+    }
+    match encode_frame("{}", 1u64) {
+        .Err(.TooLarge { length, limit }) => {
+            assert length == 2u64
+            assert limit == 1u64
+        }
+        _ => assert false
+    }
+}

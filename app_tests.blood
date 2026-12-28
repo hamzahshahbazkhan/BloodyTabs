@@ -252,3 +252,50 @@ test "clicking a visible row selects it" {
         }
     }
 }
+
+test "TUI consumes adapter frames, handles malformed frames and disconnection" {
+    let state = app_mock_state()
+    state.adapter_badge = "CHROMIUM"
+    state.source_label = "chromium adapter"
+    let tab = Tab {
+        id: "chromium-test:tab:99"
+        browser_id: MOCK_BROWSER_ID
+        window_id: "chromium-test:win:1"
+        index: .Some(12u64)
+        title: .Some("Adapter Injected Tab")
+        domain: .Some("adapter.example")
+        active: .Some(false)
+        pinned: .Some(false)
+        discarded: .Some(false)
+        audible: .Some(false)
+        loading: .Some(false)
+    }
+    let event = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabCreated { tab }
+    }
+    let frame = encode_message(event)
+    let message = Msg.AdapterFrame(frame)
+    assert handle_msg(mut state, message) == .Redraw
+    assert state.tabs.len() == 13u64
+    let app = tui.TestApp.new<Msg>(100u16, 30u16)
+    let _ = app.draw { mut v => draw(mut v, state) }
+    assert app.contains("CHROMIUM")
+    assert app.contains("chromium adapter")
+    assert app.contains("Adapter Injected Tab")
+    assert tui.lint_layout(app.rt.view.decl, app.rt.laid).len() == 0u64
+
+    let bad = Msg.AdapterFrame("{")
+    assert handle_msg(mut state, bad) == .Redraw
+    assert state.last_error is .Some(_)
+    let _ = app.draw { mut v => draw(mut v, state) }
+    assert app.contains("Adapter Injected Tab")
+    assert tui.lint_layout(app.rt.view.decl, app.rt.laid).len() == 0u64
+
+    assert handle_msg(mut state, .AdapterDisconnected) == .Redraw
+    assert !state.connected
+    let _ = app.draw { mut v => draw(mut v, state) }
+    assert app.contains("disconnected")
+    assert app.contains("Adapter Injected Tab")
+    assert press_key(mut state, 'j') == .Redraw
+}

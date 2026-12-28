@@ -1,0 +1,64 @@
+namespace bloodytabs
+
+/// Unix-domain socket used between the Blood TUI and the native host bridge.
+/// Override with `--socket PATH` or `BLOODYTABS_SOCKET`.
+pub fn default_socket_path() -> str needs { std.sys.Env, std.os.Libc } {
+    match std.sys.Env.var("BLOODYTABS_SOCKET") {
+        .Some(path) => if path.len() > 0 { return path }
+        .None => ()
+    }
+    match std.sys.Env.var("XDG_RUNTIME_DIR") {
+        .Some(runtime) => if runtime.len() > 0 {
+            let dir = std.path.join(runtime, "bloodytabs")
+            return std.path.join(dir, "chromium.sock")
+        }
+        .None => ()
+    }
+    let uid: u64 = match std.os.current_euid() {
+        .Some(value) => value.to_u64()
+        .None => 0u64
+    }
+    let dir = "/tmp/bloodytabs-${uid}"
+    std.path.join(dir, "chromium.sock")
+}
+
+pub fn socket_arg(args: Vec<str>) -> Option<str> {
+    for i in 0..args.len() {
+        if args[i] == "--socket" && i + 1u64 < args.len() {
+            return .Some(args[i + 1u64].clone())
+        }
+    }
+    .None
+}
+
+pub fn resolved_socket_path(args: Vec<str>) -> str needs { std.sys.Env, std.os.Libc } {
+    match socket_arg(args) {
+        .Some(path) => path
+        .None => default_socket_path()
+    }
+}
+
+/// Creates the parent directory if needed, removes a stale socket path, and
+/// listens with owner-only permissions. If another instance is actively
+/// listening, it is not disturbed and `listen_with_mode` returns EADDRINUSE.
+pub fn open_listener(path: str) -> Result<std.os.Fd, std.sys.IoError> needs { std.sys.Unix, std.os.Libc } {
+    let parent = std.path.parent(path) ?? ""
+    if parent.len() > 0 {
+        let _ = try { std.os.mkdir_all(parent)?; true } catch { std.os.Errno { .. } => false }
+    }
+    let active = try {
+        let probe = std.sys.Unix.connect(path)?
+        std.os.close_quiet(move probe)
+        true
+    } catch {
+        std.sys.IoError { .. } => false
+    }
+    if !active {
+        std.os.unlink_quiet(path)
+    }
+    try {
+        .Ok(std.sys.Unix.listen_with_mode(path, 8i32, 0o600u32)?)
+    } catch {
+        error => .Err(error)
+    }
+}

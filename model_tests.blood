@@ -236,3 +236,86 @@ priv fn mock_metrics_for_test() -> Option<TabMetrics> {
         })
     })
 }
+
+test "malformed adapter frame is stored as a protocol error" {
+    let state = AppState.new()
+    assert apply_adapter_frame(mut state, "{not-json")
+    assert state.last_error is .Some(_)
+    match state.last_error {
+        .Some(error) => assert error.code == .InvalidJson
+        .None => assert false
+    }
+}
+
+test "reconnection keeps snapshot working and stale browser ids are rejected" {
+    let state = model_mock_state()
+    assert state.connected
+    assert state.tabs.len() == 12u64
+
+    let disconnect = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .Disconnected { reason: .BrowserClosed, detail: .Some("browser exited") }
+    }
+    assert apply_envelope(mut state, move disconnect)
+    assert !state.connected
+    assert state.connection_label == "disconnected"
+    assert state.tabs.len() == 12u64
+
+    let stale_tab = Tab {
+        id: "other:tab:1"
+        browser_id: "other"
+        window_id: "other:win:1"
+        title: .Some("Stale Tab")
+    }
+    let stale_event = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabCreated { tab: stale_tab }
+    }
+    assert !apply_envelope(mut state, move stale_event)
+    assert state.tabs.len() == 12u64
+
+    let reconnect = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .BrowserConnected {
+            browser_id: MOCK_BROWSER_ID
+            browser_name: MOCK_BROWSER_NAME
+            adapter_name: MOCK_ADAPTER_NAME
+            capabilities: Capabilities.full()
+        }
+    }
+    assert apply_envelope(mut state, move reconnect)
+    assert state.connected
+    assert state.connection_label == "connected"
+    assert state.tabs.len() == 12u64
+    let snapshot = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabSnapshot { tabs: mock_tabs() }
+    }
+    assert apply_envelope(mut state, move snapshot)
+    assert state.tabs.len() == 12u64
+
+    let restarted = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .BrowserConnected {
+            browser_id: "chromium-restarted"
+            browser_name: "Chromium"
+            adapter_name: "bloodytabs-chromium-extension"
+            capabilities: Capabilities.full()
+        }
+    }
+    assert apply_envelope(mut state, move restarted)
+    assert state.browser_id == "chromium-restarted"
+    assert state.tabs.len() == 0u64
+    assert state.tabs_label == "0 tabs"
+    let new_tabs = mock_tabs()
+    for tab in mut new_tabs {
+        tab.browser_id = "chromium-restarted"
+    }
+    let new_snapshot = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabSnapshot { tabs: new_tabs }
+    }
+    assert apply_envelope(mut state, move new_snapshot)
+    assert state.tabs.len() == 12u64
+    assert state.selected_id == "tab-1"
+}

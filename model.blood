@@ -7,9 +7,12 @@ pub enum SortMode {
     NameDesc,
 }
 
-@derive(Copy, Eq, Show)
+@derive(Eq, Show)
 pub enum Msg {
     SelectRow(u64)
+    AdapterFrame(str)
+    AdapterDisconnected
+    AdapterError(str)
 }
 
 @derive(Copy, Eq, Show)
@@ -57,6 +60,8 @@ pub struct AppState {
     pub capabilities: Option<Capabilities>,
     pub focused_window: Option<str>,
     pub last_error: Option<ProtocolError>,
+    pub adapter_badge: str,
+    pub source_label: str,
 }
 
 pub fn AppState.new() -> AppState {
@@ -82,6 +87,8 @@ pub fn AppState.new() -> AppState {
         capabilities: .None
         focused_window: .None
         last_error: .None
+        adapter_badge: "MOCK DATA"
+        source_label: "mock fixture"
     }
     state
 }
@@ -441,6 +448,35 @@ pub fn sync_query_from_input(mut state: AppState) {
     rebuild_visible(mut state)
 }
 
+pub fn apply_adapter_frame(mut state: AppState, body: str) -> bool {
+    match decode_message(body) {
+        .Ok(envelope) => {
+            let _ = apply_envelope(mut state, move envelope)
+            true
+        }
+        .Err(issue) => {
+            state.last_error = .Some(decode_error_to_protocol(move issue))
+            true
+        }
+    }
+}
+
+pub fn mark_adapter_disconnected(mut state: AppState) -> bool {
+    state.connected = false
+    state.connection_label = "disconnected"
+    true
+}
+
+priv fn clear_tabs(mut state: AppState) {
+    state.tabs.clear()
+    state.rows.clear()
+    state.visible.clear()
+    state.selected = 0u64
+    state.selected_id = ""
+    state.selected_slot = 0u64
+    state.tabs_label = "0 tabs"
+}
+
 /// Applies one adapter envelope to the browser-independent core model.
 /// Returns whether visible state changed. Keeps existing tabs on disconnection
 /// so the TUI remains responsive and can show the last known snapshot.
@@ -459,12 +495,16 @@ pub fn apply_envelope(mut state: AppState, move envelope: Envelope) -> bool {
     }
     match move payload {
         .BrowserConnected { browser_id, browser_name, adapter_name, capabilities } => {
+            if state.browser_id.len() > 0 && state.browser_id != browser_id {
+                clear_tabs(mut state)
+            }
             state.connected = true
             state.connection_label = "connected"
             state.browser_id = browser_id
             state.browser_label = browser_name
             state.adapter_label = adapter_name
             state.capabilities = .Some(capabilities)
+            state.last_error = .None
             true
         }
         .CapabilitiesReport { capabilities } => {
@@ -478,12 +518,21 @@ pub fn apply_envelope(mut state: AppState, move envelope: Envelope) -> bool {
             true
         }
         .TabCreated { tab } => {
+            if state.browser_id.len() > 0 && tab.browser_id != state.browser_id {
+                return false
+            }
+            if find_tab_by_id(state.tabs, tab.id).is_some() {
+                return false
+            }
             state.tabs.push(tab)
             refresh_rows(mut state)
             rebuild_visible(mut state)
             true
         }
         .TabUpdated { tab } => {
+            if state.browser_id.len() > 0 && tab.browser_id != state.browser_id {
+                return false
+            }
             let index = match find_tab_by_id(state.tabs, tab.id) {
                 .Some(index) => index
                 .None => return false

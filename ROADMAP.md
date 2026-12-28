@@ -31,8 +31,8 @@ The application must manage real browser tabs, not just display information.
 | --------- | --------------------------------------------- | -------- |
 | 1         | Native Blood TUI foundation                   | COMPLETE |
 | 2         | Browser protocol and mock adapter             | COMPLETE |
-| 3         | Chromium extension and native bridge          | NEXT     |
-| 4         | Real tab management operations                | PLANNED  |
+| 3         | Chromium extension and native bridge          | COMPLETE |
+| 4         | Real tab management operations                | NEXT     |
 | 5         | Search, sorting and advanced interaction      | PLANNED  |
 | 6         | Resource monitoring                           | PLANNED  |
 | 7         | Firefox integration                           | PLANNED  |
@@ -265,7 +265,7 @@ Commit message:
 
 # Milestone 3 — Chromium Extension and Native Messaging
 
-**Status: PLANNED**
+**Status: COMPLETE**
 
 ### Objective
 
@@ -322,16 +322,67 @@ BloodyTabs should:
 - Show connection status.
 - Handle browser restart and reconnection.
 
+### Implemented
+
+- Manifest V3 Chromium extension (fixed extension ID, minimal `tabs`,
+  `nativeMessaging`, `storage`, and `alarms` permissions, no content scripts
+  or browser UI).
+- Event-driven initial snapshot and lifecycle events: tab creation, updates,
+  activation, closure, movement within and between windows, pin changes,
+  discard state, and window focus.
+- Browser-instance-scoped tab and window identifiers backed by
+  `chrome.storage.session`; stale identifiers and old browser instances are
+  safely rejected.
+- Reconnect logic using a short timer plus a service-worker alarm fallback and
+  fresh-snapshot resynchronization after host/browser disconnection.
+- Blood native messaging host (`bloodytabs-host`) with 4-byte little-endian
+  length framing, strict protocol validation in both directions, stderr-only
+  diagnostics, message-size limits, malformed-frame handling, clean EOF
+  shutdown, and a mode-0600 Unix-domain bridge socket.
+- Blood TUI `--chromium` mode with background poller task, bounded inbox
+  channel, connection status display, malformed-message handling, and
+  disconnect/reconnect behavior while preserving responsive rendering.
+- `--mock` default mode and Chromium/mock environment and CLI selection.
+- Installation script, Chromium documentation, and pipe/Chromium integration
+  smoke harnesses.
+- Resource metrics remain explicitly unavailable in Chromium mode rather than
+  being fabricated.
+
+### Verified
+
+- Blood compiler: 0.0.23; Chromium 159.0.8154.112 on Arch Linux x86-64.
+- `blood check`
+- `blood test`
+- `blood lint`
+- `blood build`
+- `blood build bloodytabs.host.main -o bloodytabs-host`
+- Native host pipe test: `python3 tests/integration/native_host_pipe_smoke.py ./bloodytabs-host`
+- Real Chromium adapter test: `python3 tests/integration/chromium_adapter_smoke.py ./bloodytabs-host`
+- Real Chromium + BloodyTabs PTY smoke test:
+  `python3 tests/integration/tui_chromium_pty_smoke.py` — initial real tab
+  displayed, created tab appeared, Chromium disconnect showed disconnected,
+  terminal restored, clean TUI exit.
+- Native host manifest installed and loaded by real Chromium from the fixed
+  extension origin.
+
+All reported checks passed.
+
+### Git
+
+Commit message:
+
+`feat(chromium): integrate Chromium extension and native messaging bridge`
+
 ### Completion criteria
 
-- [ ] Chromium extension loads successfully.
-- [ ] Native Messaging host registers correctly.
-- [ ] Blood application connects to Chromium.
-- [ ] Real tabs appear in the TUI.
-- [ ] Tab lifecycle events update the display.
-- [ ] Browser disconnection is handled.
-- [ ] Mock adapter remains available for tests.
-- [ ] Git commit created.
+- [x] Chromium extension loads successfully.
+- [x] Native Messaging host registers correctly.
+- [x] Blood application connects to Chromium.
+- [x] Real tabs appear in the TUI.
+- [x] Tab lifecycle events update the display.
+- [x] Browser disconnection is handled.
+- [x] Mock adapter remains available for tests.
+- [x] Git commit created.
 
 ---
 
@@ -895,8 +946,8 @@ Verify the actual interface and keyboard interactions, not just compilation.
 
 # Current Next Action
 
-Implement **Milestone 3 — Chromium Extension and Native Messaging**.
+Implement **Milestone 4 — Real Tab Management Operations**.
 
-Use the versioned protocol and mock adapter established in Milestone 2.
+Use the Chromium adapter and v1 protocol established in Milestone 3.
 
-Do not redesign the core application when connecting Chromium; keep the mock adapter available for tests.
+Preserve the mock adapter, careful safety checks, and event-driven updates.

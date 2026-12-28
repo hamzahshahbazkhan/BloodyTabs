@@ -1,0 +1,73 @@
+namespace bloodytabs
+
+/// Chromium limits messages sent from a native host to the browser to 1 MiB.
+pub const NATIVE_OUTGOING_LIMIT: u64 = 1048576u64
+
+/// Browser-to-host messages are allowed to be larger by Chromium. Keep a
+/// practical local safety bound instead of trusting an arbitrary 32-bit length.
+pub const NATIVE_INCOMING_LIMIT: u64 = 16777216u64
+
+@derive(std.Eq, std.Show)
+pub enum FrameEvent {
+    NeedMore,
+    Message { body: str }
+    InvalidLength { length: u64 }
+    InvalidUtf8
+}
+
+@derive(std.Eq, std.Show, Copy)
+pub enum FrameError {
+    Empty
+    TooLarge { length: u64, limit: u64 }
+}
+
+/// Length-prefixed Native Messaging framing: four-byte native-endian length
+/// followed by UTF-8 JSON. All supported Blood targets are little-endian.
+pub fn encode_frame(body: str, limit: u64) -> Result<std.bytes.Bytes, FrameError> {
+    if body.len() == 0 {
+        return .Err(.Empty)
+    }
+    if body.len() > limit || body.len() > std.u32.MAX.to_u64() {
+        return .Err(.TooLarge { length: body.len(), limit })
+    }
+    let out = std.bytes.Bytes.with_capacity(4u64 + body.len())
+    out.push_u32_le(body.len().to_u32())
+    out.push_str(body)
+    .Ok(out)
+}
+
+/// Pops one complete frame from the front of `buffer`, retaining any partial
+/// or following bytes. Invalid UTF-8 consumes the framed payload so a caller
+/// can report the error and continue with the next frame.
+pub fn pop_frame(mut buffer: std.bytes.Bytes, max_len: u64) -> FrameEvent {
+    if buffer.len() < 4u64 {
+        return .NeedMore
+    }
+    let bytes = buffer.view_of()
+    let length = bytes[0].to_u64()
+        | (bytes[1].to_u64() << 8u64)
+        | (bytes[2].to_u64() << 16u64)
+        | (bytes[3].to_u64() << 24u64)
+    if length == 0u64 || length > max_len {
+        return .InvalidLength { length }
+    }
+    let total = 4u64 + length
+    if buffer.len() < total {
+        return .NeedMore
+    }
+    let body_bytes = buffer.view_range(4u64, total)
+    let decoded: Result<str, std.Malformed> = try {
+        .Ok(std.text.from_utf8_slice(body_bytes)?)
+    } catch {
+        error => .Err(error)
+    }
+    let body = match decoded {
+        .Ok(text) => text
+        .Err(_) => {
+            buffer.consume(total)
+            return .InvalidUtf8
+        }
+    }
+    buffer.consume(total)
+    .Message { body }
+}

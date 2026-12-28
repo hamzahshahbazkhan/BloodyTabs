@@ -1,0 +1,304 @@
+namespace bloodytabs
+
+priv fn client_hello_frame() -> Result<std.bytes.Bytes, FrameError> {
+    let envelope = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .ClientHello { client_name: "BloodyTabs", client_version: "0.1.0" }
+    }
+    let json = encode_message(envelope)
+    encode_frame(json, NATIVE_INCOMING_LIMIT)
+}
+
+priv fn emit_worker_message(
+    sink: std.sync.Sink<Msg>,
+    waker: terminal.Waker,
+    move message: Msg,
+) -> bool needs { terminal.TermWakeSys } {
+    let sent = match sink.send(move message) {
+        .Ok(()) => true
+        .Err(_) => false
+    }
+    if sent {
+        let _ = waker.wake()
+    }
+    sent
+}
+
+priv fn peer_allowed(connection: std.os.Fd) -> bool needs { std.sys.Unix, std.os.Libc } {
+    let peer_result: Result<std.os.UnixPeer, std.sys.IoError> = try {
+        .Ok(std.sys.Unix.peer(connection)?)
+    } catch {
+        error => .Err(error)
+    }
+    let peer = match peer_result {
+        .Ok(peer) => peer
+        .Err(_) => return false
+    }
+    match std.os.current_euid() {
+        .Some(uid) => peer.uid() == uid
+        .None => true
+    }
+}
+
+priv fn close_worker_poller(mut poller: std.sys.Poller) needs { std.sys.Poll } {
+    let closed = try {
+        std.sys.Poll.close(mut poller)?
+        true
+    } catch {
+        std.sys.IoError { .. } => false
+    }
+    let _ = closed
+}
+
+priv fn reactivate_listener(
+    mut poller: std.sys.Poller,
+    listener: std.os.Fd,
+    listener_token: std.sys.Token,
+    readable: std.sys.Interest,
+) needs { std.sys.Poll } {
+    let registered = try {
+        std.sys.Poll.register_fd(mut poller, listener.borrow(), listener_token, readable)?
+        true
+    } catch {
+        std.sys.IoError { .. } => false
+    }
+    let _ = registered
+}
+
+priv fn handle_connection(
+    move connection: std.os.Fd,
+    mut poller: std.sys.Poller,
+    sink: std.sync.Sink<Msg>,
+    waker: terminal.Waker,
+    stop_flag: std.sync.Atomic<bool>,
+    mut incoming: std.bytes.Bytes,
+    listener: std.os.Fd,
+    listener_token: std.sys.Token,
+    client_token: std.sys.Token,
+    readable: std.sys.Interest,
+) -> bool needs { std.sys.Unix, std.sys.Net, std.sys.Poll, terminal.TermWakeSys, std.os.Libc } {
+    if !peer_allowed(connection) {
+        std.sys.Net.close_quiet(move connection)
+        return true
+    }
+    let nonblocking = try {
+        std.sys.Net.set_nonblocking(connection, true)?
+        true
+    } catch {
+        std.sys.IoError { .. } => false
+    }
+    if !nonblocking {
+        std.sys.Net.close_quiet(move connection)
+        return true
+    }
+    let registered = try {
+        std.sys.Poll.register_fd(mut poller, connection.borrow(), client_token, readable)?
+        true
+    } catch {
+        std.sys.IoError { .. } => false
+    }
+    if !registered {
+        std.sys.Net.close_quiet(move connection)
+        return true
+    }
+    let _ = try {
+        std.sys.Poll.deregister_fd(mut poller, listener.borrow())?
+        true
+    } catch {
+        std.sys.IoError { .. } => false
+    }
+
+    let hello = match client_hello_frame() {
+        .Ok(frame) => frame
+        .Err(_) => {
+            let _ = try {
+                std.sys.Poll.deregister_fd(mut poller, connection.borrow())?
+                true
+            } catch {
+                std.sys.IoError { .. } => false
+            }
+            std.sys.Net.close_quiet(move connection)
+            reactivate_listener(mut poller, listener, listener_token, readable)
+            return true
+        }
+    }
+    let hello_sent = try {
+        std.sys.Net.send(connection, hello.view_of())?
+        true
+    } catch {
+        std.sys.IoError { .. } => false
+    }
+    if !hello_sent {
+        let _ = try {
+            std.sys.Poll.deregister_fd(mut poller, connection.borrow())?
+            true
+        } catch {
+            std.sys.IoError { .. } => false
+        }
+        let _ = emit_worker_message(sink, waker, .AdapterDisconnected)
+        std.sys.Net.close_quiet(move connection)
+        reactivate_listener(mut poller, listener, listener_token, readable)
+        return true
+    }
+
+    let events = Vec.with_capacity<std.sys.PollEvent>(8u64)
+    let keep_going = true
+    let disconnected = false
+    while keep_going && !disconnected && stop_flag.load(std.sync.Ordering.Relaxed) == false {
+        let ready = try {
+            std.sys.Poll.wait(mut poller, mut events, .Some(100_000_000u64))?
+        } catch {
+            std.sys.IoError { .. } => 0u64
+        }
+        if ready == 0u64 {
+            continue
+        }
+        for i in 0..events.len() {
+            let event = events[i]
+            if event.token != client_token {
+                continue
+            }
+            if event.readable || event.hangup {
+                let got = try {
+                    std.sys.Net.recv(connection, mut incoming)?
+                } catch {
+                    std.sys.IoError { .. } => 0u64
+                }
+                if got == 0u64 {
+                    disconnected = true
+                    break
+                }
+                while true {
+                    match pop_frame(mut incoming, NATIVE_INCOMING_LIMIT) {
+                        .NeedMore => break
+                        .Message { body } => {
+                            if !emit_worker_message(sink, waker, .AdapterFrame(body)) {
+                                keep_going = false
+                                break
+                            }
+                        }
+                        .InvalidLength { length: _ } => {
+                            let detail = "bridge frame length is invalid"
+                            let _ = emit_worker_message(sink, waker, .AdapterError(detail))
+                            keep_going = false
+                            break
+                        }
+                        .InvalidUtf8 => {
+                            let detail = "bridge frame is not valid UTF-8"
+                            if !emit_worker_message(sink, waker, .AdapterError(detail)) {
+                                keep_going = false
+                                break
+                            }
+                        }
+                    }
+                }
+            } else if event.error {
+                disconnected = true
+            }
+        }
+    }
+    let _ = emit_worker_message(sink, waker, .AdapterDisconnected);
+    let _ = try {
+        std.sys.Poll.deregister_fd(mut poller, connection.borrow())?
+        true
+    } catch {
+        std.sys.IoError { .. } => false
+    }
+    std.sys.Net.close_quiet(move connection)
+    reactivate_listener(mut poller, listener, listener_token, readable)
+    keep_going
+}
+
+/// Background task for Chromium mode. The listener and active bridge socket
+/// are non-blocking and watched by a readiness poller with a bounded 100 ms
+/// timeout so UI shutdown never blocks and no busy loop is used.
+pub fn chromium_worker(
+    listener: std.os.Fd,
+    sink: std.sync.Sink<Msg>,
+    waker: terminal.Waker,
+    stop_flag: std.sync.Atomic<bool>,
+) -> u8 needs { std.sys.Unix, std.sys.Net, std.sys.Poll, terminal.TermWakeSys, std.os.Libc } {
+    let nonblocking = try {
+        std.sys.Net.set_nonblocking(listener, true)?
+        true
+    } catch {
+        std.sys.IoError { .. } => false
+    }
+    if !nonblocking {
+        return 0u8
+    }
+    let poller_result: Result<std.sys.Poller, std.sys.IoError> = try {
+        .Ok(std.sys.Poll.open()?)
+    } catch {
+        error => .Err(error)
+    }
+    let poller = match poller_result {
+        .Ok(poller) => poller
+        .Err(_) => return 0u8
+    }
+    let readable = std.sys.Interest.of(.Readable)
+    let listener_token = std.sys.timer_token(0u64)
+    let client_token = std.sys.timer_token(1u64)
+    let registered = try {
+        std.sys.Poll.register_fd(mut poller, listener.borrow(), listener_token, readable)?
+        true
+    } catch {
+        std.sys.IoError { .. } => false
+    }
+    if !registered {
+        close_worker_poller(mut poller)
+        return 0u8
+    }
+
+    let events = Vec.with_capacity<std.sys.PollEvent>(8u64)
+    let incoming = std.bytes.Bytes.with_capacity(4096u64)
+    let keep_going = true
+    while keep_going && stop_flag.load(std.sync.Ordering.Relaxed) == false {
+        let ready = try {
+            std.sys.Poll.wait(mut poller, mut events, .Some(100_000_000u64))?
+        } catch {
+            std.sys.IoError { .. } => 0u64
+        }
+        if ready == 0u64 {
+            continue
+        }
+        for i in 0..events.len() {
+            let event = events[i]
+            if event.token != listener_token {
+                continue
+            }
+            if event.readable || event.hangup {
+                let accepted: Result<std.os.Fd, std.sys.IoError> = try {
+                    .Ok(std.sys.Unix.accept(listener)?)
+                } catch {
+                    error => .Err(error)
+                }
+                let connection = match accepted {
+                    .Ok(fd) => fd
+                    .Err(_) => continue
+                }
+                let keep = handle_connection(
+                    move connection,
+                    mut poller,
+                    sink,
+                    waker,
+                    stop_flag,
+                    mut incoming,
+                    listener,
+                    listener_token,
+                    client_token,
+                    readable,
+                )
+                if !keep {
+                    keep_going = false
+                    break
+                }
+            } else if event.error {
+                keep_going = false
+                break
+            }
+        }
+    }
+    close_worker_poller(mut poller)
+    0u8
+}

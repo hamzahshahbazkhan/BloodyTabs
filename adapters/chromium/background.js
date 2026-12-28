@@ -1,0 +1,643 @@
+'use strict';
+
+// Thin Chromium adapter for BloodyTabs. It only translates Chrome tab/window
+// APIs to the versioned v1 protocol; all application logic stays in Blood.
+
+const PROTOCOL_VERSION = 1;
+const HOST_NAME = 'com.bloodytabs.host';
+const RECONNECT_ALARM = 'bloodytabs-reconnect';
+const RECONNECT_DELAY_MS = 1000;
+const ADAPTER_NAME = 'bloodytabs-chromium-extension';
+const BROWSER_NAME = 'Chromium';
+
+let activeConnection = null;
+let browserIdPromise = null;
+let outputQueue = Promise.resolve();
+let reconnectTimer = null;
+let reconnectAlarmArmed = false;
+
+function capabilities() {
+  return {
+    tab_events: true,
+    tab_snapshot: true,
+    activate_tab: true,
+    close_tab: true,
+    move_tab: true,
+    pin_tab: true,
+    discard_tab: true,
+    focus_window: true,
+    resource_metrics: false,
+    favicon_metadata: true,
+    last_accessed: true,
+  };
+}
+
+async function getBrowserId() {
+  if (!browserIdPromise) {
+    browserIdPromise = (async () => {
+      try {
+        const stored = await chrome.storage.session.get('browserInstanceId');
+        if (stored && typeof stored.browserInstanceId === 'string' && stored.browserInstanceId.length > 0) {
+          return stored.browserInstanceId;
+        }
+      } catch (_) {
+        // Fall through to a fresh session identity.
+      }
+      const id = `chromium-${crypto.randomUUID()}`;
+      try {
+        await chrome.storage.session.set({ browserInstanceId: id });
+      } catch (_) {
+        // Session storage can be unavailable in unusual host configurations.
+      }
+      return id;
+    })();
+  }
+  return browserIdPromise;
+}
+
+function tabIdFor(browserId, localTabId) {
+  return `${browserId}:tab:${localTabId}`;
+}
+
+function windowIdFor(browserId, localWindowId) {
+  return `${browserId}:win:${localWindowId}`;
+}
+
+function parseLocalId(browserId, value, kind) {
+  if (typeof value !== 'string') return null;
+  const prefix = `${browserId}:${kind}:`;
+  if (!value.startsWith(prefix)) return null;
+  const tail = value.slice(prefix.length);
+  if (!/^\d+$/.test(tail)) return null;
+  const parsed = Number(tail);
+  return Number.isSafeInteger(parsed) ? parsed : null;
+}
+
+function domainFromUrl(url) {
+  if (typeof url !== 'string' || url.length === 0) return null;
+  try {
+    const parsed = new URL(url);
+    return parsed.host ? parsed.host : null;
+  } catch (_) {
+    return null;
+  }
+}
+
+function booleanOrNull(value) {
+  return typeof value === 'boolean' ? value : null;
+}
+
+function toProtocolTab(tab, browserId) {
+  const favicon = typeof tab.favIconUrl === 'string' && tab.favIconUrl.length > 0
+    ? { url: tab.favIconUrl, mime_type: null, width: null, height: null }
+    : null;
+  const loading = tab.status === 'loading' ? true : (tab.status === 'complete' ? false : null);
+  return {
+    id: tabIdFor(browserId, tab.id),
+    browser_id: browserId,
+    window_id: windowIdFor(browserId, tab.windowId),
+    index: typeof tab.index === 'number' ? tab.index : null,
+    title: typeof tab.title === 'string' ? tab.title : null,
+    url: typeof tab.url === 'string' ? tab.url : null,
+    domain: domainFromUrl(tab.url),
+    favicon,
+    active: booleanOrNull(tab.active),
+    pinned: booleanOrNull(tab.pinned),
+    discarded: booleanOrNull(tab.discarded),
+    audible: booleanOrNull(tab.audible),
+    loading,
+    last_accessed_ms: typeof tab.lastAccessed === 'number' && Number.isFinite(tab.lastAccessed) ? Math.trunc(tab.lastAccessed) : null,
+    metrics: null,
+  };
+}
+
+function postEnvelope(conn, payload, requestId = undefined, error = undefined) {
+  if (!activeConnection || activeConnection !== conn) return false;
+  const envelope = { version: PROTOCOL_VERSION, payload };
+  if (requestId !== undefined && requestId !== null) envelope.request_id = requestId;
+  conn.sequence += 1;
+  envelope.sequence = conn.sequence;
+  if (error !== undefined && error !== null) envelope.error = error;
+  try {
+    conn.port.postMessage(envelope);
+    return true;
+  } catch (_) {
+    return false;
+  }
+}
+
+function postErrorEnvelope(conn, requestId, code, message, field = null, tabId = null) {
+  const error = { code, message };
+  if (field) error.field = field;
+  if (tabId) error.tab_id = tabId;
+  return postEnvelope(conn, { type: 'error', error }, requestId);
+}
+
+function postCommandResponse(conn, requestId, ok, message = null, error = null) {
+  const payload = { type: 'command_response', ok };
+  if (message) payload.message = message;
+  return postEnvelope(conn, payload, requestId, error);
+}
+
+function enqueue(task) {
+  outputQueue = outputQueue.then(task).catch((err) => {
+    const detail = err && typeof err.message === 'string' ? err.message : 'adapter task failed';
+    console.warn(`BloodyTabs adapter: ${detail}`);
+  });
+  return outputQueue;
+}
+
+function clearReconnect() {
+  if (reconnectTimer !== null) {
+    clearTimeout(reconnectTimer);
+    reconnectTimer = null;
+  }
+  if (reconnectAlarmArmed) {
+    reconnectAlarmArmed = false;
+    try {
+      chrome.alarms.clear(RECONNECT_ALARM).catch(() => {});
+    } catch (_) {
+      // Alarm API unavailable in this context.
+    }
+  }
+}
+
+function scheduleReconnect() {
+  if (reconnectTimer === null) {
+    reconnectTimer = setTimeout(() => {
+      reconnectTimer = null;
+      ensureConnected();
+    }, RECONNECT_DELAY_MS);
+  }
+  if (!reconnectAlarmArmed) {
+    reconnectAlarmArmed = true;
+    try {
+      chrome.alarms.create(RECONNECT_ALARM, { delayInMinutes: 0.5 });
+    } catch (_) {
+      // The timer above still retries while the service worker stays alive.
+    }
+  }
+}
+
+async function sendConnected(conn) {
+  const browserId = await getBrowserId();
+  if (activeConnection !== conn) return;
+  postEnvelope(conn, {
+    type: 'browser_connected',
+    browser_id: browserId,
+    browser_name: BROWSER_NAME,
+    adapter_name: ADAPTER_NAME,
+    capabilities: capabilities(),
+  });
+}
+
+async function sendSnapshot(conn, requestId = undefined) {
+  const browserId = await getBrowserId();
+  let tabs;
+  try {
+    tabs = await chrome.tabs.query({});
+  } catch (_) {
+    if (requestId !== undefined) {
+      postCommandResponse(conn, requestId, false, null, {
+        code: 'command_failed',
+        message: 'snapshot query failed',
+      });
+    } else {
+      postErrorEnvelope(conn, undefined, 'command_failed', 'snapshot query failed');
+    }
+    return;
+  }
+  if (activeConnection !== conn) return;
+  const mapped = [];
+  for (const tab of tabs) {
+    if (!tab || typeof tab.id !== 'number' || typeof tab.windowId !== 'number' || tab.windowId < 0) continue;
+    mapped.push(toProtocolTab(tab, browserId));
+  }
+  postEnvelope(conn, { type: 'tab_snapshot', tabs: mapped }, requestId);
+}
+
+function connectNative() {
+  if (activeConnection) return;
+  let port;
+  try {
+    port = chrome.runtime.connectNative(HOST_NAME);
+  } catch (_) {
+    scheduleReconnect();
+    return;
+  }
+  const conn = { port, sequence: 0 };
+  activeConnection = conn;
+  clearReconnect();
+  port.onMessage.addListener((message) => {
+    enqueue(() => handleNativeMessage(conn, message));
+  });
+  port.onDisconnect.addListener(() => {
+    void chrome.runtime.lastError;
+    if (activeConnection === conn) activeConnection = null;
+    scheduleReconnect();
+  });
+  enqueue(() => sendConnected(conn));
+}
+
+function ensureConnected() {
+  if (!activeConnection) connectNative();
+}
+
+function withConnection(task) {
+  ensureConnected();
+  enqueue(async () => {
+    const conn = activeConnection;
+    if (!conn) return;
+    await task(conn);
+  });
+}
+
+function isPlainObject(value) {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function isNonNegativeInt(value) {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
+}
+
+const APP_MESSAGE_TYPES = new Set([
+  'client_hello',
+  'request_capabilities',
+  'request_snapshot',
+  'activate_tab',
+  'close_tab',
+  'move_tab',
+  'set_pinned',
+  'set_discarded',
+  'focus_window',
+  'error',
+]);
+
+function invalid(code, message, field = null) {
+  return { ok: false, code, message, field };
+}
+
+function validateIncoming(message) {
+  if (!isPlainObject(message)) {
+    return invalid('invalid_message', 'message must be a JSON object');
+  }
+  if (message.version === undefined) {
+    return invalid('missing_field', 'required field is missing', 'version');
+  }
+  if (message.version !== PROTOCOL_VERSION) {
+    return invalid('unsupported_protocol_version', 'unsupported protocol version', 'version');
+  }
+  if (message.request_id !== undefined && !isNonNegativeInt(message.request_id)) {
+    return invalid('invalid_message', 'request_id must be a non-negative integer', 'request_id');
+  }
+  if (!isPlainObject(message.payload)) {
+    return invalid('missing_field', 'required field is missing', 'payload');
+  }
+  const payload = message.payload;
+  if (typeof payload.type !== 'string') {
+    return invalid('missing_field', 'required field is missing', 'payload.type');
+  }
+  const type = payload.type;
+  if (!APP_MESSAGE_TYPES.has(type)) {
+    return invalid('unknown_message_type', 'unknown payload type', 'payload.type');
+  }
+  if (type === 'error') {
+    if (!isPlainObject(payload.error) || typeof payload.error.code !== 'string' || typeof payload.error.message !== 'string') {
+      return invalid('invalid_message', 'invalid error payload', 'payload.error');
+    }
+    return { ok: true, type };
+  }
+  if (type === 'client_hello') {
+    if (typeof payload.client_name !== 'string' || payload.client_name.length === 0) {
+      return invalid('missing_field', 'required field is missing', 'client_name');
+    }
+    if (typeof payload.client_version !== 'string' || payload.client_version.length === 0) {
+      return invalid('missing_field', 'required field is missing', 'client_version');
+    }
+    return { ok: true, type };
+  }
+
+  const requiresRequest = type !== 'client_hello';
+  if (requiresRequest && !isNonNegativeInt(message.request_id)) {
+    return invalid('missing_field', 'required field is missing', 'request_id');
+  }
+  if (type === 'request_capabilities' || type === 'request_snapshot') {
+    return { ok: true, type };
+  }
+  if (type === 'activate_tab' || type === 'close_tab') {
+    if (typeof payload.tab_id !== 'string' || payload.tab_id.length === 0) {
+      return invalid('missing_field', 'required field is missing', 'tab_id');
+    }
+    return { ok: true, type };
+  }
+  if (type === 'move_tab') {
+    if (typeof payload.tab_id !== 'string' || payload.tab_id.length === 0) {
+      return invalid('missing_field', 'required field is missing', 'tab_id');
+    }
+    if (typeof payload.window_id !== 'string' || payload.window_id.length === 0) {
+      return invalid('missing_field', 'required field is missing', 'window_id');
+    }
+    if (!isNonNegativeInt(payload.index)) {
+      return invalid('missing_field', 'required field is missing', 'index');
+    }
+    return { ok: true, type };
+  }
+  if (type === 'set_pinned') {
+    if (typeof payload.tab_id !== 'string' || payload.tab_id.length === 0) {
+      return invalid('missing_field', 'required field is missing', 'tab_id');
+    }
+    if (typeof payload.pinned !== 'boolean') {
+      return invalid('missing_field', 'required field is missing', 'pinned');
+    }
+    return { ok: true, type };
+  }
+  if (type === 'set_discarded') {
+    if (typeof payload.tab_id !== 'string' || payload.tab_id.length === 0) {
+      return invalid('missing_field', 'required field is missing', 'tab_id');
+    }
+    if (typeof payload.discarded !== 'boolean') {
+      return invalid('missing_field', 'required field is missing', 'discarded');
+    }
+    return { ok: true, type };
+  }
+  if (type === 'focus_window') {
+    if (typeof payload.window_id !== 'string' || payload.window_id.length === 0) {
+      return invalid('missing_field', 'required field is missing', 'window_id');
+    }
+    return { ok: true, type };
+  }
+  return invalid('invalid_message', 'invalid message');
+}
+
+function chromeErrorMessage(err) {
+  if (err && typeof err.message === 'string' && err.message.length > 0) {
+    return err.message;
+  }
+  return 'browser command failed';
+}
+
+async function resolveTab(browserId, tabId) {
+  const localId = parseLocalId(browserId, tabId, 'tab');
+  if (localId === null) return { ok: false, code: 'stale_tab_id', message: 'tab identifier is stale or unknown' };
+  try {
+    const tab = await chrome.tabs.get(localId);
+    if (!tab) return { ok: false, code: 'stale_tab_id', message: 'tab no longer exists' };
+    return { ok: true, localId, tab };
+  } catch (_) {
+    return { ok: false, code: 'stale_tab_id', message: 'tab no longer exists' };
+  }
+}
+
+async function handleCommand(conn, type, payload, requestId) {
+  const browserId = await getBrowserId();
+  if (type === 'request_capabilities') {
+    postEnvelope(conn, { type: 'capabilities_report', capabilities: capabilities() }, requestId);
+    return;
+  }
+  if (type === 'request_snapshot') {
+    await sendSnapshot(conn, requestId);
+    return;
+  }
+  if (type === 'activate_tab') {
+    const resolved = await resolveTab(browserId, payload.tab_id);
+    if (!resolved.ok) {
+      postCommandResponse(conn, requestId, false, null, { code: resolved.code, message: resolved.message, tab_id: payload.tab_id });
+      return;
+    }
+    try {
+      await chrome.tabs.update(resolved.localId, { active: true });
+      await chrome.windows.update(resolved.tab.windowId, { focused: true });
+      postCommandResponse(conn, requestId, true);
+    } catch (err) {
+      postCommandResponse(conn, requestId, false, null, { code: 'command_failed', message: chromeErrorMessage(err), tab_id: payload.tab_id });
+    }
+    return;
+  }
+  if (type === 'close_tab') {
+    const resolved = await resolveTab(browserId, payload.tab_id);
+    if (!resolved.ok) {
+      postCommandResponse(conn, requestId, false, null, { code: resolved.code, message: resolved.message, tab_id: payload.tab_id });
+      return;
+    }
+    try {
+      await chrome.tabs.remove(resolved.localId);
+      postCommandResponse(conn, requestId, true);
+    } catch (err) {
+      postCommandResponse(conn, requestId, false, null, { code: 'command_failed', message: chromeErrorMessage(err), tab_id: payload.tab_id });
+    }
+    return;
+  }
+  if (type === 'move_tab') {
+    const localWindow = parseLocalId(browserId, payload.window_id, 'win');
+    if (localWindow === null) {
+      postCommandResponse(conn, requestId, false, null, { code: 'stale_tab_id', message: 'window identifier is stale or unknown', tab_id: payload.tab_id });
+      return;
+    }
+    const resolved = await resolveTab(browserId, payload.tab_id);
+    if (!resolved.ok) {
+      postCommandResponse(conn, requestId, false, null, { code: resolved.code, message: resolved.message, tab_id: payload.tab_id });
+      return;
+    }
+    try {
+      await chrome.tabs.move(resolved.localId, { windowId: localWindow, index: payload.index });
+      postCommandResponse(conn, requestId, true);
+    } catch (err) {
+      postCommandResponse(conn, requestId, false, null, { code: 'command_failed', message: chromeErrorMessage(err), tab_id: payload.tab_id });
+    }
+    return;
+  }
+  if (type === 'set_pinned') {
+    const resolved = await resolveTab(browserId, payload.tab_id);
+    if (!resolved.ok) {
+      postCommandResponse(conn, requestId, false, null, { code: resolved.code, message: resolved.message, tab_id: payload.tab_id });
+      return;
+    }
+    try {
+      await chrome.tabs.update(resolved.localId, { pinned: payload.pinned });
+      postCommandResponse(conn, requestId, true);
+    } catch (err) {
+      postCommandResponse(conn, requestId, false, null, { code: 'command_failed', message: chromeErrorMessage(err), tab_id: payload.tab_id });
+    }
+    return;
+  }
+  if (type === 'set_discarded') {
+    const resolved = await resolveTab(browserId, payload.tab_id);
+    if (!resolved.ok) {
+      postCommandResponse(conn, requestId, false, null, { code: resolved.code, message: resolved.message, tab_id: payload.tab_id });
+      return;
+    }
+    try {
+      if (payload.discarded) {
+        await chrome.tabs.discard(resolved.localId);
+      } else {
+        // Chromium has no separate background-undiscard API; activating the
+        // discarded tab wakes and reloads it.
+        await chrome.tabs.update(resolved.localId, { active: true });
+        await chrome.windows.update(resolved.tab.windowId, { focused: true });
+      }
+      postCommandResponse(conn, requestId, true);
+    } catch (err) {
+      postCommandResponse(conn, requestId, false, null, { code: 'command_failed', message: chromeErrorMessage(err), tab_id: payload.tab_id });
+    }
+    return;
+  }
+  if (type === 'focus_window') {
+    const localWindow = parseLocalId(browserId, payload.window_id, 'win');
+    if (localWindow === null) {
+      postCommandResponse(conn, requestId, false, null, { code: 'stale_tab_id', message: 'window identifier is stale or unknown' });
+      return;
+    }
+    try {
+      await chrome.windows.update(localWindow, { focused: true });
+      postCommandResponse(conn, requestId, true);
+    } catch (err) {
+      postCommandResponse(conn, requestId, false, null, { code: 'command_failed', message: chromeErrorMessage(err) });
+    }
+    return;
+  }
+  postCommandResponse(conn, requestId, false, null, { code: 'unknown_message_type', message: 'unknown command' });
+}
+
+async function handleNativeMessage(conn, message) {
+  if (activeConnection !== conn) return;
+  const validation = validateIncoming(message);
+  if (!validation.ok) {
+    console.warn(`BloodyTabs adapter: rejected ${validation.code}${validation.field ? ' (' + validation.field + ')' : ''}`);
+    const requestId = isPlainObject(message) && isNonNegativeInt(message.request_id)
+      ? message.request_id
+      : undefined;
+    postErrorEnvelope(conn, requestId, validation.code, validation.message, validation.field);
+    return;
+  }
+  const payload = message.payload;
+  const type = validation.type;
+  if (type === 'error') {
+    console.warn(`BloodyTabs adapter: host reported ${payload.error.code}`);
+    return;
+  }
+  if (type === 'client_hello') {
+    await sendSnapshot(conn);
+    return;
+  }
+  await handleCommand(conn, type, payload, message.request_id);
+}
+
+function registerTabEvents() {
+  chrome.tabs.onCreated.addListener((tab) => {
+    if (!tab || typeof tab.id !== 'number' || typeof tab.windowId !== 'number' || tab.windowId < 0) return;
+    withConnection(async (conn) => {
+      const browserId = await getBrowserId();
+      postEnvelope(conn, { type: 'tab_created', tab: toProtocolTab(tab, browserId) });
+    });
+  });
+
+  chrome.tabs.onUpdated.addListener((_tabId, changeInfo, tab) => {
+    if (!tab || typeof tab.id !== 'number' || typeof tab.windowId !== 'number' || tab.windowId < 0) return;
+    const change = changeInfo || {};
+    const pinnedChanged = Object.prototype.hasOwnProperty.call(change, 'pinned');
+    const discardedChanged = Object.prototype.hasOwnProperty.call(change, 'discarded');
+    const otherKeys = ['title', 'url', 'favIconUrl', 'status', 'audible', 'active', 'lastAccessed'];
+    const otherChanged = otherKeys.some((key) => Object.prototype.hasOwnProperty.call(change, key));
+    if (!pinnedChanged && !discardedChanged && !otherChanged) return;
+    withConnection(async (conn) => {
+      const browserId = await getBrowserId();
+      const tabKey = tabIdFor(browserId, tab.id);
+      if (pinnedChanged) {
+        postEnvelope(conn, { type: 'tab_pinned', tab_id: tabKey, pinned: tab.pinned === true });
+      }
+      if (discardedChanged) {
+        postEnvelope(conn, { type: 'tab_discarded', tab_id: tabKey, discarded: tab.discarded === true });
+      }
+      if (otherChanged || (!pinnedChanged && !discardedChanged)) {
+        postEnvelope(conn, { type: 'tab_updated', tab: toProtocolTab(tab, browserId) });
+      }
+    });
+  });
+
+  chrome.tabs.onRemoved.addListener((tabId) => {
+    withConnection(async (conn) => {
+      const browserId = await getBrowserId();
+      postEnvelope(conn, { type: 'tab_closed', tab_id: tabIdFor(browserId, tabId) });
+    });
+  });
+
+  chrome.tabs.onActivated.addListener((activeInfo) => {
+    if (!activeInfo || typeof activeInfo.tabId !== 'number' || typeof activeInfo.windowId !== 'number') return;
+    withConnection(async (conn) => {
+      const browserId = await getBrowserId();
+      postEnvelope(conn, {
+        type: 'tab_activated',
+        tab_id: tabIdFor(browserId, activeInfo.tabId),
+        window_id: windowIdFor(browserId, activeInfo.windowId),
+      });
+    });
+  });
+
+  chrome.tabs.onMoved.addListener((tabId, moveInfo) => {
+    if (!moveInfo || typeof moveInfo.windowId !== 'number' || typeof moveInfo.toIndex !== 'number') return;
+    withConnection(async (conn) => {
+      const browserId = await getBrowserId();
+      postEnvelope(conn, {
+        type: 'tab_moved',
+        tab_id: tabIdFor(browserId, tabId),
+        window_id: windowIdFor(browserId, moveInfo.windowId),
+        index: moveInfo.toIndex,
+      });
+    });
+  });
+
+  chrome.tabs.onAttached.addListener((tabId, attachInfo) => {
+    if (!attachInfo || typeof attachInfo.newWindowId !== 'number' || typeof attachInfo.newPosition !== 'number') return;
+    withConnection(async (conn) => {
+      const browserId = await getBrowserId();
+      postEnvelope(conn, {
+        type: 'tab_moved',
+        tab_id: tabIdFor(browserId, tabId),
+        window_id: windowIdFor(browserId, attachInfo.newWindowId),
+        index: attachInfo.newPosition,
+      });
+    });
+  });
+
+  chrome.windows.onFocusChanged.addListener((windowId) => {
+    if (typeof windowId !== 'number' || windowId === chrome.windows.WINDOW_ID_NONE) return;
+    withConnection(async (conn) => {
+      const browserId = await getBrowserId();
+      postEnvelope(conn, {
+        type: 'window_focused',
+        window_id: windowIdFor(browserId, windowId),
+      });
+    });
+  });
+}
+
+registerTabEvents();
+
+chrome.runtime.onInstalled.addListener(() => {
+  ensureConnected();
+});
+
+chrome.runtime.onStartup.addListener(() => {
+  ensureConnected();
+});
+
+chrome.alarms.onAlarm.addListener((alarm) => {
+  if (alarm && alarm.name === RECONNECT_ALARM) {
+    reconnectAlarmArmed = false;
+    ensureConnected();
+    if (!activeConnection) scheduleReconnect();
+  }
+});
+
+chrome.runtime.onSuspend.addListener(() => {
+  if (activeConnection) {
+    try {
+      activeConnection.port.disconnect();
+    } catch (_) {
+      // Port already gone.
+    }
+    activeConnection = null;
+  }
+});
+
+ensureConnected();

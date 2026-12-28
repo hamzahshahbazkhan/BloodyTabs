@@ -1,0 +1,17 @@
+{
+  "manifest_version": 3,
+  "name": "BloodyTabs Chromium Adapter",
+  "version": "0.1.0",
+  "description": "Thin Chromium tab adapter for BloodyTabs.",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAoYzespf4BFkYhAkJIFe5AtwM1caenSsXxZAkxe/KGnqX8l6KA6tpFvoLA5OrIDYiEwVMjYfR9LlGi7nTQpvH3nsGUjq5mrIceVkIhWLy4B/nUvVFirrjK1/YseEdzp4bdQkHtE9TiVEuQcIPG4OoKuuyH4wiMfHgI8O9BGm6XWuWFUHDV9aPHGWsaOxD5nnCAEuIet1Xh7GuX2qKYAhNI41u/OogkBR4PZSYwgrkzB/eV8STX3fwRA96phQ77OxXA4TtHIvZ1h0cB9jymv8ke+coclQYkglpDkhnEz/u0xoCoO6Mj4xIxLbW9OzKiKco28hfKLEd2Ue+FOcfbcsqfQIDAQAB",
+  "permissions": [
+    "tabs",
+    "nativeMessaging",
+    "storage",
+    "alarms"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "minimum_chrome_version": "121"
+}

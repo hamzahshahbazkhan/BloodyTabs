@@ -1,0 +1,322 @@
+namespace bloodytabs
+
+priv fn close_poller(mut poller: std.sys.Poller) needs { std.sys.Poll } {
+    let closed = try {
+        std.sys.Poll.close(mut poller)?
+        true
+    } catch {
+        std.sys.IoError { .. } => false
+    }
+    let _ = closed
+}
+
+priv fn host_log(message: str) needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln(message)
+}
+
+priv fn send_error_to_browser(move error: ProtocolError) -> bool needs { std.sys.Stdio } {
+    let envelope = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .Error { error }
+    }
+    let json = encode_message(envelope)
+    let frame = match encode_frame(json, NATIVE_OUTGOING_LIMIT) {
+        .Ok(frame) => frame
+        .Err(_) => return false
+    }
+    let ok = try {
+        std.sys.Stdio.write_out(frame.view_of())?
+        true
+    } catch {
+        std.sys.IoError { .. } => false
+    }
+    ok
+}
+
+priv fn send_error_to_tui(socket: std.os.Fd, move error: ProtocolError) -> bool needs { std.sys.Net } {
+    let envelope = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .Error { error }
+    }
+    let json = encode_message(envelope)
+    let frame = match encode_frame(json, NATIVE_INCOMING_LIMIT) {
+        .Ok(frame) => frame
+        .Err(_) => return false
+    }
+    let ok = try {
+        std.sys.Net.send(socket, frame.view_of())?
+        true
+    } catch {
+        std.sys.IoError { .. } => false
+    }
+    ok
+}
+
+priv fn send_issue_to_browser(move issue: DecodeError) -> bool needs { std.sys.Stdio } {
+    let error = decode_error_to_protocol(move issue)
+    send_error_to_browser(move error)
+}
+
+priv fn send_issue_to_tui(socket: std.os.Fd, move issue: DecodeError) -> bool needs { std.sys.Net } {
+    let error = decode_error_to_protocol(move issue)
+    send_error_to_tui(socket, move error)
+}
+
+priv fn process_browser_frames(
+    mut buffer: std.bytes.Bytes,
+    socket: std.os.Fd,
+) -> bool needs { std.sys.Stdio, std.sys.Net } {
+    while true {
+        match pop_frame(mut buffer, NATIVE_INCOMING_LIMIT) {
+            .NeedMore => return true
+            .Message { body } => {
+                match decode_message(body) {
+                    .Ok(envelope) => {
+                        let json = encode_message(envelope)
+                        let frame = match encode_frame(json, NATIVE_INCOMING_LIMIT) {
+                            .Ok(frame) => frame
+                            .Err(_) => {
+                                host_log("bloodytabs-host: framed message too large for TUI bridge")
+                                return false
+                            }
+                        }
+                        let sent = try {
+                            std.sys.Net.send(socket, frame.view_of())?
+                            true
+                        } catch {
+                            std.sys.IoError { .. } => false
+                        }
+                        if !sent {
+                            return false
+                        }
+                    }
+                    .Err(issue) => {
+                        if !send_issue_to_browser(move issue) {
+                            return false
+                        }
+                    }
+                }
+            }
+            .InvalidLength { length } => {
+                let msg = "bloodytabs-host: invalid browser frame length ${length}"
+                host_log(msg)
+                return false
+            }
+            .InvalidUtf8 => {
+                let issue = DecodeError.InvalidJson { detail: "frame payload is not valid UTF-8" }
+                if !send_issue_to_browser(move issue) {
+                    return false
+                }
+            }
+        }
+    }
+    true
+}
+
+priv fn process_tui_frames(
+    mut buffer: std.bytes.Bytes,
+    socket: std.os.Fd,
+) -> bool needs { std.sys.Stdio, std.sys.Net } {
+    while true {
+        match pop_frame(mut buffer, NATIVE_INCOMING_LIMIT) {
+            .NeedMore => return true
+            .Message { body } => {
+                match decode_message(body) {
+                    .Ok(envelope) => {
+                        let json = encode_message(envelope)
+                        let frame = match encode_frame(json, NATIVE_OUTGOING_LIMIT) {
+                            .Ok(frame) => frame
+                            .Err(error) => {
+                                match error {
+                                    .TooLarge { .. } => {
+                                        let issue_error = ProtocolError {
+                                            code: .CommandFailed
+                                            message: "response exceeds native messaging host limit"
+                                        }
+                                        return send_error_to_tui(socket, issue_error)
+                                    }
+                                    .Empty => return true
+                                }
+                            }
+                        }
+                        let sent = try {
+                            std.sys.Stdio.write_out(frame.view_of())?
+                            true
+                        } catch {
+                            std.sys.IoError { .. } => false
+                        }
+                        if !sent {
+                            return false
+                        }
+                    }
+                    .Err(issue) => {
+                        if !send_issue_to_tui(socket, move issue) {
+                            return false
+                        }
+                    }
+                }
+            }
+            .InvalidLength { length } => {
+                let msg = "bloodytabs-host: invalid TUI frame length ${length}"
+                host_log(msg)
+                return false
+            }
+            .InvalidUtf8 => {
+                let issue = DecodeError.InvalidJson { detail: "frame payload is not valid UTF-8" }
+                if !send_issue_to_tui(socket, move issue) {
+                    return false
+                }
+            }
+        }
+    }
+    true
+}
+
+/// Native Messaging host entry. It reads framed v1 protocol JSON from Chromium
+/// on stdin, validates it, forwards it over the local Unix socket to the TUI,
+/// and does the same in reverse for messages emitted by the TUI. All diagnostics
+/// go to stderr; stdout carries only framed JSON protocol messages.
+pub fn run_native_host() -> u8 needs {
+    std.sys.Env,
+    std.sys.Stdio,
+    std.sys.Unix,
+    std.sys.Net,
+    std.sys.Poll,
+    std.os.Libc,
+} {
+    let args = std.os.args()
+    let socket_path = resolved_socket_path(args)
+    let socket_result: Result<std.os.Fd, std.sys.IoError> = try {
+        .Ok(std.sys.Unix.connect(socket_path)?)
+    } catch {
+        error => .Err(error)
+    }
+    let socket = match socket_result {
+        .Ok(fd) => fd
+        .Err(error) => {
+            let reason = match error.kind {
+                .NotFound => "not_found"
+                .Denied => "denied"
+                .WouldBlock => "would_block"
+                .Other { code: _ } => "refused_or_other"
+                _ => "io_error"
+            }
+            host_log("bloodytabs-host: cannot connect to BloodyTabs TUI socket ${socket_path} (${reason})")
+            return 1u8
+        }
+    }
+    defer std.os.close_quiet(move socket)
+
+    let poller_result: Result<std.sys.Poller, std.sys.IoError> = try {
+        .Ok(std.sys.Poll.open()?)
+    } catch {
+        error => .Err(error)
+    }
+    let poller = match poller_result {
+        .Ok(poller) => poller
+        .Err(_) => {
+            host_log("bloodytabs-host: cannot open readiness poller")
+            return 1u8
+        }
+    }
+    defer close_poller(mut poller)
+
+    let stdin_token = std.sys.timer_token(0u64)
+    let socket_token = std.sys.timer_token(1u64)
+    let readable = std.sys.Interest.of(.Readable)
+    let stdin_ok = try {
+        std.sys.Poll.register(mut poller, 0i32, stdin_token, readable)?
+        true
+    } catch {
+        std.sys.IoError { .. } => false
+    }
+    if !stdin_ok {
+        host_log("bloodytabs-host: cannot watch stdin")
+        return 1u8
+    }
+    let socket_ok = try {
+        std.sys.Poll.register_fd(mut poller, socket.borrow(), socket_token, readable)?
+        true
+    } catch {
+        std.sys.IoError { .. } => false
+    }
+    if !socket_ok {
+        host_log("bloodytabs-host: cannot watch TUI socket")
+        return 1u8
+    }
+
+    let events = Vec.with_capacity<std.sys.PollEvent>(8u64)
+    let browser_in = std.bytes.Bytes.with_capacity(4096u64)
+    let tui_in = std.bytes.Bytes.with_capacity(4096u64)
+    let status: u8 = 0u8
+    let running = true
+    while running {
+        let ready = try {
+            std.sys.Poll.wait(mut poller, mut events, .None)?
+        } catch {
+            std.sys.IoError { .. } => {
+                host_log("bloodytabs-host: poll failed")
+                status = 1u8
+                break
+            }
+        }
+        if ready == 0u64 {
+            continue
+        }
+        for i in 0..events.len() {
+            let event = events[i]
+            if event.token == stdin_token {
+                if event.readable || event.hangup {
+                    let got = try {
+                        std.sys.Stdio.read_in(mut browser_in)?
+                    } catch {
+                        std.sys.IoError { .. } => {
+                            host_log("bloodytabs-host: stdin read failed")
+                            status = 1u8
+                            0u64
+                        }
+                    }
+                    if got == 0u64 {
+                        running = false
+                        break
+                    }
+                    if !process_browser_frames(mut browser_in, socket) {
+                        status = 1u8
+                        running = false
+                        break
+                    }
+                } else if event.error {
+                    status = 1u8
+                    running = false
+                    break
+                }
+            } else if event.token == socket_token {
+                if event.readable || event.hangup {
+                    let got = try {
+                        std.sys.Net.recv(socket, mut tui_in)?
+                    } catch {
+                        std.sys.IoError { .. } => {
+                            host_log("bloodytabs-host: TUI socket read failed")
+                            status = 1u8
+                            0u64
+                        }
+                    }
+                    if got == 0u64 {
+                        running = false
+                        break
+                    }
+                    if !process_tui_frames(mut tui_in, socket) {
+                        status = 1u8
+                        running = false
+                        break
+                    }
+                } else if event.error {
+                    status = 1u8
+                    running = false
+                    break
+                }
+            }
+        }
+    }
+    status
+}

@@ -39,7 +39,7 @@ priv fn status_live(status: TabStatus) -> bool {
     }
 }
 
-priv fn draw_header(mut v: tui.View<Msg>) {
+priv fn draw_header(mut v: tui.View<Msg>, state: AppState) {
     let th = v.theme()
     let width = v.width()
     v.row_keyed("header", width: .Fill, height: .fixed(1), background: th.raised, padding: .x(1), gap: 1, align: .Center) { mut v =>
@@ -52,7 +52,7 @@ priv fn draw_header(mut v: tui.View<Msg>) {
             v.text("tab manager", foreground: th.quiet.foreground, dim: true)
         }
         v.spacer(.Fill, .fixed(1))
-        v.badge("MOCK DATA", tui.Style {
+        v.badge(state.adapter_badge, tui.Style {
             foreground: th.base
             background: th.warn.foreground
             bold: true
@@ -117,7 +117,7 @@ priv fn draw_summary(mut v: tui.View<Msg>, state: AppState) {
         }
         v.rich { mut v =>
             v.span("SOURCE ", tui.Style { foreground: th.quiet.foreground, bold: true })
-            v.span("mock fixture", tui.Style { foreground: th.warn.foreground })
+            v.span(state.source_label, tui.Style { foreground: th.warn.foreground })
         }
         v.rich { mut v =>
             v.span("LINK ", tui.Style { foreground: th.quiet.foreground, bold: true })
@@ -126,7 +126,7 @@ priv fn draw_summary(mut v: tui.View<Msg>, state: AppState) {
         }
         v.spacer(.Fill, .fixed(1))
         if width >= 104u16 {
-            v.text("BloodyTabs · Milestone 2", foreground: th.faint.foreground, dim: true)
+            v.text("BloodyTabs · Milestone 3", foreground: th.faint.foreground, dim: true)
         }
     }
 }
@@ -344,7 +344,7 @@ pub fn draw(mut v: tui.View<Msg>, state: AppState) {
 
     v.col_keyed("root", width: .Fill, height: .Fill, background: th.base, padding: .x(1), gap: 0) { mut v =>
         if show_header {
-            draw_header(mut v)
+            draw_header(mut v, state)
         }
         if show_search {
             draw_search(mut v, state)
@@ -402,6 +402,12 @@ priv fn symbol_key_is(ev: terminal.Event, wanted: u32) -> bool {
 pub fn handle_msg(mut state: AppState, msg: Msg) -> tui.Action {
     match msg {
         .SelectRow(tab_index) => if select_row(mut state, tab_index) { .Redraw } else { .None }
+        .AdapterFrame(body) => if apply_adapter_frame(mut state, body) { .Redraw } else { .None }
+        .AdapterDisconnected => if mark_adapter_disconnected(mut state) { .Redraw } else { .None }
+        .AdapterError(detail) => {
+            state.last_error = .Some(ProtocolError { code: .InvalidMessage, message: detail.clone() })
+            .Redraw
+        }
     }
 }
 
