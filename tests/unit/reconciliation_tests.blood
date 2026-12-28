@@ -1,0 +1,533 @@
+namespace bloodytabs
+
+test "unrelated tab creation cannot confirm a pending undo" {
+    let state = stab_state()
+    assert stab_press(mut state, 'u') == .Redraw
+    assert state.pending.len() == 1u64
+    let request_id = state.pending[0].request_id
+    let unrelated = stab_tab("unrelated-1", "window-1", 12u64, "Unrelated One", false, false)
+    let created_unrelated = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabCreated { tab: unrelated }
+    }
+    assert apply_envelope(mut state, move created_unrelated)
+    assert state.pending.len() == 1u64
+    assert !state.pending[0].event_confirmed
+    assert state.pending[0].restore_observed_ids.contains("unrelated-1")
+    let expected: Vec<str> = Vec.with_capacity<str>(1u64)
+    expected.push("tab-restored")
+    let response = stab_restore_response(request_id, .Tab, expected, "window-1")
+    assert apply_envelope(mut state, move response)
+    assert state.pending.len() == 1u64
+    assert state.pending[0].response_received
+    assert !state.pending[0].event_confirmed
+    assert state.status_kind == .Pending
+    assert state.status_message.contains("Confirming restored tab")
+    let unrelated2 = stab_tab("unrelated-2", "window-1", 13u64, "Unrelated Two", false, false)
+    let created_unrelated2 = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabCreated { tab: unrelated2 }
+    }
+    assert apply_envelope(mut state, move created_unrelated2)
+    assert state.pending.len() == 1u64
+    assert !state.pending[0].event_confirmed
+    let restored = stab_tab("tab-restored", "window-1", 14u64, "Restored", false, false)
+    let created_restored = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabCreated { tab: restored }
+    }
+    assert apply_envelope(mut state, move created_restored)
+    assert state.pending.len() == 0u64
+    assert state.status_kind == .Success
+    assert state.status_message == "Restored closed tab"
+}
+
+test "window restore requires all restored tab identities and reports window status" {
+    let state = stab_state()
+    assert stab_press(mut state, 'u') == .Redraw
+    let request_id = state.pending[0].request_id
+    let expected: Vec<str> = Vec.with_capacity<str>(2u64)
+    expected.push("win-tab-1")
+    expected.push("win-tab-2")
+    let response = stab_restore_response(request_id, .Window, expected, "window-new")
+    assert apply_envelope(mut state, move response)
+    assert state.pending.len() == 1u64
+    assert !state.pending[0].event_confirmed
+    assert state.status_message.contains("Confirming restored window")
+    let first = stab_tab("win-tab-1", "window-new", 0u64, "Win Tab 1", false, false)
+    let created_first = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabCreated { tab: first }
+    }
+    assert apply_envelope(mut state, move created_first)
+    assert state.pending.len() == 1u64
+    assert !state.pending[0].event_confirmed
+    let second = stab_tab("win-tab-2", "window-new", 1u64, "Win Tab 2", false, false)
+    let created_second = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabCreated { tab: second }
+    }
+    assert apply_envelope(mut state, move created_second)
+    assert state.pending.len() == 0u64
+    assert state.status_kind == .Success
+    assert state.status_message == "Restored closed window (2 tabs)"
+}
+
+test "restored tab present in authoritative snapshot confirms pending undo" {
+    let state = stab_state()
+    assert stab_press(mut state, 'u') == .Redraw
+    let request_id = state.pending[0].request_id
+    let expected: Vec<str> = Vec.with_capacity<str>(1u64)
+    expected.push("snap-restored")
+    let response = stab_restore_response(request_id, .Tab, expected, "window-1")
+    assert apply_envelope(mut state, move response)
+    assert state.pending.len() == 1u64
+    let tabs = state.tabs.clone()
+    tabs.push(stab_tab("snap-restored", "window-1", 12u64, "Snap Restored", false, false))
+    let snapshot = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabSnapshot { tabs }
+    }
+    assert apply_envelope(mut state, move snapshot)
+    assert state.pending.len() == 0u64
+    assert state.status_kind == .Success
+    assert state.status_message == "Restored closed tab"
+}
+
+test "legacy restore response without metadata confirms by response not unrelated events" {
+    let state = stab_state()
+    assert stab_press(mut state, 'u') == .Redraw
+    let request_id = state.pending[0].request_id
+    let response = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .CommandResponse { ok: true, message: .None }
+        request_id: .Some(request_id)
+    }
+    assert apply_envelope(mut state, move response)
+    assert state.pending.len() == 0u64
+    assert state.status_kind == .Success
+    assert state.status_message == "Restored closed tab"
+}
+
+test "tab_discarded before tab_replaced reconciles pending discard and keeps stable IDs" {
+    let state = stab_state()
+    assert select_row(mut state, 2u64) // tab-3
+    state.marked.push("tab-3")
+    assert stab_press(mut state, 's') == .Redraw
+    assert state.pending.len() == 1u64
+    assert state.pending[0].kind is .Discard
+    let request_id = state.pending[0].request_id
+    let discarded_new = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabDiscarded { tab_id: "tab-3-new", discarded: true }
+    }
+    assert apply_envelope(mut state, move discarded_new)
+    assert state.pending.len() == 1u64
+    assert !state.pending[0].event_confirmed
+    assert find_tab_index(state, "tab-3-new").is_none()
+    let replaced = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabReplaced { old_tab_id: "tab-3", new_tab_id: "tab-3-new" }
+    }
+    assert apply_envelope(mut state, move replaced)
+    assert find_tab_index(state, "tab-3").is_none()
+    assert find_tab_index(state, "tab-3-new") is .Some(_)
+    assert state.selected_id == "tab-3-new"
+    assert state.marked == ["tab-3-new"]
+    assert state.pending.len() == 1u64
+    assert state.pending[0].event_confirmed
+    let found = match find_tab_index(state, "tab-3-new") {
+        .Some(index) => index
+        .None => 0u64
+    }
+    assert state.tabs[found].discarded == .Some(true)
+    // Duplicate events are idempotent and must not create duplicate tabs.
+    let duplicate_discard = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabDiscarded { tab_id: "tab-3-new", discarded: true }
+    }
+    assert apply_envelope(mut state, move duplicate_discard)
+    let duplicate_replace = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabReplaced { old_tab_id: "tab-3", new_tab_id: "tab-3-new" }
+    }
+    assert !apply_envelope(mut state, move duplicate_replace)
+    assert state.tabs.len() == 12u64
+    assert state.tabs[found].discarded == .Some(true)
+    let response = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .CommandResponse { ok: true, message: .None }
+        request_id: .Some(request_id)
+    }
+    assert apply_envelope(mut state, move response)
+    assert state.pending.len() == 0u64
+    assert state.status_kind == .Success
+    assert state.status_message == "Discarded Hacker News"
+}
+
+test "out-of-order wake event cannot make a pending discard report success" {
+    let state = stab_state()
+    assert select_row(mut state, 2u64)
+    assert stab_press(mut state, 's') == .Redraw
+    let request_id = state.pending[0].request_id
+    let awake_new = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabDiscarded { tab_id: "tab-3-new", discarded: false }
+    }
+    assert apply_envelope(mut state, move awake_new)
+    let replaced = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabReplaced { old_tab_id: "tab-3", new_tab_id: "tab-3-new" }
+    }
+    assert apply_envelope(mut state, move replaced)
+    let response = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .CommandResponse { ok: true, message: .None }
+        request_id: .Some(request_id)
+    }
+    assert apply_envelope(mut state, move response)
+    assert state.pending.len() == 1u64
+    assert !state.pending[0].event_confirmed
+    let found = match find_tab_index(state, "tab-3-new") {
+        .Some(index) => index
+        .None => 0u64
+    }
+    assert state.tabs[found].discarded == .Some(false)
+    assert state.status_kind == .Pending
+}
+
+test "snapshot reconciles missing replacement and discard events with no stale ids" {
+    let tabs: Vec<Tab> = Vec.with_capacity<Tab>(3u64)
+    tabs.push(stab_tab("a", "window-1", 0u64, "Alpha", false, true))
+    tabs.push(stab_tab("b", "window-1", 1u64, "Beta", false, false))
+    tabs.push(stab_tab("c", "window-1", 2u64, "Gamma", false, false))
+    let state = stab_custom_state(move tabs)
+    assert select_row(mut state, 1u64)
+    state.marked.push("b")
+    assert stab_press(mut state, 's') == .Redraw
+    assert state.pending.len() == 1u64
+    let request_id = state.pending[0].request_id
+    let new_tabs = state.tabs.clone()
+    new_tabs[1].id = "b-new"
+    new_tabs[1].discarded = .Some(true)
+    let snapshot = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabSnapshot { tabs: new_tabs }
+    }
+    assert apply_envelope(mut state, move snapshot)
+    assert find_tab_index(state, "b").is_none()
+    assert find_tab_index(state, "b-new") is .Some(_)
+    assert state.selected_id == "b-new"
+    assert state.marked == ["b-new"]
+    assert state.tabs.len() == 3u64
+    let response = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .CommandResponse { ok: true, message: .None }
+        request_id: .Some(request_id)
+    }
+    assert apply_envelope(mut state, move response)
+    assert state.pending.len() == 0u64
+    assert state.status_kind == .Success
+}
+
+test "tab closure during replacement reconciliation removes tab and fails pending discard" {
+    let state = stab_state()
+    assert select_row(mut state, 2u64)
+    assert stab_press(mut state, 's') == .Redraw
+    let close_new = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabClosed { tab_id: "tab-3-new" }
+    }
+    assert apply_envelope(mut state, move close_new)
+    assert find_tab_index(state, "tab-3") is .Some(_)
+    let replaced = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabReplaced { old_tab_id: "tab-3", new_tab_id: "tab-3-new" }
+    }
+    assert apply_envelope(mut state, move replaced)
+    assert find_tab_index(state, "tab-3").is_none()
+    assert find_tab_index(state, "tab-3-new").is_none()
+    assert state.tabs.len() == 11u64
+    assert state.pending.len() == 0u64
+    assert state.status_kind == .Error
+    assert state.status_message.contains("tab closed before operation completed")
+    // A duplicate close event for the unknown replacement id is ignored.
+    let duplicate_close = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabClosed { tab_id: "tab-3-new" }
+    }
+    assert apply_envelope(mut state, move duplicate_close)
+    assert find_tab_index(state, "tab-3-new").is_none()
+    assert state.tabs.len() == 11u64
+}
+
+test "late close event for replaced id resolves alias and closes replacement tab" {
+    let state = stab_state()
+    let replaced = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabReplaced { old_tab_id: "tab-3", new_tab_id: "tab-3-new" }
+    }
+    assert apply_envelope(mut state, move replaced)
+    assert find_tab_index(state, "tab-3-new") is .Some(_)
+    let late_close = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabClosed { tab_id: "tab-3" }
+    }
+    assert apply_envelope(mut state, move late_close)
+    assert find_tab_index(state, "tab-3").is_none()
+    assert find_tab_index(state, "tab-3-new").is_none()
+    assert state.tabs.len() == 11u64
+}
+
+test "visual range and independent Space marks remain distinct and vv selects one" {
+    let state = stab_state()
+    assert stab_press(mut state, ' ') == .Redraw
+    assert state.marked == ["tab-1"]
+    assert is_marked_tab(state, "tab-1")
+    assert !is_visual_tab(state, "tab-1")
+    assert select_row(mut state, 2u64)
+    assert stab_press(mut state, 'v') == .Redraw
+    assert state.visual_selected == ["tab-3"]
+    assert is_visual_tab(state, "tab-3")
+    assert !is_marked_tab(state, "tab-3")
+    assert is_marked_tab(state, "tab-1")
+    assert !is_visual_tab(state, "tab-1")
+    assert stab_press(mut state, 'j') == .Redraw
+    assert state.visual_selected == ["tab-3", "tab-4"]
+    assert stab_press(mut state, terminal.KEY_ESCAPE) == .Redraw
+    assert !state.visual_active
+    assert state.visual_selected.len() == 0u64
+    assert state.marked == ["tab-1"]
+    assert is_marked_tab(state, "tab-1")
+
+    // vv with no prior marks selects only the current tab.
+    let fresh = stab_state()
+    assert select_row(mut fresh, 3u64)
+    assert stab_press(mut fresh, 'v') == .Redraw
+    assert stab_press(mut fresh, 'v') == .Redraw
+    assert !fresh.visual_active
+    assert fresh.marked == ["tab-4"]
+}
+
+test "external closure during visual selection keeps remaining IDs and exits when empty" {
+    let state = stab_state()
+    assert stab_press(mut state, ' ') == .Redraw // independent mark tab-1
+    assert select_row(mut state, 2u64) // tab-3
+    assert stab_press(mut state, 'v') == .Redraw
+    assert stab_press(mut state, 'j') == .Redraw
+    assert state.visual_selected == ["tab-3", "tab-4"]
+    let close_one = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabClosed { tab_id: "tab-3" }
+    }
+    assert apply_envelope(mut state, move close_one)
+    assert state.visual_active
+    assert state.visual_selected == ["tab-4"]
+    assert state.visual_anchor_id == "tab-4"
+    assert state.marked == ["tab-1"]
+    let close_two = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabClosed { tab_id: "tab-4" }
+    }
+    assert apply_envelope(mut state, move close_two)
+    assert !state.visual_active
+    assert state.visual_selected.len() == 0u64
+    assert state.visual_anchor_id == ""
+    assert state.status_message.contains("Visual selection cleared")
+    assert state.marked == ["tab-1"]
+}
+
+test "external move during pending bulk reorder cannot falsely confirm" {
+    let tabs: Vec<Tab> = Vec.with_capacity<Tab>(4u64)
+    tabs.push(stab_tab("a", "window-1", 0u64, "Alpha", false, true))
+    tabs.push(stab_tab("b", "window-1", 1u64, "Beta", false, false))
+    tabs.push(stab_tab("c", "window-1", 2u64, "Gamma", false, false))
+    tabs.push(stab_tab("d", "window-1", 3u64, "Delta", false, false))
+    let state = stab_custom_state(move tabs)
+    state.marked.push("b")
+    state.marked.push("c")
+    assert stab_press_shift(mut state, 'J') == .Redraw
+    assert state.pending.len() == 1u64
+    let req1 = state.pending[0].request_id
+    // First command moves c down to index 3.
+    let moved_c = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabMoved { tab_id: "c", window_id: "window-1", index: 3u64 }
+    }
+    assert apply_envelope(mut state, move moved_c)
+    let resp1 = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .CommandResponse { ok: true, message: .None }
+        request_id: .Some(req1)
+    }
+    assert apply_envelope(mut state, move resp1)
+    // Second command targets b -> index 2.
+    assert state.pending.len() == 1u64
+    assert state.pending[0].tab_id == "b"
+    assert state.pending[0].desired_index == 2u64
+    let req2 = state.pending[0].request_id
+    // External move moves b to index 0 in the source window.
+    let external = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabMoved { tab_id: "b", window_id: "window-1", index: 0u64 }
+    }
+    assert apply_envelope(mut state, move external)
+    assert state.pending.len() == 1u64
+    assert !state.pending[0].event_confirmed
+    assert state.pending[0].desired_index == 2u64
+    // Correlated success response alone must not confirm the wrong position.
+    let resp2 = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .CommandResponse { ok: true, message: .None }
+        request_id: .Some(req2)
+    }
+    assert apply_envelope(mut state, move resp2)
+    assert state.pending.len() == 1u64
+    assert !state.pending[0].event_confirmed
+    assert state.status_kind == .Pending
+    assert state.status_message.contains("Reordering selected tabs (2/2)")
+    // The actual target event confirms and completes the sequence.
+    let actual = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabMoved { tab_id: "b", window_id: "window-1", index: 2u64 }
+    }
+    assert apply_envelope(mut state, move actual)
+    assert state.pending.len() == 0u64
+    assert state.move_sequences.len() == 0u64
+    assert state.tabs.len() == 4u64
+    assert state.marked.len() == 0u64
+    assert !state.visual_active
+    assert state.status_kind == .Success
+    assert state.status_message == "Moved 2 tabs down"
+    let b_index = match find_tab_index(state, "b") { .Some(i) => i, .None => 0u64 }
+    let c_index = match find_tab_index(state, "c") { .Some(i) => i, .None => 0u64 }
+    assert state.tabs[b_index].index == .Some(2u64)
+    assert state.tabs[c_index].index == .Some(3u64)
+}
+
+test "external move during pending bulk move preserves target and final order" {
+    let state = stab_state()
+    state.marked.push("tab-3")
+    state.marked.push("tab-4")
+    assert dispatch_move_tabs_existing(
+        mut state,
+        state.marked.clone(),
+        MOCK_WINDOW_SECONDARY,
+    )
+    assert state.pending.len() == 1u64
+    let req1 = state.pending[0].request_id
+    let moved_first = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabMoved { tab_id: "tab-3", window_id: MOCK_WINDOW_SECONDARY, index: 4u64 }
+    }
+    assert apply_envelope(mut state, move moved_first)
+    let resp1 = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .CommandResponse { ok: true, message: .None }
+        request_id: .Some(req1)
+    }
+    assert apply_envelope(mut state, move resp1)
+    assert state.pending.len() == 1u64
+    assert state.pending[0].tab_id == "tab-4"
+    assert state.pending[0].desired_window == MOCK_WINDOW_SECONDARY
+    assert state.pending[0].desired_index == 5u64
+    let req2 = state.pending[0].request_id
+    // External movement of tab-4 within its source window.
+    let external = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabMoved { tab_id: "tab-4", window_id: MOCK_WINDOW_PRIMARY, index: 0u64 }
+    }
+    assert apply_envelope(mut state, move external)
+    assert state.pending.len() == 1u64
+    assert !state.pending[0].event_confirmed
+    let resp2 = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .CommandResponse { ok: true, message: .None }
+        request_id: .Some(req2)
+    }
+    assert apply_envelope(mut state, move resp2)
+    assert state.pending.len() == 1u64
+    assert !state.pending[0].event_confirmed
+    let actual = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabMoved { tab_id: "tab-4", window_id: MOCK_WINDOW_SECONDARY, index: 5u64 }
+    }
+    assert apply_envelope(mut state, move actual)
+    assert state.pending.len() == 0u64
+    assert state.move_sequences.len() == 0u64
+    assert state.marked.len() == 0u64
+    assert state.status_message == "Moved 2 tabs"
+    let i3 = match find_tab_index(state, "tab-3") { .Some(i) => i, .None => 0u64 }
+    let i4 = match find_tab_index(state, "tab-4") { .Some(i) => i, .None => 0u64 }
+    assert state.tabs[i3].window_id == MOCK_WINDOW_SECONDARY
+    assert state.tabs[i3].index == .Some(4u64)
+    assert state.tabs[i4].window_id == MOCK_WINDOW_SECONDARY
+    assert state.tabs[i4].index == .Some(5u64)
+}
+
+test "external active discard replacement confirms pending wake after browser response" {
+    let tabs: Vec<Tab> = Vec.with_capacity<Tab>(2u64)
+    tabs.push(stab_tab("ext-old", "window-1", 0u64, "External Sleep", false, true))
+    tabs.push(stab_tab("other", "window-1", 1u64, "Other Tab", false, false))
+    let state = stab_custom_state(move tabs)
+    // Chromium externally discards the active/focused tab and replaces its id.
+    let replaced = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabReplaced { old_tab_id: "ext-old", new_tab_id: "ext-new" }
+    }
+    assert apply_envelope(mut state, move replaced)
+    assert state.selected_id == "ext-new"
+    let discarded = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabDiscarded { tab_id: "ext-new", discarded: true }
+    }
+    assert apply_envelope(mut state, move discarded)
+    let updated_tab = stab_tab("ext-new", "window-1", 0u64, "External Sleep", false, true)
+    updated_tab.discarded = .Some(true)
+    let updated = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabUpdated { tab: updated_tab }
+    }
+    assert apply_envelope(mut state, move updated)
+    assert state.tabs[0].discarded == .Some(true)
+    assert state.tabs[0].active == .Some(true)
+    assert state.rows[0].status == .Sleeping
+
+    // Blood's w key must use the replacement id and wait for discarded=false.
+    assert stab_press(mut state, 'w') == .Redraw
+    assert state.pending.len() == 1u64
+    assert state.pending[0].desired_bool == false
+    assert state.outbound.len() == 1u64
+    match state.outbound[0].payload {
+        .ActivateTab { tab_id } => assert tab_id == "ext-new"
+        _ => assert false
+    }
+    let request_id = state.outbound[0].request_id ?? 0u64
+    assert request_id > 0u64
+    let response = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .CommandResponse { ok: true, message: .None }
+        request_id: .Some(request_id)
+    }
+    assert apply_envelope(mut state, move response)
+    // Correlated response alone does not confirm waking a still-discarded tab.
+    assert state.pending.len() == 1u64
+    assert state.tabs[0].discarded == .Some(true)
+    let woke = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabDiscarded { tab_id: "ext-new", discarded: false }
+    }
+    assert apply_envelope(mut state, move woke)
+    assert state.pending.len() == 0u64
+    assert state.tabs[0].discarded == .Some(false)
+    assert state.rows[0].status == .Active
+    assert state.status_kind == .Success
+    assert state.status_message == "Woke External Sleep"
+    let loaded = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabUpdated { tab: stab_tab("ext-new", "window-1", 0u64, "External Sleep", false, true) }
+    }
+    assert apply_envelope(mut state, move loaded)
+    assert state.tabs[0].discarded == .Some(false)
+    assert state.selected_id == "ext-new"
+}

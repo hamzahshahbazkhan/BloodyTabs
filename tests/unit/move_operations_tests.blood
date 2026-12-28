@@ -1,0 +1,614 @@
+namespace bloodytabs
+
+test "bulk pin partial failure clears selection and reports aggregate" {
+    let options = MockOptions {
+        fail_tab_ids: ["tab-4"]
+        ..MockOptions.standard()
+    }
+    let t = MockTransport.new(options)
+    let _ = t.connect()
+    let state = ops_standard_state(mut t)
+    state.marked.push("tab-3")
+    state.marked.push("tab-4")
+    assert ops_press(mut state, 'p') == .Redraw
+    assert state.outbound.len() == 2u64
+    ops_run_until_idle(mut state, mut t)
+    assert find_tab_index(state, "tab-3") is .Some(_)
+    let i3 = match find_tab_index(state, "tab-3") { .Some(i) => i, .None => 0u64 }
+    let i4 = match find_tab_index(state, "tab-4") { .Some(i) => i, .None => 0u64 }
+    assert state.tabs[i3].pinned == .Some(true)
+    assert state.tabs[i4].pinned == .Some(false)
+    assert state.status_kind == .Error
+    assert state.status_message.contains("Pinned 1 of 2 tabs")
+    assert state.status_message.contains("1 failed")
+    assert state.marked.len() == 0u64
+    assert !state.visual_active
+}
+
+test "bulk move existing window preserves relative order and snapshot" {
+    let t = ops_connected_transport()
+    let state = ops_standard_state(mut t)
+    state.marked.push("tab-3")
+    state.marked.push("tab-4")
+    assert ops_press(mut state, 'm') == .Redraw
+    assert state.move_open
+    assert state.move_selected_ids == ["tab-3", "tab-4"]
+    assert state.move_targets[0].window_id == MOCK_WINDOW_SECONDARY
+    assert ops_press(mut state, terminal.KEY_ENTER) == .Redraw
+    assert !state.move_open
+    assert state.move_sequences.len() == 1u64
+    assert state.pending.len() == 1u64
+    assert state.outbound.len() == 1u64
+    assert state.status_message.contains("Moving selected tabs (1/2)")
+    match state.outbound[0].payload {
+        .MoveTab { tab_id, window_id, index } => {
+            assert tab_id == "tab-3"
+            assert window_id == MOCK_WINDOW_SECONDARY
+            assert index == 4u64
+        }
+        _ => assert false
+    }
+    ops_run_until_idle(mut state, mut t)
+    assert state.move_sequences.len() == 0u64
+    assert state.pending.len() == 0u64
+    assert state.outbound.len() == 0u64
+    let i3 = match find_tab_index(state, "tab-3") { .Some(i) => i, .None => 0u64 }
+    let i4 = match find_tab_index(state, "tab-4") { .Some(i) => i, .None => 0u64 }
+    assert state.tabs[i3].window_id == MOCK_WINDOW_SECONDARY
+    assert state.tabs[i3].index == .Some(4u64)
+    assert state.tabs[i4].window_id == MOCK_WINDOW_SECONDARY
+    assert state.tabs[i4].index == .Some(5u64)
+    assert state.marked.len() == 0u64
+    assert !state.visual_active
+    assert state.status_kind == .Success
+    assert state.status_message == "Moved 2 tabs"
+    let snap = ops_snapshot(mut t)
+    let s3 = ops_find_snapshot_tab(snap, "tab-3")
+    let s4 = ops_find_snapshot_tab(snap, "tab-4")
+    assert s3.window_id == MOCK_WINDOW_SECONDARY && s3.index == .Some(4u64)
+    assert s4.window_id == MOCK_WINDOW_SECONDARY && s4.index == .Some(5u64)
+}
+
+test "bulk move new window groups selected tabs in relative order" {
+    let t = ops_connected_transport()
+    let state = ops_standard_state(mut t)
+    // Non-contiguous selection across source order: tab-3 then tab-5.
+    state.marked.push("tab-5")
+    state.marked.push("tab-3")
+    assert ops_press(mut state, 'm') == .Redraw
+    assert state.move_selected_ids == ["tab-3", "tab-5"]
+    assert state.move_targets[1].is_new_window
+    assert ops_press(mut state, 'j') == .Redraw
+    assert state.move_targets[state.move_selected].is_new_window
+    assert ops_press(mut state, terminal.KEY_ENTER) == .Redraw
+    assert state.move_sequences.len() == 1u64
+    assert state.pending.len() == 1u64
+    assert state.outbound[0].payload is .MoveTabToNewWindow { .. }
+    ops_run_until_idle(mut state, mut t)
+    let i3 = match find_tab_index(state, "tab-3") { .Some(i) => i, .None => 0u64 }
+    let i5 = match find_tab_index(state, "tab-5") { .Some(i) => i, .None => 0u64 }
+    assert state.tabs[i3].window_id == "window-3"
+    assert state.tabs[i3].index == .Some(0u64)
+    assert state.tabs[i5].window_id == "window-3"
+    assert state.tabs[i5].index == .Some(1u64)
+    assert state.marked.len() == 0u64
+    assert state.status_kind == .Success
+    assert state.status_message == "Moved 2 tabs to new window"
+    let snap = ops_snapshot(mut t)
+    let s3 = ops_find_snapshot_tab(snap, "tab-3")
+    let s5 = ops_find_snapshot_tab(snap, "tab-5")
+    assert s3.window_id == "window-3" && s3.index == .Some(0u64)
+    assert s5.window_id == "window-3" && s5.index == .Some(1u64)
+}
+
+test "bulk move partial failure reports outcome and preserves failed tab" {
+    let options = MockOptions {
+        fail_tab_ids: ["tab-4"]
+        ..MockOptions.standard()
+    }
+    let t = MockTransport.new(options)
+    let _ = t.connect()
+    let state = ops_standard_state(mut t)
+    state.marked.push("tab-3")
+    state.marked.push("tab-4")
+    assert ops_press(mut state, 'm') == .Redraw
+    assert ops_press(mut state, terminal.KEY_ENTER) == .Redraw
+    ops_run_until_idle(mut state, mut t)
+    let i3 = match find_tab_index(state, "tab-3") { .Some(i) => i, .None => 0u64 }
+    let i4 = match find_tab_index(state, "tab-4") { .Some(i) => i, .None => 0u64 }
+    assert state.tabs[i3].window_id == MOCK_WINDOW_SECONDARY
+    assert state.tabs[i4].window_id == MOCK_WINDOW_PRIMARY
+    assert state.status_kind == .Error
+    assert state.status_message.contains("Moved 1 of 2 tabs")
+    assert state.status_message.contains("1 failed")
+    assert state.marked.len() == 0u64
+}
+
+test "bulk move destination disappearance cancels remaining tabs safely" {
+    let t = ops_connected_transport()
+    let state = ops_standard_state(mut t)
+    state.marked.push("tab-3")
+    state.marked.push("tab-4")
+    assert ops_press(mut state, 'm') == .Redraw
+    assert ops_press(mut state, terminal.KEY_ENTER) == .Redraw
+    assert state.pending.len() == 1u64
+    // Close every tab in the destination window before the first move reaches the adapter.
+    let world: [str] = ["tab-9", "tab-10", "tab-11", "tab-12"]
+    let base_id = 700u64
+    for i in 0..world.len() {
+        let close = Envelope {
+            version: PROTOCOL_VERSION
+            payload: .CloseTab { tab_id: world[i].clone() }
+            request_id: .Some(base_id + i)
+        }
+        assert t.send_from_app(move close) is .Ok(())
+    }
+    ops_pump_to_state(mut state, mut t)
+    assert state.move_sequences.len() == 1u64
+    assert state.pending.len() == 1u64
+    // The already-dispatched move now fails; the sequence cancels the rest.
+    ops_run_until_idle(mut state, mut t)
+    assert state.move_sequences.len() == 0u64
+    assert state.pending.len() == 0u64
+    assert state.marked.len() == 0u64
+    let i3 = match find_tab_index(state, "tab-3") { .Some(i) => i, .None => 0u64 }
+    let i4 = match find_tab_index(state, "tab-4") { .Some(i) => i, .None => 0u64 }
+    assert state.tabs[i3].window_id == MOCK_WINDOW_PRIMARY
+    assert state.tabs[i4].window_id == MOCK_WINDOW_PRIMARY
+    assert state.status_kind == .Error
+    assert state.status_message.contains("1 failed")
+    assert state.status_message.contains("1 skipped")
+    assert state.status_message.contains("destination window closed")
+}
+
+test "bulk move tab closure during pending operation reports failure and continues" {
+    let t = ops_connected_transport()
+    let state = ops_standard_state(mut t)
+    state.marked.push("tab-3")
+    state.marked.push("tab-4")
+    assert ops_press(mut state, 'm') == .Redraw
+    assert ops_press(mut state, terminal.KEY_ENTER) == .Redraw
+    assert state.pending.len() == 1u64
+    assert state.outbound.len() == 1u64
+    // Simulate the pending command not having changed Chromium yet, and the selected
+    // tab closing externally while command dispatch is in flight.
+    let _ = state.outbound.clear()
+    let close = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .CloseTab { tab_id: "tab-3" }
+        request_id: .Some(880u64)
+    }
+    assert t.send_from_app(move close) is .Ok(())
+    ops_pump_to_state(mut state, mut t)
+    assert find_tab_index(state, "tab-3") is .None
+    assert state.move_sequences.len() == 1u64
+    assert state.status_message.contains("Moving selected tabs (2/2)")
+    ops_run_until_idle(mut state, mut t)
+    assert state.move_sequences.len() == 0u64
+    assert state.pending.len() == 0u64
+    assert state.marked.len() == 0u64
+    let i4 = match find_tab_index(state, "tab-4") { .Some(i) => i, .None => 0u64 }
+    assert state.tabs[i4].window_id == MOCK_WINDOW_SECONDARY
+    assert state.status_kind == .Error
+    assert state.status_message.contains("Moved 1 of 2 tabs")
+    assert state.status_message.contains("1 failed")
+    let snap = ops_snapshot(mut t)
+    let s4 = ops_find_snapshot_tab(snap, "tab-4")
+    assert s4.window_id == MOCK_WINDOW_SECONDARY
+    assert s4.index == .Some(4u64)
+}
+
+test "bulk move delays and response-before-event ordering remain progressive" {
+    let options = MockOptions {
+        response_before_event: true
+        response_delay_ms: 500u64
+        event_delay_ms: 700u64
+        ..MockOptions.standard()
+    }
+    let t = MockTransport.new(options)
+    let _ = t.connect()
+    let state = ops_standard_state(mut t)
+    state.marked.push("tab-3")
+    state.marked.push("tab-4")
+    assert ops_press(mut state, 'm') == .Redraw
+    assert ops_press(mut state, terminal.KEY_ENTER) == .Redraw
+    ops_flush_to_transport(mut state, mut t)
+    assert state.pending.len() == 1u64
+    ops_pump_to_state(mut state, mut t)
+    assert state.pending.len() == 1u64
+    assert state.status_message.contains("Moving selected tabs (1/2)")
+    t.advance_to(500u64)
+    ops_pump_to_state(mut state, mut t)
+    // Response arrived before the delayed event; nothing completes yet.
+    assert state.pending.len() == 1u64
+    assert state.pending[0].response_received
+    assert !state.pending[0].event_confirmed
+    assert state.status_message.contains("Moving selected tabs (1/2)")
+    t.advance_to(700u64)
+    ops_pump_to_state(mut state, mut t)
+    // Second tab command is now queued with delays based on the adapter clock.
+    assert state.pending.len() == 1u64
+    assert state.outbound.len() == 1u64
+    ops_flush_to_transport(mut state, mut t)
+    t.advance_to(1200u64)
+    ops_pump_to_state(mut state, mut t)
+    assert state.pending.len() == 1u64
+    assert state.pending[0].response_received
+    t.advance_to(1400u64)
+    ops_pump_to_state(mut state, mut t)
+    assert state.pending.len() == 0u64
+    assert state.move_sequences.len() == 0u64
+    assert state.status_message == "Moved 2 tabs"
+    let i3 = match find_tab_index(state, "tab-3") { .Some(i) => i, .None => 0u64 }
+    let i4 = match find_tab_index(state, "tab-4") { .Some(i) => i, .None => 0u64 }
+    assert state.tabs[i3].window_id == MOCK_WINDOW_SECONDARY
+    assert state.tabs[i4].window_id == MOCK_WINDOW_SECONDARY
+}
+
+test "bulk reorder contiguous selection moves together and respects pinned block" {
+    let t = ops_connected_transport()
+    let state = ops_standard_state(mut t)
+    // tab-4/tab-5 are contiguous unpinned tabs at indices 3 and 4.
+    state.marked.push("tab-4")
+    state.marked.push("tab-5")
+    assert ops_press(mut state, 'J') == .Redraw
+    assert state.move_sequences.len() == 1u64
+    assert state.pending.len() == 1u64
+    assert state.outbound[0].payload is .MoveTab { .. }
+    ops_run_until_idle(mut state, mut t)
+    let i4 = match find_tab_index(state, "tab-4") { .Some(i) => i, .None => 0u64 }
+    let i5 = match find_tab_index(state, "tab-5") { .Some(i) => i, .None => 0u64 }
+    let i6 = match find_tab_index(state, "tab-6") { .Some(i) => i, .None => 0u64 }
+    assert state.tabs[i4].index == .Some(4u64)
+    assert state.tabs[i5].index == .Some(5u64)
+    assert state.tabs[i6].index == .Some(3u64)
+    assert state.marked.len() == 0u64
+    assert state.status_message == "Moved 2 tabs down"
+
+    // Move the same block back up.
+    state.marked.push("tab-4")
+    state.marked.push("tab-5")
+    assert ops_press(mut state, 'K') == .Redraw
+    ops_run_until_idle(mut state, mut t)
+    let i4 = match find_tab_index(state, "tab-4") { .Some(i) => i, .None => 0u64 }
+    let i5 = match find_tab_index(state, "tab-5") { .Some(i) => i, .None => 0u64 }
+    let i6 = match find_tab_index(state, "tab-6") { .Some(i) => i, .None => 0u64 }
+    assert state.tabs[i4].index == .Some(3u64)
+    assert state.tabs[i5].index == .Some(4u64)
+    assert state.tabs[i6].index == .Some(5u64)
+    assert state.status_message == "Moved 2 tabs up"
+
+    // Pinned tabs cannot move across the pinned/unpinned boundary.
+    state.marked.push("tab-1")
+    state.marked.push("tab-2")
+    assert ops_press(mut state, 'J') == .Redraw
+    ops_run_until_idle(mut state, mut t)
+    assert state.status_kind == .Warning
+    assert state.status_message.contains("Moved 0 of 2 tabs down")
+    assert state.status_message.contains("2 skipped")
+    assert state.tabs[0].index == .Some(0u64)
+    assert state.tabs[1].index == .Some(1u64)
+    assert state.marked.len() == 0u64
+
+    // Unpinned tabs cannot move up across the pinned block either.
+    state.marked.push("tab-3")
+    state.marked.push("tab-4")
+    assert ops_press(mut state, 'K') == .Redraw
+    ops_run_until_idle(mut state, mut t)
+    assert state.status_kind == .Warning
+    assert state.status_message.contains("Moved 0 of 2 tabs up")
+    assert state.tabs[2].index == .Some(2u64)
+    assert state.tabs[3].index == .Some(3u64)
+    assert state.marked.len() == 0u64
+}
+
+test "bulk reorder non-contiguous selection is stable and preserves relative order" {
+    let t = ops_connected_transport()
+    let state = ops_standard_state(mut t)
+    // Selected tabs at original indices 3 (tab-4) and 5 (tab-6).
+    state.marked.push("tab-4")
+    state.marked.push("tab-6")
+    assert ops_press(mut state, 'J') == .Redraw
+    ops_run_until_idle(mut state, mut t)
+    let i4 = match find_tab_index(state, "tab-4") { .Some(i) => i, .None => 0u64 }
+    let i6 = match find_tab_index(state, "tab-6") { .Some(i) => i, .None => 0u64 }
+    assert state.tabs[i4].index == .Some(4u64)
+    assert state.tabs[i6].index == .Some(6u64)
+    assert state.tabs[i4].index < state.tabs[i6].index
+    let i3 = match find_tab_index(state, "tab-3") { .Some(i) => i, .None => 0u64 }
+    let i5 = match find_tab_index(state, "tab-5") { .Some(i) => i, .None => 0u64 }
+    let i7 = match find_tab_index(state, "tab-7") { .Some(i) => i, .None => 0u64 }
+    assert state.tabs[i3].index == .Some(2u64)
+    assert state.tabs[i5].index == .Some(3u64)
+    assert state.tabs[i7].index == .Some(5u64)
+    assert state.status_message == "Moved 2 tabs down"
+    assert state.marked.len() == 0u64
+}
+
+test "visual mode close action confirms range and clears selection" {
+    let t = ops_connected_transport()
+    let state = ops_standard_state(mut t)
+    assert select_row(mut state, 2u64) // tab-3
+    assert ops_press(mut state, 'v') == .Redraw
+    assert ops_press(mut state, 'j') == .Redraw
+    assert state.visual_selected == ["tab-3", "tab-4"]
+    assert ops_press(mut state, 'x') == .Redraw
+    assert state.confirm_open
+    assert state.visual_active
+    assert state.outbound.len() == 0u64
+    assert ops_press(mut state, terminal.KEY_ENTER) == .Redraw
+    assert !state.confirm_open
+    assert state.pending.len() == 2u64
+    assert state.visual_active
+    ops_run_until_idle(mut state, mut t)
+    assert find_tab_index(state, "tab-3") is .None
+    assert find_tab_index(state, "tab-4") is .None
+    assert !state.visual_active
+    assert state.visual_selected.len() == 0u64
+    assert state.marked.len() == 0u64
+    assert state.status_kind == .Success
+    assert state.status_message == "Closed 2 tabs"
+}
+
+test "visual mode pin action pins selected range and clears selection" {
+    let t = ops_connected_transport()
+    let state = ops_standard_state(mut t)
+    assert select_row(mut state, 3u64) // tab-4
+    assert ops_press(mut state, 'v') == .Redraw
+    assert ops_press(mut state, 'j') == .Redraw
+    assert state.visual_selected == ["tab-4", "tab-5"]
+    assert ops_press(mut state, 'p') == .Redraw
+    assert state.outbound.len() == 2u64
+    assert state.visual_active
+    ops_run_until_idle(mut state, mut t)
+    let i4 = match find_tab_index(state, "tab-4") { .Some(i) => i, .None => 0u64 }
+    let i5 = match find_tab_index(state, "tab-5") { .Some(i) => i, .None => 0u64 }
+    assert state.tabs[i4].pinned == .Some(true)
+    assert state.tabs[i5].pinned == .Some(true)
+    assert !state.visual_active
+    assert state.marked.len() == 0u64
+    assert state.status_message == "Pinned 2 tabs"
+}
+
+test "visual mode discard action skips ineligible tabs and clears selection" {
+    let t = ops_connected_transport()
+    let state = ops_standard_state(mut t)
+    // Include active tab-1 and eligible inactive tab-3 in one visual range.
+    assert state.selected_id == "tab-1"
+    assert ops_press(mut state, 'v') == .Redraw
+    assert ops_press(mut state, 'j') == .Redraw
+    assert ops_press(mut state, 'j') == .Redraw
+    assert state.visual_selected == ["tab-1", "tab-2", "tab-3"]
+    assert ops_press(mut state, 's') == .Redraw
+    ops_run_until_idle(mut state, mut t)
+    let i2 = match find_tab_index(state, "tab-2") { .Some(i) => i, .None => 0u64 }
+    let i3 = match find_tab_index(state, "tab-3") { .Some(i) => i, .None => 0u64 }
+    assert state.tabs[i2].discarded == .Some(true)
+    assert state.tabs[i3].discarded == .Some(true)
+    assert state.tabs[0].discarded == .Some(false)
+    assert !state.visual_active
+    assert state.visual_selected.len() == 0u64
+    assert state.marked.len() == 0u64
+    assert state.status_kind == .Warning
+    assert state.status_message.contains("2 of 3 tabs")
+    assert state.status_message.contains("1 skipped")
+}
+
+test "visual mode move action bulk-moves selected range and clears after completion" {
+    let t = ops_connected_transport()
+    let state = ops_standard_state(mut t)
+    assert select_row(mut state, 2u64) // tab-3
+    assert ops_press(mut state, 'v') == .Redraw
+    assert ops_press(mut state, 'j') == .Redraw
+    assert ops_press(mut state, 'm') == .Redraw
+    assert state.move_open
+    assert state.visual_active
+    assert state.move_selected_ids == ["tab-3", "tab-4"]
+    assert ops_press(mut state, terminal.KEY_ENTER) == .Redraw
+    assert !state.move_open
+    assert state.move_sequences.len() == 1u64
+    assert ops_press(mut state, 'm') == .Redraw // blocked while sequence active
+    assert state.status_message.contains("already pending")
+    ops_run_until_idle(mut state, mut t)
+    let i3 = match find_tab_index(state, "tab-3") { .Some(i) => i, .None => 0u64 }
+    let i4 = match find_tab_index(state, "tab-4") { .Some(i) => i, .None => 0u64 }
+    assert state.tabs[i3].window_id == MOCK_WINDOW_SECONDARY
+    assert state.tabs[i4].window_id == MOCK_WINDOW_SECONDARY
+    assert !state.visual_active
+    assert state.marked.len() == 0u64
+    assert state.status_message == "Moved 2 tabs"
+}
+
+test "visual mode undo restores closed tab and clears selection after completion" {
+    let t = ops_connected_transport()
+    let state = ops_standard_state(mut t)
+    assert select_row(mut state, 2u64)
+    assert ops_press(mut state, 'x') == .Redraw
+    ops_run_until_idle(mut state, mut t)
+    assert find_tab_index(state, "tab-3") is .None
+    assert ops_press(mut state, 'v') == .Redraw
+    assert state.visual_active
+    assert ops_press(mut state, 'u') == .Redraw
+    assert state.pending.len() == 1u64
+    assert state.visual_active
+    ops_run_until_idle(mut state, mut t)
+    assert find_tab_index(state, "tab-3") is .Some(_)
+    assert !state.visual_active
+    assert state.marked.len() == 0u64
+    assert state.status_kind == .Success
+    assert state.status_message == "Restored closed tab"
+}
+
+test "bulk move to new window partial failure continues and reports counts" {
+    let options = MockOptions {
+        fail_tab_ids: ["tab-3"]
+        ..MockOptions.standard()
+    }
+    let t = MockTransport.new(options)
+    let _ = t.connect()
+    let state = ops_standard_state(mut t)
+    state.marked.push("tab-3")
+    state.marked.push("tab-4")
+    assert ops_press(mut state, 'm') == .Redraw
+    assert ops_press(mut state, 'j') == .Redraw
+    assert ops_press(mut state, terminal.KEY_ENTER) == .Redraw
+    assert state.status_message.contains("Creating new window for selected tabs (1/2)")
+    ops_run_until_idle(mut state, mut t)
+    let i3 = match find_tab_index(state, "tab-3") { .Some(i) => i, .None => 0u64 }
+    let i4 = match find_tab_index(state, "tab-4") { .Some(i) => i, .None => 0u64 }
+    assert state.tabs[i3].window_id == MOCK_WINDOW_PRIMARY
+    assert state.tabs[i4].window_id == "window-3"
+    assert state.tabs[i4].index == .Some(0u64)
+    assert state.status_kind == .Error
+    assert state.status_message.contains("Moved 1 of 2 tabs to new window")
+    assert state.status_message.contains("1 failed")
+    assert state.marked.len() == 0u64
+}
+
+test "bulk reorder tab closure during pending operation reports failure and continues" {
+    let t = ops_connected_transport()
+    let state = ops_standard_state(mut t)
+    state.marked.push("tab-4")
+    state.marked.push("tab-5")
+    assert ops_press(mut state, 'J') == .Redraw
+    assert state.pending.len() == 1u64
+    let _ = state.outbound.clear()
+    let close = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .CloseTab { tab_id: "tab-5" }
+        request_id: .Some(881u64)
+    }
+    assert t.send_from_app(move close) is .Ok(())
+    ops_pump_to_state(mut state, mut t)
+    assert find_tab_index(state, "tab-5") is .None
+    assert state.move_sequences.len() == 1u64
+    ops_run_until_idle(mut state, mut t)
+    let i4 = match find_tab_index(state, "tab-4") { .Some(i) => i, .None => 0u64 }
+    assert state.tabs[i4].index == .Some(4u64)
+    assert state.status_kind == .Error
+    assert state.status_message.contains("Moved 1 of 2 tabs down")
+    assert state.status_message.contains("1 failed")
+    assert state.marked.len() == 0u64
+}
+
+test "repeated bulk action key does not dispatch duplicate commands" {
+    let t = ops_connected_transport()
+    let state = ops_standard_state(mut t)
+    state.marked.push("tab-3")
+    state.marked.push("tab-4")
+    assert ops_press(mut state, 'p') == .Redraw
+    assert state.outbound.len() == 2u64
+    assert state.marked.len() == 2u64
+    assert ops_press(mut state, 'p') == .Redraw
+    // Both selected tabs already have pending pin operations; repeated press adds no commands
+    // and keeps selection/status intact until confirmation.
+    assert state.outbound.len() == 2u64
+    assert state.pending.len() == 2u64
+    assert state.marked.len() == 2u64
+    assert state.status_message.contains("Pinning 2 selected tabs")
+    ops_run_until_idle(mut state, mut t)
+    let i3 = match find_tab_index(state, "tab-3") { .Some(i) => i, .None => 0u64 }
+    let i4 = match find_tab_index(state, "tab-4") { .Some(i) => i, .None => 0u64 }
+    assert state.tabs[i3].pinned == .Some(true)
+    assert state.tabs[i4].pinned == .Some(true)
+    assert state.status_message == "Pinned 2 tabs"
+    assert state.marked.len() == 0u64
+}
+
+test "move overlay shows bulk source, destination, and new window counts" {
+    let t = ops_connected_transport()
+    let state = ops_standard_state(mut t)
+    state.marked.push("tab-3")
+    state.marked.push("tab-4")
+    assert ops_press(mut state, 'm') == .Redraw
+    let app = tui.TestApp.new<Msg>(100u16, 30u16)
+    let _ = app.draw { mut v => draw(mut v, state) }
+    assert app.contains("Move tab to window")
+    assert app.contains("Tabs: 2 selected")
+    assert app.contains("Source: Window 1")
+    assert app.contains("Window 2")
+    assert app.contains("New Window (2 tabs)")
+    assert tui.lint_layout(app.rt.view.decl, app.rt.laid).len() == 0u64
+    assert ops_press(mut state, terminal.KEY_ESCAPE) == .Redraw
+    assert state.marked.len() == 2u64
+}
+
+test "bulk reorder response before event waits for authoritative movement" {
+    let options = MockOptions {
+        response_before_event: true
+        ..MockOptions.standard()
+    }
+    let t = MockTransport.new(options)
+    let _ = t.connect()
+    let state = ops_standard_state(mut t)
+    state.marked.push("tab-4")
+    state.marked.push("tab-5")
+    assert ops_press(mut state, 'J') == .Redraw
+    ops_flush_to_transport(mut state, mut t)
+    let first = t.poll_to_app() ?? Envelope { version: 0u16, payload: .RequestSnapshot }
+    assert first.payload is .CommandResponse { .. }
+    let _ = apply_envelope(mut state, move first)
+    assert state.pending.len() == 1u64
+    assert state.pending[0].response_received
+    assert !state.pending[0].event_confirmed
+    assert state.status_message.contains("Reordering selected tabs (1/2)")
+    let second = t.poll_to_app() ?? Envelope { version: 0u16, payload: .RequestSnapshot }
+    assert second.payload is .TabMoved { .. }
+    let _ = apply_envelope(mut state, move second)
+    // First tab moved; second command is freshly dispatched.
+    assert state.pending.len() == 1u64
+    assert state.outbound.len() == 1u64
+    ops_run_until_idle(mut state, mut t)
+    assert state.pending.len() == 0u64
+    assert state.move_sequences.len() == 0u64
+    assert state.status_message == "Moved 2 tabs down"
+    assert state.marked.len() == 0u64
+}
+
+test "visual reorder action preserves relative order and clears selection" {
+    let t = ops_connected_transport()
+    let state = ops_standard_state(mut t)
+    assert select_row(mut state, 3u64) // tab-4
+    assert ops_press(mut state, 'v') == .Redraw
+    assert ops_press(mut state, 'j') == .Redraw
+    assert state.visual_selected == ["tab-4", "tab-5"]
+    assert ops_press(mut state, 'J') == .Redraw
+    assert state.move_sequences.len() == 1u64
+    assert state.visual_active
+    ops_run_until_idle(mut state, mut t)
+    let i4 = match find_tab_index(state, "tab-4") { .Some(i) => i, .None => 0u64 }
+    let i5 = match find_tab_index(state, "tab-5") { .Some(i) => i, .None => 0u64 }
+    assert state.tabs[i4].index == .Some(4u64)
+    assert state.tabs[i5].index == .Some(5u64)
+    assert !state.visual_active
+    assert state.visual_selected.len() == 0u64
+    assert state.marked.len() == 0u64
+    assert state.status_message == "Moved 2 tabs down"
+}
+
+test "visual close cancel retains visual selection and confirm dispatches once" {
+    let t = ops_connected_transport()
+    let state = ops_standard_state(mut t)
+    assert select_row(mut state, 2u64)
+    assert ops_press(mut state, 'v') == .Redraw
+    assert ops_press(mut state, 'j') == .Redraw
+    assert ops_press(mut state, 'x') == .Redraw
+    assert state.confirm_open
+    assert state.visual_active
+    assert ops_press(mut state, terminal.KEY_ESCAPE) == .Redraw
+    assert !state.confirm_open
+    assert state.visual_active
+    assert state.visual_selected == ["tab-3", "tab-4"]
+    assert state.outbound.len() == 0u64
+    assert ops_press(mut state, 'x') == .Redraw
+    assert ops_press(mut state, terminal.KEY_ENTER) == .Redraw
+    assert state.pending.len() == 2u64
+    assert state.outbound.len() == 2u64
+    assert state.visual_active
+    ops_run_until_idle(mut state, mut t)
+    assert find_tab_index(state, "tab-3") is .None
+    assert find_tab_index(state, "tab-4") is .None
+    assert !state.visual_active
+    assert state.marked.len() == 0u64
+    assert state.status_message == "Closed 2 tabs"
+}
