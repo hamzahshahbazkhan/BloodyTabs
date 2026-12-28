@@ -14,7 +14,7 @@ The experience should combine:
 BloodyTabs should be:
 
 - **Blood-first:** Blood owns the application and its core logic.
-- **Browser-agnostic:** Chromium and Firefox through separate adapters.
+- **Browser-agnostic:** Chromium, Firefox and Zen Browser through browser-neutral adapters (Firefox/Zen adapter-sharing investigation is tracked in Milestone 11).
 - **OS-agnostic:** Linux, macOS and Windows as supported platform capabilities permit.
 - **Window-manager-agnostic:** No dependency on Hyprland, KDE, GNOME or another specific environment.
 - **Terminal-agnostic:** Works in standard terminal emulators.
@@ -27,20 +27,59 @@ The application must manage real browser tabs, not just display information.
 
 # Current Status
 
-| Milestone | Description                                   | Status   |
-| --------- | --------------------------------------------- | -------- |
-| 1         | Native Blood TUI foundation                   | COMPLETE |
-| 2         | Browser protocol and mock adapter             | COMPLETE |
-| 3         | Chromium extension and native bridge          | COMPLETE |
-| 4         | Real tab management operations                | COMPLETE |
-| 5         | Search, sorting and advanced interaction      | COMPLETE |
-| 6         | Stabilization, bug fixes and visual selection | COMPLETE |
-| 6.4       | Multi-tab operations and direct visual actions | COMPLETE |
-| 7         | Resource monitoring                           | COMPLETE |
-| 8         | Firefox integration                           | PLANNED  |
-| 9         | Cross-platform launcher and focus integration | PLANNED  |
-| 10        | Performance optimization and polish           | PLANNED  |
-| 11        | Release, packaging and documentation          | PLANNED  |
+| Milestone | Description                                      | Status   |
+| --------- | ------------------------------------------------ | -------- |
+| 1         | Native Blood TUI foundation                      | COMPLETE |
+| 2         | Browser protocol and mock adapter                | COMPLETE |
+| 3         | Chromium extension and native bridge             | COMPLETE |
+| 4         | Real tab management operations                   | COMPLETE |
+| 5         | Search, sorting and advanced interaction         | COMPLETE |
+| 6         | Stabilization, bug fixes and visual selection    | COMPLETE |
+| 6.4       | Multi-tab operations and visual mode             | COMPLETE |
+| 7         | Resource monitoring and performance dashboard     | COMPLETE |
+| 8         | Reliability, navigation and UX refinement        | NEXT     |
+| 9         | Performance engineering                          | PLANNED  |
+| 10        | Domain tree and group operations                 | PLANNED  |
+| 11        | Multi-browser architecture                       | PLANNED  |
+| 12        | Native browser tab groups                        | PLANNED  |
+| 13        | Action history and undo                          | PLANNED  |
+| 14        | Platform support and distribution                | PLANNED  |
+
+### Upcoming roadmap revision (confirmed after Milestone 7)
+
+The upcoming sequence prioritizes reliability and measured performance before
+new structural views, multi-browser support and distribution. Historical
+Milestone 1–7 and 6.1–6.4 records above are preserved with their original
+numbering. Previously planned future milestones are reconciled without losing
+their tasks:
+
+| Previous planned milestone | Now covered by |
+| -------------------------- | -------------- |
+| 8 — Firefox Integration | Milestone 11 — Multi-Browser Architecture (expanded with Chromium/Firefox/Zen unification and adapter-sharing investigation) |
+| 9 — Cross-Platform Launcher and Focus Integration | Milestone 14 — Platform Support and Distribution |
+| 10 — Performance and Polish | Milestone 9 — Performance Engineering (measurement/optimization) and Milestone 14 (configuration/UI polish/distribution) |
+| 11 — Release and Packaging | Milestone 14 — Platform Support and Distribution |
+
+Confirmed product decisions recorded in this revision:
+
+- **Domain Tree is a separate view/mode:** the flat tab list remains intact;
+  users switch between Flat Mode and Tree Mode. Tree Mode groups by
+  registrable domain and adds expand/collapse, group selection and group-level
+  operations. Native browser tab groups are planned separately in Milestone 12
+  and remain distinct from the virtual domain tree.
+- **Multi-browser is the long-term direction:** a unified TUI for Chromium,
+  Firefox and Zen Browser with capability-aware operations across browsers;
+  unsupported operations must be reported accurately. Firefox/Zen adapter
+  sharing will be investigated against real browser differences rather than
+  assumed.
+- **Action history is separate from existing undo:** `u` retains its existing
+  closed-tab/window restoration behavior; `Shift+u` will open an action-history
+  popup for inspecting and reversing actions. This is a future feature
+  (Milestone 13), not part of the immediate implementation.
+- **Performance is a project-wide requirement:** every milestone must account
+  for CPU, memory, rendering, input latency, allocation overhead and large tab
+  collections. Milestone 9 provides dedicated baseline/optimization work, but
+  earlier milestones must not introduce avoidable regressions.
 
 ---
 
@@ -799,9 +838,12 @@ discard/reorder/new-window/visual tests. See `BUGS.md` BUG-022, BUG-024..027.
 
 ---
 
-### Milestone 6.4 (Milestone 7 task track) — Multi-Tab Operations and Visual Mode
+### Milestone 6.4 — Multi-Tab Operations and Visual Mode
 
 **Status: COMPLETE**
+
+*(Originally delivered on the Milestone 7 task track; retained as completed
+Milestone 6.4 history before Resource Monitoring.)*
 
 Extended the Milestone 6 selection/visual foundation without changing the
 browser protocol or starting Resource Monitoring:
@@ -840,7 +882,7 @@ multi-tab PTY smoke. See `docs/SEARCH.md` and `BUGS.md` BUG-028.
 
 ---
 
-# Milestone 7 — Resource Monitoring
+# Milestone 7 — Resource Monitoring and Performance Dashboard
 
 **Status: COMPLETE**
 
@@ -902,117 +944,135 @@ without fabricating per-tab or per-window attribution.
 
 ---
 
-# Milestone 8 — Firefox Integration
+# Milestone 8 — Reliability, Navigation and UX Refinement
 
-**Status: PLANNED**
+**Status: NEXT**
 
 ### Objective
 
-Add Firefox without changing the core application.
+Harden correctness and everyday usability before architectural expansion. This
+milestone resolves known reliability/selection issues, refines navigation and
+sorting, adds window separators and settles move-picker consistency, then
+records an honest performance baseline for Milestone 9.
 
-Implement a Firefox-specific browser adapter using its supported extension and native communication APIs.
+### Sub-milestones
 
-### Requirements
+#### Milestone 8.1 — External discard/wake reliability
 
-- Firefox tab discovery.
-- Tab lifecycle events.
-- Tab activation.
-- Tab closure.
-- Pin/unpin.
-- Tab movement.
-- Discard/wake where supported.
-- Capability reporting.
-- Error handling.
-- Native Messaging integration.
+- Reproduce the reported external discard → wake failure against real
+  Chromium, not only mock fixtures.
+- Inspect lifecycle ordering (`tab_discarded`, `tab_replaced`, `tab_updated`,
+  `tab_activated`, snapshots), tab ID replacement, discarded state, activation
+  behavior and pending-operation confirmation.
+- Identify and fix the actual root cause before changing UI behavior.
+- Preserve active-tab discard guards, pinned discard behavior, stable IDs and
+  existing wake-by-activation semantics.
+- Add deterministic mock regression coverage plus a real Chromium integration
+  test for externally discarded tabs woken through BloodyTabs.
 
-Use the same browser-independent protocol.
+#### Milestone 8.2 — Selection lifecycle correctness
+
+- Audit visual mode, Space marks, effective selection and pending/confirmed
+  bulk operations across sort/filter/event/rebuild changes.
+- Ensure actions auto-return to base mode only after completion, cancellation
+  preserves correct pre-existing marks, partial failures report accurately and
+  externally closed/replaced IDs never leave phantom selection.
+- Cover hidden/filtered selections, duplicate action keys, browser
+  disconnect/reconnect and destination disappearance.
+
+#### Milestone 8.3 — Navigation improvements
+
+- Improve large-list keyboard navigation and scroll predictability while
+  preserving existing `j`/`k`, arrow, search and overlay behavior.
+- Define and document deliberate movement/jump keys where useful (for example
+  boundary/page movement) after inspecting current gaps; avoid accidental key
+  conflicts with tab actions.
+- Keep selection visible and stable across filtering, sorting, window
+  boundaries, visual extension and terminal resizing.
+
+#### Milestone 8.4 — Chronological sorting in both directions
+
+- Add clear oldest-to-latest and newest-to-oldest chronological sorting based
+  on available timestamps, in addition to preserving existing sort modes.
+- Missing timestamps sort consistently last; ties use physical browser order
+  and never mutate browser tab order or selection IDs.
+- Document sort labels/keys/help and update search/sort tests and benchmarks.
+
+#### Milestone 8.5 — Window separators
+
+- Add clear visual separators between browser windows in the flat tab view,
+  including pinned/sorted modes and wide/narrow layouts.
+- Separators must not be selectable phantom tabs, must not break index labels,
+  stable-ID selection, visual ranges, search/sort/actions or layout lint.
+- Handle window creation/closure/move and sorted views incrementally without
+  excessive redraws or allocations.
+
+#### Milestone 8.6 — Move window picker consistency
+
+- Make the `New Window` destination presentation consistent with existing
+  window entries (clear window styling/ID/iconography rather than an
+  inconsistent special-case row) while keeping it unmistakably new.
+- Preserve target identity when windows close/open, bulk source/count display,
+  single/bulk confirmation behavior and capability gating for older adapters.
+- Verify navigation, Esc cancellation, narrow layout and real Chromium
+  new-window moves.
+
+#### Milestone 8.7 — Performance baseline measurements
+
+- Establish a repeatable baseline without inventing numbers: startup, idle
+  CPU/memory, input-to-render latency, redraw count, search/sort latency,
+  event/snapshot reconciliation, large tab collections and metrics collection
+  overhead.
+- Record exact commands, environment and measured results in repository
+  documentation/tests so Milestone 9 can compare before/after changes.
+- Do not optimize blindly inside Milestone 8; use findings to prioritize
+  Milestone 9 work.
+
+### Verified
+
+- Pending implementation. Each sub-milestone must leave the build, Blood tests,
+  lint and relevant integration tests passing.
 
 ### Completion criteria
 
-- [ ] Firefox adapter implemented.
-- [ ] Firefox connects to BloodyTabs.
-- [ ] Real Firefox tabs appear.
-- [ ] Supported operations work.
-- [ ] Unsupported operations are reported clearly.
-- [ ] Chromium remains functional.
-- [ ] Git commit created.
+- [ ] External discard/wake root cause reproduced and fixed with regression
+      tests (mock + real Chromium).
+- [ ] Selection lifecycle correctness audited and covered.
+- [ ] Navigation improvements implemented and tested.
+- [ ] Chronological sorting both directions implemented.
+- [ ] Window separators implemented without breaking selectable rows.
+- [ ] Move window picker consistent and covered.
+- [ ] Performance baseline recorded with repeatable commands/results.
+- [ ] Existing tab/multi-tab/visual/search/sort/metrics behavior preserved.
+- [ ] `blood check`, `blood test`, `blood lint`, builds and integration tests
+      pass.
+- [ ] Git commit(s) created.
 
 ---
 
-# Milestone 9 — Cross-Platform Launcher and Focus Integration
+# Milestone 9 — Performance Engineering
 
 **Status: PLANNED**
 
 ### Objective
 
-Allow BloodyTabs to be opened globally from any workspace without depending on one window manager or desktop environment.
+Make BloodyTabs feel instantaneous and keep its resource footprint low through
+measured optimization, using the baseline established at the end of Milestone 8.
 
-### Core requirements
+### Focus areas
 
-The application must remain independent of the launch mechanism.
-
-Implement platform adapters for:
-
-- Global shortcut registration or integration.
-- Opening the user's preferred terminal.
-- Identifying the BloodyTabs window.
-- Focusing the browser window.
-- Workspace switching where supported.
-- Returning to the previous application when BloodyTabs closes.
-
-### Linux
-
-Investigate:
-
-- Hyprland.
-- KDE Plasma.
-- GNOME.
-- Other common window managers.
-
-Do not hardcode Hyprland-specific logic into the core.
-
-Provide documented manual shortcut configuration where universal registration is unavailable.
-
-### macOS
-
-Investigate:
-
-- Supported global shortcut mechanisms.
-- Terminal launching.
-- Browser-window focus.
-- Space switching limitations.
-
-### Windows
-
-Investigate:
-
-- Global shortcut mechanisms.
-- Terminal launching.
-- Browser-window focus.
-- Virtual desktop behavior.
-
-Windows support must be tested against the actual Blood toolchain and platform APIs.
-
-### Completion criteria
-
-- [ ] Platform abstraction defined.
-- [ ] Linux launcher implemented.
-- [ ] Global shortcut works on tested Linux environments.
-- [ ] macOS support investigated and implemented where feasible.
-- [ ] Windows support investigated and implemented where feasible.
-- [ ] Browser focus works where supported.
-- [ ] Unsupported behavior documented.
-- [ ] Git commit created.
-
----
-
-# Milestone 10 — Performance and Polish
-
-**Status: PLANNED**
-
-### Objective
-
-Make BloodyTabs feel instantaneous and keep its resource footprint low.
+- Profile rendering and redraws, including responsive resizing and large tab
+  collections.
+- Optimize input-to-render latency and retained-frame updates.
+- Optimize fuzzy search, filtering and sorting (including chronological/window
+  behavior added earlier).
+- Reduce unnecessary allocations, copies and display-label formatting.
+- Optimize event processing and snapshot reconciliation without weakening
+  authoritative browser confirmation.
+- Measure large tab collections (100/500/1000/5000+ tabs).
+- Reduce idle CPU and memory overhead, including worker/polling behavior and
+  metric-sampling lifecycle.
+- Record before-and-after benchmarks for every substantive optimization.
 
 ### Performance work
 
@@ -1041,45 +1101,331 @@ Investigate:
 - Efficient fuzzy search.
 - Avoiding unnecessary full snapshots.
 - Avoiding unnecessary redraws.
+- Copy-on-write or borrow-friendly hot paths where supported by Blood.
+- Avoiding repeated process/file scans outside active monitoring.
 
-Optimize measured bottlenecks rather than guessing.
-
-### UI polish
-
-Consider:
-
-- Themes.
-- Configurable colors.
-- Compact and detailed layouts.
-- Browser indicators.
-- Favicon support where practical.
-- Better status indicators.
-- Optional detail pane.
-- Optional command palette.
-- Configuration file.
-- Persistent preferences.
+Optimize measured bottlenecks rather than guessing, and retain correctness and
+honest metric scoping.
 
 ### Completion criteria
 
-- [ ] Performance baseline recorded.
+- [ ] Performance baseline from Milestone 8 reproduced and compared.
 - [ ] Major bottlenecks profiled.
 - [ ] Measured optimizations implemented.
-- [ ] No regressions in correctness.
+- [ ] Before-and-after benchmarks recorded.
+- [ ] No regressions in correctness, async confirmation or UI behavior.
 - [ ] Large tab collections tested.
-- [ ] UI behavior polished.
-- [ ] Git commit created.
+- [ ] Idle overhead and input-to-render latency measured.
+- [ ] Git commit(s) created.
 
 ---
 
-# Milestone 11 — Release and Packaging
+# Milestone 10 — Domain Tree and Group Operations
 
 **Status: PLANNED**
 
 ### Objective
 
+Add a dedicated Domain Tree Mode without replacing or compromising the existing
+Flat Mode.
+
+### Confirmed behavior
+
+- Domain Tree must be a separate view/mode.
+- The existing flat tab list remains intact.
+- Users can switch between Flat Mode and Tree Mode.
+- Tree Mode groups tabs by registrable domain and supports expand/collapse,
+  group selection and group-level operations.
+- Native browser tab groups (Milestone 12) remain distinct from the virtual
+  domain tree.
+
+### Requirements
+
+- Registrable-domain grouping (eTLD+1 where practical, with explicit handling
+  for localhost/IP/file/internal URLs and unknown domains).
+- Expand/collapse with predictable keyboard navigation and clear visual
+  hierarchy.
+- Group selection and group-level close, pin/unpin, discard and move using
+  existing safety guards, confirmations and aggregate partial-failure reporting.
+- Stable selection and filtering across mode switches, sort/search changes,
+  external tab creation/closure/move/replacement and refresh events.
+- Preserve Flat Mode behavior, visual selection, Space marks and existing
+  keybindings; define mode-switch and tree keys without conflicts.
+- Efficient incremental updates and caching for large tab collections; avoid
+  rebuilding the entire tree or allocating unnecessary labels on every event or
+  render.
+- Resource-monitoring dashboard remains available and unaffected.
+- Clear documentation/help for Tree Mode and group operation semantics.
+
+### Completion criteria
+
+- [ ] Flat Mode and Tree Mode switchable with existing flat behavior preserved.
+- [ ] Registrable-domain grouping implemented with edge-case handling.
+- [ ] Expand/collapse and tree navigation work.
+- [ ] Group selection and group-level close/pin/discard/move implemented safely.
+- [ ] Stable selection/filtering across mode changes and live updates.
+- [ ] Incremental updates/caching keep large collections responsive.
+- [ ] Help/docs updated and tests cover mock + real Chromium.
+- [ ] Performance measured against Milestone 8/9 baselines.
+- [ ] Git commit(s) created.
+
+---
+
+# Milestone 11 — Multi-Browser Architecture
+
+**Status: PLANNED**
+
+### Objective
+
+Evolve BloodyTabs into a unified TUI for Chromium, Firefox and Zen Browser
+without hardcoding browser-specific logic into the application core.
+
+### Architecture requirements
+
+- Browser-neutral core with explicit browser adapter boundaries.
+- Browser-instance identity so multiple browser instances can connect
+  independently and coexist.
+- Unified search and tab management across connected browsers.
+- Capability-aware operations across browsers: perform an operation when the
+  relevant adapter supports it; report unsupported operations accurately rather
+  than hiding or faking success.
+- Independent connection, reconnection, timeout and failure handling per
+  browser instance; one browser failing must not freeze or corrupt others.
+- Preserve existing Chromium integration, protocol compatibility,
+  v1 extensions and mock tests; evolve protocol minimally and compatibly.
+- Resource metrics remain scope-honest per browser/host; do not attribute one
+  browser's totals to another.
+
+### Firefox integration
+
+Add Firefox without changing the core application.
+
+Implement a Firefox-specific browser adapter using its supported extension and
+native communication APIs using the same browser-independent protocol.
+
+Requirements:
+
+- Firefox tab discovery.
+- Tab lifecycle events.
+- Tab activation.
+- Tab closure.
+- Pin/unpin.
+- Tab movement.
+- Discard/wake where supported.
+- Capability reporting.
+- Error handling.
+- Native Messaging integration.
+- Real Firefox verification and clear reporting of unsupported operations.
+
+### Zen Browser investigation and integration
+
+Investigate whether Firefox and Zen Browser can share an adapter, accounting for
+actual browser-specific differences rather than assuming identical APIs.
+
+- Compare extension API support, native messaging host registration/paths,
+  process model, window/tab/group behavior, discard/tab lifecycle behavior and
+  capabilities in real Firefox and Zen builds.
+- Decide and document whether a shared adapter with capability/profile
+  detection or separate thin adapters is justified.
+- Integrate Zen Browser with the same unified browser-neutral core and
+  capability semantics.
+- Add mock/deterministic fixtures where browser APIs permit, and real integration
+  tests where available in the test environment; document what cannot be
+  verified locally.
+
+### Completion criteria
+
+- [ ] Browser-neutral core and adapter boundaries documented/implemented.
+- [ ] Browser-instance identity and multiple concurrent instance connections work.
+- [ ] Firefox adapter implemented and verified with real Firefox tabs.
+- [ ] Zen Browser adapter-sharing investigation documented and integration
+      implemented where feasible.
+- [ ] Unified search/management works across connected browsers.
+- [ ] Capability-aware cross-browser operations report unsupported actions
+      accurately.
+- [ ] Independent per-browser connection/failure handling tested.
+- [ ] Chromium remains functional and all prior tests pass.
+- [ ] Git commit(s) created.
+
+---
+
+# Milestone 12 — Native Browser Tab Groups
+
+**Status: PLANNED**
+
+### Objective
+
+Support browser-native tab groups where the browser exposes them, while keeping
+them distinct from BloodyTabs' virtual Domain Tree (Milestone 10).
+
+### Requirements
+
+- Discover and display native browser groups with their metadata/state where
+  available.
+- Create, rename and remove native groups where supported.
+- Move tabs between native groups where supported.
+- Browser-specific capability handling: unavailable operations fail clearly or
+  stay hidden; never fabricate group support.
+- Clearly distinguish native browser groups from virtual registrable-domain
+  groups and support showing both without conflating their semantics.
+- Preserve stable tab/group selection, filtering, move/reorder safety,
+  confirmations and aggregate partial-failure reporting.
+- Extend protocol/mock adapter minimally and compatibly; add capability flags
+  and real Chromium tests (and Firefox/Zen where supported by their adapters).
+
+### Completion criteria
+
+- [ ] Native group discovery/display implemented for supported browsers.
+- [ ] Create/rename/remove group operations implemented where supported.
+- [ ] Move tabs between groups implemented where supported.
+- [ ] Capability handling and unsupported-browser reporting verified.
+- [ ] Native groups clearly separated from virtual domain tree in UI/docs.
+- [ ] Mock + real browser integration tests pass.
+- [ ] Git commit(s) created.
+
+---
+
+# Milestone 13 — Action History and Undo
+
+**Status: PLANNED**
+
+### Objective
+
+Provide inspectable, reversible action history beyond the existing quick
+closed-tab/window restoration.
+
+### Confirmed key behavior
+
+- `u` retains its existing closed-tab/window restoration behavior.
+- `Shift+u` opens an action-history popup.
+- The user selects an action to inspect and reverse.
+- This is a future feature, not part of the immediate Milestone 8 work.
+
+### Requirements
+
+- Track reversible operations across single-tab, bulk, visual/multi-selection,
+  move/reorder, pin/unpin, discard/wake and close actions where reversal is
+  supported by the adapter.
+- Record action metadata required for inspection: action type, affected stable
+  IDs/titles/window/destination, timestamp/sequence, before/after state,
+  partial-failure outcome and capability requirements.
+- Implement `Shift+u` action-history popup with keyboard navigation, inspection
+  details and explicit reverse confirmation.
+- Preserve `u` restoration semantics and help/documentation distinctions.
+- Handle external changes, missing/replaced IDs, closed windows, changed tab
+  state and partial failures safely; never claim undo succeeded without
+  authoritative browser confirmation.
+- Avoid persistent storage/database unless separately justified; keep session
+  history bounded and allocation-conscious.
+- Coordinate with async pending-operation lifecycle to prevent duplicate
+  dispatch or conflicting in-flight reversals.
+
+### Completion criteria
+
+- [ ] Existing `u` closed-tab/window restore behavior unchanged and verified.
+- [ ] `Shift+u` action-history popup implemented and documented.
+- [ ] Reversible actions tracked with inspectable details.
+- [ ] Reversal implemented with authoritative confirmation and partial-failure
+      reporting.
+- [ ] External changes/replaced IDs/window closure handled safely.
+- [ ] Mock + real browser tests cover success, failure, stale targets and
+      duplicate dispatch.
+- [ ] Git commit(s) created.
+
+---
+
+# Milestone 14 — Platform Support and Distribution
+
+**Status: PLANNED**
+
+### Objective
+
+Allow BloodyTabs to be launched conveniently from any workspace, support
+platform-specific behavior where feasible, and prepare the project for daily use
+and distribution.
+
+### Cross-platform launcher and focus integration
+
+Allow BloodyTabs to be opened globally from any workspace without depending on
+one window manager or desktop environment.
+
+The application must remain independent of the launch mechanism.
+
+Implement platform adapters for:
+
+- Global shortcut registration or integration.
+- Opening the user's preferred terminal.
+- Identifying the BloodyTabs window.
+- Focusing the browser window.
+- Workspace switching where supported.
+- Returning to the previous application when BloodyTabs closes.
+
+#### Linux
+
+Investigate:
+
+- Hyprland.
+- KDE Plasma.
+- GNOME.
+- Other common window managers.
+
+Do not hardcode Hyprland-specific logic into the core.
+
+Provide documented manual shortcut configuration where universal registration
+is unavailable.
+
+#### macOS
+
+Investigate:
+
+- Supported global shortcut mechanisms.
+- Terminal launching.
+- Browser-window focus.
+- Space switching limitations.
+
+#### Windows
+
+Investigate:
+
+- Global shortcut mechanisms.
+- Terminal launching.
+- Browser-window focus.
+- Virtual desktop behavior.
+
+Windows support must be tested against the actual Blood toolchain and platform
+APIs.
+
+### Native host, browser and platform installation
+
+- Extend native-host installation automation beyond the current Linux/Chromium
+  scope to supported browsers/platforms where feasible.
+- Browser extension packaging/installation instructions for Chromium, Firefox
+  and Zen.
+- Non-Linux native-host resource metrics/platform collectors where justified
+  and feasible, preserving honest unavailable states.
+- Platform-specific shortcuts/terminal integration documentation.
+
+### Configuration and UI polish
+
+Consider preserving existing planned polish/configuration tasks:
+
+- Themes.
+- Configurable colors.
+- Compact and detailed layouts.
+- Browser indicators across multi-browser instances.
+- Favicon support where practical.
+- Better status indicators.
+- Optional detail pane.
+- Optional command palette.
+- Configuration file and persistent preferences.
+- Configurable keybindings where it improves discoverability without breaking
+  existing defaults.
+
+### Release and packaging
+
 Prepare BloodyTabs for actual daily use and distribution.
 
-### Deliverables
+Deliverables:
 
 - Installation instructions.
 - Build instructions.
@@ -1092,7 +1438,7 @@ Prepare BloodyTabs for actual daily use and distribution.
 - Supported browser/platform matrix.
 - Versioned release artifacts.
 
-### Quality checks
+Quality checks:
 
 - Fresh installation.
 - Clean startup.
@@ -1105,6 +1451,14 @@ Prepare BloodyTabs for actual daily use and distribution.
 
 ### Completion criteria
 
+- [ ] Platform abstraction defined.
+- [ ] Linux launcher/global shortcut implemented and tested.
+- [ ] macOS support investigated and implemented where feasible.
+- [ ] Windows support investigated and implemented where feasible.
+- [ ] Browser focus/workspace switching works where supported; unsupported
+      behavior documented.
+- [ ] Installation/packaging supports documented browser/platform targets.
+- [ ] Configuration/UI polish tasks reconciled and implemented where planned.
 - [ ] README complete.
 - [ ] Installation documented.
 - [ ] Browser setup documented.
@@ -1112,6 +1466,7 @@ Prepare BloodyTabs for actual daily use and distribution.
 - [ ] Release build tested.
 - [ ] Known limitations documented.
 - [ ] Versioned release created.
+- [ ] Git commit(s) created.
 
 ---
 
@@ -1147,6 +1502,11 @@ The core must not directly depend on Chromium, Firefox, Hyprland or a specific t
 
 ## Performance
 
+Performance is a project-wide requirement. Every milestone must account for CPU,
+memory, rendering, input latency, allocation overhead and large tab
+collections; Milestone 9 provides dedicated baseline/optimization work but is
+not the only milestone responsible for performance.
+
 - Avoid busy loops.
 - Prefer event-driven updates.
 - Avoid unnecessary allocations in hot paths.
@@ -1155,6 +1515,7 @@ The core must not directly depend on Chromium, Firefox, Hyprland or a specific t
 - Keep I/O out of blocking UI operations.
 - Avoid excessive browser polling.
 - Measure before optimizing.
+- Record repeatable before-and-after benchmarks for substantive changes.
 
 ## Git
 
@@ -1274,8 +1635,11 @@ Verify the actual interface and keyboard interactions, not just compilation.
 
 # Current Next Action
 
-Implement **Milestone 7 — Resource Monitoring**.
+Begin **Milestone 8 — Reliability, Navigation and UX Refinement**, starting with
+Milestone 8.1 (external discard/wake reliability) before selection lifecycle,
+navigation, chronological sorting, window separators, move-picker consistency
+and the repeatable performance baseline.
 
-Keep resource measurements honest (scope/timestamp/estimated/shared metadata,
-never fabricated per-tab values) and preserve the stabilized mock/Chromium
-operations, visual selection, search, and sorting behavior.
+Preserve all completed Milestone 1–7 behavior, including stabilized
+mock/Chromium operations, visual/multi-tab actions, search/sorting and honest
+resource monitoring.
