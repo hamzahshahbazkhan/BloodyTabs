@@ -976,7 +976,43 @@ records an honest performance baseline for Milestone 9.
   `external_discard_wake_chromium_smoke.py`, and real TUI PTY coverage in
   `tui_stabilization_chromium_pty_smoke.py`. See `BUGS.md` BUG-029.
 
-#### Milestone 8.2 — Selection lifecycle correctness
+#### Milestone 8.2 — Project Foundations, Modularization and Open-Source Readiness
+
+**Status: IN PROGRESS (implementation complete; `LICENSE` file pending maintainer approval)**
+
+- **8.2.1 Architecture audit:** document current structure, boundaries, problems,
+  proposed target structure, migration plan and risks in
+  `docs/ARCHITECTURE.md`. Preserve completed history and outstanding future
+  plans (Domain Tree, multi-browser, browser tab groups, action history,
+  distribution).
+- **8.2.2 Modularization:** organize Blood sources into clear
+  `core/`, `domain/`, `protocol/`, `transport/`, `adapters/`, `platform/` and
+  `ui/` folders; extract embedded mock adapter tests; split oversized
+  operations/state/UI files; separate Blood tests into unit/protocol/mock/bench
+  directories without behavior or protocol changes.
+- **8.2.3 Open-source documentation and repository hygiene:** add `README.md`,
+  `CONTRIBUTING.md`, `CHANGELOG.md`, `SECURITY.md`, `CODE_OF_CONDUCT.md`,
+  `docs/ARCHITECTURE.md`, `docs/TESTING.md`, `docs/VERSIONING.md`,
+  `docs/LICENSING.md`, `.editorconfig`, issue/PR templates and `.gitignore`
+  updates. Keep documentation accurate to implemented behavior only.
+- **8.2.4 Licensing audit and approval gate:** audit Blood toolchain/dependency
+  licensing, extension dependencies and third-party notices; present MIT vs
+  Apache-2.0 trade-offs and recommendation. Do not create `LICENSE` without
+  explicit maintainer approval; no invented copyright holder.
+- **8.2.5 CI and quality gates:** add CI-safe workflow for Blood check, tests,
+  lint, TUI/host builds, version validation, protocol compatibility, native
+  host pipe tests and mock PTY smoke; document real-Chromium tests as local
+  Linux/browser checks with temporary profiles.
+- **8.2.6 Versioning and release management:** document SemVer policy,
+  application vs extension vs protocol compatibility, changelog rules, tag and
+  release checklist, version consistency script and future reproducible
+  artifact workflow. Do not publish a release or create a tag without approval.
+- **8.2.7 Performance sanity check:** compare post-refactor startup, idle CPU/RSS,
+  input-to-render, search/sort, snapshot/event and metrics-collector baselines
+  against the initial baseline; modularization must not introduce runtime
+  overhead.
+
+#### Milestone 8.3 — Selection lifecycle correctness
 
 - Audit visual mode, Space marks, effective selection and pending/confirmed
   bulk operations across sort/filter/event/rebuild changes.
@@ -986,7 +1022,7 @@ records an honest performance baseline for Milestone 9.
 - Cover hidden/filtered selections, duplicate action keys, browser
   disconnect/reconnect and destination disappearance.
 
-#### Milestone 8.3 — Navigation improvements
+#### Milestone 8.4 — Navigation improvements
 
 - Improve large-list keyboard navigation and scroll predictability while
   preserving existing `j`/`k`, arrow, search and overlay behavior.
@@ -996,7 +1032,7 @@ records an honest performance baseline for Milestone 9.
 - Keep selection visible and stable across filtering, sorting, window
   boundaries, visual extension and terminal resizing.
 
-#### Milestone 8.4 — Chronological sorting in both directions
+#### Milestone 8.5 — Chronological sorting in both directions
 
 - Add clear oldest-to-latest and newest-to-oldest chronological sorting based
   on available timestamps, in addition to preserving existing sort modes.
@@ -1004,7 +1040,7 @@ records an honest performance baseline for Milestone 9.
   and never mutate browser tab order or selection IDs.
 - Document sort labels/keys/help and update search/sort tests and benchmarks.
 
-#### Milestone 8.5 — Window separators
+#### Milestone 8.6 — Window separators
 
 - Add clear visual separators between browser windows in the flat tab view,
   including pinned/sorted modes and wide/narrow layouts.
@@ -1013,7 +1049,7 @@ records an honest performance baseline for Milestone 9.
 - Handle window creation/closure/move and sorted views incrementally without
   excessive redraws or allocations.
 
-#### Milestone 8.6 — Move window picker consistency
+#### Milestone 8.7 — Move window picker consistency
 
 - Make the `New Window` destination presentation consistent with existing
   window entries (clear window styling/ID/iconography rather than an
@@ -1023,7 +1059,7 @@ records an honest performance baseline for Milestone 9.
 - Verify navigation, Esc cancellation, narrow layout and real Chromium
   new-window moves.
 
-#### Milestone 8.7 — Performance baseline measurements
+#### Milestone 8.8 — Performance baseline measurements (initial baseline recorded under original 8.7)
 
 - Establish a repeatable baseline without inventing numbers: startup, idle
   CPU/memory, input-to-render latency, redraw count, search/sort latency,
@@ -1033,32 +1069,44 @@ records an honest performance baseline for Milestone 9.
   documentation/tests so Milestone 9 can compare before/after changes.
 - Do not optimize blindly inside Milestone 8; use findings to prioritize
   Milestone 9 work.
-- **Initial baseline established:** `tests/integration/performance_baseline.py`,
-  `event_bench_tests.blood`, existing `search_bench_tests.blood`, and
-  `docs/PERFORMANCE.md` record measured startup/idle/input/search/sort/event/
-  metrics-collector baselines. Redraw-count instrumentation and broader
-  multi-browser/large-real-session scenarios remain to be added before closing
-  this sub-milestone.
+- **Initial baseline complete:** originally delivered as old Milestone 8.7;
+  `tests/integration/performance_baseline.py`,
+  `tests/bench/event_bench_tests.blood`, `tests/bench/search_bench_tests.blood`
+  and `docs/PERFORMANCE.md` record measured startup/idle/input/search/sort/
+  event/metrics-collector baselines. Redraw-count instrumentation and broader
+  multi-browser/large-real-session scenarios remain before closing 8.8.
 
-### Verified
+### Verified so far
 
-- Pending implementation. Each sub-milestone must leave the build, Blood tests,
-  lint and relevant integration tests passing.
+- Milestone 8.1 fixed and verified with Blood regression + real Chromium
+  external discard/wake integration + real TUI PTY.
+- Milestone 8.2 architecture audit, modularization, open-source docs/CI,
+  versioning policy and post-refactor sanity checks verified with `blood check`,
+  `blood test`, `blood lint`, builds, protocol/native/mock integration tests,
+  full local real-Chromium harness suite and measured performance comparison.
+- Licensing audit/recommendation complete; final `LICENSE` intentionally pending
+  explicit approval.
+- Each remaining sub-milestone must leave the build, Blood tests, lint and
+  relevant integration tests passing.
 
 ### Completion criteria
 
-- [ ] External discard/wake root cause reproduced and fixed with regression
+- [x] External discard/wake root cause reproduced and fixed with regression
       tests (mock + real Chromium).
-- [ ] Selection lifecycle correctness audited and covered.
-- [ ] Navigation improvements implemented and tested.
-- [ ] Chronological sorting both directions implemented.
-- [ ] Window separators implemented without breaking selectable rows.
-- [ ] Move window picker consistent and covered.
-- [ ] Performance baseline recorded with repeatable commands/results.
-- [ ] Existing tab/multi-tab/visual/search/sort/metrics behavior preserved.
-- [ ] `blood check`, `blood test`, `blood lint`, builds and integration tests
-      pass.
-- [ ] Git commit(s) created.
+- [x] Project foundations modularization, documentation, CI and quality gates
+      implemented; license file pending approval (8.2).
+- [ ] Selection lifecycle correctness audited and covered (8.3).
+- [ ] Navigation improvements implemented and tested (8.4).
+- [ ] Chronological sorting both directions implemented (8.5).
+- [ ] Window separators implemented without breaking selectable rows (8.6).
+- [ ] Move window picker consistent and covered (8.7).
+- [x] Initial performance baseline recorded with repeatable commands/results
+      (old 8.7; now 8.8 remaining redraw/broader scenarios).
+- [ ] Existing tab/multi-tab/visual/search/sort/metrics behavior preserved
+      through remaining Milestone 8 changes.
+- [x] `blood check`, `blood test`, `blood lint`, builds and integration tests
+      pass for completed 8.1/8.2 work.
+- [x] Git commit(s) created for completed work.
 
 ---
 
@@ -1648,12 +1696,14 @@ Verify the actual interface and keyboard interactions, not just compilation.
 
 # Current Next Action
 
-Continue **Milestone 8 — Reliability, Navigation and UX Refinement**:
-Milestone 8.1 external discard/wake reliability and the initial repeatable
-performance baseline are complete. Next investigate/fix Milestone 8.2 selection
-lifecycle correctness, then navigation, chronological sorting, window
-separators and move-picker consistency.
+Milestone 8.1 (external discard/wake reliability) is complete. Milestone 8.2
+(project foundations, modularization, open-source documentation, CI, versioning
+policy and licensing audit) is implemented, with the `LICENSE` file and exact
+copyright holder intentionally pending explicit maintainer approval.
 
+Next implement **Milestone 8.3 — Selection lifecycle correctness**, then
+navigation, chronological sorting, window separators, move-picker consistency
+and remaining performance-baseline/refactor observations in Milestone 8.4–8.8.
 Preserve all completed Milestone 1–7 behavior, including stabilized
 mock/Chromium operations, visual/multi-tab actions, search/sorting and honest
 resource monitoring.
