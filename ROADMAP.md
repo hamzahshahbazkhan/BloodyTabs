@@ -35,6 +35,7 @@ The application must manage real browser tabs, not just display information.
 | 4         | Real tab management operations                | COMPLETE |
 | 5         | Search, sorting and advanced interaction      | COMPLETE |
 | 6         | Stabilization, bug fixes and visual selection | COMPLETE |
+| 6.4       | Multi-tab operations and direct visual actions | COMPLETE |
 | 7         | Resource monitoring                           | NEXT     |
 | 8         | Firefox integration                           | PLANNED  |
 | 9         | Cross-platform launcher and focus integration | PLANNED  |
@@ -795,6 +796,47 @@ starting Resource Monitoring or adding unrelated features:
 host/protocol integration, mock PTY smoke, all real Chromium adapter/TUI suites
 including real tab + closed-window restore metadata, pin ordering and existing
 discard/reorder/new-window/visual tests. See `BUGS.md` BUG-022, BUG-024..027.
+
+---
+
+### Milestone 6.4 (Milestone 7 task track) — Multi-Tab Operations and Visual Mode
+
+**Status: COMPLETE**
+
+Extended the Milestone 6 selection/visual foundation without changing the
+browser protocol or starting Resource Monitoring:
+
+- Direct visual-mode actions: `v` enters visual mode; `x`, `p`, `s`, `m`, `u`,
+  and `J`/`K` operate immediately on the selected stable IDs. Confirmation
+  guards and discard safety remain intact, and selection clears back to base
+  mode after the action completes (from lowercase `bugs.md` feedback).
+- Visual range and independent Space marks are visually distinct (red vs
+  amber `●`); selection survives sorting/filtering by stable ID; externally
+  disappearing anchors/ranges are reconciled without silently discarding
+  visible selections.
+- Bulk close/pin/discard use existing protocol commands with aggregate
+  success/failure/skip reporting, duplicate-dispatch guards, and coherent
+  selection lifecycle during pending/confirmation.
+- Bulk move moves all selected tabs in physical source order to an existing
+  window or groups them into one newly created window using one
+  `move_tab_to_new_window` plus sequential appends. Destination/window
+  disappearance, external moves/closures, delayed responses and partial
+  failures are handled with progress status and authoritative final state.
+- Bulk reorder (`J`/`K`) preserves selected relative order for contiguous and
+  non-contiguous selections and stops at pinned/unpinned boundaries. A
+  Blood-side `MoveSequence` coordinator runs existing single-tab protocol
+  commands one at a time, waiting for matching browser events; no protocol
+  change was required.
+- Mock adapter gained deterministic peer-index reconciliation for external
+  moves, and tests cover bulk workflows, partial failures, delayed /
+  response-before-event ordering, external moves/closures, and index changes.
+- Real Chromium 159 PTY integration (`tui_multitab_chromium_pty_smoke.py`)
+  verifies visual pin/unpin/discard/close, bulk move to existing and new
+  windows, and bulk reorder.
+
+**Verified:** `blood check`, `blood test`, `blood lint`, builds, native host and
+protocol compatibility integration, mock/PTY smoke suites, and real Chromium
+multi-tab PTY smoke. See `docs/SEARCH.md` and `BUGS.md` BUG-028.
 
 ---
 

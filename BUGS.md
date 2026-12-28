@@ -601,12 +601,42 @@ general bug-fixing pass.
   are described as windows with tab count rather than claiming group identity.
 - **Status:** fixed (Milestone 6.3)
 
+### BUG-028 — Selected tabs stayed selected and visual operators were indirect
+
+- **Description:** User note in `bugs.md`: "after the action has been done on
+  the selected tabs. they should automatically be unselected and go to the
+  base mode"; audit also noted visual mode did not execute `x`/`p`/`s`/`m`/`u`
+  directly and bulk move/reorder were single-tab only.
+- **Expected behavior:** Visual range supports direct `x` close, `p` pin/unpin,
+  `s` discard, `m` move, `u` undo, and `J`/`K` reorder; bulk move/reorder work
+  on all selected stable IDs; after completion the selection clears and the UI
+  returns to base mode.
+- **Fix:** Added direct visual actions and auto-unselect on completion while
+  keeping selection during confirmation/pending work. Bulk close/pin/discard
+  retain guards and aggregate reporting. Bulk move/reorder use a Blood-side
+  `MoveSequence` coordinator over existing single-tab protocol commands,
+  preserving relative order, pinned boundaries, destination disappearance and
+  partial-failure reporting. Visual selection now survives sorting/filtering by
+  stable ID and distinguishes red visual-range dots from amber independent
+  Space marks. Mock external move now reconciles peer indices deterministically.
+- **Regression verification:** Blood tests for visual actions, selection
+  lifecycle, bulk workflows/move/reorder, delayed and response-before-event
+  ordering, external moves/closures, destination disappearance, and mock index
+  reconciliation; real Chromium 159 PTY test
+  `tui_multitab_chromium_pty_smoke.py` verifies visual pin/unpin/discard/close,
+  bulk move to existing/new window, and bulk reorder.
+- **Remaining limitation:** Bulk move/reorder issues one existing single-tab
+  protocol command at a time and therefore applies sequentially rather than
+  as one atomic multi-tab browser operation; partial failures are reported as
+  counts and the final observed browser state is authoritative. No protocol
+  extension was added.
+- **Status:** fixed (Milestone 6.4 / task track Milestone 7)
+
 ## Known limitations observed in code and tests
 
 These are not confirmed defects; they are honest current limitations recorded
 for follow-up planning.
 
-- Bulk move is not implemented; only single-tab move is available.
 - Configurable keybindings and a command palette are not implemented.
 - Platform/window-manager focus switching is not implemented; only Chromium
   browser-level window focus is requested.
@@ -626,12 +656,8 @@ tab-group vs window shape in Chromium `sessions`).
 
 ## Audit inventory — missing product features / gaps (not bugs)
 
-- Bulk move/reorder for multi-selected tabs is not implemented; `m` and `J/K`
-  operate on the selected tab only. Documented in Known limitations.
-- Visual mode does not execute `x`/`p`/`s`/`m`/`u` directly; users press `v` to
-  retain the range as marks and then act (or use Space marks). This is
-  deliberate current interaction rather than a mis-operation, but is a gap
-  versus full Vim-style operator-pending visual mode.
+- Bulk move/reorder and direct visual operators (`x`/`p`/`s`/`m`/`u`/`J`/`K`)
+  were completed in Milestone 6.4 (task track Milestone 7); see BUG-028.
 - No command palette, configurable keybindings, persisted settings, or direct
   focus-window keybinding (the protocol `focus_window` command is implemented
   in adapters but unused by the TUI because Enter activates+focuses the tab's

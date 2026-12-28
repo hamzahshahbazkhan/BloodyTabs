@@ -117,9 +117,40 @@ order and the selected sort mode breaks equal-score ties.
   actions.
 - The summary shows `TABS N of M tabs`, the active `SORT` mode, window count,
   selection count, source, and link state.
-- Rows show cursor, selection marker, pinned `★`, index, title, domain (wide),
+- Rows show cursor (`▸`), marker, pinned `★`, index, title, domain (wide),
   window short id (very wide), available-only memory/CPU columns, and status.
-  No fake metrics are ever displayed.
+  Visual-range markers are red `●`; independent Space marks are amber `●`
+  (red takes precedence where both apply). No fake metrics are ever displayed.
+
+## Visual range, marks and multi-tab actions
+
+- `v` enters visual mode at the current tab and shows `VISUAL` in the header.
+  `j`/`k`/arrows extend or shrink the range from the stable-ID anchor; `v`
+  exits while retaining the selected IDs as marks, and `Esc` cancels the visual
+  session while preserving pre-existing Space marks. `vv` with no movement
+  keeps only the current tab plus prior Space marks.
+- Visual selection is stored by stable tab ID, not visible row slot. Sorting,
+  filtering, tab replacement and browser index updates never silently drop or
+  retarget selected IDs, including IDs temporarily hidden by the current
+  filter. If an anchor or selected tab disappears externally, remaining IDs
+  stay selected and the anchor moves to the cursor or first surviving selected
+  tab; if every selected ID disappears, visual mode exits with a warning.
+- Visual actions work directly on the selected range: `x` close (confirmation
+  for multiple tabs), `p` pin/unpin, `s` discard eligible tabs, `m` move,
+  `u` undo, and `J`/`K` reorder. Space marks and visual range combine into one
+  effective selection without changing the distinction in the UI. After an
+  action finishes, selected tabs are automatically unselected and the UI
+  returns to base mode; selection remains visible during confirmation and
+  pending browser work.
+- Bulk close/pin/discard keep existing safety guards and report aggregate
+  success/failure/skip counts. Bulk move sends selected stable IDs in physical
+  source order to an existing window or, through one `move_tab_to_new_window`
+  followed by append moves, into a single newly created window. Bulk reorder
+  moves the selection in place while preserving relative order and never
+  crosses the pinned/unpinned boundary. Sequences run one pending browser
+  command at a time and wait for authoritative browser events; partial
+  failures, disappeared destinations and externally closed/moved tabs are
+  reported without false success or duplicate dispatch.
 
 ## Performance benchmark
 

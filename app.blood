@@ -192,12 +192,16 @@ priv fn draw_table_header(mut v: tui.View<Msg>, state: AppState, cols: Columns) 
 priv fn draw_tab_row(mut v: tui.View<Msg>, state: AppState, tab_index: u64, selected: bool, cols: Columns) {
     let th = v.theme()
     let row = state.rows[tab_index]
-    let marked = is_selected_tab(state, state.tabs[tab_index].id)
+    let tab_id = state.tabs[tab_index].id
+    let visual = is_visual_tab(state, tab_id)
+    let independent = is_marked_tab(state, tab_id)
+    let selected_marker = visual || independent
+    let marker_color = if visual { th.danger.foreground } else { th.warn.foreground }
     let hover_bg = if selected { tui.Color.default() } else { th.overlay }
     v.indexed(tab_index) { mut v =>
         v.row_keyed("row", width: .Fill, height: .fixed(1), gap: 1, padding: .x(1), selected: selected, hover_background: hover_bg) { mut v =>
             v.text(if selected { "▸" } else { " " }, width: .fixed(1), height: .fixed(1), foreground: th.accent.foreground, bold: true)
-            v.text(if marked { "●" } else { " " }, width: .fixed(1), height: .fixed(1), foreground: th.danger.foreground, bold: true)
+            v.text(if selected_marker { "●" } else { " " }, width: .fixed(1), height: .fixed(1), foreground: marker_color, bold: visual)
             if cols.show_pin {
                 v.text(if row.pinned { "★" } else { " " }, width: .fixed(1), height: .fixed(1), foreground: th.warn.foreground, bold: true)
             }
@@ -319,6 +323,9 @@ priv fn draw_footer(mut v: tui.View<Msg>, state: AppState) {
                 v.span(" selection", tui.Style { foreground: th.quiet.foreground })
             }
             key_hint(mut v, "j/k ↑↓", "extend", th)
+            key_hint(mut v, "x p s m", "act", th)
+            key_hint(mut v, "J/K", "reorder", th)
+            key_hint(mut v, "u", "undo", th)
             key_hint(mut v, "v", "keep", th)
             key_hint(mut v, "Esc", "cancel", th)
             key_hint(mut v, "n", "sort", th)
@@ -404,7 +411,7 @@ priv fn draw_help(mut v: tui.View<Msg>) {
             v.divider(foreground: th.border)
         }
         if content_rows >= 3u64 {
-            draw_help_line(mut v, "j / ↓", "Move selection down", th)
+            draw_help_line(mut v, "j / ↓", "Move selection down / extend visual range", th)
         }
         if content_rows >= 4u64 {
             draw_help_line(mut v, "k / ↑", "Move selection up", th)
@@ -413,16 +420,16 @@ priv fn draw_help(mut v: tui.View<Msg>) {
             draw_help_line(mut v, "Enter", "Activate selected tab", th)
         }
         if content_rows >= 6u64 {
-            draw_help_line(mut v, "x", "Close selected tab or marked tabs", th)
+            draw_help_line(mut v, "x", "Close selected tab or marked tabs / visual", th)
         }
         if content_rows >= 7u64 {
-            draw_help_line(mut v, "p", "Pin or unpin selected tab", th)
+            draw_help_line(mut v, "p", "Pin or unpin selected tab / marked", th)
         }
         if content_rows >= 8u64 {
-            draw_help_line(mut v, "m", "Move tab to another window", th)
+            draw_help_line(mut v, "m", "Move tab to another window (or selected tabs)", th)
         }
         if content_rows >= 9u64 {
-            draw_help_line(mut v, "J / K", "Move tab down/up in browser order", th)
+            draw_help_line(mut v, "J / K", "Move tab/selection down/up in browser order", th)
         }
         if content_rows >= 10u64 {
             draw_help_line(mut v, "s", "Discard eligible selected tab", th)
@@ -431,10 +438,10 @@ priv fn draw_help(mut v: tui.View<Msg>) {
             draw_help_line(mut v, "w", "Wake discarded selected tab", th)
         }
         if content_rows >= 12u64 {
-            draw_help_line(mut v, "Space", "Toggle multi-selection", th)
+            draw_help_line(mut v, "Space", "Toggle multi-selection mark", th)
         }
         if content_rows >= 13u64 {
-            draw_help_line(mut v, "v", "Visual selection mode (red dots)", th)
+            draw_help_line(mut v, "v", "Visual selection mode (red dots); x p s m u J/K", th)
         }
         if content_rows >= 14u64 {
             draw_help_line(mut v, "Esc", "Cancel interaction or clear selection", th)
@@ -510,7 +517,23 @@ priv fn draw_move_overlay(mut v: tui.View<Msg>, state: AppState) {
             v.text("Move tab to window", foreground: th.accent.foreground, bold: true)
         }
         if content_rows >= 2u64 {
-            let source = "Tab: ${state.move_source_title}"
+            let move_count = state.move_selected_ids.len()
+            let window_short = short_window_id(state.move_source_window)
+            let source = if move_count > 1u64 {
+                let label = "Tabs: "
+                std.text.push_u64(mut label, move_count)
+                label.push(" selected · Source: Window ")
+                label.push(window_short)
+                label.push(" · ")
+                label.push(state.move_source_title)
+                label
+            } else {
+                let label = "Tab: "
+                label.push(state.move_source_title)
+                label.push(" · Source: Window ")
+                label.push(window_short)
+                label
+            }
             v.text(source, width: .Fill, height: .fixed(1), cut: .Right, foreground: th.quiet.foreground)
         }
         if content_rows >= 3u64 {
@@ -524,9 +547,18 @@ priv fn draw_move_overlay(mut v: tui.View<Msg>, state: AppState) {
             for pos in start..end {
                 let target = state.move_targets[pos]
                 let chosen = pos == state.move_selected
+                let move_count = state.move_selected_ids.len()
+                let label = if target.is_new_window && move_count > 1u64 {
+                    let l = "＋ New Window ("
+                    std.text.push_u64(mut l, move_count)
+                    l.push(" tabs)")
+                    l
+                } else {
+                    target.label.clone()
+                }
                 v.row_keyed("move_target", width: .Fill, height: .fixed(1), padding: .x(1), gap: 1, background: if chosen { th.selected } else { th.overlay }) { mut v =>
                     v.text(if chosen { "▸" } else { " " }, width: .fixed(1), height: .fixed(1), foreground: th.accent.foreground, bold: true)
-                    v.text(target.label, width: .Fill, height: .fixed(1), cut: .Right, foreground: if chosen { th.text.foreground } else { th.text.foreground }, bold: chosen)
+                    v.text(label, width: .Fill, height: .fixed(1), cut: .Right, foreground: th.text.foreground, bold: chosen)
                 }
             }
         }
@@ -688,6 +720,27 @@ priv fn selected_ids_for_action(state: AppState) -> Vec<str> {
     ids
 }
 
+priv fn trigger_close(mut state: AppState) {
+    let ids = selected_ids_for_action(state)
+    if effective_selection_count(state) > 1u64 && ids.len() > 1u64 {
+        let _ = open_close_confirmation(mut state, ids)
+    } else {
+        let _ = dispatch_close_tabs(mut state, ids)
+    }
+}
+
+priv fn trigger_pin(mut state: AppState) {
+    let ids = selected_ids_for_action(state)
+    if effective_selection_count(state) > 0u64 {
+        match bulk_pin_target(state, ids) {
+            .Some(target) => { let _ = dispatch_pin_tabs(mut state, ids, .Some(target)); }
+            .None => set_status(mut state, .Error, "No selected tabs")
+        }
+    } else {
+        let _ = dispatch_pin_tabs(mut state, ids, .None)
+    }
+}
+
 pub fn handle_key(mut state: AppState, ev: terminal.Event) -> tui.Action {
     if is_ctrl_c(ev) {
         return .Quit
@@ -783,6 +836,28 @@ pub fn handle_key(mut state: AppState, ev: terminal.Event) -> tui.Action {
             if move_selection(mut state, 1i64) { .Redraw } else { .None }
         } else if key_is(ev, 'k') || key_is(ev, terminal.KEY_UP) {
             if move_selection(mut state, -1i64) { .Redraw } else { .None }
+        } else if key_is(ev, 'x') {
+            trigger_close(mut state)
+            .Redraw
+        } else if key_is(ev, 'p') {
+            trigger_pin(mut state)
+            .Redraw
+        } else if key_is(ev, 's') {
+            let ids = selected_ids_for_action(state)
+            let _ = dispatch_discard_tabs(mut state, ids)
+            .Redraw
+        } else if key_is(ev, 'm') {
+            let _ = open_move_overlay(mut state)
+            .Redraw
+        } else if key_is(ev, 'u') {
+            let _ = dispatch_restore_closed(mut state)
+            .Redraw
+        } else if key_is(ev, 'J') {
+            let _ = dispatch_reorder_selection(mut state, 1i64)
+            .Redraw
+        } else if key_is(ev, 'K') {
+            let _ = dispatch_reorder_selection(mut state, -1i64)
+            .Redraw
         } else if key_is(ev, 'n') {
             cycle_sort(mut state)
             .Redraw
@@ -814,10 +889,10 @@ pub fn handle_key(mut state: AppState, ev: terminal.Event) -> tui.Action {
         dispatch_restore_closed(mut state)
         .Redraw
     } else if key_is(ev, 'J') {
-        dispatch_reorder_selected(mut state, 1i64)
+        let _ = dispatch_reorder_selection(mut state, 1i64)
         .Redraw
     } else if key_is(ev, 'K') {
-        dispatch_reorder_selected(mut state, -1i64)
+        let _ = dispatch_reorder_selection(mut state, -1i64)
         .Redraw
     } else if key_is(ev, 'n') {
         cycle_sort(mut state)
@@ -830,23 +905,10 @@ pub fn handle_key(mut state: AppState, ev: terminal.Event) -> tui.Action {
         dispatch_activate(mut state, false)
         .Redraw
     } else if key_is(ev, 'x') {
-        let ids = selected_ids_for_action(state)
-        if effective_selection_count(state) > 1u64 && ids.len() > 1u64 {
-            open_close_confirmation(mut state, ids)
-        } else {
-            dispatch_close_tabs(mut state, ids)
-        }
+        trigger_close(mut state)
         .Redraw
     } else if key_is(ev, 'p') {
-        let ids = selected_ids_for_action(state)
-        if effective_selection_count(state) > 0u64 {
-            match bulk_pin_target(state, ids) {
-                .Some(target) => { let _ = dispatch_pin_tabs(mut state, ids, .Some(target)); }
-                .None => set_status(mut state, .Error, "No selected tabs")
-            }
-        } else {
-            let _ = dispatch_pin_tabs(mut state, ids, .None)
-        }
+        trigger_pin(mut state)
         .Redraw
     } else if key_is(ev, 'm') {
         open_move_overlay(mut state)

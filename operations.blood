@@ -32,6 +32,31 @@ pub enum PendingOutcome {
 }
 
 @derive(Copy, Eq, Show)
+pub enum MoveSequenceKind {
+    ExistingWindow,
+    NewWindow,
+    Reorder,
+}
+
+@derive(Eq, Show)
+pub struct MoveSequence {
+    pub id: u64
+    pub kind: MoveSequenceKind
+    pub remaining_ids: Vec<str>
+    pub member_ids: Vec<str>
+    pub total: u64
+    pub moved: u64
+    pub failed: u64
+    pub skipped: u64
+    pub destination_window: str
+    pub direction: i64
+    pub current_tab_id: str
+    pub pending_request_id: u64
+    pub cancel_reason: str
+    pub clear_selection: bool
+}
+
+@derive(Copy, Eq, Show)
 pub enum StatusKind {
     Info,
     Pending,
@@ -57,6 +82,8 @@ pub struct PendingOp {
     pub restore_has_result: bool
     pub restore_expected_ids: Vec<str>
     pub restore_observed_ids: Vec<str>
+    pub sequence_id: u64
+    pub clear_selection: bool
 }
 
 @derive(Copy, Eq, Show)
@@ -69,6 +96,7 @@ pub struct BulkBatch {
     pub ok: u64
     pub failed: u64
     pub skipped: u64
+    pub clear_selection: bool
 }
 
 @derive(Eq, Show)
@@ -96,6 +124,8 @@ priv fn pending_dummy() -> PendingOp {
         restore_has_result: false
         restore_expected_ids: Vec.with_capacity<str>(0u64)
         restore_observed_ids: Vec.with_capacity<str>(0u64)
+        sequence_id: 0u64
+        clear_selection: false
     }
 }
 
@@ -109,6 +139,7 @@ priv fn empty_batch() -> BulkBatch {
         ok: 0u64
         failed: 0u64
         skipped: 0u64
+        clear_selection: false
     }
 }
 
@@ -263,11 +294,37 @@ pub fn is_marked(state: AppState, tab_id: str) -> bool {
     state.marked.contains(tab_id)
 }
 
-pub fn is_selected_tab(state: AppState, tab_id: str) -> bool {
-    if state.marked.contains(tab_id) {
-        return true
-    }
+pub fn is_marked_tab(state: AppState, tab_id: str) -> bool {
+    state.marked.contains(tab_id)
+}
+
+pub fn is_visual_tab(state: AppState, tab_id: str) -> bool {
     state.visual_active && state.visual_selected.contains(tab_id)
+}
+
+pub fn clear_selection_state(mut state: AppState) {
+    state.marked.clear()
+    state.visual_active = false
+    state.visual_anchor_id = ""
+    state.visual_selected.clear()
+}
+
+priv fn maybe_clear_selection_after_ops(mut state: AppState, requested: bool) {
+    if requested && state.pending.len() == 0u64 && state.batches.len() == 0u64 && state.move_sequences.len() == 0u64 {
+        clear_selection_state(mut state)
+    }
+}
+
+priv fn all_tabs_pending_for(state: AppState, kind: OperationKind, ids: Vec<str>) -> bool {
+    if ids.len() == 0u64 {
+        return false
+    }
+    for tab_id in ids {
+        if !has_pending_for(state, kind, tab_id) {
+            return false
+        }
+    }
+    true
 }
 
 pub fn effective_selection_ids(state: AppState) -> Vec<str> {
@@ -302,6 +359,7 @@ pub fn prune_marked(mut state: AppState) {
         }
     }
     if state.visual_active {
+        let had_visual = state.visual_selected.len() > 0u64
         let j = 0u64
         while j < state.visual_selected.len() {
             let id = state.visual_selected[j]
@@ -311,19 +369,18 @@ pub fn prune_marked(mut state: AppState) {
                 j += 1u64
             }
         }
-        if state.visual_anchor_id.len() > 0u64 && find_tab_index(state, state.visual_anchor_id).is_none() {
+        if state.visual_selected.len() == 0u64 {
+            state.visual_active = false
+            state.visual_anchor_id = ""
+            if had_visual {
+                set_status(mut state, .Warning, "Visual selection cleared: tabs no longer exist")
+            }
+        } else if state.visual_anchor_id.len() > 0u64 && find_tab_index(state, state.visual_anchor_id).is_none() {
             match selected_tab_id(state) {
                 .Some(id) if state.visual_selected.contains(id) => {
                     state.visual_anchor_id = id
                 }
-                _ => if state.visual_selected.len() > 0u64 {
-                    state.visual_anchor_id = state.visual_selected[0u64].clone()
-                } else {
-                    match selected_tab_id(state) {
-                        .Some(id) => state.visual_anchor_id = id
-                        .None => state.visual_anchor_id = ""
-                    }
-                }
+                _ => state.visual_anchor_id = state.visual_selected[0u64].clone()
             }
         }
     }
@@ -359,25 +416,10 @@ pub fn sync_visual_after_rebuild(mut state: AppState) {
     if !state.visual_active {
         return
     }
-    let i = 0u64
-    while i < state.visual_selected.len() {
-        let id = state.visual_selected[i]
-        if !visible_contains_id(state, id) {
-            let _ = state.visual_selected.remove(i) ?? ""
-        } else {
-            i += 1u64
-        }
-    }
-    if state.visual_anchor_id.len() > 0u64 && find_tab_index(state, state.visual_anchor_id).is_none() {
-        match selected_tab_id(state) {
-            .Some(id) => state.visual_anchor_id = id
-            .None => if state.visual_selected.len() > 0u64 {
-                state.visual_anchor_id = state.visual_selected[0u64].clone()
-            } else {
-                state.visual_anchor_id = ""
-            }
-        }
-    }
+    // Selection is keyed by stable tab IDs and deliberately survives sorting
+    // and search/filter visibility changes. Externally removed tabs are pruned
+    // by prune_marked after browser events.
+    let _ = state
 }
 
 pub fn visual_cursor_moved(mut state: AppState) {
@@ -464,6 +506,32 @@ priv fn begin_pending(
     desired_index: u64,
     batch_id: u64,
 ) -> Option<u64> {
+    begin_pending_sequenced(
+        mut state,
+        move payload,
+        kind,
+        tab_id,
+        title,
+        desired_bool,
+        desired_window,
+        desired_index,
+        batch_id,
+        0u64,
+    )
+}
+
+priv fn begin_pending_sequenced(
+    mut state: AppState,
+    move payload: MessagePayload,
+    kind: OperationKind,
+    tab_id: str,
+    title: str,
+    desired_bool: bool,
+    desired_window: str,
+    desired_index: u64,
+    batch_id: u64,
+    sequence_id: u64,
+) -> Option<u64> {
     if !can_start_pending(state) {
         return .None
     }
@@ -491,6 +559,8 @@ priv fn begin_pending(
         restore_has_result: false
         restore_expected_ids: Vec.with_capacity<str>(0u64)
         restore_observed_ids: Vec.with_capacity<str>(0u64)
+        sequence_id
+        clear_selection: batch_id == 0u64 && sequence_id == 0u64 && (state.visual_active || state.marked.len() > 0u64)
     })
     state.outbound.push(Envelope {
         version: PROTOCOL_VERSION
@@ -512,6 +582,7 @@ priv fn new_batch(mut state: AppState, action: BulkAction, target_pin: bool, tot
         ok: 0u64
         failed: 0u64
         skipped: 0u64
+        clear_selection: state.visual_active || state.marked.len() > 0u64
     })
     id
 }
@@ -567,6 +638,7 @@ priv fn finalize_batch(mut state: AppState, index: u64) {
         StatusKind.Success
     }
     set_status(mut state, kind, msg)
+    maybe_clear_selection_after_ops(mut state, batch.clear_selection)
 }
 
 priv fn refresh_batch_status(mut state: AppState, batch_id: u64) {
@@ -634,6 +706,17 @@ priv fn finish_pending_at(
 ) {
     let op = state.pending.remove(index) ?? pending_dummy()
     let _ = request_tracker_complete(mut state.tracker, op.request_id)
+    if op.sequence_id != 0u64 {
+        handle_move_sequence_result(
+            mut state,
+            op.sequence_id,
+            op.tab_id,
+            op.expected_window,
+            outcome,
+            detail,
+        )
+        return
+    }
     if op.batch_id != 0u64 {
         let batch_index = match find_batch_index(state, op.batch_id) {
             .Some(i) => i
@@ -682,6 +765,7 @@ priv fn finish_pending_at(
             set_status(mut state, .Error, msg)
         }
     }
+    maybe_clear_selection_after_ops(mut state, op.clear_selection)
 }
 
 priv fn pending_index_by_request(state: AppState, request_id: u64) -> Option<u64> {
@@ -921,7 +1005,7 @@ pub fn apply_command_response(
         return
     }
     let op = state.pending[index]
-    if op.batch_id == 0u64 {
+    if op.batch_id == 0u64 && op.sequence_id == 0u64 {
         let msg = if op.kind is .Restore {
             if op.restore_is_window {
                 "Confirming restored window…"
@@ -960,6 +1044,7 @@ priv fn last_error_message(state: AppState) -> str {
 }
 
 pub fn fail_all_pending(mut state: AppState, detail: str) {
+    state.move_sequences.clear()
     while state.pending.len() > 0u64 {
         finish_pending_at(mut state, 0u64, .Failure, detail)
     }
@@ -1047,6 +1132,9 @@ pub fn dispatch_close_tabs(mut state: AppState, ids: Vec<str>) -> bool {
         set_status(mut state, .Error, "No tab selected")
         return true
     }
+    if all_tabs_pending_for(state, .Close, ids) {
+        return true
+    }
     let batch_id = if ids.len() > 1u64 { new_batch(mut state, .Close, false, ids.len()) } else { 0u64 }
     for tab_id in ids {
         let index = find_tab_index(state, tab_id)
@@ -1094,6 +1182,9 @@ pub fn dispatch_pin_tabs(mut state: AppState, ids: Vec<str>, target_override: Op
     }
     if ids.len() == 0u64 {
         set_status(mut state, .Error, "No tab selected")
+        return true
+    }
+    if all_tabs_pending_for(state, .Pin, ids) {
         return true
     }
     let batch_id = if ids.len() > 1u64 { new_batch(mut state, .Pin, false, ids.len()) } else { 0u64 }
@@ -1208,6 +1299,9 @@ pub fn dispatch_discard_tabs(mut state: AppState, ids: Vec<str>) -> bool {
         set_status(mut state, .Error, "No tab selected")
         return true
     }
+    if all_tabs_pending_for(state, .Discard, ids) {
+        return true
+    }
     let batch_id = if ids.len() > 1u64 { new_batch(mut state, .Discard, false, ids.len()) } else { 0u64 }
     for tab_id in ids {
         let index = match find_tab_index(state, tab_id) {
@@ -1266,6 +1360,10 @@ pub fn dispatch_move(mut state: AppState, tab_id: str, window_id: str, index: u6
     if !require_ready(mut state, .Move) {
         return true
     }
+    if has_active_move_sequence(state) {
+        set_status(mut state, .Info, "Move operation already pending")
+        return true
+    }
     let tab_index = match find_tab_index(state, tab_id) {
         .Some(i) => i
         .None => {
@@ -1311,6 +1409,10 @@ pub fn dispatch_move_to_new_window(mut state: AppState, tab_id: str) -> bool {
     if !require_ready(mut state, .NewWindow) {
         return true
     }
+    if has_active_move_sequence(state) {
+        set_status(mut state, .Info, "Move operation already pending")
+        return true
+    }
     let tab_index = match find_tab_index(state, tab_id) {
         .Some(i) => i
         .None => {
@@ -1339,17 +1441,558 @@ pub fn dispatch_move_to_new_window(mut state: AppState, tab_id: str) -> bool {
     true
 }
 
-pub fn dispatch_reorder_selected(mut state: AppState, delta: i64) -> bool {
-    if !require_ready(mut state, .Move) {
-        return true
-    }
-    let tab_id = match selected_tab_id(state) {
-        .Some(id) => id
-        .None => {
-            set_status(mut state, .Error, "No tab selected")
+pub fn has_active_move_sequence(state: AppState) -> bool {
+    state.move_sequences.len() > 0u64
+}
+
+priv fn state_has_window(state: AppState, window_id: str) -> bool {
+    for tab in state.tabs {
+        if tab.window_id == window_id {
             return true
         }
     }
+    false
+}
+
+priv fn count_tabs_in_window(state: AppState, window_id: str) -> u64 {
+    let count = 0u64
+    for tab in state.tabs {
+        if tab.window_id == window_id {
+            count += 1u64
+        }
+    }
+    count
+}
+
+priv fn compare_selection_physical(
+    rows: [TabRow],
+    tabs: [Tab],
+    left: u64,
+    right: u64,
+) -> Ordering {
+    let lr = rows[left].window_rank
+    let rr = rows[right].window_rank
+    if lr < rr { return .Less }
+    if lr > rr { return .Greater }
+    match (tabs[left].index, tabs[right].index) {
+        (.Some(li), .Some(ri)) => if li < ri {
+            .Less
+        } else if li > ri {
+            .Greater
+        } else if left < right {
+            .Less
+        } else if left > right {
+            .Greater
+        } else {
+            .Equal
+        }
+        (.Some(_), .None) => .Less
+        (.None, .Some(_)) => .Greater
+        (.None, .None) => if left < right { .Less } else if left > right { .Greater } else { .Equal }
+    }
+}
+
+pub fn selection_ids_physical_order(state: AppState, ids: Vec<str>) -> Vec<str> {
+    let indices: Vec<u64> = Vec.with_capacity<u64>(ids.len())
+    for id in ids {
+        match find_tab_index(state, id) {
+            .Some(i) => if !indices.contains(i) { indices.push(i) },
+            .None => ()
+        }
+    }
+    let rows: [TabRow] = state.rows.view_of()
+    let tabs: [Tab] = state.tabs.view_of()
+    indices.sort_by { (a: u64, b: u64) -> Ordering => compare_selection_physical(rows, tabs, a, b) }
+    let ordered: Vec<str> = Vec.with_capacity<str>(indices.len())
+    for i in indices {
+        ordered.push(state.tabs[i].id.clone())
+    }
+    ordered
+}
+
+priv fn empty_move_sequence() -> MoveSequence {
+    MoveSequence {
+        id: 0u64
+        kind: .Reorder
+        remaining_ids: Vec.with_capacity<str>(0u64)
+        member_ids: Vec.with_capacity<str>(0u64)
+        total: 0u64
+        moved: 0u64
+        failed: 0u64
+        skipped: 0u64
+        destination_window: ""
+        direction: 0i64
+        current_tab_id: ""
+        pending_request_id: 0u64
+        cancel_reason: ""
+        clear_selection: false
+    }
+}
+
+priv fn find_move_sequence_index(state: AppState, sequence_id: u64) -> Option<u64> {
+    for i in 0..state.move_sequences.len() {
+        if state.move_sequences[i].id == sequence_id {
+            return .Some(i)
+        }
+    }
+    .None
+}
+
+priv fn take_sequence_item(mut state: AppState, idx: u64) -> str {
+    state.move_sequences[idx].remaining_ids.remove(0u64) ?? ""
+}
+
+priv fn mark_sequence_skipped(mut state: AppState, idx: u64) -> bool {
+    let _ = take_sequence_item(mut state, idx)
+    state.move_sequences[idx].skipped += 1u64
+    true
+}
+
+priv fn mark_sequence_failed(mut state: AppState, idx: u64) -> bool {
+    let _ = take_sequence_item(mut state, idx)
+    state.move_sequences[idx].failed += 1u64
+    true
+}
+
+priv fn set_move_sequence_progress(mut state: AppState, sequence_id: u64) {
+    let idx = match find_move_sequence_index(state, sequence_id) {
+        .Some(index) => index
+        .None => return
+    }
+    let kind = state.move_sequences[idx].kind
+    let total = state.move_sequences[idx].total
+    let remaining = state.move_sequences[idx].remaining_ids.len()
+    let started = total - remaining
+    let msg = if kind is .NewWindow {
+        if state.move_sequences[idx].destination_window.len() == 0u64 {
+            let m = "Creating new window for selected tabs ("
+            std.text.push_u64(mut m, started)
+            m.push("/")
+            std.text.push_u64(mut m, total)
+            m.push(")…")
+            m
+        } else {
+            let m = "Moving tabs to new window ("
+            std.text.push_u64(mut m, started)
+            m.push("/")
+            std.text.push_u64(mut m, total)
+            m.push(")…")
+            m
+        }
+    } else if kind is .Reorder {
+        let m = "Reordering selected tabs ("
+        std.text.push_u64(mut m, started)
+        m.push("/")
+        std.text.push_u64(mut m, total)
+        m.push(")…")
+        m
+    } else {
+        let m = "Moving selected tabs ("
+        std.text.push_u64(mut m, started)
+        m.push("/")
+        std.text.push_u64(mut m, total)
+        m.push(")…")
+        m
+    }
+    set_status(mut state, .Pending, msg)
+}
+
+priv fn finalize_move_sequence(mut state: AppState, idx: u64) {
+    let seq = state.move_sequences.remove(idx) ?? empty_move_sequence()
+    let msg = ""
+    if seq.kind is .ExistingWindow {
+        msg.push("Moved ")
+        std.text.push_u64(mut msg, seq.moved)
+        if seq.moved != seq.total {
+            msg.push(" of ")
+            std.text.push_u64(mut msg, seq.total)
+        }
+        msg.push(" ")
+        if seq.total == 1u64 { msg.push("tab") } else { msg.push("tabs") }
+    } else if seq.kind is .NewWindow {
+        msg.push("Moved ")
+        std.text.push_u64(mut msg, seq.moved)
+        if seq.moved != seq.total {
+            msg.push(" of ")
+            std.text.push_u64(mut msg, seq.total)
+        }
+        msg.push(" ")
+        if seq.total == 1u64 { msg.push("tab") } else { msg.push("tabs") }
+        msg.push(" to new window")
+    } else {
+        msg.push("Moved ")
+        std.text.push_u64(mut msg, seq.moved)
+        if seq.moved != seq.total {
+            msg.push(" of ")
+            std.text.push_u64(mut msg, seq.total)
+        }
+        msg.push(" ")
+        if seq.total == 1u64 { msg.push("tab") } else { msg.push("tabs") }
+        if seq.direction > 0i64 { msg.push(" down") } else { msg.push(" up") }
+    }
+    if seq.failed > 0u64 {
+        msg.push(" · ")
+        std.text.push_u64(mut msg, seq.failed)
+        msg.push(" failed")
+    }
+    if seq.skipped > 0u64 {
+        msg.push(" · ")
+        std.text.push_u64(mut msg, seq.skipped)
+        msg.push(" skipped")
+    }
+    if seq.cancel_reason.len() > 0u64 {
+        msg.push(" · ")
+        msg.push(seq.cancel_reason)
+    }
+    let status_kind = if seq.failed > 0u64 {
+        StatusKind.Error
+    } else if seq.skipped > 0u64 || seq.cancel_reason.len() > 0u64 {
+        StatusKind.Warning
+    } else {
+        StatusKind.Success
+    }
+    set_status(mut state, status_kind, msg)
+    maybe_clear_selection_after_ops(mut state, seq.clear_selection)
+}
+
+priv fn handle_move_sequence_result(
+    mut state: AppState,
+    sequence_id: u64,
+    tab_id: str,
+    observed_window: str,
+    outcome: PendingOutcome,
+    detail: str,
+) {
+    let _ = detail
+    let idx = match find_move_sequence_index(state, sequence_id) {
+        .Some(index) => index
+        .None => return
+    }
+    state.move_sequences[idx].current_tab_id = ""
+    state.move_sequences[idx].pending_request_id = 0u64
+    match outcome {
+        .Success => {
+            state.move_sequences[idx].moved += 1u64
+            if state.move_sequences[idx].kind is .NewWindow && state.move_sequences[idx].destination_window.len() == 0u64 {
+                let new_window = if observed_window.len() > 0u64 {
+                    observed_window.clone()
+                } else {
+                    match find_tab_index(state, tab_id) {
+                        .Some(tab_index) => state.tabs[tab_index].window_id.clone()
+                        .None => ""
+                    }
+                }
+                state.move_sequences[idx].destination_window = new_window
+            }
+        }
+        .Failure => {
+            state.move_sequences[idx].failed += 1u64
+        }
+        .Skipped => {
+            state.move_sequences[idx].skipped += 1u64
+        }
+    }
+    advance_move_sequence(mut state, sequence_id)
+}
+
+priv fn advance_move_sequence(mut state: AppState, sequence_id: u64) {
+    while true {
+        let idx = match find_move_sequence_index(state, sequence_id) {
+            .Some(index) => index
+            .None => return
+        }
+        if state.move_sequences[idx].remaining_ids.len() == 0u64 {
+            finalize_move_sequence(mut state, idx)
+            return
+        }
+        if state.move_sequences[idx].current_tab_id.len() > 0u64 {
+            return
+        }
+        if !state.connected {
+            let remaining = state.move_sequences[idx].remaining_ids.len()
+            state.move_sequences[idx].skipped += remaining
+            state.move_sequences[idx].remaining_ids.clear()
+            state.move_sequences[idx].cancel_reason = "browser disconnected"
+            continue
+        }
+        let kind = state.move_sequences[idx].kind
+        let destination = state.move_sequences[idx].destination_window.clone()
+        if (kind is .ExistingWindow || kind is .NewWindow) && destination.len() > 0u64 && !state_has_window(state, destination) {
+            let remaining = state.move_sequences[idx].remaining_ids.len()
+            state.move_sequences[idx].skipped += remaining
+            state.move_sequences[idx].remaining_ids.clear()
+            state.move_sequences[idx].cancel_reason = "destination window closed"
+            continue
+        }
+        let tab_id = state.move_sequences[idx].remaining_ids[0u64].clone()
+
+        if kind is .NewWindow && destination.len() == 0u64 {
+            let tab_index = match find_tab_index(state, tab_id) {
+                .Some(index) => index
+                .None => {
+                    let _ = mark_sequence_failed(mut state, idx)
+                    continue
+                }
+            }
+            if has_pending_for(state, .Move, tab_id) || has_pending_for(state, .NewWindow, tab_id) {
+                let _ = mark_sequence_skipped(mut state, idx)
+                continue
+            }
+            let source_window = state.tabs[tab_index].window_id.clone()
+            let title = tab_title(state, tab_id)
+            let request = begin_pending_sequenced(
+                mut state,
+                .MoveTabToNewWindow { tab_id: tab_id.clone() },
+                .NewWindow,
+                tab_id.clone(),
+                title,
+                false,
+                source_window,
+                0u64,
+                0u64,
+                sequence_id,
+            )
+            match request {
+                .Some(request_id) => {
+                    let _ = take_sequence_item(mut state, idx)
+                    state.move_sequences[idx].current_tab_id = tab_id
+                    state.move_sequences[idx].pending_request_id = request_id
+                    set_move_sequence_progress(mut state, sequence_id)
+                    return
+                }
+                .None => {
+                    let remaining = state.move_sequences[idx].remaining_ids.len()
+                    state.move_sequences[idx].skipped += remaining
+                    state.move_sequences[idx].remaining_ids.clear()
+                    state.move_sequences[idx].cancel_reason = "too many pending operations"
+                    continue
+                }
+            }
+        }
+
+        if kind is .Reorder {
+            let tab_index = match find_tab_index(state, tab_id) {
+                .Some(index) => index
+                .None => {
+                    let _ = mark_sequence_failed(mut state, idx)
+                    continue
+                }
+            }
+            let current_index = match state.tabs[tab_index].index {
+                .Some(index) => index
+                .None => {
+                    let _ = mark_sequence_failed(mut state, idx)
+                    continue
+                }
+            }
+            let current_window = state.tabs[tab_index].window_id.clone()
+            let direction = state.move_sequences[idx].direction
+            let target_i = current_index.to_i64() + direction
+            if target_i < 0i64 {
+                let _ = mark_sequence_skipped(mut state, idx)
+                continue
+            }
+            let target_index = target_i.to_u64()
+            let neighbor = 0u64
+            let found = for i in 0..state.tabs.len() {
+                if i != tab_index && state.tabs[i].window_id == current_window && state.tabs[i].index == .Some(target_index) {
+                    neighbor = i
+                    break true
+                }
+            } else {
+                false
+            }
+            if !found {
+                let _ = mark_sequence_skipped(mut state, idx)
+                continue
+            }
+            let neighbor_id = state.tabs[neighbor].id.clone()
+            if state.move_sequences[idx].member_ids.contains(neighbor_id) {
+                let _ = mark_sequence_skipped(mut state, idx)
+                continue
+            }
+            let tab_pinned = state.tabs[tab_index].pinned == .Some(true)
+            let neighbor_pinned = state.tabs[neighbor].pinned == .Some(true)
+            if tab_pinned != neighbor_pinned {
+                let _ = mark_sequence_skipped(mut state, idx)
+                continue
+            }
+            if has_pending_for(state, .Move, tab_id) || has_pending_for(state, .NewWindow, tab_id) {
+                let _ = mark_sequence_skipped(mut state, idx)
+                continue
+            }
+            let title = tab_title(state, tab_id)
+            let request = begin_pending_sequenced(
+                mut state,
+                .MoveTab { tab_id: tab_id.clone(), window_id: current_window.clone(), index: target_index },
+                .Move,
+                tab_id.clone(),
+                title,
+                false,
+                current_window,
+                target_index,
+                0u64,
+                sequence_id,
+            )
+            match request {
+                .Some(request_id) => {
+                    let _ = take_sequence_item(mut state, idx)
+                    state.move_sequences[idx].current_tab_id = tab_id
+                    state.move_sequences[idx].pending_request_id = request_id
+                    set_move_sequence_progress(mut state, sequence_id)
+                    return
+                }
+                .None => {
+                    let remaining = state.move_sequences[idx].remaining_ids.len()
+                    state.move_sequences[idx].skipped += remaining
+                    state.move_sequences[idx].remaining_ids.clear()
+                    state.move_sequences[idx].cancel_reason = "too many pending operations"
+                    continue
+                }
+            }
+        }
+
+        // Existing-window move, or moving subsequent tabs into a newly created window.
+        let tab_index = match find_tab_index(state, tab_id) {
+            .Some(index) => index
+            .None => {
+                let _ = mark_sequence_failed(mut state, idx)
+                continue
+            }
+        }
+        if state.tabs[tab_index].window_id == destination {
+            let _ = mark_sequence_skipped(mut state, idx)
+            continue
+        }
+        if has_pending_for(state, .Move, tab_id) || has_pending_for(state, .NewWindow, tab_id) {
+            let _ = mark_sequence_skipped(mut state, idx)
+            continue
+        }
+        let dest_count = count_tabs_in_window(state, destination)
+        let title = tab_title(state, tab_id)
+        let request = begin_pending_sequenced(
+            mut state,
+            .MoveTab { tab_id: tab_id.clone(), window_id: destination.clone(), index: dest_count },
+            .Move,
+            tab_id.clone(),
+            title,
+            false,
+            destination,
+            dest_count,
+            0u64,
+            sequence_id,
+        )
+        match request {
+            .Some(request_id) => {
+                let _ = take_sequence_item(mut state, idx)
+                state.move_sequences[idx].current_tab_id = tab_id
+                state.move_sequences[idx].pending_request_id = request_id
+                set_move_sequence_progress(mut state, sequence_id)
+                return
+            }
+            .None => {
+                let remaining = state.move_sequences[idx].remaining_ids.len()
+                state.move_sequences[idx].skipped += remaining
+                state.move_sequences[idx].remaining_ids.clear()
+                state.move_sequences[idx].cancel_reason = "too many pending operations"
+                continue
+            }
+        }
+    }
+}
+
+priv fn start_move_sequence(
+    mut state: AppState,
+    kind: MoveSequenceKind,
+    ids: Vec<str>,
+    destination_window: str,
+    direction: i64,
+) -> bool {
+    let ordered = selection_ids_physical_order(state, ids)
+    if ordered.len() == 0u64 {
+        set_status(mut state, .Error, "No tab selected")
+        return true
+    }
+    let sequence_ids = ordered.clone()
+    if kind is .Reorder && direction > 0i64 {
+        let reversed: Vec<str> = Vec.with_capacity<str>(ordered.len())
+        for i in 0..ordered.len() {
+            reversed.push(ordered[ordered.len() - 1u64 - i].clone())
+        }
+        ordered.clear()
+        for id in reversed {
+            ordered.push(id.clone())
+        }
+    }
+    let sequence_id = state.next_move_sequence_id
+    state.next_move_sequence_id += 1u64
+    let clear_selection = state.visual_active || state.marked.len() > 0u64
+    state.move_sequences.push(MoveSequence {
+        id: sequence_id
+        kind
+        remaining_ids: ordered.clone()
+        member_ids: sequence_ids
+        total: ordered.len()
+        moved: 0u64
+        failed: 0u64
+        skipped: 0u64
+        destination_window: destination_window.clone()
+        direction
+        current_tab_id: ""
+        pending_request_id: 0u64
+        cancel_reason: ""
+        clear_selection
+    })
+    advance_move_sequence(mut state, sequence_id)
+    true
+}
+
+pub fn dispatch_move_tabs_existing(mut state: AppState, ids: Vec<str>, window_id: str) -> bool {
+    if !require_ready(mut state, .Move) {
+        return true
+    }
+    if ids.len() == 0u64 {
+        set_status(mut state, .Error, "No tab selected")
+        return true
+    }
+    if has_active_move_sequence(state) {
+        set_status(mut state, .Info, "Move operation already pending")
+        return true
+    }
+    if !state_has_window(state, window_id) {
+        set_status(mut state, .Error, "Move failed: destination window no longer exists")
+        return true
+    }
+    if ids.len() == 1u64 {
+        let dest_count = count_tabs_in_window(state, window_id)
+        return dispatch_move(mut state, ids[0u64].clone(), window_id, dest_count)
+    }
+    start_move_sequence(mut state, .ExistingWindow, ids, window_id, 0i64)
+}
+
+pub fn dispatch_move_tabs_new_window(mut state: AppState, ids: Vec<str>) -> bool {
+    if !require_ready(mut state, .NewWindow) {
+        return true
+    }
+    if ids.len() == 0u64 {
+        set_status(mut state, .Error, "No tab selected")
+        return true
+    }
+    if has_active_move_sequence(state) {
+        set_status(mut state, .Info, "Move operation already pending")
+        return true
+    }
+    if !operation_supported(state, .Move) {
+        set_status(mut state, .Error, "This browser does not support moving tabs")
+        return true
+    }
+    if ids.len() == 1u64 {
+        return dispatch_move_to_new_window(mut state, ids[0u64].clone())
+    }
+    start_move_sequence(mut state, .NewWindow, ids, "", 0i64)
+}
+
+priv fn dispatch_reorder_single(mut state: AppState, tab_id: str, delta: i64) -> bool {
     let tab_index = match find_tab_index(state, tab_id) {
         .Some(i) => i
         .None => {
@@ -1365,12 +2008,7 @@ pub fn dispatch_reorder_selected(mut state: AppState, delta: i64) -> bool {
         }
     }
     let window_id = state.tabs[tab_index].window_id.clone()
-    let count = 0u64
-    for tab in state.tabs {
-        if tab.window_id == window_id {
-            count += 1u64
-        }
-    }
+    let count = count_tabs_in_window(state, window_id)
     let target_i = current_index.to_i64() + delta
     if target_i < 0i64 || target_i >= count.to_i64() {
         set_status(mut state, .Info, "Tab is already at the window edge")
@@ -1401,6 +2039,45 @@ pub fn dispatch_reorder_selected(mut state: AppState, delta: i64) -> bool {
         return true
     }
     dispatch_move(mut state, tab_id, window_id, target)
+}
+
+pub fn dispatch_reorder_selected(mut state: AppState, delta: i64) -> bool {
+    if !require_ready(mut state, .Move) {
+        return true
+    }
+    let tab_id = match selected_tab_id(state) {
+        .Some(id) => id
+        .None => {
+            set_status(mut state, .Error, "No tab selected")
+            return true
+        }
+    }
+    dispatch_reorder_single(mut state, tab_id, delta)
+}
+
+pub fn dispatch_reorder_selection(mut state: AppState, delta: i64) -> bool {
+    if !require_ready(mut state, .Move) {
+        return true
+    }
+    if has_active_move_sequence(state) {
+        set_status(mut state, .Info, "Move operation already pending")
+        return true
+    }
+    let selected = effective_selection_ids(state)
+    if selected.len() == 0u64 {
+        let tab_id = match selected_tab_id(state) {
+            .Some(id) => id,
+            .None => {
+                set_status(mut state, .Error, "No tab selected")
+                return true
+            }
+        }
+        return dispatch_reorder_single(mut state, tab_id, delta)
+    }
+    if selected.len() == 1u64 {
+        return dispatch_reorder_single(mut state, selected[0u64].clone(), delta)
+    }
+    start_move_sequence(mut state, .Reorder, selected, "", delta)
 }
 
 pub fn dispatch_restore_closed(mut state: AppState) -> bool {
@@ -1506,14 +2183,34 @@ pub fn open_move_overlay(mut state: AppState) -> bool {
     if !require_ready(mut state, .Move) {
         return true
     }
-    let tab_id = match selected_tab_id(state) {
-        .Some(id) => id
-        .None => {
-            set_status(mut state, .Error, "No tab selected")
-            return true
+    if has_active_move_sequence(state) {
+        set_status(mut state, .Info, "Move operation already pending")
+        return true
+    }
+    let selected = effective_selection_ids(state)
+    let raw_ids: Vec<str> = Vec.with_capacity<str>(selected.len() + 1u64)
+    for id in selected {
+        raw_ids.push(id.clone())
+    }
+    if raw_ids.len() == 0u64 {
+        match selected_tab_id(state) {
+            .Some(id) => raw_ids.push(id),
+            .None => {
+                set_status(mut state, .Error, "No tab selected")
+                return true
+            }
         }
     }
-    let index = match find_tab_index(state, tab_id) {
+    let ids = selection_ids_physical_order(state, raw_ids)
+    if ids.len() == 0u64 {
+        set_status(mut state, .Error, "No tab selected")
+        return true
+    }
+    let source_id = match selected_tab_id(state) {
+        .Some(id) if ids.contains(id) => id,
+        _ => ids[0u64].clone()
+    }
+    let index = match find_tab_index(state, source_id) {
         .Some(i) => i
         .None => {
             set_status(mut state, .Error, "No tab selected")
@@ -1521,19 +2218,28 @@ pub fn open_move_overlay(mut state: AppState) -> bool {
         }
     }
     let source_window = state.tabs[index].window_id.clone()
-    let source_title = tab_title(state, tab_id)
+    let source_title = tab_title(state, source_id)
     let targets = build_move_targets(state, source_window)
     if targets.len() == 0u64 {
         set_status(mut state, .Error, "No destination windows available")
         return true
     }
+    let count = ids.len()
     state.move_open = true
-    state.move_source_id = tab_id
+    state.move_source_id = source_id
     state.move_source_title = source_title
     state.move_source_window = source_window
+    state.move_selected_ids = ids
     state.move_targets = move targets
     state.move_selected = 0u64
-    set_status(mut state, .Info, "Choose destination window · Enter move · Esc cancel")
+    if count > 1u64 {
+        let msg = "Choose destination for "
+        std.text.push_u64(mut msg, count)
+        msg.push(" tabs · Enter move · Esc cancel")
+        set_status(mut state, .Info, msg)
+    } else {
+        set_status(mut state, .Info, "Choose destination window · Enter move · Esc cancel")
+    }
     true
 }
 
@@ -1542,6 +2248,7 @@ pub fn close_move_overlay(mut state: AppState) {
     state.move_source_id = ""
     state.move_source_title = ""
     state.move_source_window = ""
+    state.move_selected_ids.clear()
     state.move_targets.clear()
     state.move_selected = 0u64
 }
@@ -1570,12 +2277,29 @@ pub fn refresh_move_targets(mut state: AppState) {
     if !state.move_open {
         return
     }
+    let i = 0u64
+    while i < state.move_selected_ids.len() {
+        if find_tab_index(state, state.move_selected_ids[i]).is_none() {
+            let _ = state.move_selected_ids.remove(i) ?? ""
+        } else {
+            i += 1u64
+        }
+    }
+    if state.move_selected_ids.len() == 0u64 {
+        close_move_overlay(mut state)
+        set_status(mut state, .Error, "Move cancelled: selected tabs closed")
+        return
+    }
+    if find_tab_index(state, state.move_source_id).is_none() {
+        state.move_source_id = state.move_selected_ids[0u64].clone()
+        state.move_source_title = tab_title(state, state.move_source_id)
+    }
     let source_id = state.move_source_id.clone()
     let source_index = match find_tab_index(state, source_id) {
         .Some(index) => index
         .None => {
             close_move_overlay(mut state)
-            set_status(mut state, .Error, "Move cancelled: tab closed")
+            set_status(mut state, .Error, "Move cancelled: selected tabs closed")
             return
         }
     }
@@ -1626,22 +2350,31 @@ pub fn confirm_move_overlay(mut state: AppState) -> bool {
         set_status(mut state, .Error, "Move failed: no destination window selected")
         return true
     }
-    let tab_id = state.move_source_id.clone()
+    let ids = state.move_selected_ids.clone()
+    let fallback_id = state.move_source_id.clone()
     let target = state.move_targets[state.move_selected]
     let window_id = target.window_id.clone()
     let is_new_window = target.is_new_window
     close_move_overlay(mut state)
-    if is_new_window {
-        dispatch_move_to_new_window(mut state, tab_id)
+    if ids.len() == 0u64 {
+        if fallback_id.len() == 0u64 {
+            set_status(mut state, .Error, "Move failed: no tab selected")
+            return true
+        }
+        if is_new_window {
+            dispatch_move_to_new_window(mut state, fallback_id)
+            return true
+        }
+        let dest_count = count_tabs_in_window(state, window_id)
+        dispatch_move(mut state, fallback_id, window_id, dest_count)
         return true
     }
-    let dest_count = 0u64
-    for tab in state.tabs {
-        if tab.window_id == window_id {
-            dest_count += 1u64
-        }
+    if is_new_window {
+        dispatch_move_tabs_new_window(mut state, ids)
+        return true
     }
-    dispatch_move(mut state, tab_id, window_id, dest_count)
+    dispatch_move_tabs_existing(mut state, ids, window_id)
+    true
 }
 
 pub fn clear_marked(mut state: AppState) -> bool {

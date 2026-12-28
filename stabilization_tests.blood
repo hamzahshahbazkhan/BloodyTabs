@@ -197,14 +197,22 @@ test "visual mode boundaries, empty results, and Enter twice behavior are stable
     state.query = ""
     rebuild_visible(mut state)
 
-    // Filtering to nothing while visual is active clears the range safely.
+    // Filtering hides the selected row without silently discarding its stable ID.
     assert stab_press(mut state, 'v') == .Redraw
     assert state.visual_active
+    assert state.visual_selected == ["tab-11"]
     state.query = "no-such-tab"
     rebuild_visible(mut state)
-    assert state.visual_selected.len() == 0u64
-    assert stab_press(mut state, 'v') == .Redraw
+    assert state.visible.len() == 0u64
+    assert state.visual_active
+    assert state.visual_selected == ["tab-11"]
+    state.query = ""
+    rebuild_visible(mut state)
+    assert state.visual_selected == ["tab-11"]
+    assert (is_marked_tab(state, "tab-11") || is_visual_tab(state, "tab-11"))
+    assert stab_press(mut state, terminal.KEY_ESCAPE) == .Redraw
     assert !state.visual_active
+    assert state.visual_selected.len() == 0u64
     assert state.marked.len() == 0u64
 }
 
@@ -221,16 +229,20 @@ test "visual selection survives sorting and replacement, and filtering selects n
     assert state.visual_anchor_id == "tab-1"
     assert state.selected_id == "tab-2"
 
-    // Filtering hides tab-1 (anchor); no unrelated result becomes selected.
+    // Filtering hides tab-1 (anchor) without discarding selected stable IDs;
+    // no unrelated result becomes selected.
     state.query = "rust"
     rebuild_visible(mut state)
     assert state.visible.len() == 1u64
-    assert state.visual_selected.len() == 0u64
-    assert !is_selected_tab(state, "tab-12")
-    // The anchor tab itself still exists; clearing restores no phantom selection.
+    assert state.visual_selected.len() == 2u64
+    assert state.visual_selected.contains("tab-1")
+    assert state.visual_selected.contains("tab-2")
+    assert !(is_marked_tab(state, "tab-12") || is_visual_tab(state, "tab-12"))
     state.query = ""
     rebuild_visible(mut state)
-    assert state.visual_selected.len() == 0u64
+    assert state.visual_selected.len() == 2u64
+    assert state.visual_selected.contains("tab-1")
+    assert state.visual_selected.contains("tab-2")
 
     // A replacement event remaps visual anchor and selected ids.
     assert state.visual_active
@@ -254,7 +266,7 @@ test "visual selection survives sorting and replacement, and filtering selects n
     }
     assert apply_envelope(mut state, move closed)
     assert !state.visual_selected.contains(old_anchor)
-    assert !is_selected_tab(state, old_anchor)
+    assert !(is_marked_tab(state, old_anchor) || is_visual_tab(state, old_anchor))
     assert state.visual_active
     assert state.visual_anchor_id != old_anchor
 }
@@ -1005,4 +1017,190 @@ test "late close event for replaced id resolves alias and closes replacement tab
     assert find_tab_index(state, "tab-3").is_none()
     assert find_tab_index(state, "tab-3-new").is_none()
     assert state.tabs.len() == 11u64
+}
+
+test "visual range and independent Space marks remain distinct and vv selects one" {
+    let state = stab_state()
+    assert stab_press(mut state, ' ') == .Redraw
+    assert state.marked == ["tab-1"]
+    assert is_marked_tab(state, "tab-1")
+    assert !is_visual_tab(state, "tab-1")
+    assert select_row(mut state, 2u64)
+    assert stab_press(mut state, 'v') == .Redraw
+    assert state.visual_selected == ["tab-3"]
+    assert is_visual_tab(state, "tab-3")
+    assert !is_marked_tab(state, "tab-3")
+    assert is_marked_tab(state, "tab-1")
+    assert !is_visual_tab(state, "tab-1")
+    assert stab_press(mut state, 'j') == .Redraw
+    assert state.visual_selected == ["tab-3", "tab-4"]
+    assert stab_press(mut state, terminal.KEY_ESCAPE) == .Redraw
+    assert !state.visual_active
+    assert state.visual_selected.len() == 0u64
+    assert state.marked == ["tab-1"]
+    assert is_marked_tab(state, "tab-1")
+
+    // vv with no prior marks selects only the current tab.
+    let fresh = stab_state()
+    assert select_row(mut fresh, 3u64)
+    assert stab_press(mut fresh, 'v') == .Redraw
+    assert stab_press(mut fresh, 'v') == .Redraw
+    assert !fresh.visual_active
+    assert fresh.marked == ["tab-4"]
+}
+
+test "external closure during visual selection keeps remaining IDs and exits when empty" {
+    let state = stab_state()
+    assert stab_press(mut state, ' ') == .Redraw // independent mark tab-1
+    assert select_row(mut state, 2u64) // tab-3
+    assert stab_press(mut state, 'v') == .Redraw
+    assert stab_press(mut state, 'j') == .Redraw
+    assert state.visual_selected == ["tab-3", "tab-4"]
+    let close_one = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabClosed { tab_id: "tab-3" }
+    }
+    assert apply_envelope(mut state, move close_one)
+    assert state.visual_active
+    assert state.visual_selected == ["tab-4"]
+    assert state.visual_anchor_id == "tab-4"
+    assert state.marked == ["tab-1"]
+    let close_two = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabClosed { tab_id: "tab-4" }
+    }
+    assert apply_envelope(mut state, move close_two)
+    assert !state.visual_active
+    assert state.visual_selected.len() == 0u64
+    assert state.visual_anchor_id == ""
+    assert state.status_message.contains("Visual selection cleared")
+    assert state.marked == ["tab-1"]
+}
+
+test "external move during pending bulk reorder cannot falsely confirm" {
+    let tabs: Vec<Tab> = Vec.with_capacity<Tab>(4u64)
+    tabs.push(stab_tab("a", "window-1", 0u64, "Alpha", false, true))
+    tabs.push(stab_tab("b", "window-1", 1u64, "Beta", false, false))
+    tabs.push(stab_tab("c", "window-1", 2u64, "Gamma", false, false))
+    tabs.push(stab_tab("d", "window-1", 3u64, "Delta", false, false))
+    let state = stab_custom_state(move tabs)
+    state.marked.push("b")
+    state.marked.push("c")
+    assert stab_press_shift(mut state, 'J') == .Redraw
+    assert state.pending.len() == 1u64
+    let req1 = state.pending[0].request_id
+    // First command moves c down to index 3.
+    let moved_c = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabMoved { tab_id: "c", window_id: "window-1", index: 3u64 }
+    }
+    assert apply_envelope(mut state, move moved_c)
+    let resp1 = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .CommandResponse { ok: true, message: .None }
+        request_id: .Some(req1)
+    }
+    assert apply_envelope(mut state, move resp1)
+    // Second command targets b -> index 2.
+    assert state.pending.len() == 1u64
+    assert state.pending[0].tab_id == "b"
+    assert state.pending[0].desired_index == 2u64
+    let req2 = state.pending[0].request_id
+    // External move moves b to index 0 in the source window.
+    let external = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabMoved { tab_id: "b", window_id: "window-1", index: 0u64 }
+    }
+    assert apply_envelope(mut state, move external)
+    assert state.pending.len() == 1u64
+    assert !state.pending[0].event_confirmed
+    assert state.pending[0].desired_index == 2u64
+    // Correlated success response alone must not confirm the wrong position.
+    let resp2 = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .CommandResponse { ok: true, message: .None }
+        request_id: .Some(req2)
+    }
+    assert apply_envelope(mut state, move resp2)
+    assert state.pending.len() == 1u64
+    assert !state.pending[0].event_confirmed
+    assert state.status_kind == .Pending
+    assert state.status_message.contains("Reordering selected tabs (2/2)")
+    // The actual target event confirms and completes the sequence.
+    let actual = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabMoved { tab_id: "b", window_id: "window-1", index: 2u64 }
+    }
+    assert apply_envelope(mut state, move actual)
+    assert state.pending.len() == 0u64
+    assert state.move_sequences.len() == 0u64
+    assert state.tabs.len() == 4u64
+    assert state.marked.len() == 0u64
+    assert !state.visual_active
+    assert state.status_kind == .Success
+    assert state.status_message == "Moved 2 tabs down"
+    let b_index = match find_tab_index(state, "b") { .Some(i) => i, .None => 0u64 }
+    let c_index = match find_tab_index(state, "c") { .Some(i) => i, .None => 0u64 }
+    assert state.tabs[b_index].index == .Some(2u64)
+    assert state.tabs[c_index].index == .Some(3u64)
+}
+
+test "external move during pending bulk move preserves target and final order" {
+    let state = stab_state()
+    state.marked.push("tab-3")
+    state.marked.push("tab-4")
+    assert dispatch_move_tabs_existing(
+        mut state,
+        state.marked.clone(),
+        MOCK_WINDOW_SECONDARY,
+    )
+    assert state.pending.len() == 1u64
+    let req1 = state.pending[0].request_id
+    let moved_first = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabMoved { tab_id: "tab-3", window_id: MOCK_WINDOW_SECONDARY, index: 4u64 }
+    }
+    assert apply_envelope(mut state, move moved_first)
+    let resp1 = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .CommandResponse { ok: true, message: .None }
+        request_id: .Some(req1)
+    }
+    assert apply_envelope(mut state, move resp1)
+    assert state.pending.len() == 1u64
+    assert state.pending[0].tab_id == "tab-4"
+    assert state.pending[0].desired_window == MOCK_WINDOW_SECONDARY
+    assert state.pending[0].desired_index == 5u64
+    let req2 = state.pending[0].request_id
+    // External movement of tab-4 within its source window.
+    let external = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabMoved { tab_id: "tab-4", window_id: MOCK_WINDOW_PRIMARY, index: 0u64 }
+    }
+    assert apply_envelope(mut state, move external)
+    assert state.pending.len() == 1u64
+    assert !state.pending[0].event_confirmed
+    let resp2 = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .CommandResponse { ok: true, message: .None }
+        request_id: .Some(req2)
+    }
+    assert apply_envelope(mut state, move resp2)
+    assert state.pending.len() == 1u64
+    assert !state.pending[0].event_confirmed
+    let actual = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabMoved { tab_id: "tab-4", window_id: MOCK_WINDOW_SECONDARY, index: 5u64 }
+    }
+    assert apply_envelope(mut state, move actual)
+    assert state.pending.len() == 0u64
+    assert state.move_sequences.len() == 0u64
+    assert state.marked.len() == 0u64
+    assert state.status_message == "Moved 2 tabs"
+    let i3 = match find_tab_index(state, "tab-3") { .Some(i) => i, .None => 0u64 }
+    let i4 = match find_tab_index(state, "tab-4") { .Some(i) => i, .None => 0u64 }
+    assert state.tabs[i3].window_id == MOCK_WINDOW_SECONDARY
+    assert state.tabs[i3].index == .Some(4u64)
+    assert state.tabs[i4].window_id == MOCK_WINDOW_SECONDARY
+    assert state.tabs[i4].index == .Some(5u64)
 }

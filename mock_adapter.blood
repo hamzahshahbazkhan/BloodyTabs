@@ -875,9 +875,76 @@ priv fn MockTransport.emit_tab_moved(mut t: MockTransport, tab_id: str, window_i
         .Some(i) => i
         .None => return false
     }
+    if !t.window_exists(window_id) {
+        return false
+    }
+    let old_window = t.tabs[found].window_id.clone()
+    let old_index = t.tabs[found].index
+    let actual_index = if old_window == window_id {
+        let max_i = if t.window_tab_count(window_id) > 0u64 { t.window_tab_count(window_id) - 1u64 } else { 0u64 }
+        std.num.min<u64>(index, max_i)
+    } else {
+        std.num.min<u64>(index, t.window_tab_count(window_id))
+    }
+    if old_window != window_id {
+        match old_index {
+            .Some(old_i) => {
+                for i in 0..t.tabs.len() {
+                    if i != found && t.tabs[i].window_id == old_window {
+                        match t.tabs[i].index {
+                            .Some(pos) => if pos > old_i {
+                                t.tabs[i].index = .Some(pos - 1u64)
+                            }
+                            .None => ()
+                        }
+                    }
+                }
+            }
+            .None => ()
+        }
+        for i in 0..t.tabs.len() {
+            if i != found && t.tabs[i].window_id == window_id {
+                match t.tabs[i].index {
+                    .Some(pos) => if pos >= actual_index {
+                        t.tabs[i].index = .Some(pos + 1u64)
+                    }
+                    .None => ()
+                }
+            }
+        }
+    } else {
+        match old_index {
+            .Some(old_i) => {
+                if actual_index > old_i {
+                    for i in 0..t.tabs.len() {
+                        if i != found && t.tabs[i].window_id == window_id {
+                            match t.tabs[i].index {
+                                .Some(pos) => if pos > old_i && pos <= actual_index {
+                                    t.tabs[i].index = .Some(pos - 1u64)
+                                }
+                                .None => ()
+                            }
+                        }
+                    }
+                } else if actual_index < old_i {
+                    for i in 0..t.tabs.len() {
+                        if i != found && t.tabs[i].window_id == window_id {
+                            match t.tabs[i].index {
+                                .Some(pos) => if pos >= actual_index && pos < old_i {
+                                    t.tabs[i].index = .Some(pos + 1u64)
+                                }
+                                .None => ()
+                            }
+                        }
+                    }
+                }
+            }
+            .None => ()
+        }
+    }
     t.tabs[found].window_id = window_id.clone()
-    t.tabs[found].index = .Some(index)
-    queue_event(mut t, .TabMoved { tab_id: tab_id.clone(), window_id: window_id.clone(), index })
+    t.tabs[found].index = .Some(actual_index)
+    queue_event(mut t, .TabMoved { tab_id: tab_id.clone(), window_id: window_id.clone(), index: actual_index })
     true
 }
 
@@ -1559,4 +1626,63 @@ test "mock pin and unpin reorder physical tabs with matching events" {
     assert state.tabs[1].index == .Some(2u64)
     assert state.tabs[2].index == .Some(3u64)
     assert state.selected_id == "tab-2"
+}
+
+test "mock external move and close maintain contiguous peer indices" {
+    let t = mock_connected()
+    let state = mock_state_from_transport(mut t)
+    // Move an unpinned tab from primary window into the secondary window.
+    assert t.emit_tab_moved("tab-4", MOCK_WINDOW_SECONDARY, 2u64)
+    let moved = mock_take(mut t)
+    assert apply_envelope(mut state, move moved)
+    let snapshot_request = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .RequestSnapshot
+        request_id: .Some(40u64)
+    }
+    assert t.send_from_app(move snapshot_request) is .Ok(())
+    let snapshot = mock_take(mut t)
+    match snapshot.payload {
+        .TabSnapshot { tabs } => {
+            let secondary_indices = Map.new<str, bool>()
+            for tab in tabs {
+                if tab.window_id == MOCK_WINDOW_SECONDARY {
+                    let index = tab.index ?? 99u64
+                    assert index < 5u64
+                    assert !secondary_indices.contains(tab.id)
+                    secondary_indices.insert(tab.id.clone(), true)
+                }
+                if tab.id == "tab-4" {
+                    assert tab.index == .Some(2u64)
+                }
+            }
+            assert secondary_indices.len() == 5u64
+        }
+        _ => assert false
+    }
+    // External closure shifts later tabs in the same window without gaps.
+    assert t.emit_tab_closed("tab-1")
+    let closed = mock_take(mut t)
+    assert apply_envelope(mut state, move closed)
+    assert t.emit_tab_closed("tab-4")
+    let closed_secondary = mock_take(mut t)
+    assert apply_envelope(mut state, move closed_secondary)
+    let request = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .RequestSnapshot
+        request_id: .Some(41u64)
+    }
+    assert t.send_from_app(move request) is .Ok(())
+    let after = mock_take(mut t)
+    match after.payload {
+        .TabSnapshot { tabs } => {
+            let seen: Map<str, bool> = Map.new<str, bool>()
+            for tab in tabs {
+                let key = "${tab.window_id}:${tab.index ?? 99u64}"
+                assert !seen.contains(key)
+                seen.insert(key, true)
+            }
+        }
+        _ => assert false
+    }
 }
