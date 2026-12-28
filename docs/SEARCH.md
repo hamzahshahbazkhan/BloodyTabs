@@ -1,0 +1,146 @@
+# BloodyTabs Search, Sorting, and Navigation
+
+Milestone 5 turns the tab list into a fast, keyboard-first fuzzy finder. All
+search parsing, ranking, filtering, sorting, and navigation state live in the
+Blood core (`search.blood`, `model.blood`, `app.blood`); browser adapters are
+not involved in search or visual sorting.
+
+## Search fields and matching
+
+Press `/` to enter search mode (or edit an active filter). Typing filters
+immediately; Backspace edits the query; Up/Down (and `j`/`k` when not typing)
+navigate results. Enter activates the highlighted result and keeps the active
+filter; Esc clears the query and restores the full list while preserving the
+selected tab ID. Selection is always associated with stable tab IDs, never row
+indices.
+
+Plain terms fuzzy-match case-insensitively across:
+
+- Tab title
+- Full URL
+- Domain
+- Browser name and browser identifier
+- Window identifier (full and short id)
+- Status text (`active`, `idle`, `sleeping`, `audible`, `loading`, `unknown`)
+
+Multiple plain terms are ANDed: every term must match somewhere, and scores
+are summed. Multi-word partial input therefore works like `git pr` matching
+`GitHub Pull Requests`.
+
+Matching quality tiers are strictly ordered:
+
+1. Exact match (`100000`)
+2. Prefix match (`70000`)
+3. Consecutive substring match (`45000`, with word-boundary and early-position bonuses)
+4. Ordered subsequence match (`25000`, with compactness and word-start bonuses)
+5. No match
+
+Field weights keep ranking predictable:
+
+| Field | Weight |
+| --- | ---: |
+| Title | 25 |
+| Domain | 6 |
+| URL | 4 |
+| Status | 3 |
+| Browser | 2 |
+| Window | 2 |
+
+A title match therefore ranks above an incidental URL match, while an exact
+domain match is useful without displacing title matches. Results with equal
+scores use the active sort mode as a deterministic tie-breaker, then browser
+order. Lowercase search fields are cached in `TabRow` on tab refresh so typing
+does not re-normalize every tab's title/URL/domain on every keystroke, and the
+matcher performs no regex compilation or per-tab string allocations.
+
+## Search operators
+
+Operators are case-insensitive and combine with plain fuzzy terms and each
+other using AND:
+
+| Operator | Meaning |
+| --- | --- |
+| `is:pinned` | Pinned tabs only |
+| `is:active` | Active tabs only |
+| `is:discarded` (alias `is:sleeping`) | Discarded/sleeping tabs only |
+| `is:audible` | Audible tabs only |
+| `is:loading` | Loading tabs only |
+| `domain:github.com` | Domain contains the given text |
+| `window:2` | Short window id or full window id matches |
+
+Examples:
+
+```text
+github is:pinned
+domain:github.com
+window:2
+is:discarded
+ghpr
+```
+
+Unknown `is:` values and missing `domain:`/`window:` values produce an inline
+`Invalid filter: ...` state with zero results instead of crashing or silently
+ignoring the filter. Tokens that do not start with a supported operator are
+plain fuzzy text (including URLs and punctuation such as `c++` or `std::vec`).
+
+## Sorting modes
+
+`n` cycles deterministically through:
+
+| Mode | Ordering |
+| --- | --- |
+| Manual | Browser snapshot order; browser tab order is never mutated |
+| Name A-Z / Z-A | Case-insensitive title order |
+| Domain | Domain ascending (missing domains last), then title, then manual index |
+| Recent | `last_accessed_ms` newest first; missing timestamps always sort last (never treated as zero) |
+| Pinned | Pinned tabs first, then manual order |
+| Active | Active tabs first, then manual order |
+
+Every mode uses manual tab index as its final deterministic tie-breaker.
+Selection and multi-selection remain bound to stable tab IDs and survive every
+sort change. When a query has fuzzy text terms, fuzzy score is the primary
+order and the selected sort mode breaks equal-score ties.
+
+## Navigation and presentation
+
+- When the selected tab is filtered out, selection moves to the top-ranked
+  result rather than an arbitrary stale slot.
+- When the selected tab disappears (for example closed during search), the
+  selection moves to the neighboring result at the same slot.
+- `Esc` clears an active filter first, then multi-selection, and quits only
+  when there is nothing left to cancel. Overlays (help, move picker, bulk close
+  confirmation, search editing) consume their own keys before normal tab
+  actions.
+- The summary shows `TABS N of M tabs`, the active `SORT` mode, window count,
+  selection count, source, and link state.
+- Rows show cursor, selection marker, pinned `★`, index, title, domain (wide),
+  window short id (very wide), available-only memory/CPU columns, and status.
+  No fake metrics are ever displayed.
+
+## Performance benchmark
+
+`search_bench_tests.blood` constructs synthetic collections of 100, 500, 1000,
+and 5000 tabs and measures warm fuzzy search (`ghpr`), operator/filter search
+(`is:pinned domain:github.com`), and average sort cycle latency (one full
+7-mode cycle per iteration).
+
+Run:
+
+```sh
+blood test -k "search and sorting latency" --show-output
+blood test --release -k "search and sorting latency" --show-output
+```
+
+Measured on Arch Linux x86-64 with Blood 0.0.23:
+
+| Tabs | Mode | Fuzzy search | Filter search | Sort (avg/mode) |
+| ---: | --- | ---: | ---: | ---: |
+| 100 | release | 30 µs | 1 µs | 17 µs |
+| 500 | release | 144 µs | 6 µs | 102 µs |
+| 1000 | release | 378 µs | 15 µs | 221 µs |
+| 5000 | release | 1313 µs | 50 µs | 1122 µs |
+
+Default (debug) test build measurements for the same benchmark were roughly
+2–6× slower (for example 5000 tabs: ~6.8 ms fuzzy, ~0.19 ms filter, ~6.0 ms
+sort), still responsive for interactive typing. Values vary slightly run to run;
+the benchmark measures warm steady-state operations on the host machine.

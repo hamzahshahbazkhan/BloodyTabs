@@ -33,8 +33,8 @@ The application must manage real browser tabs, not just display information.
 | 2         | Browser protocol and mock adapter             | COMPLETE |
 | 3         | Chromium extension and native bridge          | COMPLETE |
 | 4         | Real tab management operations                | COMPLETE |
-| 5         | Search, sorting and advanced interaction      | NEXT     |
-| 6         | Resource monitoring                           | PLANNED  |
+| 5         | Search, sorting and advanced interaction      | COMPLETE |
+| 6         | Resource monitoring                           | NEXT     |
 | 7         | Firefox integration                           | PLANNED  |
 | 8         | Cross-platform launcher and focus integration | PLANNED  |
 | 9         | Performance optimization and polish           | PLANNED  |
@@ -488,7 +488,7 @@ Manual user actions should be distinguishable from automatic policies.
 
 # Milestone 5 — Search, Sorting and Advanced Interaction
 
-**Status: PLANNED**
+**Status: COMPLETE**
 
 ### Objective
 
@@ -540,15 +540,62 @@ Implement:
 - A command palette, if it improves discoverability.
 - Configurable keybindings.
 
+### Implemented
+
+- Deterministic fuzzy search over title, full URL, domain, browser name/id,
+  window id, and status with case-insensitive Unicode-lowercased cached fields.
+- Explicit ranking tiers: exact > prefix > consecutive substring > ordered
+  subsequence, with field weights keeping title matches above incidental URL
+  matches and domain matches useful without overwhelming title matches.
+- Lightweight search operators `is:pinned`, `is:active`, `is:discarded`
+  (`is:sleeping`), `is:audible`, `is:loading`, `domain:`, and `window:` with
+  AND combination, fuzzy text, and explicit invalid-filter errors.
+- Live filtering while typing, Backspace editing, active-filter editing with
+  `/`, search-result navigation, Enter-to-activate, result counts, empty-state
+  guidance, and stable-ID selection preservation.
+- Sort modes: Manual, Name A-Z, Name Z-A, Domain, Recent, Pinned, and Active,
+  with deterministic tie-breaking, missing-metadata-last behavior, selectable
+  sort labels/indicators, and no mutation of browser tab order.
+- Navigation fixes: hidden selected tabs move to the top-ranked result; closed
+  tabs move to a neighboring result; overlays consume keys before normal
+  actions; selection/multi-selection remain tied to stable IDs.
+- Presentation improvements: pinned `★` indicator, window short-id column at
+  wide widths, window count in summary, status/pin/selection clarity, and
+  documented search filters/sort modes in the help overlay and `docs/SEARCH.md`.
+- Bug backlog established in `BUGS.md` from user-reported issues, with P0
+  issues to be fixed immediately if discovered and other reports tracked for
+  stabilization.
+- Performance benchmark covering 100, 500, 1000, and 5000 synthetic tabs.
+
+### Verified
+
+- Blood compiler: 0.0.23; Chromium 159 on Arch Linux x86-64.
+- `blood pkg lock --offline`
+- `blood check` — ok.
+- `blood test` — all tests passed (0 failed/skipped/refused).
+- `blood lint` — 0 findings.
+- `blood build` and `blood build bloodytabs.host.main -o bloodytabs-host`.
+- `python3 tests/integration/native_host_pipe_smoke.py ./bloodytabs-host`
+- `python3 tests/integration/chromium_adapter_smoke.py ./bloodytabs-host`
+- `python3 tests/integration/tui_mock_pty_smoke.py`
+- `python3 tests/integration/tui_chromium_pty_smoke.py`
+- `python3 tests/integration/tui_operations_chromium_pty_smoke.py`
+- `python3 tests/integration/tui_search_sort_chromium_pty_smoke.py` — real
+  Chromium fuzzy search, filters, Enter activation, sorting modes and selection
+  stability verified.
+- Release benchmark (`blood test --release -k "search and sorting latency"
+  --show-output`): 5000 synthetic tabs — fuzzy search ~1.31 ms, filter search
+  ~50 µs, average sort mode ~1.12 ms.
+
 ### Completion criteria
 
-- [ ] Fuzzy search implemented.
-- [ ] Sorting works.
-- [ ] Selection remains stable.
-- [ ] Large collections remain responsive.
-- [ ] Keyboard interactions are consistent.
-- [ ] Tests cover search and sorting.
-- [ ] Git commit created.
+- [x] Fuzzy search implemented.
+- [x] Sorting works.
+- [x] Selection remains stable.
+- [x] Large collections remain responsive.
+- [x] Keyboard interactions are consistent.
+- [x] Tests cover search and sorting.
+- [x] Git commit created.
 
 ---
 

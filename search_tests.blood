@@ -1,0 +1,501 @@
+namespace bloodytabs
+
+priv fn search_tab(
+    id: str,
+    window_id: str,
+    title: str,
+    domain: str,
+    url: str,
+    last_accessed_ms: Option<u64>,
+) -> Tab {
+    let tab = Tab {
+        id: id.clone()
+        browser_id: MOCK_BROWSER_ID
+        window_id: window_id.clone()
+        title: .Some(title.clone())
+        url: .Some(url.clone())
+        domain: if domain.len() > 0u64 { .Some(domain.clone()) } else { .None }
+        active: .Some(false)
+        pinned: .Some(false)
+        discarded: .Some(false)
+        audible: .Some(false)
+        loading: .Some(false)
+        last_accessed_ms
+    }
+    tab
+}
+
+priv fn search_state_with_tabs(
+    move tabs: Vec<Tab>,
+    browser_label: str,
+    browser_id: str,
+) -> AppState {
+    let state = AppState.new()
+    state.connected = true
+    state.connection_label = "connected"
+    state.browser_label = browser_label.clone()
+    state.browser_id = browser_id.clone()
+    state.adapter_label = MOCK_ADAPTER_NAME
+    state.capabilities = .Some(Capabilities.full())
+    state.tabs = tabs
+    refresh_rows(mut state)
+    rebuild_visible(mut state)
+    state
+}
+
+priv fn search_mock_state() -> AppState {
+    let transport = MockTransport.new_default()
+    let _ = transport.connect()
+    let state = AppState.new()
+    while true {
+        match transport.poll_to_app() {
+            .Some(envelope) => {
+                let _ = apply_envelope(mut state, move envelope)
+            }
+            .None => break
+        }
+    }
+    state
+}
+
+priv fn search_press(mut state: AppState, code: u32) -> tui.Action {
+    let ev = terminal.Event.Key { code, mods: 0u8, kind: terminal.KEY_PRESS }
+    handle_key(mut state, ev)
+}
+
+priv fn search_type(mut state: AppState, text: str) {
+    let bytes: [u8] = text
+    for b in bytes {
+        let _ = search_press(mut state, b.to_u32())
+    }
+}
+
+priv fn search_query(mut state: AppState, text: str) {
+    state.query = text.clone()
+    rebuild_visible(mut state)
+}
+
+priv fn search_ids(state: AppState) -> Vec<str> {
+    let ids: Vec<str> = Vec.with_capacity<str>(16u64)
+    for tab in state.tabs {
+        ids.push(tab.id.clone())
+    }
+    ids
+}
+
+priv fn search_visible_indices(state: AppState) -> Vec<u64> {
+    let indices: Vec<u64> = Vec.with_capacity<u64>(16u64)
+    for i in 0..state.visible.len() {
+        indices.push(state.visible[i])
+    }
+    indices
+}
+
+priv fn assert_visible_order(state: AppState, expected: Vec<u64>) {
+    assert state.visible.len() == expected.len()
+    for i in 0..expected.len() {
+        assert state.visible[i] == expected[i]
+    }
+}
+
+test "fuzzy matcher ranks exact prefix substring and subsequence tiers" {
+    let exact = field_match_quality("github", "github")
+    let prefix = field_match_quality("github pull requests", "github")
+    let substring = field_match_quality("my github page", "github")
+    let mid_word = field_match_quality("mygithubpage", "github")
+    let subsequence = field_match_quality("git hub", "github")
+    let sparse = field_match_quality("g i t h u b", "github")
+    assert exact == MATCH_EXACT
+    assert prefix == MATCH_PREFIX
+    assert substring >= MATCH_SUBSTRING && substring < MATCH_PREFIX
+    assert mid_word >= MATCH_SUBSTRING && mid_word < substring
+    assert subsequence >= MATCH_SUBSEQUENCE && subsequence < MATCH_SUBSTRING
+    assert sparse >= MATCH_SUBSEQUENCE && sparse < subsequence
+    assert exact > prefix && prefix > substring && substring > subsequence
+    assert field_match_quality("github", "ghpr") == 0u64
+    assert field_match_quality("", "a") == 0u64
+    assert field_match_quality("abc", "abcd") == 0u64
+}
+
+test "fuzzy search covers title URL domain browser window and status fields" {
+    let state = search_mock_state()
+    search_query(mut state, "github")
+    assert state.visible.len() == 1u64
+    assert state.visible[0] == 1u64
+    assert state.selected_id == "tab-2"
+    assert state.selected == 1u64
+    assert state.tabs_label == "1 of 12 tabs"
+
+    search_query(mut state, "docs.blood-lang.org")
+    assert state.visible.len() > 0u64
+    assert state.visible[0] == 0u64
+
+    search_query(mut state, "github.com/anomalyco/blood")
+    assert state.visible[0] == 1u64
+
+    // Browser name/id are searchable and match every tab of that browser.
+    search_query(mut state, "mock chromium")
+    assert state.visible.len() == 12u64
+    search_query(mut state, "mock-chromium")
+    assert state.visible.len() == 12u64
+
+    // Window id field.
+    search_query(mut state, "window-2")
+    assert state.visible.len() == 4u64
+    for index in state.visible {
+        assert state.tabs[index].window_id == MOCK_WINDOW_SECONDARY
+    }
+
+    // Status field still works as before.
+    search_query(mut state, "SLEEPING")
+    assert state.visible.len() == 3u64
+    for index in state.visible {
+        assert state.rows[index].status == .Sleeping
+    }
+
+    // Empty query shows everything in manual order.
+    search_query(mut state, "")
+    assert state.visible.len() == 12u64
+    assert state.tabs_label == "12 tabs"
+    assert state.search_error == ""
+}
+
+test "search filter operators combine with fuzzy text and report invalid filters" {
+    let state = search_mock_state()
+    search_query(mut state, "is:pinned")
+    assert_visible_order(state, [1u64])
+    search_query(mut state, "is:active")
+    assert_visible_order(state, [0u64, 10u64])
+    search_query(mut state, "is:discarded")
+    assert_visible_order(state, [6u64, 9u64, 11u64])
+    search_query(mut state, "is:sleeping")
+    assert_visible_order(state, [6u64, 9u64, 11u64])
+    search_query(mut state, "is:audible")
+    assert_visible_order(state, [5u64])
+    search_query(mut state, "is:loading")
+    assert state.visible.len() == 0u64
+
+    search_query(mut state, "domain:github.com")
+    assert_visible_order(state, [1u64])
+    search_query(mut state, "domain:blood-lang")
+    assert_visible_order(state, [0u64])
+    search_query(mut state, "window:2")
+    assert_visible_order(state, [8u64, 9u64, 10u64, 11u64])
+    search_query(mut state, "window:window-1")
+    assert state.visible.len() == 8u64
+
+    search_query(mut state, "github is:pinned")
+    assert_visible_order(state, [1u64])
+    search_query(mut state, "github is:discarded")
+    assert state.visible.len() == 0u64
+    search_query(mut state, "is:PINNED domain:GITHUB.COM")
+    assert_visible_order(state, [1u64])
+
+    search_query(mut state, "is:unknown")
+    assert state.visible.len() == 0u64
+    assert state.search_error.contains("Unknown filter")
+    assert state.tabs_label == "0 of 12 tabs"
+    let app = tui.TestApp.new<Msg>(100u16, 30u16)
+    let _ = app.draw { mut v => draw(mut v, state) }
+    assert app.contains("Invalid filter")
+    assert tui.lint_layout(app.rt.view.decl, app.rt.laid).len() == 0u64
+
+    search_query(mut state, "is:")
+    assert state.search_error.contains("is: requires a value")
+    search_query(mut state, "domain:")
+    assert state.search_error.contains("domain: requires a value")
+    search_query(mut state, "window:")
+    assert state.search_error.contains("window: requires a value")
+    search_query(mut state, "")
+    assert state.search_error == ""
+    assert state.visible.len() == 12u64
+}
+
+test "fuzzy ranking prefers title tiers then domain and URL matches" {
+    let tabs: Vec<Tab> = Vec.with_capacity<Tab>(8u64)
+    tabs.push(search_tab("exact", "window-1", "GitHub", "example.test", "https://example.test/1", .Some(1u64)))
+    tabs.push(search_tab("prefix", "window-1", "GitHub Pull Requests", "example.test", "https://example.test/2", .Some(1u64)))
+    tabs.push(search_tab("substring", "window-1", "My GitHub Page", "example.test", "https://example.test/3", .Some(1u64)))
+    tabs.push(search_tab("subseq", "window-1", "Git Hub", "example.test", "https://example.test/4", .Some(1u64)))
+    tabs.push(search_tab("domain", "window-1", "Other Site", "github.com", "https://example.test/5", .Some(1u64)))
+    tabs.push(search_tab("url", "window-1", "Unrelated", "example.test", "https://github.com/foo", .Some(1u64)))
+    tabs.push(search_tab("none", "window-1", "Nothing Here", "example.test", "https://example.test/7", .Some(1u64)))
+    let state = search_state_with_tabs(move tabs, "Test Browser", "test-browser")
+    search_query(mut state, "github")
+    assert_visible_order(state, [0u64, 1u64, 2u64, 3u64, 4u64, 5u64])
+    // No accidental match is included.
+    assert !state.visible.contains(6u64)
+
+    // Ordered subsequence matching across multiple words.
+    search_query(mut state, "ghpr")
+    assert state.visible[0] == 1u64
+    assert state.visible.contains(0u64) == false
+}
+
+test "sorting modes produce deterministic order and preserve selection and marks" {
+    let state = search_mock_state()
+    let original_ids = search_ids(state)
+    assert select_row(mut state, 4u64)
+    let selected_id = state.selected_id.clone()
+    state.marked.push("tab-2")
+    state.marked.push("tab-11")
+    let marked_before = state.marked.clone()
+
+    assert_visible_order(state, [0u64, 1u64, 2u64, 3u64, 4u64, 5u64, 6u64, 7u64, 8u64, 9u64, 10u64, 11u64])
+
+    cycle_sort(mut state)
+    assert state.sort == .NameAsc
+    assert_visible_order(state, [0u64, 7u64, 1u64, 2u64, 4u64, 10u64, 9u64, 8u64, 11u64, 3u64, 6u64, 5u64])
+    assert state.selected_id == selected_id
+    assert state.marked == marked_before
+
+    cycle_sort(mut state)
+    assert state.sort == .NameDesc
+    assert_visible_order(state, [5u64, 6u64, 3u64, 11u64, 8u64, 9u64, 10u64, 4u64, 2u64, 1u64, 7u64, 0u64])
+    assert state.selected_id == selected_id
+    assert state.marked == marked_before
+
+    cycle_sort(mut state)
+    assert state.sort == .Domain
+    assert_visible_order(state, [9u64, 11u64, 0u64, 6u64, 7u64, 1u64, 4u64, 10u64, 8u64, 5u64, 2u64, 3u64])
+    assert state.selected_id == selected_id
+    assert state.marked == marked_before
+
+    cycle_sort(mut state)
+    assert state.sort == .Recent
+    // Every tab has the same known timestamp except Hacker News (missing -> last).
+    assert_visible_order(state, [0u64, 1u64, 3u64, 4u64, 5u64, 6u64, 7u64, 8u64, 9u64, 10u64, 11u64, 2u64])
+    assert state.selected_id == selected_id
+    assert state.marked == marked_before
+
+    cycle_sort(mut state)
+    assert state.sort == .Pinned
+    assert_visible_order(state, [1u64, 0u64, 2u64, 3u64, 4u64, 5u64, 6u64, 7u64, 8u64, 9u64, 10u64, 11u64])
+    assert state.selected_id == selected_id
+    assert state.marked == marked_before
+
+    cycle_sort(mut state)
+    assert state.sort == .Active
+    assert_visible_order(state, [0u64, 10u64, 1u64, 2u64, 3u64, 4u64, 5u64, 6u64, 7u64, 8u64, 9u64, 11u64])
+    assert state.selected_id == selected_id
+    assert state.marked == marked_before
+
+    cycle_sort(mut state)
+    assert state.sort == .Manual
+    assert_visible_order(state, [0u64, 1u64, 2u64, 3u64, 4u64, 5u64, 6u64, 7u64, 8u64, 9u64, 10u64, 11u64])
+    assert state.selected_id == selected_id
+    assert state.marked == marked_before
+
+    // Visual sorting never mutates browser/tab order or IDs.
+    let after_ids = search_ids(state)
+    assert after_ids == original_ids
+}
+
+test "sorting handles deterministic ties and unavailable metadata honestly" {
+    let tabs: Vec<Tab> = Vec.with_capacity<Tab>(6u64)
+    tabs.push(search_tab("same-a", "window-1", "Same Title", "b.example", "https://example.test/a", .Some(100u64)))
+    tabs.push(search_tab("same-b", "window-1", "Same Title", "a.example", "https://example.test/b", .Some(300u64)))
+    tabs.push(search_tab("same-c", "window-1", "same title", "a.example", "https://example.test/c", .None))
+    tabs.push(search_tab("same-d", "window-1", "Other Title", "a.example", "https://example.test/d", .Some(0u64)))
+    tabs[1].pinned = .Some(true)
+    tabs[3].pinned = .Some(true)
+    tabs[0].active = .Some(true)
+    tabs[2].active = .Some(true)
+    let state = search_state_with_tabs(move tabs, "Test Browser", "test-browser")
+    // Manual order tie-break is stable for equal-name sorts.
+    cycle_sort(mut state) // NameAsc
+    assert_visible_order(state, [3u64, 0u64, 1u64, 2u64])
+    cycle_sort(mut state) // NameDesc
+    assert_visible_order(state, [0u64, 1u64, 2u64, 3u64])
+    cycle_sort(mut state) // Domain: a.example first, within domain title asc then manual index
+    assert_visible_order(state, [3u64, 1u64, 2u64, 0u64])
+    cycle_sort(mut state) // Recent: 300, 100, 0, missing last (not treated as zero)
+    assert_visible_order(state, [1u64, 0u64, 3u64, 2u64])
+    cycle_sort(mut state) // Pinned: true tabs in manual order, then the rest
+    assert_visible_order(state, [1u64, 3u64, 0u64, 2u64])
+    cycle_sort(mut state) // Active: true tabs in manual order, then the rest
+    assert_visible_order(state, [0u64, 2u64, 1u64, 3u64])
+}
+
+test "search Enter activates highlighted result, Backspace edits live, and invalid/empty states recover" {
+    let state = search_mock_state()
+    assert state.selected_id == "tab-1"
+    assert search_press(mut state, '/') == .Redraw
+    search_type(mut state, "githubx")
+    assert state.query == "githubx"
+    assert state.visible.len() == 0u64
+    assert search_press(mut state, terminal.KEY_BACKSPACE) == .Redraw
+    assert state.query == "github"
+    assert state.visible.len() == 1u64
+    assert state.selected_id == "tab-2"
+    assert search_press(mut state, terminal.KEY_ENTER) == .Redraw
+    assert !state.searching
+    assert state.query == "github"
+    assert state.visible.len() == 1u64
+    assert state.pending.len() == 1u64
+    match state.outbound[0].payload {
+        .ActivateTab { tab_id } => assert tab_id == "tab-2"
+        _ => assert false
+    }
+    // Esc clears the filter and restores the selection to the pre-search tab.
+    assert search_press(mut state, terminal.KEY_ESCAPE) == .Redraw
+    assert state.query == ""
+    assert state.visible.len() == 12u64
+    assert state.selected_id == "tab-2"
+}
+
+test "selected tab removed during search selects a neighboring result" {
+    let tabs: Vec<Tab> = Vec.with_capacity<Tab>(5u64)
+    tabs.push(search_tab("alpha-one", "window-1", "Alpha One", "example.test", "https://example.test/1", .Some(1u64)))
+    tabs.push(search_tab("alpha-two", "window-1", "Alpha Two", "example.test", "https://example.test/2", .Some(1u64)))
+    tabs.push(search_tab("alpha-three", "window-1", "Alpha Three", "example.test", "https://example.test/3", .Some(1u64)))
+    tabs.push(search_tab("beta", "window-1", "Beta", "example.test", "https://example.test/4", .Some(1u64)))
+    let state = search_state_with_tabs(move tabs, "Test Browser", "test-browser")
+    search_query(mut state, "alpha")
+    assert state.visible.len() == 3u64
+    assert state.selected_id == "alpha-one"
+    assert move_selection(mut state, 1i64)
+    assert state.selected_id == "alpha-two"
+    let closed = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabClosed { tab_id: "alpha-two" }
+    }
+    assert apply_envelope(mut state, move closed)
+    assert state.query == "alpha"
+    assert state.visible.len() == 2u64
+    assert state.selected_id == "alpha-three"
+    assert state.marked.len() == 0u64
+}
+
+test "overlay key priority blocks normal tab actions and Esc cancels top interaction" {
+    let state = search_mock_state()
+    assert state.selected_id == "tab-1"
+    state.marked.push("tab-2")
+    // Search mode types characters instead of triggering tab actions.
+    assert search_press(mut state, '/') == .Redraw
+    assert search_press(mut state, 'x') == .Redraw
+    assert state.query == "x"
+    assert state.outbound.len() == 0u64
+    assert state.tabs.len() == 12u64
+    assert search_press(mut state, terminal.KEY_ESCAPE) == .Redraw
+    assert state.query == ""
+    assert state.marked.len() == 1u64
+
+    // Help overlay blocks normal actions; Esc closes help only.
+    assert search_press(mut state, '?') == .Redraw
+    let selected_before = state.selected_id.clone()
+    assert search_press(mut state, 'j') == .None
+    assert state.selected_id == selected_before
+    assert search_press(mut state, 'x') == .None
+    assert state.outbound.len() == 0u64
+    assert search_press(mut state, terminal.KEY_ESCAPE) == .Redraw
+    assert !state.help_visible
+
+    // Bulk close confirmation blocks normal keys and Esc only cancels it.
+    state.marked.clear()
+    state.marked.push("tab-1")
+    state.marked.push("tab-2")
+    assert search_press(mut state, 'x') == .Redraw
+    assert state.confirm_open
+    assert search_press(mut state, 'j') == .None
+    assert search_press(mut state, 'x') == .None
+    assert state.outbound.len() == 0u64
+    assert search_press(mut state, terminal.KEY_ESCAPE) == .Redraw
+    assert !state.confirm_open
+    assert state.marked.len() == 2u64
+
+    // Move overlay blocks normal actions and Esc cancels only the overlay.
+    assert search_press(mut state, 'm') == .Redraw
+    assert state.move_open
+    assert search_press(mut state, 'x') == .None
+    assert state.outbound.len() == 0u64
+    assert search_press(mut state, terminal.KEY_ESCAPE) == .Redraw
+    assert !state.move_open
+    assert state.marked.len() == 2u64
+}
+
+test "unicode punctuation and special characters search without crashing" {
+    let tabs: Vec<Tab> = Vec.with_capacity<Tab>(4u64)
+    tabs.push(search_tab("unicode-a", "window-1", "Café ☕ — Docs", "example.test", "https://example.test/cafe", .Some(1u64)))
+    tabs.push(search_tab("unicode-b", "window-1", "日本語のタブ", "jp.example", "https://jp.example/", .Some(1u64)))
+    tabs.push(search_tab("punct", "window-1", "C++ & Rust: std::vec", "cpp.example", "https://cpp.example/", .Some(1u64)))
+    let state = search_state_with_tabs(move tabs, "Browser", "browser")
+    search_query(mut state, "CAFÉ")
+    assert state.visible.len() == 1u64
+    assert state.tabs[state.visible[0]].id == "unicode-a"
+    search_query(mut state, "日本語")
+    assert state.visible.len() == 1u64
+    assert state.tabs[state.visible[0]].id == "unicode-b"
+    search_query(mut state, "c++ & rust")
+    assert state.visible.len() == 1u64
+    assert state.tabs[state.visible[0]].id == "punct"
+    search_query(mut state, "std::vec")
+    assert state.visible.len() == 1u64
+    assert state.tabs[state.visible[0]].id == "punct"
+    search_query(mut state, "no-match-☃")
+    assert state.visible.len() == 0u64
+}
+
+
+test "search navigation moves within live results and active filter can be edited" {
+    let state = search_mock_state()
+    assert search_press(mut state, '/') == .Redraw
+    search_type(mut state, "a")
+    assert state.visible.len() > 1u64
+    let first_id = state.selected_id.clone()
+    assert search_press(mut state, terminal.KEY_DOWN) == .Redraw
+    assert state.selected_id != first_id
+    let moved_id = state.selected_id.clone()
+    assert search_press(mut state, terminal.KEY_UP) == .Redraw
+    assert state.selected_id == first_id
+    assert search_press(mut state, terminal.KEY_ENTER) == .Redraw
+    assert !state.searching
+    assert state.selected_id == first_id
+    assert state.pending.len() == 1u64
+    // Pressing / while a filter is active edits the existing query.
+    assert search_press(mut state, '/') == .Redraw
+    assert state.searching
+    assert state.input.text() == "a"
+    search_type(mut state, "zz")
+    assert state.query == "azz"
+    assert state.visible.len() == 0u64
+    assert search_press(mut state, terminal.KEY_ESCAPE) == .Redraw
+    assert state.query == ""
+    assert state.visible.len() == 12u64
+    let _ = moved_id
+}
+
+test "Enter on an empty search result reports no tab selected without mutating tabs" {
+    let state = search_mock_state()
+    assert search_press(mut state, '/') == .Redraw
+    search_type(mut state, "zzzz-no-match")
+    assert state.visible.len() == 0u64
+    assert search_press(mut state, terminal.KEY_ENTER) == .Redraw
+    assert state.tabs.len() == 12u64
+    assert state.pending.len() == 0u64
+    assert state.outbound.len() == 0u64
+    assert state.status_message == "No tab selected"
+    assert search_press(mut state, terminal.KEY_ESCAPE) == .Redraw
+    assert state.query == ""
+    assert state.visible.len() == 12u64
+}
+
+test "help overlay and empty states document search filters and sort modes" {
+    let state = search_mock_state()
+    let app = tui.TestApp.new<Msg>(100u16, 34u16)
+    assert search_press(mut state, '?') == .Redraw
+    let _ = app.draw { mut v => draw(mut v, state) }
+    assert app.contains("Search filters")
+    assert app.contains("domain:github.com")
+    assert app.contains("window:2")
+    assert app.contains("is:pinned")
+    assert app.contains("manual/name/domain/recent/pinned/active")
+    assert tui.lint_layout(app.rt.view.decl, app.rt.laid).len() == 0u64
+    assert search_press(mut state, terminal.KEY_ESCAPE) == .Redraw
+    search_query(mut state, "no-such-tab")
+    let _ = app.draw { mut v => draw(mut v, state) }
+    assert app.contains("No tabs match")
+    assert app.contains("Filters:")
+    assert app.contains("is:pinned/active/discarded")
+    assert tui.lint_layout(app.rt.view.decl, app.rt.laid).len() == 0u64
+}

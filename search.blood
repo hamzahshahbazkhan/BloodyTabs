@@ -1,0 +1,312 @@
+namespace bloodytabs
+
+/// Deterministic fuzzy search and lightweight filter syntax. All matching is
+/// case-insensitive and allocation-free per tab after the query is parsed;
+/// cached lowercase TabRow fields avoid re-normalizing titles/URLs per key.
+pub const MATCH_EXACT: u64 = 100_000u64
+pub const MATCH_PREFIX: u64 = 70_000u64
+pub const MATCH_SUBSTRING: u64 = 45_000u64
+pub const MATCH_SUBSEQUENCE: u64 = 25_000u64
+
+pub const TITLE_WEIGHT: u64 = 25u64
+pub const DOMAIN_WEIGHT: u64 = 6u64
+pub const URL_WEIGHT: u64 = 4u64
+pub const STATUS_WEIGHT: u64 = 3u64
+pub const BROWSER_WEIGHT: u64 = 2u64
+pub const WINDOW_WEIGHT: u64 = 2u64
+
+@derive(Eq, Show)
+pub struct SearchPlan {
+    pub text: Vec<str>,
+    pub domains: Vec<str>,
+    pub windows: Vec<str>,
+    pub require_pinned: bool,
+    pub require_active: bool,
+    pub require_discarded: bool,
+    pub require_audible: bool,
+    pub require_loading: bool,
+    pub error: str,
+}
+
+pub fn SearchPlan.empty() -> SearchPlan {
+    SearchPlan {
+        text: Vec.with_capacity<str>(4u64)
+        domains: Vec.with_capacity<str>(2u64)
+        windows: Vec.with_capacity<str>(2u64)
+        require_pinned: false
+        require_active: false
+        require_discarded: false
+        require_audible: false
+        require_loading: false
+        error: ""
+    }
+}
+
+pub fn plan_has_text(plan: SearchPlan) -> bool {
+    plan.text.len() > 0u64
+}
+
+pub fn short_window_id(window_id: str) -> str {
+    let bytes: [u8] = window_id
+    let last = 0u64
+    let found = false
+    for i in 0..bytes.len() {
+        if bytes[i] == 58u8 {
+            last = i
+            found = true
+        }
+    }
+    if found && last + 1u64 < bytes.len() {
+        return window_id[last + 1u64..bytes.len()].clone()
+    }
+    if window_id.starts_with("window-") && bytes.len() > 7u64 {
+        return window_id[7u64..bytes.len()].clone()
+    }
+    window_id.clone()
+}
+
+priv fn is_space_byte(b: u8) -> bool {
+    b == 32u8 || b == 9u8 || b == 10u8 || b == 13u8
+}
+
+priv fn ascii_lower_byte(b: u8) -> u8 {
+    if b >= 65u8 && b <= 90u8 { b + 32u8 } else { b }
+}
+
+priv fn starts_with_ci(token: str, prefix: str) -> bool {
+    let tb: [u8] = token
+    let pb: [u8] = prefix
+    if pb.len() > tb.len() {
+        return false
+    }
+    for i in 0..pb.len() {
+        if ascii_lower_byte(tb[i]) != ascii_lower_byte(pb[i]) {
+            return false
+        }
+    }
+    true
+}
+
+pub fn parse_search(query: str) -> SearchPlan {
+    let plan = SearchPlan.empty()
+    let bytes: [u8] = query
+    let i = 0u64
+    while i < bytes.len() {
+        while i < bytes.len() && is_space_byte(bytes[i]) {
+            i += 1u64
+        }
+        if i >= bytes.len() {
+            break
+        }
+        let start = i
+        while i < bytes.len() && !is_space_byte(bytes[i]) {
+            i += 1u64
+        }
+        let token = query[start..i].clone()
+        if starts_with_ci(token, "is:") {
+            let raw = token[3u64..token.len()]
+            let value = std.text.lower(raw)
+            if value.len() == 0u64 {
+                plan.error = "is: requires a value"
+                break
+            }
+            if value == "pinned" {
+                plan.require_pinned = true
+            } else if value == "active" {
+                plan.require_active = true
+            } else if value == "discarded" || value == "sleeping" {
+                plan.require_discarded = true
+            } else if value == "audible" {
+                plan.require_audible = true
+            } else if value == "loading" {
+                plan.require_loading = true
+            } else {
+                plan.error = "Unknown filter: ${token}"
+                break
+            }
+        } else if starts_with_ci(token, "domain:") {
+            let raw = token[7u64..token.len()]
+            let value = std.text.lower(raw)
+            if value.len() == 0u64 {
+                plan.error = "domain: requires a value"
+                break
+            }
+            plan.domains.push(value)
+        } else if starts_with_ci(token, "window:") {
+            let raw = token[7u64..token.len()]
+            let value = std.text.lower(raw)
+            if value.len() == 0u64 {
+                plan.error = "window: requires a value"
+                break
+            }
+            plan.windows.push(value)
+        } else {
+            plan.text.push(std.text.lower(token))
+        }
+    }
+    plan
+}
+
+pub fn status_search_text(status: TabStatus) -> str {
+    match status {
+        .Active => "active"
+        .Idle => "idle"
+        .Sleeping => "sleeping"
+        .Audible => "audible"
+        .Loading => "loading"
+        .Unknown => "unknown"
+    }
+}
+
+pub fn plan_matches_tab(plan: SearchPlan, tab: Tab, row: TabRow) -> bool {
+    if plan.require_pinned && tab.pinned != .Some(true) {
+        return false
+    }
+    if plan.require_active && tab.active != .Some(true) {
+        return false
+    }
+    if plan.require_discarded && tab.discarded != .Some(true) {
+        return false
+    }
+    if plan.require_audible && tab.audible != .Some(true) {
+        return false
+    }
+    if plan.require_loading && tab.loading != .Some(true) {
+        return false
+    }
+    for domain in plan.domains {
+        if row.domain_lower.len() == 0u64 || !row.domain_lower.contains(domain) {
+            return false
+        }
+    }
+    for window in plan.windows {
+        let short_ok = row.window_short_lower == window
+        let full_ok = row.window_lower == window
+        if !short_ok && !full_ok {
+            return false
+        }
+    }
+    true
+}
+
+priv fn is_word_byte(b: u8) -> bool {
+    (b >= 48u8 && b <= 57u8) || (b >= 65u8 && b <= 90u8) || (b >= 97u8 && b <= 122u8)
+}
+
+/// Scores one lowercase haystack/needle pair. Tiers are strictly ordered:
+/// exact > prefix > consecutive substring > ordered subsequence > no match.
+pub fn field_match_quality(haystack: str, needle: str) -> u64 {
+    if needle.len() == 0u64 {
+        return 0u64
+    }
+    let h: [u8] = haystack
+    let n: [u8] = needle
+    if h.len() == 0u64 || n.len() > h.len() {
+        return 0u64
+    }
+    if n.len() == h.len() {
+        let same = for i in 0..n.len() {
+            if h[i] != n[i] {
+                break false
+            }
+        } else {
+            true
+        }
+        if same {
+            return MATCH_EXACT
+        }
+    }
+    let prefix = for i in 0..n.len() {
+        if h[i] != n[i] {
+            break false
+        }
+    } else {
+        true
+    }
+    if prefix {
+        return MATCH_PREFIX
+    }
+    let last_start = h.len() - n.len()
+    for start in 0..=last_start {
+        let same = for j in 0..n.len() {
+            if h[start + j] != n[j] {
+                break false
+            }
+        } else {
+            true
+        }
+        if same {
+            let boundary = start == 0u64 || !is_word_byte(h[start - 1u64])
+            let word_bonus = if boundary { 200u64 } else { 0u64 }
+            let position_bonus = if start < 32u64 { (32u64 - start) * 6u64 } else { 0u64 }
+            return MATCH_SUBSTRING + word_bonus + position_bonus
+        }
+    }
+    let hi = 0u64
+    let prev = 0u64
+    let first = 0u64
+    let extra = 0u64
+    for ni in 0..n.len() {
+        let found = false
+        while hi < h.len() {
+            if h[hi] == n[ni] {
+                if ni == 0u64 {
+                    first = hi
+                } else if hi != prev + 1u64 {
+                    extra += hi - prev - 1u64
+                }
+                prev = hi
+                hi += 1u64
+                found = true
+                break
+            }
+            hi += 1u64
+        }
+        if !found {
+            return 0u64
+        }
+    }
+    let compact = if extra < 200u64 { 1000u64 - extra * 5u64 } else { 0u64 }
+    let boundary = first == 0u64 || !is_word_byte(h[first - 1u64])
+    let start_bonus = if boundary { 150u64 } else { 0u64 }
+    MATCH_SUBSEQUENCE + compact + start_bonus
+}
+
+pub fn score_field(haystack: str, needle: str, weight: u64) -> u64 {
+    let quality = field_match_quality(haystack, needle)
+    if quality == 0u64 { 0u64 } else { quality * weight }
+}
+
+priv fn best_field_score(token: str, row: TabRow, browser_lower: str) -> u64 {
+    let best = 0u64
+    let title_score = score_field(row.title_lower, token, TITLE_WEIGHT)
+    if title_score > best { best = title_score }
+    let domain_score = score_field(row.domain_lower, token, DOMAIN_WEIGHT)
+    if domain_score > best { best = domain_score }
+    let url_score = score_field(row.url_lower, token, URL_WEIGHT)
+    if url_score > best { best = url_score }
+    let status_score = score_field(status_search_text(row.status), token, STATUS_WEIGHT)
+    if status_score > best { best = status_score }
+    let browser_score = score_field(browser_lower, token, BROWSER_WEIGHT)
+    if browser_score > best { best = browser_score }
+    let window_score = score_field(row.window_lower, token, WINDOW_WEIGHT)
+    if window_score > best { best = window_score }
+    let short_window_score = score_field(row.window_short_lower, token, WINDOW_WEIGHT)
+    if short_window_score > best { best = short_window_score }
+    best
+}
+
+pub fn score_tab_text(plan: SearchPlan, row: TabRow, browser_lower: str) -> u64 {
+    if plan.text.len() == 0u64 {
+        return 1u64
+    }
+    let total = 0u64
+    for token in plan.text {
+        let token_score = best_field_score(token, row, browser_lower)
+        if token_score == 0u64 {
+            return 0u64
+        }
+        total += token_score
+    }
+    total
+}

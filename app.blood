@@ -2,18 +2,24 @@ namespace bloodytabs
 
 @derive(Copy)
 struct Columns {
+    show_pin: bool,
     show_domain: bool,
+    show_window: bool,
     show_memory: bool,
     show_cpu: bool,
     domain_w: u16,
+    window_w: u16,
 }
 
 priv fn columns_for(width: u16) -> Columns {
     Columns {
+        show_pin: width >= 48u16
         show_domain: width >= 74u16
+        show_window: width >= 108u16
         show_memory: width >= 62u16
         show_cpu: width >= 54u16
         domain_w: 22u16
+        window_w: 6u16
     }
 }
 
@@ -115,7 +121,12 @@ priv fn draw_summary(mut v: tui.View<Msg>, state: AppState) {
             v.span("SORT ", tui.Style { foreground: th.quiet.foreground, bold: true })
             v.span(sort_label(state.sort), tui.Style { foreground: th.text.foreground })
         }
-        if state.marked.len() > 0u64 && width >= 90u16 {
+        if width >= 100u16 {
+            v.rich { mut v =>
+                v.span(state.windows_label, tui.Style { foreground: th.text.foreground })
+            }
+        }
+        if state.marked.len() > 0u64 && width >= 100u16 {
             v.rich { mut v =>
                 v.span("SEL ", tui.Style { foreground: th.quiet.foreground, bold: true })
                 v.span("${state.marked.len()}", tui.Style { foreground: th.warn.foreground, bold: true })
@@ -131,8 +142,8 @@ priv fn draw_summary(mut v: tui.View<Msg>, state: AppState) {
             v.span(state.connection_label, tui.Style { foreground: link_fg, bold: true })
         }
         v.spacer(.Fill, .fixed(1))
-        if width >= 104u16 {
-            v.text("BloodyTabs · Milestone 4", foreground: th.faint.foreground, dim: true)
+        if width >= 140u16 {
+            v.text("BloodyTabs · Milestone 5", foreground: th.faint.foreground, dim: true)
         }
     }
 }
@@ -142,14 +153,23 @@ priv fn draw_table_header(mut v: tui.View<Msg>, state: AppState, cols: Columns) 
     v.row_keyed("table_header", width: .Fill, height: .fixed(1), background: th.raised, padding: .x(1), gap: 1) { mut v =>
         v.text(" ", width: .fixed(1), height: .fixed(1), foreground: th.quiet.foreground, bold: true)
         v.text(" ", width: .fixed(1), height: .fixed(1), foreground: th.quiet.foreground, bold: true)
+        if cols.show_pin {
+            v.text("★", width: .fixed(1), height: .fixed(1), foreground: th.quiet.foreground, bold: true)
+        }
         v.text("Idx", width: .fixed(4), height: .fixed(1), foreground: th.quiet.foreground, bold: true, align: .End)
         match state.sort {
             .NameAsc => v.text_with_suffix("Title", " ↑", width: .Fill, height: .fixed(1), foreground: th.accent.foreground, bold: true)
             .NameDesc => v.text_with_suffix("Title", " ↓", width: .Fill, height: .fixed(1), foreground: th.accent.foreground, bold: true)
-            .Manual => v.text("Title", width: .Fill, height: .fixed(1), foreground: th.quiet.foreground, bold: true)
+            _ => v.text("Title", width: .Fill, height: .fixed(1), foreground: th.quiet.foreground, bold: true)
         }
         if cols.show_domain {
-            v.text("Domain", width: .fixed(cols.domain_w), height: .fixed(1), foreground: th.quiet.foreground, bold: true)
+            match state.sort {
+                .Domain => v.text_with_suffix("Domain", " ↑", width: .fixed(cols.domain_w), height: .fixed(1), foreground: th.accent.foreground, bold: true)
+                _ => v.text("Domain", width: .fixed(cols.domain_w), height: .fixed(1), foreground: th.quiet.foreground, bold: true)
+            }
+        }
+        if cols.show_window {
+            v.text("Win", width: .fixed(cols.window_w), height: .fixed(1), foreground: th.quiet.foreground, bold: true)
         }
         if cols.show_memory {
             v.text("Memory", width: .fixed(8), height: .fixed(1), foreground: th.quiet.foreground, bold: true, align: .End)
@@ -170,10 +190,16 @@ priv fn draw_tab_row(mut v: tui.View<Msg>, state: AppState, tab_index: u64, sele
         v.row_keyed("row", width: .Fill, height: .fixed(1), gap: 1, padding: .x(1), selected: selected, hover_background: hover_bg) { mut v =>
             v.text(if selected { "▸" } else { " " }, width: .fixed(1), height: .fixed(1), foreground: th.accent.foreground, bold: true)
             v.text(if marked { "●" } else { " " }, width: .fixed(1), height: .fixed(1), foreground: th.accent.foreground, bold: true)
+            if cols.show_pin {
+                v.text(if row.pinned { "★" } else { " " }, width: .fixed(1), height: .fixed(1), foreground: th.warn.foreground, bold: true)
+            }
             v.text(row.index_label, width: .fixed(4), height: .fixed(1), foreground: if selected { th.text.foreground } else { th.quiet.foreground }, align: .End)
             v.text(row.title, width: .Fill, height: .fixed(1), cut: .Right, foreground: th.text.foreground, bold: selected)
             if cols.show_domain {
                 v.text(row.domain, width: .fixed(cols.domain_w), height: .fixed(1), cut: .Right, foreground: th.quiet.foreground)
+            }
+            if cols.show_window {
+                v.text(row.window_label, width: .fixed(cols.window_w), height: .fixed(1), cut: .Right, foreground: th.quiet.foreground)
             }
             if cols.show_memory {
                 v.text(row.memory_label, width: .fixed(8), height: .fixed(1), foreground: th.text.foreground, align: .End)
@@ -201,17 +227,30 @@ priv fn scroll_start(selected_slot: u64, count: u64, body_rows: u64) -> u64 {
 priv fn draw_empty_state(mut v: tui.View<Msg>, state: AppState) {
     let th = v.theme()
     v.col_keyed("empty", width: .Fill, height: .Fill, padding: .xy(2, 1), gap: 1) { mut v =>
-        v.row(width: .Fill, height: .fixed(1)) { mut v =>
-            v.rich { mut v =>
-                v.span("No tabs match ", tui.Style { foreground: th.text.foreground, bold: true })
-                if state.query.len() > 0 {
-                    v.span(state.query, tui.Style { foreground: th.accent.foreground, bold: true })
-                } else {
-                    v.span("the current filter", tui.Style { foreground: th.accent.foreground, bold: true })
+        if state.search_error.len() > 0u64 {
+            v.row(width: .Fill, height: .fixed(1)) { mut v =>
+                v.rich { mut v =>
+                    v.span("Invalid filter: ", tui.Style { foreground: th.danger.foreground, bold: true })
+                    v.span(state.search_error, tui.Style { foreground: th.warn.foreground, bold: true })
                 }
             }
+            v.text("Supported: is:pinned/active/discarded/audible/loading, domain:, window:", width: .Fill, height: .fixed(1), cut: .Right, foreground: th.faint.foreground, dim: true)
+        } else {
+            v.row(width: .Fill, height: .fixed(1)) { mut v =>
+                v.rich { mut v =>
+                    v.span("No tabs match ", tui.Style { foreground: th.text.foreground, bold: true })
+                    if state.query.len() > 0 {
+                        v.span(state.query, tui.Style { foreground: th.accent.foreground, bold: true })
+                    } else {
+                        v.span("the current filter", tui.Style { foreground: th.accent.foreground, bold: true })
+                    }
+                }
+            }
+            v.text("Try another title, domain, or status.", foreground: th.faint.foreground, dim: true)
+            if state.query.len() > 0u64 {
+                v.text("Filters: is:pinned/active/discarded · domain:github.com · window:2", width: .Fill, height: .fixed(1), cut: .Right, foreground: th.faint.foreground, dim: true)
+            }
         }
-        v.text("Try another title, domain, or status.", foreground: th.faint.foreground, dim: true)
         v.rich { mut v =>
             v.span("Esc", tui.Style { foreground: th.accent.foreground, bold: true })
             v.span(" clear search", tui.Style { foreground: th.quiet.foreground })
@@ -321,10 +360,10 @@ priv fn draw_help(mut v: tui.View<Msg>) {
     let th = v.theme()
     let width = v.width()
     let total_rows = v.height()
-    let panel_h = std.num.min<u16>(20u16, total_rows)
+    let panel_h = std.num.min<u16>(24u16, total_rows)
     let content_rows = if panel_h > 2u16 { (panel_h - 2u16).to_u64() } else { 0u64 }
-    let panel_w = if width >= 72u16 {
-        64u16
+    let panel_w = if width >= 78u16 {
+        74u16
     } else if width >= 20u16 {
         width - 4u16
     } else {
@@ -380,13 +419,31 @@ priv fn draw_help(mut v: tui.View<Msg>) {
             draw_help_line(mut v, "/", "Search title, domain, or status", th)
         }
         if content_rows >= 14u64 {
-            draw_help_line(mut v, "n", "Cycle sort by name", th)
+            draw_help_line(mut v, "n", "Sort: manual/name/domain/recent/pinned/active", th)
         }
         if content_rows >= 15u64 {
             draw_help_line(mut v, "?", "Toggle this help", th)
         }
         if content_rows >= 16u64 {
             draw_help_line(mut v, "q", "Quit BloodyTabs", th)
+        }
+        if content_rows >= 17u64 {
+            v.divider(foreground: th.border)
+        }
+        if content_rows >= 18u64 {
+            v.text("Search filters", foreground: th.accent.foreground, bold: true)
+        }
+        if content_rows >= 19u64 {
+            draw_help_line(mut v, "text", "Fuzzy title, URL, domain, browser, window, status", th)
+        }
+        if content_rows >= 20u64 {
+            draw_help_line(mut v, "is:", "is:pinned · active · discarded · audible · loading", th)
+        }
+        if content_rows >= 21u64 {
+            draw_help_line(mut v, "domain:", "domain:github.com matches domain text", th)
+        }
+        if content_rows >= 22u64 {
+            draw_help_line(mut v, "window:", "window:2 matches short or full window id", th)
         }
     }
 }
@@ -643,6 +700,7 @@ pub fn handle_key(mut state: AppState, ev: terminal.Event) -> tui.Action {
                 }
                 .Submit => {
                     state.searching = false
+                    let _ = dispatch_activate(mut state, false)
                     .Redraw
                 }
                 .Cancel => {

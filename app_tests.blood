@@ -167,6 +167,16 @@ test "sorting by name keeps the selected record and updates the header" {
     assert app.contains("name Z-A")
 
     assert press_key(mut state, 'n') == .Redraw
+    assert state.sort == .Domain
+    let _ = app.draw { mut v => draw(mut v, state) }
+    assert app.contains("domain")
+    assert press_key(mut state, 'n') == .Redraw
+    assert state.sort == .Recent
+    assert press_key(mut state, 'n') == .Redraw
+    assert state.sort == .Pinned
+    assert press_key(mut state, 'n') == .Redraw
+    assert state.sort == .Active
+    assert press_key(mut state, 'n') == .Redraw
     assert state.sort == .Manual
     assert state.selected == 4u64
     assert state.selected_slot == 4u64

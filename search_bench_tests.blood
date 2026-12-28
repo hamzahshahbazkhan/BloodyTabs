@@ -1,0 +1,132 @@
+namespace bloodytabs
+
+priv fn bench_title(index: u64) -> str {
+    let title = ""
+    match index % 5u64 {
+        0u64 => title.push("GitHub Pull Requests")
+        1u64 => title.push("GitHub Issues")
+        2u64 => title.push("YouTube Music")
+        3u64 => title.push("Hacker News")
+        _ => title.push("Rust Collections")
+    }
+    title.push(" ")
+    std.text.push_u64(mut title, index)
+    title
+}
+
+priv fn bench_domain(index: u64) -> str {
+    let domain = ""
+    match index % 4u64 {
+        0u64 => domain.push("github.com")
+        1u64 => domain.push("youtube.com")
+        2u64 => domain.push("news.ycombinator.com")
+        _ => domain.push("docs.rust-lang.org")
+    }
+    domain
+}
+
+priv fn bench_state(n: u64) -> AppState {
+    let tabs: Vec<Tab> = Vec.with_capacity<Tab>(n)
+    for i in 0..n {
+        let id = "bench-tab-"
+        std.text.push_u64(mut id, i)
+        let title = bench_title(i)
+        let domain = bench_domain(i)
+        let url = "https://"
+        url.push(domain)
+        url.push("/resource/")
+        std.text.push_u64(mut url, i)
+        let last: Option<u64> = if i % 7u64 == 0u64 { .None } else { .Some(1_700_000_000_000u64 + i * 1000u64) }
+        let window = "window-"
+        std.text.push_u64(mut window, (i % 3u64) + 1u64)
+        let tab = Tab {
+            id
+            browser_id: MOCK_BROWSER_ID
+            window_id: window
+            title: .Some(title)
+            url: .Some(url)
+            domain: .Some(domain)
+            active: .Some(i % 17u64 == 0u64)
+            pinned: .Some(i % 11u64 == 0u64)
+            discarded: .Some(i % 13u64 == 0u64)
+            audible: .Some(i % 23u64 == 0u64)
+            loading: .Some(i % 19u64 == 0u64)
+            last_accessed_ms: last
+        }
+        tabs.push(tab)
+    }
+    let state = AppState.new()
+    state.connected = true
+    state.connection_label = "connected"
+    state.browser_label = "Mock Chromium"
+    state.browser_id = MOCK_BROWSER_ID
+    state.adapter_label = MOCK_ADAPTER_NAME
+    state.capabilities = .Some(Capabilities.full())
+    state.tabs = tabs
+    refresh_rows(mut state)
+    rebuild_visible(mut state)
+    state
+}
+
+fn bench_now() -> u64 needs { std.sys.Clock } {
+    std.sys.Clock.now()
+}
+
+@tag("bench")
+test "search and sorting latency across synthetic tab collections" {
+    provide { std.sys.Clock.Live, std.sys.SystemStdio } {
+        let sizes = [100u64, 500u64, 1000u64, 5000u64]
+        for n in sizes {
+            let state = bench_state(n)
+            assert state.tabs.len() == n
+            assert state.rows.len() == n
+
+            // Warm the query plan / caches once before measuring steady-state typing.
+            state.query = "ghpr"
+            rebuild_visible(mut state)
+            let fuzzy_hits = state.visible.len()
+            let ITER = 9u64
+            let t0 = bench_now()
+            for _ in 0..ITER {
+                state.query = "ghpr"
+                rebuild_visible(mut state)
+            }
+            let fuzzy_ns = (bench_now() - t0) / ITER
+
+            state.query = "is:pinned domain:github.com"
+            rebuild_visible(mut state)
+            let filter_hits = state.visible.len()
+            let f0 = bench_now()
+            for _ in 0..ITER {
+                state.query = "is:pinned domain:github.com"
+                rebuild_visible(mut state)
+            }
+            let filter_ns = (bench_now() - f0) / ITER
+
+            state.query = ""
+            rebuild_visible(mut state)
+            let SORT_ITER = 7u64
+            let s0 = bench_now()
+            for _ in 0..SORT_ITER {
+                cycle_sort(mut state)
+            }
+            let sort_ns = (bench_now() - s0) / SORT_ITER
+
+            let line = "BENCH tabs=${n} fuzzy_us="
+            std.text.push_u64(mut line, fuzzy_ns / 1000u64)
+            line.push(" filter_us=")
+            std.text.push_u64(mut line, filter_ns / 1000u64)
+            line.push(" sort_us=")
+            std.text.push_u64(mut line, sort_ns / 1000u64)
+            line.push(" fuzzy_hits=")
+            std.text.push_u64(mut line, fuzzy_hits)
+            line.push(" filter_hits=")
+            std.text.push_u64(mut line, filter_hits)
+            std.sys.Stdio.eprintln(line)
+            assert fuzzy_hits > 0u64
+            assert filter_hits > 0u64
+            assert state.sort == .Manual
+            assert state.visible.len() == n
+        }
+    }
+}

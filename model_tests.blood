@@ -143,6 +143,18 @@ test "name sort updates ordering without corrupting selected record" {
     assert state.visible[11] == 0u64
 
     cycle_sort(mut state)
+    assert state.sort == .Domain
+    assert state.selected_id == selected_id
+    cycle_sort(mut state)
+    assert state.sort == .Recent
+    assert state.selected_id == selected_id
+    cycle_sort(mut state)
+    assert state.sort == .Pinned
+    assert state.selected_id == selected_id
+    cycle_sort(mut state)
+    assert state.sort == .Active
+    assert state.selected_id == selected_id
+    cycle_sort(mut state)
     assert state.sort == .Manual
     assert state.selected_id == selected_id
     assert state.selected == 4u64

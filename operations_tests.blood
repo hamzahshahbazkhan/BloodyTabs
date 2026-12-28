@@ -241,7 +241,7 @@ test "multi-selection is stable across sort/filter, prunes closed tabs and clear
     assert state.marked.len() == 2u64
     assert state.marked.contains("tab-1")
     assert state.marked.contains("tab-2")
-    state.query = "git"
+    state.query = "anomalyco"
     rebuild_visible(mut state)
     assert state.visible.len() == 1u64
     assert state.marked.len() == 2u64

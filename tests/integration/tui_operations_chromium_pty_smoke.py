@@ -117,8 +117,7 @@ def main():
         def search_select(text):
             send(b"/")
             send(text.encode("utf-8"))
-            send(b"\r")  # apply filter
-            send(b"\x1b")  # clear filter, keep selected record
+            send(b"\x1b")  # leave search; clear query but keep highlighted record selected
 
         for _ in range(100):
             if os.path.exists(sock_path):

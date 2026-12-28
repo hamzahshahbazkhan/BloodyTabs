@@ -5,6 +5,10 @@ pub enum SortMode {
     Manual,
     NameAsc,
     NameDesc,
+    Domain,
+    Recent,
+    Pinned,
+    Active,
 }
 
 @derive(Eq, Show)
@@ -31,11 +35,24 @@ pub enum TabStatus {
 pub struct TabRow {
     pub index_label: str
     pub title: str
+    pub title_lower: str
     pub domain: str
+    pub domain_lower: str
+    pub url_lower: str
+    pub window_lower: str
+    pub window_short_lower: str
+    pub window_label: str
+    pub pinned: bool
     pub memory_label: str
     pub cpu_label: str
     pub cpu_high: bool
     pub status: TabStatus,
+}
+
+@derive(Copy, Eq, Show)
+pub struct SearchHit {
+    pub tab_index: u64,
+    pub score: u64,
 }
 
 /// UI state. `visible` stores indices into `tabs`; `selected_id` is the stable
@@ -80,6 +97,9 @@ pub struct AppState {
     pub confirm_ids: Vec<str>,
     pub status_message: str,
     pub status_kind: StatusKind,
+    pub search_error: str,
+    pub search_hits: Vec<SearchHit>,
+    pub windows_label: str,
 }
 
 pub fn AppState.new() -> AppState {
@@ -124,15 +144,22 @@ pub fn AppState.new() -> AppState {
         confirm_ids: Vec.with_capacity<str>(8u64)
         status_message: ""
         status_kind: .Info
+        search_error: ""
+        search_hits: Vec.with_capacity<SearchHit>(16u64)
+        windows_label: "0 windows"
     }
     state
 }
 
 pub fn sort_label(sort: SortMode) -> str {
     match sort {
-        .Manual => "manual",
-        .NameAsc => "name A-Z",
-        .NameDesc => "name Z-A",
+        .Manual => "manual"
+        .NameAsc => "name A-Z"
+        .NameDesc => "name Z-A"
+        .Domain => "domain"
+        .Recent => "recent"
+        .Pinned => "pinned"
+        .Active => "active"
     }
 }
 
@@ -145,46 +172,6 @@ pub fn status_text(status: TabStatus) -> str {
         .Loading => "Loading"
         .Unknown => "Unknown"
     }
-}
-
-priv fn ascii_lower(b: u8) -> u8 {
-    if b >= 65u8 && b <= 90u8 { b + 32u8 } else { b }
-}
-
-priv fn contains_at(haystack: [u8], needle: [u8], start: u64) -> bool {
-    for j in 0..needle.len() {
-        if ascii_lower(haystack[start + j]) != ascii_lower(needle[j]) {
-            return false
-        }
-    }
-    true
-}
-
-pub fn contains_ci(haystack: str, needle: str) -> bool {
-    if needle.len() == 0 {
-        return true
-    }
-    let h: [u8] = haystack
-    let n: [u8] = needle
-    if n.len() > h.len() {
-        return false
-    }
-    let last = h.len() - n.len()
-    for start in 0..=last {
-        if contains_at(h, n, start) {
-            return true
-        }
-    }
-    false
-}
-
-pub fn row_matches(row: TabRow, query: str) -> bool {
-    if query.len() == 0 {
-        return true
-    }
-    contains_ci(row.title, query)
-        || contains_ci(row.domain, query)
-        || contains_ci(status_text(row.status), query)
 }
 
 priv fn format_index(n: u64) -> str {
@@ -274,6 +261,15 @@ priv fn build_row(tab: Tab, position: u64) -> TabRow {
         .Some(text) => if text.len() > 0 { text.clone() } else { "—" }
         .None => "—"
     }
+    let domain_lower = match tab.domain {
+        .Some(text) => if text.len() > 0 { std.text.lower(text) } else { "" }
+        .None => ""
+    }
+    let url_lower = match tab.url {
+        .Some(text) => std.text.lower(text)
+        .None => ""
+    }
+    let window_short = short_window_id(tab.window_id)
     let index_value = match tab.index {
         .Some(index) => index + 1u64
         .None => position + 1u64
@@ -281,8 +277,15 @@ priv fn build_row(tab: Tab, position: u64) -> TabRow {
     let status = display_status(tab)
     TabRow {
         index_label: format_index(index_value)
-        title
+        title: title.clone()
+        title_lower: std.text.lower(title)
         domain
+        domain_lower
+        url_lower
+        window_lower: std.text.lower(tab.window_id)
+        window_short_lower: std.text.lower(window_short)
+        window_label: window_short
+        pinned: tab.pinned == .Some(true)
         memory_label: format_memory(tab)
         cpu_label: format_cpu(tab)
         cpu_high: cpu_is_high(tab)
@@ -297,19 +300,33 @@ pub fn refresh_rows(mut state: AppState) {
         let row = build_row(tab, i)
         state.rows.push(row)
     }
+    let seen: Map<str, bool> = Map.new<str, bool>()
+    let count = 0u64
+    for tab in state.tabs {
+        if !seen.contains(tab.window_id) {
+            seen.insert(tab.window_id.clone(), true)
+            count += 1u64
+        }
+    }
+    if count == 1u64 {
+        state.windows_label = "1 window"
+    } else {
+        let label = ""
+        std.text.push_u64(mut label, count)
+        label.push(" windows")
+        state.windows_label = label
+    }
 }
 
-priv fn cmp_titles(a: TabRow, b: TabRow) -> Ordering {
-    let ab: [u8] = a.title
-    let bb: [u8] = b.title
+priv fn compare_lower_bytes(a: str, b: str) -> Ordering {
+    let ab: [u8] = a
+    let bb: [u8] = b
     let common = std.num.min<u64>(ab.len(), bb.len())
     for i in 0..common {
-        let ca = ascii_lower(ab[i])
-        let cb = ascii_lower(bb[i])
-        if ca < cb {
+        if ab[i] < bb[i] {
             return .Less
         }
-        if ca > cb {
+        if ab[i] > bb[i] {
             return .Greater
         }
     }
@@ -322,32 +339,87 @@ priv fn cmp_titles(a: TabRow, b: TabRow) -> Ordering {
     }
 }
 
-priv fn should_swap(a: TabRow, b: TabRow, left: u64, right: u64, descending: bool) -> bool {
-    match cmp_titles(a, b) {
-        .Less => descending
-        .Greater => !descending
-        .Equal => left > right
+priv fn compare_manual_index(left: u64, right: u64) -> Ordering {
+    if left < right { .Less } else if left > right { .Greater } else { .Equal }
+}
+
+pub fn compare_sort_indices(
+    rows: [TabRow],
+    tabs: [Tab],
+    mode: SortMode,
+    left: u64,
+    right: u64,
+) -> Ordering {
+    match mode {
+        .Manual => compare_manual_index(left, right)
+        .NameAsc => {
+            let c = compare_lower_bytes(rows[left].title_lower, rows[right].title_lower)
+            if c is .Equal { compare_manual_index(left, right) } else { c }
+        }
+        .NameDesc => {
+            let c = compare_lower_bytes(rows[left].title_lower, rows[right].title_lower)
+            match c {
+                .Less => .Greater
+                .Greater => .Less
+                .Equal => compare_manual_index(left, right)
+            }
+        }
+        .Domain => {
+            let al = rows[left].domain_lower
+            let bl = rows[right].domain_lower
+            let a_missing = al.len() == 0u64
+            let b_missing = bl.len() == 0u64
+            if a_missing && !b_missing {
+                return .Greater
+            }
+            if !a_missing && b_missing {
+                return .Less
+            }
+            let domain_cmp = compare_lower_bytes(al, bl)
+            if domain_cmp != .Equal {
+                return domain_cmp
+            }
+            let title_cmp = compare_lower_bytes(rows[left].title_lower, rows[right].title_lower)
+            if title_cmp != .Equal {
+                return title_cmp
+            }
+            compare_manual_index(left, right)
+        }
+        .Recent => match (tabs[left].last_accessed_ms, tabs[right].last_accessed_ms) {
+            (.Some(a), .Some(b)) => {
+                if a > b { .Less } else if a < b { .Greater } else { compare_manual_index(left, right) }
+            }
+            (.Some(_), .None) => .Less
+            (.None, .Some(_)) => .Greater
+            (.None, .None) => compare_manual_index(left, right)
+        }
+        .Pinned => {
+            let lp = tabs[left].pinned == .Some(true)
+            let rp = tabs[right].pinned == .Some(true)
+            if lp && !rp { .Less } else if !lp && rp { .Greater } else { compare_manual_index(left, right) }
+        }
+        .Active => {
+            let la = tabs[left].active == .Some(true)
+            let ra = tabs[right].active == .Some(true)
+            if la && !ra { .Less } else if !la && ra { .Greater } else { compare_manual_index(left, right) }
+        }
     }
 }
 
-priv fn sort_visible_ids(mut ids: Vec<u64>, rows: Vec<TabRow>, descending: bool) {
-    let n = ids.len()
-    let i = 1u64
-    while i < n {
-        let j = i
-        while j > 0 {
-            let left = ids[j - 1]
-            let right = ids[j]
-            if should_swap(rows[left], rows[right], left, right, descending) {
-                ids[j - 1] = right
-                ids[j] = left
-                j -= 1
-            } else {
-                break
-            }
-        }
-        i += 1
+priv fn compare_search_hits(
+    rows: [TabRow],
+    tabs: [Tab],
+    mode: SortMode,
+    a: SearchHit,
+    b: SearchHit,
+) -> Ordering {
+    if a.score > b.score {
+        return .Less
     }
+    if a.score < b.score {
+        return .Greater
+    }
+    compare_sort_indices(rows, tabs, mode, a.tab_index, b.tab_index)
 }
 
 priv fn find_slot(ids: Vec<u64>, target: u64) -> Option<u64> {
@@ -393,18 +465,25 @@ pub fn sync_selection(mut state: AppState) {
         state.selected_slot = 0
         return
     }
-    let selected_tab = find_tab_by_id(state.tabs, state.selected_id)
-    match selected_tab {
+    match find_tab_by_id(state.tabs, state.selected_id) {
         .Some(index) => match find_slot(state.visible, index) {
             .Some(slot) => {
                 state.selected = index
                 state.selected_slot = slot
                 return
             }
-            .None => ()
+            .None => {
+                // The selected tab still exists but is filtered out: focus the
+                // first ranked result rather than a stale arbitrary slot.
+                state.selected_slot = 0u64
+                state.selected = state.visible[0u64]
+                state.selected_id = state.tabs[state.selected].id.clone()
+                return
+            }
         }
         .None => ()
     }
+    // The selected tab disappeared (closed/replaced); keep a neighboring slot.
     let max_slot = state.visible.len() - 1u64
     state.selected_slot = std.num.min<u64>(state.selected_slot, max_slot)
     state.selected = state.visible[state.selected_slot]
@@ -412,17 +491,57 @@ pub fn sync_selection(mut state: AppState) {
 }
 
 pub fn rebuild_visible(mut state: AppState) {
+    state.search_error = ""
+    let plan = parse_search(state.query)
     state.visible.clear()
-    let query = state.query
-    for i in 0..state.rows.len() {
-        if row_matches(state.rows[i], query) {
-            state.visible.push(i)
-        }
+    state.search_hits.clear()
+    if plan.error.len() > 0u64 {
+        state.search_error = plan.error.clone()
+        sync_selection(mut state)
+        update_tabs_label(mut state)
+        return
     }
-    match state.sort {
-        .Manual => ()
-        .NameAsc => sort_visible_ids(mut state.visible, state.rows, false)
-        .NameDesc => sort_visible_ids(mut state.visible, state.rows, true)
+    let browser_text = ""
+    if state.browser_label.len() > 0u64 {
+        browser_text = std.text.lower(state.browser_label)
+    }
+    if state.browser_id.len() > 0u64 {
+        let id_lower = std.text.lower(state.browser_id)
+        if browser_text.len() > 0u64 {
+            browser_text.push(" ")
+        }
+        browser_text.push(id_lower)
+    }
+    let has_text = plan_has_text(plan)
+    for i in 0..state.tabs.len() {
+        let tab = state.tabs[i]
+        let row = state.rows[i]
+        if !plan_matches_tab(plan, tab, row) {
+            continue
+        }
+        let score = if has_text { score_tab_text(plan, row, browser_text) } else { 0u64 }
+        if has_text && score == 0u64 {
+            continue
+        }
+        state.search_hits.push(SearchHit { tab_index: i, score })
+    }
+    let rows: [TabRow] = state.rows.view_of()
+    let tabs: [Tab] = state.tabs.view_of()
+    let mode = state.sort
+    if has_text {
+        state.search_hits.sort_by { (a: SearchHit, b: SearchHit) -> Ordering =>
+            compare_search_hits(rows, tabs, mode, a, b)
+        }
+        for hit in state.search_hits {
+            state.visible.push(hit.tab_index)
+        }
+    } else {
+        for hit in state.search_hits {
+            state.visible.push(hit.tab_index)
+        }
+        state.visible.sort_by { (a: u64, b: u64) -> Ordering =>
+            compare_sort_indices(rows, tabs, mode, a, b)
+        }
     }
     sync_selection(mut state)
     update_tabs_label(mut state)
@@ -469,13 +588,20 @@ pub fn cycle_sort(mut state: AppState) {
     state.sort = match state.sort {
         .Manual => .NameAsc
         .NameAsc => .NameDesc
-        .NameDesc => .Manual
+        .NameDesc => .Domain
+        .Domain => .Recent
+        .Recent => .Pinned
+        .Pinned => .Active
+        .Active => .Manual
     }
     rebuild_visible(mut state)
 }
 
 pub fn enter_search(mut state: AppState) {
     state.searching = true
+    if state.input.text() != state.query {
+        state.input.set_text(state.query.clone())
+    }
 }
 
 pub fn clear_search(mut state: AppState) {
@@ -535,6 +661,9 @@ priv fn clear_tabs(mut state: AppState) {
     state.selected_id = ""
     state.selected_slot = 0u64
     state.tabs_label = "0 tabs"
+    state.windows_label = "0 windows"
+    state.search_error = ""
+    state.search_hits.clear()
     state.marked.clear()
     close_interaction_overlays(mut state)
 }

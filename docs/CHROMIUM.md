@@ -1,4 +1,4 @@
-# BloodyTabs Chromium Integration (Milestones 3–4)
+# BloodyTabs Chromium Integration (Milestones 3–5)
 
 Chromium support is a thin Manifest V3 extension plus the Blood native-messaging
 host. The Blood TUI remains the primary application; the extension only maps
@@ -25,6 +25,7 @@ python3 tests/integration/chromium_adapter_smoke.py ./bloodytabs-host
 python3 tests/integration/tui_chromium_pty_smoke.py
 python3 tests/integration/tui_mock_pty_smoke.py
 python3 tests/integration/tui_operations_chromium_pty_smoke.py
+python3 tests/integration/tui_search_sort_chromium_pty_smoke.py
 ```
 
 The Chromium harnesses need `chromium` on `PATH` (or
@@ -155,6 +156,16 @@ and awaits correlated responses plus authoritative events or snapshots:
   and uses source index shifting in the core model so unaffected resets stay
   consistent without repeated full snapshots.
 - Wake (`w`) uses `activate_tab`; Chromium has no separate background-wake API.
+
+## Search and sorting with live Chromium tabs
+
+Search, fuzzy ranking, filter operators, sort modes, selection navigation, and
+table presentation are implemented in Blood (`docs/SEARCH.md`). They operate on
+the same cached protocol tab snapshot/events as mock mode and do not add
+browser calls or snapshots. `tui_search_sort_chromium_pty_smoke.py` verifies
+fuzzy search, Backspace editing, `is:pinned` and `domain:` filters,
+Enter-to-activate, all sort modes, selection stability, and terminal
+restoration against real Chromium tabs served from two local HTTP origins.
 
 ## Architecture
 

@@ -958,25 +958,6 @@ pub fn dispatch_move(mut state: AppState, tab_id: str, window_id: str, index: u6
     true
 }
 
-priv fn window_short_id(window_id: str) -> str {
-    let bytes: [u8] = window_id
-    let last = 0u64
-    let found = false
-    for i in 0..bytes.len() {
-        if bytes[i] == 58u8 {
-            last = i
-            found = true
-        }
-    }
-    if found && last + 1u64 < bytes.len() {
-        return window_id[last + 1u64..bytes.len()].clone()
-    }
-    if window_id.starts_with("window-") && bytes.len() > 7u64 {
-        return window_id[7u64..bytes.len()].clone()
-    }
-    window_id.clone()
-}
-
 priv fn window_display_title(state: AppState, window_id: str) -> str {
     let first = "Untitled"
     let found = false
@@ -998,7 +979,7 @@ priv fn window_display_title(state: AppState, window_id: str) -> str {
 }
 
 priv fn format_window_label(window_id: str, count: u64, title: str) -> str {
-    let short = window_short_id(window_id)
+    let short = short_window_id(window_id)
     let label = "Window ${short} · "
     std.text.push_u64(mut label, count)
     if count == 1u64 {

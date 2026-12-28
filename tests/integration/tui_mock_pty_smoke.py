@@ -35,6 +35,8 @@ class TerminalScreen:
         self.csi = ""
         self.decoder = codecs.getincrementaldecoder("utf-8")("replace")
         self.saved = (0, 0)
+        self.scroll_top = 0
+        self.scroll_bottom = rows - 1
 
     def _put(self, ch):
         width = 2 if unicodedata.east_asian_width(ch) in ("W", "F") else 1
@@ -103,6 +105,47 @@ class TerminalScreen:
             self.saved = (self.row, self.col)
         elif final == "u":
             self.row, self.col = self.saved
+        elif final == "r":
+            if params and len(params) >= 2:
+                self.scroll_top = max(0, min(self.rows - 1, p(0) - 1))
+                self.scroll_bottom = max(self.scroll_top, min(self.rows - 1, p(1) - 1))
+            else:
+                self.scroll_top = 0
+                self.scroll_bottom = self.rows - 1
+            self.row = 0
+            self.col = 0
+        elif final in ("S", "T"):
+            count = p(0)
+            top = self.scroll_top
+            bottom = self.scroll_bottom
+            if top <= bottom:
+                for _ in range(count):
+                    if final == "S":
+                        for r in range(top, bottom):
+                            self.grid[r] = self.grid[r + 1]
+                        self.grid[bottom] = [" "] * self.cols
+                    else:
+                        for r in range(bottom, top, -1):
+                            self.grid[r] = self.grid[r - 1]
+                        self.grid[top] = [" "] * self.cols
+        elif final == "L":
+            count = p(0)
+            top = self.scroll_top
+            bottom = self.scroll_bottom
+            cou = max(top, min(bottom, self.row))
+            for _ in range(count):
+                for r in range(bottom, cou, -1):
+                    self.grid[r] = self.grid[r - 1]
+                self.grid[cou] = [" "] * self.cols
+        elif final == "M":
+            count = p(0)
+            top = self.scroll_top
+            bottom = self.scroll_bottom
+            cou = max(top, min(bottom, self.row))
+            for _ in range(count):
+                for r in range(cou, bottom):
+                    self.grid[r] = self.grid[r + 1]
+                self.grid[bottom] = [" "] * self.cols
 
     def feed(self, data):
         for ch in self.decoder.decode(data):
@@ -246,7 +289,29 @@ def main():
         wait_for(b"Closed 2 tabs")
         wait_for(b"10 tabs")
 
-        # Esc exits cleanly when there is nothing left to cancel.
+        # Search filter and sort mode indicators in mock mode.
+        send(b"/")
+        send(b"domain:github.com")
+        wait_for(b"1 of 10 tabs")
+        wait_for(b"GitHub")
+        send(b"\x1b")
+        wait_for(b"10 tabs")
+        send(b"n")
+        wait_for(b"SORT name A-Z")
+        send(b"n")
+        wait_for(b"SORT name Z-A")
+        send(b"n")
+        wait_for(b"SORT domain")
+        send(b"n")
+        wait_for(b"SORT recent")
+        send(b"n")
+        wait_for(b"SORT pinned")
+        send(b"n")
+        wait_for(b"SORT active")
+        send(b"n")
+        wait_for(b"SORT manual")
+
+        # q exits cleanly.
         send(b"q")
         drain(0.5)
         waited, status = os.waitpid(pid, os.WNOHANG)
