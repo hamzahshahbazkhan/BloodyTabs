@@ -1,0 +1,90 @@
+# Testing Guide
+
+BloodyTabs separates deterministic Blood tests from browser/platform integration
+harnesses so contributors can run fast checks anywhere and real-browser checks
+where Chromium/Linux is available.
+
+## CI-safe checks
+
+These run on Linux with Blood 0.0.23, Python 3 standard library, Clang and the
+built native host. They do not require a browser profile.
+
+```sh
+blood pkg lock
+blood check
+blood test
+blood lint
+blood build
+blood build bloodytabs.host.main -o bloodytabs-host
+
+python3 tests/integration/protocol_compat_smoke.py
+python3 tests/integration/native_host_pipe_smoke.py ./bloodytabs-host
+python3 tests/integration/tui_mock_pty_smoke.py
+```
+
+### Blood test suites
+
+| Location | Responsibility |
+| --- | --- |
+| `tests/unit/model_tests.blood` | Tab model, selection, sorting, snapshot state |
+| `tests/unit/search_tests.blood` | Fuzzy matching, filters, sorting, navigation |
+| `tests/unit/operations_tests.blood` | Async commands, bulk operations, overlays, protocol confirmations |
+| `tests/unit/move_operations_tests.blood` | Bulk move/reorder, visual actions, move sequences |
+| `tests/unit/stabilization_tests.blood` | Visual mode, discard/wake, layout and lifecycle regressions |
+| `tests/unit/reconciliation_tests.blood` | Replacement/out-of-order events, snapshots, restore confirmation |
+| `tests/unit/metrics_tests.blood` | CPU deltas, metric freshness/units, `/proc` parsers, mock metrics, dashboard/sorting |
+| `tests/unit/app_tests.blood` | TUI rendering, key handling and layout |
+| `tests/protocol/protocol_tests.blood` | Protocol round-trips, validation, request tracker |
+| `tests/protocol/framing_tests.blood` | Native Messaging framing/limits |
+| `tests/mock/mock_adapter_tests.blood` | Deterministic mock transport/events/commands/metrics |
+
+Benchmarks live in `tests/bench/`:
+
+```sh
+blood test --release -k "search and sorting latency" --show-output
+blood test --release -k "snapshot and event" --show-output
+```
+
+## Local real-Chromium integration tests (Linux)
+
+These require headless Chromium on `PATH` (or `CHROMIUM_BIN`) and built
+`bloodytabs`/`bloodytabs-host` binaries. They create temporary profiles and use
+the unpacked extension from `adapters/chromium`; never run them against a
+personal browser profile.
+
+```sh
+python3 tests/integration/chromium_adapter_smoke.py ./bloodytabs-host
+python3 tests/integration/stabilization_chromium_smoke.py ./bloodytabs-host
+python3 tests/integration/external_discard_wake_chromium_smoke.py ./bloodytabs-host
+python3 tests/integration/chromium_metrics_smoke.py ./bloodytabs-host
+python3 tests/integration/tui_chromium_pty_smoke.py
+python3 tests/integration/tui_search_sort_chromium_pty_smoke.py
+python3 tests/integration/tui_operations_chromium_pty_smoke.py
+python3 tests/integration/tui_stabilization_chromium_pty_smoke.py
+python3 tests/integration/tui_multitab_chromium_pty_smoke.py
+python3 tests/integration/tui_metrics_chromium_pty_smoke.py
+```
+
+If hosted CI cannot reliably provide Chromium, these remain local/manual browser
+integration checks and CI runs the deterministic/CI-safe suite above.
+
+## Performance baseline
+
+`tests/integration/performance_baseline.py` measures the built mock TUI's
+startup, idle CPU/RSS and input-to-render latency. Release Blood benchmarks
+measure search/sort and snapshot/event reconciliation. Record actual results and
+environment in `docs/PERFORMANCE.md`; do not invent measurements.
+
+```sh
+python3 tests/integration/performance_baseline.py
+METRICS_TEST_INTERVAL_MS=2000 python3 tests/integration/chromium_metrics_smoke.py
+```
+
+## Manual PTY / application checks
+
+```sh
+./bloodytabs --mock
+```
+
+Verify actual rendering, resizing, key behavior, overlays, resource dashboard,
+clean exit and terminal restoration after UI changes.

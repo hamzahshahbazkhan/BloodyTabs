@@ -10,3 +10,8 @@
 /bloodytabs-host
 __pycache__/
 *.pyc
+*.log
+.DS_Store
+.idea/
+.vscode/
+.venv/

@@ -1,0 +1,48 @@
+# Changelog
+
+All notable changes to BloodyTabs are documented here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
+[Semantic Versioning](https://semver.org/).
+
+No tagged releases have been published yet. The application package is currently
+`0.1.0` in development; the Chromium extension is currently `0.4.1`.
+
+## [Unreleased]
+
+### Added
+
+- Real resource monitoring dashboard (`r`) with Linux native-host `/proc`
+  browser/process-tree CPU, memory, process count and process sorting, plus
+  deterministic mock metrics and real Chromium integration coverage.
+- Direct visual-mode actions (`x`, `p`, `s`, `m`, `u`, `J`/`K`) and bulk
+  move/reorder with authoritative confirmation and partial-failure reporting.
+- Architecture audit and module layout under `core/`, `domain/`, `protocol/`,
+  `transport/`, `adapters/`, `platform/` and `ui/`.
+- Open-source project documentation (`README.md`, `CONTRIBUTING.md`,
+  `SECURITY.md`, `CODE_OF_CONDUCT.md`, `docs/ARCHITECTURE.md`,
+  `docs/TESTING.md`, `docs/VERSIONING.md`, `docs/LICENSING.md` licensing audit,
+  issue/PR templates, `.editorconfig` and CI workflow).
+- Repeatable performance baseline (`tests/integration/performance_baseline.py`,
+  event benchmark, `docs/PERFORMANCE.md`).
+
+### Changed
+
+- Extracted mock adapter tests from production sources into
+  `tests/mock/mock_adapter_tests.blood`; organized Blood tests into
+  `tests/unit/`, `tests/protocol/`, `tests/mock/` and `tests/bench/`.
+- Split oversized core/UI files into responsibility-focused modules without
+  changing protocol or behavior.
+- Installation helper derives the extension version from the manifest and no
+  longer prints a stale version.
+
+### Fixed
+
+- Externally/browser-discarded active/focused Chromium tabs now wake reliably
+  (`w`/`set_discarded:false`) by explicitly reloading a tab that remains
+  discarded after activation/focus; active+discarded tabs display as Sleeping.
+- Documentation references/benchmark duplication and project versioning guidance
+  no longer drift across documents.
+
+### Licensing
+
+- License selection is pending maintainer approval; see `docs/LICENSING.md`.

@@ -1,0 +1,30 @@
+# Integration Harnesses
+
+Python standard-library only. All real Chromium tests launch a temporary
+profile and unpacked extension; never use a personal profile.
+
+## CI-safe (Blood build + host binary + mock PTY)
+
+- `protocol_compat_smoke.py` — static protocol/capability compatibility
+- `native_host_pipe_smoke.py` — native host framing/bridge + metrics control
+- `tui_mock_pty_smoke.py` — mock TUI operations through a real PTY
+
+## Local Linux + Chromium (requires `chromium` or `CHROMIUM_BIN`)
+
+- `chromium_adapter_smoke.py` — adapter commands/events/reconnect
+- `stabilization_chromium_smoke.py` — discard/replacement/reorder/undo
+- `external_discard_wake_chromium_smoke.py` — external active/background discard wake
+- `chromium_metrics_smoke.py` — real Linux `/proc` resource metrics + overhead
+- `tui_chromium_pty_smoke.py` — basic real Chromium TUI
+- `tui_search_sort_chromium_pty_smoke.py` — search/filter/sort PTY
+- `tui_operations_chromium_pty_smoke.py` — tab operations PTY
+- `tui_stabilization_chromium_pty_smoke.py` — visual/discard/reorder/undo PTY
+- `tui_multitab_chromium_pty_smoke.py` — visual bulk operations PTY
+- `tui_metrics_chromium_pty_smoke.py` — resource dashboard PTY
+
+## Measurement-only baseline
+
+- `performance_baseline.py` — mock TUI startup/idle/input-to-render baseline
+  (measurement script, no performance threshold assertions)
+
+See `docs/TESTING.md` and `docs/CHROMIUM.md` for commands and setup.
