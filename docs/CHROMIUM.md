@@ -1,4 +1,4 @@
-# BloodyTabs Chromium Integration (Milestones 3–5)
+# BloodyTabs Chromium Integration (Milestones 3–6)
 
 Chromium support is a thin Manifest V3 extension plus the Blood native-messaging
 host. The Blood TUI remains the primary application; the extension only maps
@@ -26,6 +26,8 @@ python3 tests/integration/tui_chromium_pty_smoke.py
 python3 tests/integration/tui_mock_pty_smoke.py
 python3 tests/integration/tui_operations_chromium_pty_smoke.py
 python3 tests/integration/tui_search_sort_chromium_pty_smoke.py
+python3 tests/integration/stabilization_chromium_smoke.py ./bloodytabs-host
+python3 tests/integration/tui_stabilization_chromium_pty_smoke.py
 ```
 
 The Chromium harnesses need `chromium` on `PATH` (or
@@ -89,8 +91,9 @@ chmod 0644 "${XDG_CONFIG_HOME:-$HOME/.config}/chromium/NativeMessagingHosts/com.
 6. Restart Chromium if the native host manifest was installed after Chromium
    started, or simply let the adapter reconnect.
 
-The extension requests only `tabs`, `nativeMessaging`, `storage`, and `alarms`.
-It injects no content scripts and defines no browser UI.
+The extension requests only `tabs`, `nativeMessaging`, `storage`, `alarms`, and
+`sessions` (for undo/restore of closed tabs). It injects no content scripts and
+defines no browser UI.
 
 ## Launch BloodyTabs
 
@@ -138,8 +141,12 @@ and awaits correlated responses plus authoritative events or snapshots:
 | `m` | Open destination-window picker (`TabMoved`) |
 | `s` | Discard selected or marked eligible tabs (`set_discarded: true`) |
 | `w` | Wake a discarded selected tab via activation (`activate_tab`) |
-| `Space` | Toggle stable-ID multi-selection |
-| `Esc` | Cancel overlay/search or clear multi-selection |
+| `Space` | Toggle independent stable-ID multi-selection |
+| `v` | Enter/exit Vim-style visual selection range (red dots) |
+| `Esc` | Cancel visual session, overlay/search, or clear selection |
+| `J` / `K` | Physically move selected tab down/up in Chromium order (`move_tab`) |
+| `m` → `New Window` | Create a Chromium window and move the tab (`move_tab_to_new_window`) |
+| `u` | Undo last closed tab (`restore_closed_tab` via `chrome.sessions`) |
 
 - Multi-selection stores protocol tab IDs, so sorting and filtering cannot
   select the wrong row; closed tabs and replaced IDs are pruned/remapped.
@@ -156,6 +163,24 @@ and awaits correlated responses plus authoritative events or snapshots:
   and uses source index shifting in the core model so unaffected resets stay
   consistent without repeated full snapshots.
 - Wake (`w`) uses `activate_tab`; Chromium has no separate background-wake API.
+- Visual mode stores stable tab IDs for its range: sorting preserves selected
+  IDs, search filtering never selects hidden/unrelated rows, and `v` retains
+  the range while `Esc` cancels only the visual session (pre-existing Space
+  marks are preserved).
+- Stable window order plus physical `tab.index` ordering keep Manual sort
+  aligned with Chromium's real tab order after `J`/`K` reorders and window
+  moves. The `New Window` picker option calls `chrome.windows.create({tabId})`
+  and waits for authoritative `tab_moved` reconciliation.
+- Undo uses `chrome.sessions.getRecentlyClosed`/`restore` and reports a clear
+  error when no recently closed tab exists; restored tabs are reconciled from
+  Chromium's `tab_created` event (which may carry a new tab ID).
+- Discard verification checks `chrome.tabs.discard`'s result and, if Chromium
+  replaces the tab ID or returns an ambiguous result, verifies the discarded
+  tab in the same window by index/URL before reporting success. Chromium
+  discard ID replacement is remapped through `tab_replaced`, and pin/unpin works
+  on the replacement ID.
+- BUG-008 workspace focus: only Chromium window focus is implemented; workspace
+  switching is deferred to a platform adapter. See `docs/PLATFORM.md`.
 
 ## Search and sorting with live Chromium tabs
 
@@ -209,7 +234,9 @@ Blood TUI process: bloodytabs --chromium
 - Capturing tab lifecycle events is done with the `tabs` API (`onUpdated`,
   `onCreated`, `onRemoved`, `onActivated`, `onMoved`, `onAttached`, and
   `windows.onFocusChanged`); no page content is read or injected.
-- This milestone was verified on Arch Linux x86-64 Chromium 159.0.8154.112.
+- Verified on Arch Linux x86-64 Chromium 159.0.8154.112, including real
+  discard state (pinned/unpinned), tab-ID replacement, same-window reorder,
+  new-window move, and `sessions.restore` undo.
   macOS/Windows native-host installation paths are not implemented yet.
 - Native messaging's browser-to-host limit is larger than the host's practical
   16 MiB safety cap; extremely large snapshots above that cap are rejected and

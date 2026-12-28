@@ -47,8 +47,10 @@ pub struct MockTransport {
     pub now_ms: u64
     pub focused_window: Option<str>
     priv tabs: Vec<Tab>
+    priv closed_tabs: Vec<Tab>
     priv queue: Vec<QueuedMessage>
     priv next_sequence: u64
+    priv next_window_id: u64
 }
 
 pub fn MockTransport.new(options: MockOptions) -> MockTransport {
@@ -70,8 +72,10 @@ pub fn MockTransport.new(options: MockOptions) -> MockTransport {
         now_ms: 0u64
         focused_window: .None
         tabs
+        closed_tabs: Vec.with_capacity(8u64)
         queue: Vec.with_capacity(32u64)
         next_sequence: 1u64
+        next_window_id: 3u64
     }
 }
 
@@ -342,6 +346,10 @@ pub fn MockTransport.send_from_app(mut t: MockTransport, move envelope: Envelope
                 }
             }
             let removed = t.tabs.remove(index) ?? Tab { id: "", browser_id: "", window_id: "" }
+            t.closed_tabs.push(removed.clone())
+            if t.closed_tabs.len() > 32u64 {
+                let _ = t.closed_tabs.remove(0u64) ?? Tab { id: "", browser_id: "", window_id: "" }
+            }
             let old_window = removed.window_id.clone()
             let was_active = removed.active == .Some(true)
             match removed.index {
@@ -482,6 +490,100 @@ pub fn MockTransport.send_from_app(mut t: MockTransport, move envelope: Envelope
                 .Ok(())
             }
         }
+        .MoveTabToNewWindow { tab_id } => {
+            if command_fails_for(t, tab_id) {
+                error_response(mut t, request_id, .CommandFailed, "simulated command failure", .Some(tab_id.clone()))
+                return .Ok(())
+            }
+            if !t.capabilities.move_tab {
+                error_response(mut t, request_id, .UnsupportedCapability, "move_tab is not supported", .Some(tab_id.clone()))
+                return .Ok(())
+            }
+            let found = match t.find_tab(tab_id) {
+                .Some(i) => i
+                .None => {
+                    error_response(mut t, request_id, .StaleTabId, "tab no longer exists", .Some(tab_id.clone()))
+                    return .Ok(())
+                }
+            }
+            let old_window = t.tabs[found].window_id.clone()
+            let old_index = t.tabs[found].index
+            match old_index {
+                .Some(old_i) => {
+                    for i in 0..t.tabs.len() {
+                        if i != found && t.tabs[i].window_id == old_window {
+                            match t.tabs[i].index {
+                                .Some(pos) => if pos > old_i {
+                                    t.tabs[i].index = .Some(pos - 1u64)
+                                }
+                                .None => ()
+                            }
+                        }
+                    }
+                }
+                .None => ()
+            }
+            let new_window = "window-"
+            std.text.push_u64(mut new_window, t.next_window_id)
+            t.next_window_id += 1u64
+            t.tabs[found].window_id = new_window.clone()
+            t.tabs[found].index = .Some(0u64)
+            t.tabs[found].active = .Some(true)
+            t.focused_window = .Some(new_window.clone())
+            let events: Vec<MessagePayload> = Vec.with_capacity<MessagePayload>(2u64)
+            events.push(.TabMoved { tab_id: tab_id.clone(), window_id: new_window.clone(), index: 0u64 })
+            events.push(.WindowFocused { window_id: new_window.clone() })
+            {
+                command_succeeds(mut t, move events, request_id)
+                .Ok(())
+            }
+        }
+        .RestoreClosedTab => {
+            if t.fail_commands {
+                error_response(mut t, request_id, .CommandFailed, "simulated command failure", .None)
+                return .Ok(())
+            }
+            if !t.capabilities.restore_closed {
+                error_response(mut t, request_id, .UnsupportedCapability, "restore_closed_tab is not supported", .None)
+                return .Ok(())
+            }
+            if t.closed_tabs.len() == 0u64 {
+                error_response(mut t, request_id, .CommandFailed, "No recently closed tab to restore", .None)
+                return .Ok(())
+            }
+            let last = t.closed_tabs.len() - 1u64
+            let restored = t.closed_tabs.remove(last) ?? Tab { id: "", browser_id: "", window_id: "" }
+            let restored_tab = restored.clone()
+            match restored_tab.index {
+                .Some(idx) => {
+                    for i in 0..t.tabs.len() {
+                        if t.tabs[i].window_id == restored_tab.window_id {
+                            match t.tabs[i].index {
+                                .Some(pos) => if pos >= idx {
+                                    t.tabs[i].index = .Some(pos + 1u64)
+                                }
+                                .None => ()
+                            }
+                        }
+                    }
+                }
+                .None => ()
+            }
+            let has_active = false
+            for tab in t.tabs {
+                if tab.window_id == restored_tab.window_id && tab.active == .Some(true) {
+                    has_active = true
+                }
+            }
+            restored_tab.active = .Some(!has_active)
+            t.tabs.push(restored_tab.clone())
+            let events: Vec<MessagePayload> = Vec.with_capacity<MessagePayload>(1u64)
+            events.push(.TabCreated { tab: restored_tab })
+            {
+                command_succeeds(mut t, move events, request_id)
+                .Ok(())
+            }
+        }
         .SetPinned { tab_id, pinned } => {
             if command_fails_for(t, tab_id) {
                 error_response(mut t, request_id, .CommandFailed, "simulated command failure", .Some(tab_id.clone()))
@@ -525,6 +627,10 @@ pub fn MockTransport.send_from_app(mut t: MockTransport, move envelope: Envelope
             if discarded {
                 if t.tabs[found].active == .Some(true) || t.tabs[found].audible == .Some(true) || t.tabs[found].loading == .Some(true) {
                     error_response(mut t, request_id, .CommandFailed, "tab cannot be discarded while active, audible, or loading", .Some(tab_id.clone()))
+                    return .Ok(())
+                }
+                if t.tabs[found].discarded == .Some(true) {
+                    error_response(mut t, request_id, .CommandFailed, "tab is already discarded", .Some(tab_id.clone()))
                     return .Ok(())
                 }
             }

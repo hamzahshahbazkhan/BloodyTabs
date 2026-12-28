@@ -283,8 +283,11 @@ priv fn best_field_score(token: str, row: TabRow, browser_lower: str) -> u64 {
     if title_score > best { best = title_score }
     let domain_score = score_field(row.domain_lower, token, DOMAIN_WEIGHT)
     if domain_score > best { best = domain_score }
-    let url_score = score_field(row.url_lower, token, URL_WEIGHT)
-    if url_score > best { best = url_score }
+    let url_quality = field_match_quality(row.url_lower, token)
+    if url_quality >= MATCH_SUBSTRING {
+        let url_score = url_quality * URL_WEIGHT
+        if url_score > best { best = url_score }
+    }
     let status_score = score_field(status_search_text(row.status), token, STATUS_WEIGHT)
     if status_score > best { best = status_score }
     let browser_score = score_field(browser_lower, token, BROWSER_WEIGHT)

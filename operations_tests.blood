@@ -194,13 +194,18 @@ test "move overlay lists other windows, navigates, confirms and preserves select
     let state = ops_standard_state(mut t)
     assert ops_press(mut state, 'm') == .Redraw
     assert state.move_open
-    assert state.move_targets.len() == 1u64
+    assert state.move_targets.len() == 2u64
     assert state.move_targets[0].window_id == MOCK_WINDOW_SECONDARY
     assert state.move_targets[0].label.contains("Window 2")
     assert state.move_targets[0].label.contains("4 tabs")
-    // Only one destination: j/k clamp and remain open.
+    assert state.move_targets[1].is_new_window
+    assert state.move_targets[1].label.contains("New Window")
+    // Existing window first, then New Window; j/k clamps at both ends.
+    assert ops_press(mut state, 'j') == .Redraw
+    assert state.move_selected == 1u64
     assert ops_press(mut state, 'j') == .None
-    assert state.move_open
+    assert ops_press(mut state, 'k') == .Redraw
+    assert state.move_selected == 0u64
     assert ops_press(mut state, 'k') == .None
     assert ops_press(mut state, terminal.KEY_ESCAPE) == .Redraw
     assert !state.move_open
@@ -581,14 +586,19 @@ test "move overlay navigates multiple windows and handles destination disappeari
     state.tabs[3].window_id = "window-3"
     assert ops_press(mut state, 'm') == .Redraw
     assert state.move_open
-    assert state.move_targets.len() == 2u64
+    assert state.move_targets.len() == 3u64
     let first_window = state.move_targets[0].window_id.clone()
     let second_window = state.move_targets[1].window_id.clone()
     assert first_window != second_window
+    assert state.move_targets[2].is_new_window
     assert state.move_selected == 0u64
     assert ops_press(mut state, 'j') == .Redraw
     assert state.move_selected == 1u64
+    assert ops_press(mut state, 'j') == .Redraw
+    assert state.move_selected == 2u64
     assert ops_press(mut state, terminal.KEY_DOWN) == .None
+    assert ops_press(mut state, 'k') == .Redraw
+    assert state.move_selected == 1u64
     assert ops_press(mut state, 'k') == .Redraw
     assert state.move_selected == 0u64
     assert ops_press(mut state, terminal.KEY_UP) == .None
@@ -610,10 +620,11 @@ test "move overlay navigates multiple windows and handles destination disappeari
         assert t.send_from_app(close) is .Ok(())
     }
     ops_pump_to_state(mut state, mut t)
-    // Destination disappeared; refresh rebuilt the picker with only remaining windows.
+    // Destination disappeared; refresh rebuilt the picker with remaining windows + New Window.
     if state.move_open {
-        assert state.move_targets.len() == 1u64
+        assert state.move_targets.len() == 2u64
         assert state.move_targets[0].window_id != remove_target
+        assert state.move_targets[1].is_new_window
     }
     assert ops_press(mut state, terminal.KEY_ESCAPE) == .Redraw
     assert !state.move_open
@@ -674,6 +685,7 @@ test "move overlay and bulk confirmation render and lint cleanly" {
     assert app.contains("Move tab to window")
     assert app.contains("Window 2")
     assert app.contains("4 tabs")
+    assert app.contains("New Window")
     assert tui.lint_layout(app.rt.view.decl, app.rt.laid).len() == 0u64
     assert ops_press(mut state, terminal.KEY_ESCAPE) == .Redraw
     state.marked.push("tab-1")

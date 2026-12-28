@@ -34,11 +34,12 @@ The application must manage real browser tabs, not just display information.
 | 3         | Chromium extension and native bridge          | COMPLETE |
 | 4         | Real tab management operations                | COMPLETE |
 | 5         | Search, sorting and advanced interaction      | COMPLETE |
-| 6         | Resource monitoring                           | NEXT     |
-| 7         | Firefox integration                           | PLANNED  |
-| 8         | Cross-platform launcher and focus integration | PLANNED  |
-| 9         | Performance optimization and polish           | PLANNED  |
-| 10        | Release, packaging and documentation          | PLANNED  |
+| 6         | Stabilization, bug fixes and visual selection | COMPLETE |
+| 7         | Resource monitoring                           | NEXT     |
+| 8         | Firefox integration                           | PLANNED  |
+| 9         | Cross-platform launcher and focus integration | PLANNED  |
+| 10        | Performance optimization and polish           | PLANNED  |
+| 11        | Release, packaging and documentation          | PLANNED  |
 
 ---
 
@@ -599,7 +600,85 @@ Implement:
 
 ---
 
-# Milestone 6 — Resource Monitoring
+# Milestone 6 — Stabilization, Bug Fixes and Vim-Style Visual Selection
+
+**Status: COMPLETE**
+
+### Objective
+
+Stabilize existing Milestone 1–5 behavior, fix reported bugs using
+`bugs.md`/`BUGS.md` as the source of truth, add Vim-style visual selection, and
+verify risky browser operations against real Chromium.
+
+### Implemented
+
+- Consolidated backlog in `BUGS.md` preserving original user wording from
+  `bugs.md` (kept untouched) and tracking reproduction/verification per issue.
+- Vim-style visual selection: `v` enters visual mode selecting the current tab
+  (stable ID anchor + immediate red `●` dot), `j/k`/arrows extend/shrink the
+  range from the stable anchor, `v` exits retaining selected tabs, `Esc`
+  cancels only the visual session while preserving pre-existing Space marks.
+  Header/footer display `VISUAL`, selection IDs survive sorting/replacement,
+  and search filtering never selects hidden/unrelated rows.
+- Discard/sleep investigation and hardening: real Chromium discard verified
+  (unpinned and pinned inactive tabs become `discarded: true`/unloaded, active
+  tabs are refused with a clear reason, tab-ID replacement is remapped through
+  `tab_replaced`, wake via activation works). Extension verification now
+  checks discard results even when Chromium returns an ambiguous/replaced tab.
+- Physical tab reordering: `J`/`K` (Shift+J/Shift+K) move the selected tab
+  down/up in its Chromium window via `move_tab`, respecting pinned boundaries
+  and window edges. Core `TabUpdated`/`TabMoved` reconciliation and stable
+  window order make Manual sort follow real browser tab order; verified in
+  mock and real Chromium.
+- Move picker gained a `New Window` option backed by the minimal
+  `move_tab_to_new_window` command (`chrome.windows.create({tabId})`), with
+  failure handling and authoritative `tab_moved` reconciliation.
+- Undo close: `u` sends minimal `restore_closed_tab`; Chromium uses
+  `chrome.sessions` (`sessions` permission added) and mock keeps a closed-tab
+  stack. Clear errors when no closed tab exists; verified real Chromium.
+- Fixed pin/unpin after discard ID replacement path and reconciled full
+  `tab_updated` index changes; added real Chromium regression coverage for
+  "tab no longer exists" pin/pin-after-discard behavior.
+- Search quality fix: URL matching requires exact/prefix/substring (no loose
+  subsequence over URL boilerplate such as `data:text/html`).
+- Workspace focus investigation documented in `docs/PLATFORM.md`: Chromium
+  browser-window focus works; compositor workspace switching requires a future
+  platform adapter (no Hyprland coupling in core; BUG-008 deferred).
+- Protocol additions (backwards-compatible): `move_tab_to_new_window`,
+  `restore_closed_tab`, optional capability `restore_closed` (defaults false
+  for older adapters). Help overlay documents `v`, `u`, `J/K`, and new window.
+
+### Verified
+
+- Blood compiler 0.0.23; Chromium 159 on Arch Linux x86-64.
+- `blood pkg lock --offline`, `blood check`, `blood test` (88 passed),
+  `blood lint` (0 findings), `blood build`,
+  `blood build bloodytabs.host.main -o bloodytabs-host`.
+- All existing integration harnesses passed.
+- New real Chromium adapter test `stabilization_chromium_smoke.py`: active
+  protection, real discard/unload, tab-ID replacement, pinned discard,
+  pin/unpin replacement ID, wake, same-window reorder, new-window move,
+  restore/undo.
+- New real Chromium TUI test `tui_stabilization_chromium_pty_smoke.py`:
+  visual red dots/VISUAL/range/cancel, pinned discard + pin replaced ID, J/K
+  reorder rows, New Window picker, undo close, terminal restoration.
+
+### Completion criteria
+
+- [x] Both bug files inspected and entries handled/tracked.
+- [x] P0/P1 issues investigated or fixed where reproducible.
+- [x] Visual selection implemented with stable-ID ranges and Esc/`v` semantics.
+- [x] Discard path verified against real Chromium state.
+- [x] Physical reordering implemented and verified.
+- [x] New-window move implemented and verified.
+- [x] Undo closed tab implemented and verified.
+- [x] Workspace focus investigation documented.
+- [x] Regression and new tests pass.
+- [x] Git commit created.
+
+---
+
+# Milestone 7 — Resource Monitoring
 
 **Status: PLANNED**
 
@@ -664,7 +743,7 @@ Never fabricate per-tab measurements.
 
 ---
 
-# Milestone 7 — Firefox Integration
+# Milestone 8 — Firefox Integration
 
 **Status: PLANNED**
 
@@ -701,7 +780,7 @@ Use the same browser-independent protocol.
 
 ---
 
-# Milestone 8 — Cross-Platform Launcher and Focus Integration
+# Milestone 9 — Cross-Platform Launcher and Focus Integration
 
 **Status: PLANNED**
 
@@ -768,7 +847,7 @@ Windows support must be tested against the actual Blood toolchain and platform A
 
 ---
 
-# Milestone 9 — Performance and Polish
+# Milestone 10 — Performance and Polish
 
 **Status: PLANNED**
 
@@ -833,7 +912,7 @@ Consider:
 
 ---
 
-# Milestone 10 — Release and Packaging
+# Milestone 11 — Release and Packaging
 
 **Status: PLANNED**
 
@@ -1036,8 +1115,8 @@ Verify the actual interface and keyboard interactions, not just compilation.
 
 # Current Next Action
 
-Implement **Milestone 4 — Real Tab Management Operations**.
+Implement **Milestone 7 — Resource Monitoring**.
 
-Use the Chromium adapter and v1 protocol established in Milestone 3.
-
-Preserve the mock adapter, careful safety checks, and event-driven updates.
+Keep resource measurements honest (scope/timestamp/estimated/shared metadata,
+never fabricated per-tab values) and preserve the stabilized mock/Chromium
+operations, visual selection, search, and sorting behavior.

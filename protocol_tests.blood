@@ -1,4 +1,50 @@
 namespace bloodytabs
+test "milestone 6 commands round-trip and legacy capabilities default restore_closed false" {
+    let new_window = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .MoveTabToNewWindow { tab_id: "tab-1" }
+        request_id: .Some(12u64)
+    }
+    let decoded_window = match decode_message(encode_message(new_window)) {
+        .Ok(envelope) => envelope
+        .Err(_) => Envelope { version: 0u16, payload: .RequestSnapshot }
+    }
+    assert decoded_window == new_window
+    let restore = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .RestoreClosedTab
+        request_id: .Some(13u64)
+    }
+    let decoded_restore = match decode_message(encode_message(restore)) {
+        .Ok(envelope) => envelope
+        .Err(_) => Envelope { version: 0u16, payload: .RequestSnapshot }
+    }
+    assert decoded_restore == restore
+    let missing_request = proto_decode_error("{\"version\":1,\"payload\":{\"type\":\"restore_closed_tab\"}}")
+    match missing_request {
+        .MissingField { field } => assert field == "request_id"
+        _ => assert false
+    }
+    let missing_window_request = proto_decode_error("{\"version\":1,\"payload\":{\"type\":\"move_tab_to_new_window\",\"tab_id\":\"tab-1\"}}")
+    match missing_window_request {
+        .MissingField { field } => assert field == "request_id"
+        _ => assert false
+    }
+    let legacy = "{\"version\":1,\"payload\":{\"type\":\"browser_connected\",\"browser_id\":\"legacy\",\"browser_name\":\"Legacy\",\"adapter_name\":\"old-adapter\",\"capabilities\":{\"tab_events\":true,\"tab_snapshot\":true,\"activate_tab\":true,\"close_tab\":true,\"move_tab\":true,\"pin_tab\":true,\"discard_tab\":true,\"focus_window\":true,\"resource_metrics\":false,\"favicon_metadata\":true,\"last_accessed\":true}}}"
+    let decoded_legacy = match decode_message(legacy) {
+        .Ok(envelope) => envelope
+        .Err(_) => Envelope { version: 0u16, payload: .RequestSnapshot }
+    }
+    match decoded_legacy.payload {
+        .BrowserConnected { capabilities, .. } => {
+            assert capabilities.restore_closed == false
+            assert capabilities.activate_tab
+        }
+        _ => assert false
+    }
+    assert Capabilities.full().restore_closed
+}
+
 
 priv fn proto_decode_error(text: str) -> DecodeError {
     match decode_message(text) {

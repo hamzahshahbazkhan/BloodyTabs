@@ -278,9 +278,9 @@ def main():
         send(b"\r")
         wait_for(b"Moved Hacker News")
 
-        # Mark tab-3 and tab-4, confirm bulk close.
+        # Hacker News is now last in physical window order; mark it and its upper neighbor.
         send(b" ")
-        send(b"j")
+        send(b"k")
         send(b" ")
         wait_for(b"2 selected")
         send(b"x")
@@ -310,6 +310,14 @@ def main():
         wait_for(b"SORT active")
         send(b"n")
         wait_for(b"SORT manual")
+
+        # Visual mode indicator and single-item retain/cancel in mock mode.
+        send(b"v")
+        wait_for(b"VISUAL")
+        send(b"v")
+        wait_for(b"Visual selection kept")
+        send(b"\x1b")
+        wait_for(b"Selection cleared")
 
         # q exits cleanly.
         send(b"q")

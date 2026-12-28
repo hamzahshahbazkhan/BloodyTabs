@@ -82,6 +82,7 @@ pub struct Capabilities {
     pub pin_tab: bool
     pub discard_tab: bool
     pub focus_window: bool
+    pub restore_closed: bool = false
     pub resource_metrics: bool
     pub favicon_metadata: bool
     pub last_accessed: bool
@@ -97,6 +98,7 @@ pub fn Capabilities.full() -> Capabilities {
         pin_tab: true
         discard_tab: true
         focus_window: true
+        restore_closed: true
         resource_metrics: true
         favicon_metadata: true
         last_accessed: true
@@ -113,6 +115,7 @@ pub fn Capabilities.none() -> Capabilities {
         pin_tab: false
         discard_tab: false
         focus_window: false
+        restore_closed: false
         resource_metrics: false
         favicon_metadata: false
         last_accessed: false

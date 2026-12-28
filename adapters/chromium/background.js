@@ -26,6 +26,7 @@ function capabilities() {
     pin_tab: true,
     discard_tab: true,
     focus_window: true,
+    restore_closed: true,
     resource_metrics: false,
     favicon_metadata: true,
     last_accessed: true,
@@ -267,6 +268,8 @@ const APP_MESSAGE_TYPES = new Set([
   'activate_tab',
   'close_tab',
   'move_tab',
+  'move_tab_to_new_window',
+  'restore_closed_tab',
   'set_pinned',
   'set_discarded',
   'focus_window',
@@ -340,6 +343,15 @@ function validateIncoming(message) {
     if (!isNonNegativeInt(payload.index)) {
       return invalid('missing_field', 'required field is missing', 'index');
     }
+    return { ok: true, type };
+  }
+  if (type === 'move_tab_to_new_window') {
+    if (typeof payload.tab_id !== 'string' || payload.tab_id.length === 0) {
+      return invalid('missing_field', 'required field is missing', 'tab_id');
+    }
+    return { ok: true, type };
+  }
+  if (type === 'restore_closed_tab') {
     return { ok: true, type };
   }
   if (type === 'set_pinned') {
@@ -462,13 +474,54 @@ async function handleCommand(conn, type, payload, requestId) {
         return;
       }
       const destinationTabs = await chrome.tabs.query({ windowId: localWindow });
-      const clampedIndex = Math.min(payload.index, destinationTabs.length);
+      const maxIndex = localWindow === resolved.tab.windowId
+        ? Math.max(0, destinationTabs.length - 1)
+        : destinationTabs.length;
+      const clampedIndex = Math.min(payload.index, maxIndex);
       await chrome.tabs.move(resolved.localId, { windowId: localWindow, index: clampedIndex });
       postCommandResponse(conn, requestId, true);
     } catch (err) {
       const message = chromeErrorMessage(err);
       const code = /no tab|not found|invalid tab/i.test(message) ? 'stale_tab_id' : 'command_failed';
       await commandFailure(conn, requestId, commandError(code, message, payload.tab_id));
+    }
+    return;
+  }
+  if (type === 'move_tab_to_new_window') {
+    const resolved = await resolveTab(browserId, payload.tab_id);
+    if (!resolved.ok) {
+      await commandFailure(conn, requestId, commandError(resolved.code, resolved.message, payload.tab_id));
+      return;
+    }
+    try {
+      const created = await chrome.windows.create({ tabId: resolved.localId });
+      if (!created || typeof created.id !== 'number') {
+        await commandFailure(conn, requestId, commandError('command_failed', 'could not create a new window', payload.tab_id));
+        return;
+      }
+      postCommandResponse(conn, requestId, true);
+    } catch (err) {
+      const message = chromeErrorMessage(err);
+      const code = /no tab|not found|invalid tab/i.test(message) ? 'stale_tab_id' : 'command_failed';
+      await commandFailure(conn, requestId, commandError(code, message, payload.tab_id));
+    }
+    return;
+  }
+  if (type === 'restore_closed_tab') {
+    try {
+      const recentlyClosed = await chrome.sessions.getRecentlyClosed({ maxResults: 1 });
+      if (!Array.isArray(recentlyClosed) || recentlyClosed.length === 0) {
+        await commandFailure(conn, requestId, commandError('command_failed', 'No recently closed tab to restore'));
+        return;
+      }
+      const restored = await chrome.sessions.restore();
+      if (!restored) {
+        await commandFailure(conn, requestId, commandError('command_failed', 'No recently closed tab to restore'));
+        return;
+      }
+      postCommandResponse(conn, requestId, true);
+    } catch (err) {
+      await commandFailure(conn, requestId, commandError('command_failed', chromeErrorMessage(err)));
     }
     return;
   }
@@ -522,10 +575,24 @@ async function handleCommand(conn, type, payload, requestId) {
         let after = discardedTab;
         if (!after || after.discarded !== true) {
           try {
-            after = await chrome.tabs.get(resolved.localId);
-          } catch (verifyErr) {
-            await commandFailure(conn, requestId, commandError('command_failed', 'discard verify failed: ' + chromeErrorMessage(verifyErr), payload.tab_id));
-            return;
+            const checked = await chrome.tabs.get(resolved.localId);
+            if (checked && checked.discarded === true) after = checked;
+          } catch (_) {
+            // Chrome can replace the tab id on discard; match the replacement below.
+          }
+        }
+        if (!after || after.discarded !== true) {
+          try {
+            const all = await chrome.tabs.query({ windowId: resolved.tab.windowId });
+            const replacement = all.find((candidate) =>
+              candidate
+              && candidate.discarded === true
+              && candidate.index === resolved.tab.index
+              && candidate.url === resolved.tab.url
+            );
+            if (replacement) after = replacement;
+          } catch (_) {
+            // Fall through to the explicit failure below.
           }
         }
         if (!after || after.discarded !== true) {

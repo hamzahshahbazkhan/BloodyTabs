@@ -1,0 +1,338 @@
+#!/usr/bin/env python3
+"""PTY + real Chromium stabilization/visual-selection smoke test.
+
+Drives the real TUI through Vim-style visual selection, pinned discard and
+pin-after-discard-id-replacement, physical J/K reordering, move-to-new-window,
+and undo close against live Chromium tabs.
+"""
+
+import fcntl
+import json
+import os
+import pty
+import random
+import select
+import shutil
+import signal
+import struct
+import subprocess
+import sys
+import tempfile
+import termios
+import time
+import urllib.parse
+import urllib.request
+
+SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
+REPO = os.path.dirname(os.path.dirname(SCRIPT_DIR))
+TUI_BIN = os.path.join(REPO, "bloodytabs")
+HOST_BIN = os.path.join(REPO, "bloodytabs-host")
+EXTENSION_DIR = os.path.join(REPO, "adapters", "chromium")
+EXTENSION_ID = "hbifdeolpkkkidgfmiolfhppbjnjjbeb"
+CHROMIUM_BIN = os.environ.get("CHROMIUM_BIN", "chromium")
+
+sys.path.insert(0, SCRIPT_DIR)
+from tui_mock_pty_smoke import TerminalScreen  # noqa: E402
+
+
+def http_new_tab(port, title):
+    url = "data:text/html,<title>%s</title>" % urllib.parse.quote(title)
+    req = urllib.request.Request(
+        f"http://127.0.0.1:{port}/json/new?" + urllib.parse.quote(url, safe=""),
+        method="PUT",
+    )
+    with urllib.request.urlopen(req, timeout=5) as response:
+        return response.read()
+
+
+def main():
+    for executable in (TUI_BIN, HOST_BIN):
+        if not os.path.isfile(executable) or not os.access(executable, os.X_OK):
+            print(f"error: missing executable: {executable}", file=sys.stderr)
+            return 2
+
+    root = tempfile.mkdtemp(prefix="bt-tui-stabilization-")
+    profile = os.path.join(root, "profile")
+    manifest_dir = os.path.join(profile, "NativeMessagingHosts")
+    os.makedirs(manifest_dir, exist_ok=True)
+    with open(os.path.join(manifest_dir, "com.bloodytabs.host.json"), "w", encoding="utf-8") as f:
+        json.dump({
+            "name": "com.bloodytabs.host",
+            "description": "BloodyTabs TUI stabilization smoke host",
+            "path": os.path.abspath(HOST_BIN),
+            "type": "stdio",
+            "allowed_origins": [f"chrome-extension://{EXTENSION_ID}/"],
+        }, f)
+
+    sock_path = os.path.join(root, "bridge.sock")
+    debug_port = random.randrange(8800, 9700)
+    env = os.environ.copy()
+    env["TERM"] = "xterm-256color"
+    env["COLORTERM"] = "truecolor"
+    env["BLOODYTABS_SOCKET"] = sock_path
+
+    pid, fd = pty.fork()
+    if pid == 0:
+        os.execve(TUI_BIN, ["bloodytabs", "--chromium"], env)
+    fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack("HHHH", 34, 150, 0, 0))
+    output = b""
+    screen = TerminalScreen(34, 150)
+    proc = None
+    log = None
+    try:
+        def drain(seconds=0.1):
+            nonlocal output
+            end = time.time() + seconds
+            while time.time() < end:
+                ready, _, _ = select.select([fd], [], [], 0.05)
+                if not ready:
+                    continue
+                try:
+                    chunk = os.read(fd, 65536)
+                except OSError:
+                    break
+                if not chunk:
+                    break
+                output += chunk
+                screen.feed(chunk)
+
+        def wait_for(needle, seconds=10.0):
+            end = time.time() + seconds
+            while time.time() < end:
+                if needle in screen.text():
+                    return True
+                drain(0.1)
+            raise AssertionError(f"timed out waiting for {needle!r}; screen:\n{screen.text()}")
+
+        def wait_until(predicate, label, seconds=10.0):
+            end = time.time() + seconds
+            while time.time() < end:
+                if predicate(screen.text()):
+                    return True
+                drain(0.1)
+            raise AssertionError(f"timed out waiting for {label}; screen:\n{screen.text()}")
+
+        def send(keys):
+            os.write(fd, keys if isinstance(keys, bytes) else keys.encode("utf-8"))
+            drain(0.14)
+
+        def search_select(text):
+            send(b"/")
+            wait_for("SEARCH")
+            send(text.encode("utf-8"))
+            # Fuzzy URL matching may keep several rows visible; navigate to the
+            # top-ranked result with Up arrows, then clear the query.
+            send(b"\x1b[A" * 12)
+            wait_until(lambda _t: text in selected_line(), f"top result selected for {text}")
+            send(b"\x1b")
+            wait_until(lambda t: "SEARCH" not in t and "FILTER" not in t, "search cleared")
+            wait_until(lambda _t: text in selected_line(), f"selection retained for {text}")
+
+        def selected_line():
+            for line in screen.text().splitlines():
+                if "▸" in line:
+                    return line
+            return ""
+
+        def dot_lines():
+            return [line for line in screen.text().splitlines() if "●" in line]
+
+        def title_order(titles):
+            text = screen.text()
+            return sorted(titles, key=lambda title: text.find(title))
+
+        def row_has_title(title):
+            for line in screen.text().splitlines():
+                if title in line and any(status in line for status in ("Active", "Idle", "Sleeping", "Audible", "Loading")):
+                    return True
+            return False
+
+        for _ in range(100):
+            if os.path.exists(sock_path):
+                break
+            time.sleep(0.05)
+        if not os.path.exists(sock_path):
+            raise AssertionError("TUI socket did not appear")
+
+        cenv = os.environ.copy()
+        cenv["BLOODYTABS_SOCKET"] = sock_path
+        cmd = [
+            CHROMIUM_BIN,
+            "--headless=new",
+            "--no-sandbox",
+            "--disable-gpu",
+            "--no-first-run",
+            "--no-default-browser-check",
+            f"--user-data-dir={profile}",
+            f"--disable-extensions-except={EXTENSION_DIR}",
+            f"--load-extension={EXTENSION_DIR}",
+            f"--remote-debugging-port={debug_port}",
+            "--remote-allow-origins=*",
+            "about:blank",
+        ]
+        log = open(os.path.join(root, "chromium.log"), "w", encoding="utf-8")
+        proc = subprocess.Popen(
+            cmd,
+            env=cenv,
+            stdout=log,
+            stderr=subprocess.STDOUT,
+            preexec_fn=os.setsid,
+        )
+        wait_for("connected")
+        wait_for("about:blank")
+        for _ in range(80):
+            try:
+                urllib.request.urlopen(f"http://127.0.0.1:{debug_port}/json/version", timeout=1).read()
+                break
+            except Exception:
+                time.sleep(0.1)
+        else:
+            raise AssertionError("devtools endpoint never became ready")
+
+        titles = ["TUI Alpha", "TUI Beta", "TUI Gamma", "TUI Delta"]
+        for title in titles:
+            http_new_tab(debug_port, title)
+        for title in titles:
+            wait_for(title)
+        wait_for("5 tabs")
+
+        # --- Visual selection mode -------------------------------------------------
+        search_select("TUI Alpha")
+        wait_until(lambda _t: "TUI Alpha" in selected_line(), "TUI Alpha selected")
+        send(b"v")
+        wait_for("VISUAL")
+        wait_until(lambda _t: len(dot_lines()) == 1 and "TUI Alpha" in dot_lines()[0], "single red dot")
+        send(b"j")
+        wait_until(lambda _t: len(dot_lines()) == 2, "two red dots")
+        wait_for("VISUAL · 2 selected")
+        send(b"j")
+        wait_until(lambda _t: len(dot_lines()) == 3, "three red dots")
+        send(b"k")
+        wait_until(lambda _t: len(dot_lines()) == 2, "range shrinks upward")
+        # v again exits visual mode and retains selected tabs.
+        send(b"v")
+        wait_until(lambda _t: "VISUAL" not in _t and len(dot_lines()) == 2, "visual retained as marks")
+        send(b"\x1b")
+        wait_until(lambda _t: len(dot_lines()) == 0, "marks cleared")
+        wait_for("Selection cleared")
+        print("chromium tui stabilization: visual selection verified")
+
+        # --- Discard, tab replacement, and pin/unpin replaced id -------------------
+        search_select("TUI Beta")
+        assert "TUI Beta" in selected_line()
+        send(b"p")
+        wait_for("Pinned TUI Beta")
+        wait_until(lambda _t: "TUI Beta" in selected_line(), "pinned tab still selected")
+        send(b"s")
+        wait_for("Discarded TUI Beta")
+        # Pin/unpin after Chromium replaced the discarded tab id.
+        send(b"p")
+        wait_for("Unpinned TUI Beta")
+        send(b"p")
+        wait_for("Pinned TUI Beta")
+        send(b"w")
+        wait_for("Woke TUI Beta")
+        send(b"p")
+        wait_for("Unpinned TUI Beta")
+        print("chromium tui stabilization: pinned discard + id replacement pin verified")
+
+        # --- Physical same-window reorder with J/K ---------------------------------
+        search_select("TUI Gamma")
+        assert "TUI Gamma" in selected_line()
+        before = title_order(titles)
+        gamma_pos = before.index("TUI Gamma")
+        assert gamma_pos + 1 < len(before)
+        neighbor = before[gamma_pos + 1]
+        send(b"J")
+        wait_for("Moved TUI Gamma")
+        wait_until(lambda _t: title_order(titles).index(neighbor) < title_order(titles).index("TUI Gamma"), "J swapped rows")
+        assert "TUI Gamma" in selected_line()
+        send(b"K")
+        wait_for("Moved TUI Gamma")
+        wait_until(lambda _t: title_order(titles).index("TUI Gamma") < title_order(titles).index(neighbor), "K restored rows")
+        assert "TUI Gamma" in selected_line()
+        print("chromium tui stabilization: J/K physical reorder verified")
+
+        # --- Move into a newly created window --------------------------------------
+        search_select("TUI Delta")
+        wait_until(lambda _t: "TUI Delta" in selected_line(), "TUI Delta selected")
+        send(b"m")
+        wait_for("Move tab to window")
+        wait_for("New Window")
+        send(b"\r")
+        wait_for("Moved to new window TUI Delta")
+        wait_for("2 windows")
+        assert "TUI Delta" in selected_line()
+        print("chromium tui stabilization: move to new window verified")
+
+        # --- Undo close -------------------------------------------------------------
+        search_select("TUI Alpha")
+        wait_until(lambda _t: "TUI Alpha" in selected_line(), "TUI Alpha selected")
+        send(b"x")
+        wait_for("Closed TUI Alpha")
+        wait_until(lambda _t: not row_has_title("TUI Alpha"), "Alpha removed after close")
+        send(b"u")
+        wait_for("Restored closed tab")
+        wait_until(lambda _t: row_has_title("TUI Alpha"), "Alpha restored by undo")
+        print("chromium tui stabilization: undo close verified")
+
+        send(b"q")
+        drain(0.5)
+        waited, status = os.waitpid(pid, os.WNOHANG)
+        if waited == 0:
+            time.sleep(0.5)
+            waited, status = os.waitpid(pid, os.WNOHANG)
+        if waited != pid:
+            raise AssertionError("TUI did not exit after q")
+        code = os.waitstatus_to_exitcode(status)
+        if code != 0:
+            raise AssertionError(f"TUI exited with {code}")
+        if b"\x1b[?1049l" not in output or b"\x1b[?25h" not in output:
+            raise AssertionError("terminal alternate screen/cursor not restored")
+        print("TUI Chromium stabilization PTY smoke test: ok")
+        return 0
+    except Exception:
+        try:
+            if log is not None:
+                log.flush()
+                with open(os.path.join(root, "chromium.log"), "r", encoding="utf-8", errors="replace") as f:
+                    print("--- chromium log tail ---", file=sys.stderr)
+                    print(f.read()[-3000:], file=sys.stderr)
+        except OSError:
+            pass
+        raise
+    finally:
+        if proc is not None and proc.poll() is None:
+            try:
+                os.killpg(os.getpgid(proc.pid), signal.SIGTERM)
+            except OSError:
+                pass
+            try:
+                proc.wait(timeout=3)
+            except subprocess.TimeoutExpired:
+                try:
+                    os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
+                except OSError:
+                    pass
+        if log is not None:
+            log.close()
+        try:
+            os.close(fd)
+        except OSError:
+            pass
+        try:
+            waited, _ = os.waitpid(pid, os.WNOHANG)
+            if waited == 0:
+                os.kill(pid, signal.SIGKILL)
+                os.waitpid(pid, 0)
+        except OSError:
+            pass
+        try:
+            os.unlink(sock_path)
+        except OSError:
+            pass
+        shutil.rmtree(root, ignore_errors=True)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

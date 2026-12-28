@@ -42,6 +42,7 @@ pub struct TabRow {
     pub window_lower: str
     pub window_short_lower: str
     pub window_label: str
+    pub window_rank: u64
     pub pinned: bool
     pub memory_label: str
     pub cpu_label: str
@@ -87,6 +88,9 @@ pub struct AppState {
     pub batches: Vec<BulkBatch>,
     pub next_batch_id: u64,
     pub marked: Vec<str>,
+    pub visual_active: bool,
+    pub visual_anchor_id: str,
+    pub visual_selected: Vec<str>,
     pub move_open: bool,
     pub move_source_id: str,
     pub move_source_title: str,
@@ -100,6 +104,7 @@ pub struct AppState {
     pub search_error: str,
     pub search_hits: Vec<SearchHit>,
     pub windows_label: str,
+    pub window_order: Vec<str>,
 }
 
 pub fn AppState.new() -> AppState {
@@ -134,6 +139,9 @@ pub fn AppState.new() -> AppState {
         batches: Vec.with_capacity<BulkBatch>(4u64)
         next_batch_id: 1u64
         marked: Vec.with_capacity<str>(8u64)
+        visual_active: false
+        visual_anchor_id: ""
+        visual_selected: Vec.with_capacity<str>(8u64)
         move_open: false
         move_source_id: ""
         move_source_title: ""
@@ -147,6 +155,7 @@ pub fn AppState.new() -> AppState {
         search_error: ""
         search_hits: Vec.with_capacity<SearchHit>(16u64)
         windows_label: "0 windows"
+        window_order: Vec.with_capacity<str>(4u64)
     }
     state
 }
@@ -252,7 +261,7 @@ priv fn display_status(tab: Tab) -> TabStatus {
     }
 }
 
-priv fn build_row(tab: Tab, position: u64) -> TabRow {
+priv fn build_row(tab: Tab, position: u64, window_rank: u64) -> TabRow {
     let title = match tab.title {
         .Some(text) => if text.len() > 0 { text.clone() } else { "Untitled" }
         .None => "Untitled"
@@ -285,6 +294,7 @@ priv fn build_row(tab: Tab, position: u64) -> TabRow {
         window_lower: std.text.lower(tab.window_id)
         window_short_lower: std.text.lower(window_short)
         window_label: window_short
+        window_rank
         pinned: tab.pinned == .Some(true)
         memory_label: format_memory(tab)
         cpu_label: format_cpu(tab)
@@ -294,20 +304,35 @@ priv fn build_row(tab: Tab, position: u64) -> TabRow {
 }
 
 pub fn refresh_rows(mut state: AppState) {
+    let present: Map<str, bool> = Map.new<str, bool>()
+    for tab in state.tabs {
+        present.insert(tab.window_id.clone(), true)
+        if !state.window_order.contains(tab.window_id) {
+            state.window_order.push(tab.window_id.clone())
+        }
+    }
+    let w = 0u64
+    while w < state.window_order.len() {
+        if !present.contains(state.window_order[w]) {
+            let _ = state.window_order.remove(w) ?? ""
+        } else {
+            w += 1u64
+        }
+    }
     state.rows.clear()
     for i in 0..state.tabs.len() {
         let tab = state.tabs[i]
-        let row = build_row(tab, i)
+        let rank = 0u64
+        for j in 0..state.window_order.len() {
+            if state.window_order[j] == tab.window_id {
+                rank = j
+                break
+            }
+        }
+        let row = build_row(tab, i, rank)
         state.rows.push(row)
     }
-    let seen: Map<str, bool> = Map.new<str, bool>()
-    let count = 0u64
-    for tab in state.tabs {
-        if !seen.contains(tab.window_id) {
-            seen.insert(tab.window_id.clone(), true)
-            count += 1u64
-        }
-    }
+    let count = state.window_order.len()
     if count == 1u64 {
         state.windows_label = "1 window"
     } else {
@@ -351,7 +376,28 @@ pub fn compare_sort_indices(
     right: u64,
 ) -> Ordering {
     match mode {
-        .Manual => compare_manual_index(left, right)
+        .Manual => {
+            let lr = rows[left].window_rank
+            let rr = rows[right].window_rank
+            if lr < rr {
+                return .Less
+            }
+            if lr > rr {
+                return .Greater
+            }
+            match (tabs[left].index, tabs[right].index) {
+                (.Some(li), .Some(ri)) => if li < ri {
+                    return .Less
+                } else if li > ri {
+                    return .Greater
+                } else {
+                    return compare_manual_index(left, right)
+                }
+                (.Some(_), .None) => return .Less
+                (.None, .Some(_)) => return .Greater
+                (.None, .None) => compare_manual_index(left, right)
+            }
+        }
         .NameAsc => {
             let c = compare_lower_bytes(rows[left].title_lower, rows[right].title_lower)
             if c is .Equal { compare_manual_index(left, right) } else { c }
@@ -498,6 +544,7 @@ pub fn rebuild_visible(mut state: AppState) {
     if plan.error.len() > 0u64 {
         state.search_error = plan.error.clone()
         sync_selection(mut state)
+        sync_visual_after_rebuild(mut state)
         update_tabs_label(mut state)
         return
     }
@@ -544,6 +591,7 @@ pub fn rebuild_visible(mut state: AppState) {
         }
     }
     sync_selection(mut state)
+    sync_visual_after_rebuild(mut state)
     update_tabs_label(mut state)
 }
 
@@ -566,6 +614,9 @@ pub fn move_selection(mut state: AppState, delta: i64) -> bool {
     state.selected_slot = target
     state.selected = state.visible[target]
     state.selected_id = state.tabs[state.selected].id.clone()
+    if state.visual_active {
+        visual_cursor_moved(mut state)
+    }
     true
 }
 
@@ -578,6 +629,9 @@ pub fn select_row(mut state: AppState, tab_index: u64) -> bool {
             state.selected = tab_index
             state.selected_slot = slot
             state.selected_id = state.tabs[tab_index].id.clone()
+            if state.visual_active {
+                visual_cursor_moved(mut state)
+            }
             true
         }
         .None => false,
@@ -662,10 +716,80 @@ priv fn clear_tabs(mut state: AppState) {
     state.selected_slot = 0u64
     state.tabs_label = "0 tabs"
     state.windows_label = "0 windows"
+    state.window_order.clear()
     state.search_error = ""
     state.search_hits.clear()
     state.marked.clear()
+    state.visual_active = false
+    state.visual_anchor_id = ""
+    state.visual_selected.clear()
     close_interaction_overlays(mut state)
+}
+
+priv fn reconcile_move_indices(
+    mut state: AppState,
+    moved_index: u64,
+    old_window: str,
+    old_index: Option<u64>,
+    new_window: str,
+    new_index: u64,
+) {
+    if old_window != new_window {
+        match old_index {
+            .Some(old_i) => {
+                for i in 0..state.tabs.len() {
+                    if i != moved_index && state.tabs[i].window_id == old_window {
+                        match state.tabs[i].index {
+                            .Some(pos) => if pos > old_i {
+                                state.tabs[i].index = .Some(pos - 1u64)
+                            }
+                            .None => ()
+                        }
+                    }
+                }
+            }
+            .None => ()
+        }
+        for i in 0..state.tabs.len() {
+            if i != moved_index && state.tabs[i].window_id == new_window {
+                match state.tabs[i].index {
+                    .Some(pos) => if pos >= new_index {
+                        state.tabs[i].index = .Some(pos + 1u64)
+                    }
+                    .None => ()
+                }
+            }
+        }
+    } else {
+        match old_index {
+            .Some(old_i) => {
+                if new_index > old_i {
+                    for i in 0..state.tabs.len() {
+                        if i != moved_index && state.tabs[i].window_id == new_window {
+                            match state.tabs[i].index {
+                                .Some(pos) => if pos > old_i && pos <= new_index {
+                                    state.tabs[i].index = .Some(pos - 1u64)
+                                }
+                                .None => ()
+                            }
+                        }
+                    }
+                } else if new_index < old_i {
+                    for i in 0..state.tabs.len() {
+                        if i != moved_index && state.tabs[i].window_id == new_window {
+                            match state.tabs[i].index {
+                                .Some(pos) => if pos >= new_index && pos < old_i {
+                                    state.tabs[i].index = .Some(pos + 1u64)
+                                }
+                                .None => ()
+                            }
+                        }
+                    }
+                }
+            }
+            .None => ()
+        }
+    }
 }
 
 priv fn refresh_move_targets_after_tabs(mut state: AppState) {
@@ -731,6 +855,8 @@ pub fn apply_envelope(mut state: AppState, move envelope: Envelope) -> bool {
             state.tabs.push(tab)
             refresh_rows(mut state)
             rebuild_visible(mut state)
+            confirm_restore_created(mut state)
+            confirm_events(mut state)
             refresh_move_targets_after_tabs(mut state)
             true
         }
@@ -742,7 +868,21 @@ pub fn apply_envelope(mut state: AppState, move envelope: Envelope) -> bool {
                 .Some(index) => index
                 .None => return false
             }
+            let tab_id = tab.id.clone()
+            let old_window = state.tabs[index].window_id.clone()
+            let old_index = state.tabs[index].index
+            let new_window = tab.window_id.clone()
+            let new_index = tab.index
             state.tabs[index] = tab
+            match new_index {
+                .Some(ni) => {
+                    if new_window != old_window || old_index != .Some(ni) {
+                        reconcile_move_indices(mut state, index, old_window, old_index, new_window.clone(), ni)
+                        confirm_move_event(mut state, tab_id, new_window, ni)
+                    }
+                }
+                .None => ()
+            }
             refresh_rows(mut state)
             rebuild_visible(mut state)
             confirm_events(mut state)
@@ -804,6 +944,14 @@ pub fn apply_envelope(mut state: AppState, move envelope: Envelope) -> bool {
                     state.confirm_ids[i] = new_tab_id.clone()
                 }
             }
+            if state.visual_anchor_id == old_tab_id {
+                state.visual_anchor_id = new_tab_id.clone()
+            }
+            for i in 0..state.visual_selected.len() {
+                if state.visual_selected[i] == old_tab_id {
+                    state.visual_selected[i] = new_tab_id.clone()
+                }
+            }
             refresh_rows(mut state)
             rebuild_visible(mut state)
             confirm_events(mut state)
@@ -816,64 +964,10 @@ pub fn apply_envelope(mut state: AppState, move envelope: Envelope) -> bool {
             }
             let old_window = state.tabs[found].window_id.clone()
             let old_index = state.tabs[found].index
-            if old_window != window_id {
-                match old_index {
-                    .Some(old_i) => {
-                        for i in 0..state.tabs.len() {
-                            if i != found && state.tabs[i].window_id == old_window {
-                                match state.tabs[i].index {
-                                    .Some(pos) => if pos > old_i {
-                                        state.tabs[i].index = .Some(pos - 1u64)
-                                    }
-                                    .None => ()
-                                }
-                            }
-                        }
-                    }
-                    .None => ()
-                }
-                for i in 0..state.tabs.len() {
-                    if i != found && state.tabs[i].window_id == window_id {
-                        match state.tabs[i].index {
-                            .Some(pos) => if pos >= index {
-                                state.tabs[i].index = .Some(pos + 1u64)
-                            }
-                            .None => ()
-                        }
-                    }
-                }
-            } else {
-                match old_index {
-                    .Some(old_i) => {
-                        if index > old_i {
-                            for i in 0..state.tabs.len() {
-                                if i != found && state.tabs[i].window_id == window_id {
-                                    match state.tabs[i].index {
-                                        .Some(pos) => if pos > old_i && pos <= index {
-                                            state.tabs[i].index = .Some(pos - 1u64)
-                                        }
-                                        .None => ()
-                                    }
-                                }
-                            }
-                        } else if index < old_i {
-                            for i in 0..state.tabs.len() {
-                                if i != found && state.tabs[i].window_id == window_id {
-                                    match state.tabs[i].index {
-                                        .Some(pos) => if pos >= index && pos < old_i {
-                                            state.tabs[i].index = .Some(pos + 1u64)
-                                        }
-                                        .None => ()
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    .None => ()
-                }
-            }
-            state.tabs[found].window_id = window_id
+            reconcile_move_indices(mut state, found, old_window, old_index, window_id.clone(), index)
+            state.tabs[found].window_id = window_id.clone()
             state.tabs[found].index = .Some(index)
+            confirm_move_event(mut state, tab_id, window_id, index)
             refresh_rows(mut state)
             rebuild_visible(mut state)
             confirm_events(mut state)
@@ -950,6 +1044,8 @@ pub fn apply_envelope(mut state: AppState, move envelope: Envelope) -> bool {
         | .ActivateTab { .. }
         | .CloseTab { .. }
         | .MoveTab { .. }
+        | .MoveTabToNewWindow { .. }
+        | .RestoreClosedTab
         | .SetPinned { .. }
         | .SetDiscarded { .. }
         | .FocusWindow { .. } => false,

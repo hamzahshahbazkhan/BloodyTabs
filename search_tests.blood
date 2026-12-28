@@ -480,6 +480,46 @@ test "Enter on an empty search result reports no tab selected without mutating t
     assert state.visible.len() == 12u64
 }
 
+
+test "multi-word search does not match long URL boilerplate subsequences" {
+    let tabs: Vec<Tab> = Vec.with_capacity<Tab>(3u64)
+    tabs.push(Tab {
+        id: "data-alpha"
+        browser_id: MOCK_BROWSER_ID
+        window_id: "window-1"
+        index: .Some(0u64)
+        title: .Some("TUI Alpha")
+        url: .Some("data:text/html,<title>TUI Alpha</title>")
+        domain: .None
+        active: .Some(false)
+        pinned: .Some(false)
+        discarded: .Some(false)
+        audible: .Some(false)
+        loading: .Some(false)
+    })
+    tabs.push(Tab {
+        id: "data-delta"
+        browser_id: MOCK_BROWSER_ID
+        window_id: "window-1"
+        index: .Some(1u64)
+        title: .Some("TUI Delta")
+        url: .Some("data:text/html,<title>TUI Delta</title>")
+        domain: .None
+        active: .Some(false)
+        pinned: .Some(false)
+        discarded: .Some(false)
+        audible: .Some(false)
+        loading: .Some(false)
+    })
+    let state = search_state_with_tabs(move tabs, "Chromium", "chromium")
+    search_query(mut state, "TUI Delta")
+    assert state.visible.len() == 1u64
+    assert state.tabs[state.visible[0]].id == "data-delta"
+    // URL substring and domain matches still work.
+    search_query(mut state, "text/html")
+    assert state.visible.len() == 2u64
+}
+
 test "help overlay and empty states document search filters and sort modes" {
     let state = search_mock_state()
     let app = tui.TestApp.new<Msg>(100u16, 34u16)

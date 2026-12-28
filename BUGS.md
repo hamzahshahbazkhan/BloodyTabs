@@ -28,7 +28,9 @@ general bug-fixing pass.
 - **Actual behavior:** User reported tab ID behavior not changing as expected.
 - **Severity:** P1 — Functional
 - **Affected component:** Chromium adapter tab identity / core model
-- **Status:** open
+- **Status:** investigating — original wording still needs a concrete
+  reproduction; Milestone 6 verified real Chromium discard tab-ID replacement
+  (`tab_replaced`), pin/unpin on the replacement ID, and stale-old-ID rejection.
 
 ### BUG-002 — Tab reordering does not work
 
@@ -38,7 +40,9 @@ general bug-fixing pass.
 - **Actual behavior:** User reported that reordering is not working.
 - **Severity:** P1 — Functional
 - **Affected component:** TUI navigation / model / Chromium adapter
-- **Status:** open
+- **Status:** fixed — Milestone 6 adds physical `J`/`K` reordering via
+  `move_tab` with pinned boundaries, core index reconciliation, and Manual sort
+  following physical browser indices. Verified in mock tests and real Chromium.
 
 ### BUG-003 — Space multi-selection should use a visual-mode interaction
 
@@ -49,7 +53,9 @@ general bug-fixing pass.
 - **Actual behavior:** Space toggles stable-ID mark selection directly.
 - **Severity:** P2 — UX and polish
 - **Affected component:** TUI selection interaction
-- **Status:** open
+- **Status:** fixed — Milestone 6 adds `v` Vim-style visual selection (red dots
+  + VISUAL indicator, incremental ranges, Esc cancel preserving Space marks,
+  `v` retain) while keeping Space independent selection as required.
 
 ### BUG-004 — Move should support creating a new window and moving to it
 
@@ -60,7 +66,9 @@ general bug-fixing pass.
   other than the source window.
 - **Severity:** P2 — UX and polish (feature interaction gap)
 - **Affected component:** Move overlay / core operations / Chromium adapter
-- **Status:** deferred
+- **Status:** fixed — Milestone 6 adds a `New Window` target in the move picker
+  using `move_tab_to_new_window` / `chrome.windows.create({tabId})`, verified
+  against a real new Chromium window.
 
 ### BUG-005 — Chromium memory and CPU columns are not populated
 
@@ -71,7 +79,8 @@ general bug-fixing pass.
   displays `—` rather than fabricating per-tab values.
 - **Severity:** P2 — UX and polish
 - **Affected component:** Resource metrics / Chromium adapter
-- **Status:** deferred (Milestone 6 — Resource Monitoring)
+- **Status:** deferred (Resource Monitoring milestone; not part of
+  stabilization scope)
 
 ### BUG-006 — Better sorting modes are needed
 
@@ -93,7 +102,12 @@ general bug-fixing pass.
 - **Actual behavior:** User reported no tab being put to sleep.
 - **Severity:** P1 — Functional
 - **Affected component:** Discard operation / Chromium adapter
-- **Status:** open — needs reproduction during the stabilization milestone.
+- **Status:** fixed — Milestone 6 verified actual Chromium discard state:
+  eligible inactive tabs (including pinned inactive tabs) become discarded and
+  unloaded, active tabs are refused with a useful reason, tab-ID replacement is
+  remapped, and wake via activation restores the tab. The reported "no tab
+  sleeps" failure was not reproduced on Chromium 159 after the verified path;
+  verification was strengthened against replacement/ambiguous discard results.
 
 ### BUG-008 — Enter does not switch the desktop workspace and focus there
 
@@ -106,7 +120,80 @@ general bug-fixing pass.
   but does not switch the compositor/workspace to it.
 - **Severity:** P1 — Functional
 - **Affected component:** Platform/window-manager focus integration
-- **Status:** deferred (platform integration; environment-dependent)
+- **Status:** deferred — Milestone 6 investigates and documents in
+  `docs/PLATFORM.md`: Chromium browser-window focus works; OS workspace
+  switching requires a separate platform adapter and must not hardcode
+  Hyprland into the core.
+
+### BUG-009 — "Tab no longer exists" while tab still exists (pin/pinned)
+
+- **Description:** User note in `bugs.md`: "tab no longer exists bug even though
+  the tab existe even while pinnign and not pinned".
+- **Expected behavior:** Pinning/unpinning a tab that exists in the browser
+  (including after Chromium discard ID replacement) should succeed; only truly
+  stale IDs should fail with `stale_tab_id`.
+- **Actual behavior (reported):** operation reported that the tab no longer
+  exists even though it was still present, around pin/unpin.
+- **Reproduction / verification:** Milestone 6 real-Chromium tests discard a
+  tab (forcing a new Chromium local ID), verify `tab_replaced` remaps state,
+  then pin and unpin the replacement ID successfully; the old ID fails
+  explicitly as stale. Tab updates carrying index changes are also reconciled
+  against peer indices and Manual order. The exact original sequence was not
+  available to reproduce verbatim, but the ID-remap/pin-after-replace path is
+  now covered and verified.
+- **Severity:** P1 — Functional
+- **Affected component:** Chromium adapter tab identity / core pin & tab state
+- **Status:** fixed (verified for discard-replacement and pin/unpin paths); keep
+  open if a different reproduction is found.
+
+### BUG-010 — Undo for closed tabs
+
+- **Description:** User note in `bugs.md`: "there should be an undo button. that
+  brings back the tab".
+- **Expected behavior:** A keyboard command should restore the most recently
+  closed tab from the browser.
+- **Actual behavior:** Previously closing a tab was irreversible in BloodyTabs.
+- **Implementation:** `u` in normal mode sends `restore_closed_tab`; Chromium
+  uses `chrome.sessions.getRecentlyClosed` + `chrome.sessions.restore` (with
+  minimal `sessions` permission) and reports a clear error when no recently
+  closed tab exists. Blood reconciles the restored tab through authoritative
+  `tab_created` events (new tab ID). Mock mode keeps a closed-tab stack.
+- **Severity:** P2 — UX and polish
+- **Affected component:** Operations / Chromium adapter / TUI key dispatch
+- **Status:** fixed — verified in Blood unit/mock tests and real Chromium
+  (`stabilization_chromium_smoke.py`, `tui_stabilization_chromium_pty_smoke.py`).
+
+### BUG-011 — Fuzzy URL subsequence matched URL boilerplate
+
+- **Description:** Discovered during Milestone 6 real-Chromium testing: with
+  `data:` URL tabs, querying `TUI Delta` matched all four `TUI *` tabs because
+  the token `delta` matched `data:text/html...` as an ordered subsequence.
+- **Expected behavior:** A multi-word query should not match unrelated tabs
+  through loose URL-boilerplate subsequences; URL matching remains useful for
+  exact/prefix/consecutive substring queries.
+- **Actual behavior before fix:** Four of five tabs appeared for `TUI Delta`.
+- **Fix:** URL field matching now accepts exact, prefix, and consecutive
+  substring matches only (no ordered URL subsequence). Added regression test
+  in `search_tests.blood`.
+- **Severity:** P1 — Functional (search correctness)
+- **Affected component:** Blood fuzzy search (`search.blood`)
+- **Status:** fixed
+
+### BUG-012 — Physical move/pin index changes could leave peer indices stale
+
+- **Description:** Discovered during stabilization review: `tab_updated` with a
+  changed `index`/`window_id` replaced the tab record without shifting peer
+  indices, and `Manual` sort displayed stale Vec order rather than physical
+  browser tab order after `J`/`K`/pin moves.
+- **Expected behavior:** Index updates from Chromium reconcile all peers, and
+  Manual sort follows real physical window/tab order without mutating browser
+  order.
+- **Fix:** Added shared move-index reconciliation for `tab_updated` and
+  `tab_moved`, stable window-order ranks, and physical index comparison in
+  Manual sort. Verified with mock tests and real Chromium reorder/pin tests.
+- **Severity:** P1 — Functional (incorrect order/state display)
+- **Affected component:** Blood model sorting / tab index reconciliation
+- **Status:** fixed
 
 ## Known limitations observed in code and tests
 

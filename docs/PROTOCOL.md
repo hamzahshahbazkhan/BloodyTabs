@@ -81,7 +81,9 @@ Commands require `request_id`.
 | --- | --- | --- |
 | `activate_tab` | `tab_id` | Activate a tab. |
 | `close_tab` | `tab_id` | Close a tab. |
-| `move_tab` | `tab_id`, `window_id`, `index` | Move a tab. |
+| `move_tab` | `tab_id`, `window_id`, `index` | Move a tab within a window or to another existing window. |
+| `move_tab_to_new_window` | `tab_id` | Create a browser window and move the tab into it. Requires `move_tab`. |
+| `restore_closed_tab` | none | Reopen the most recently closed tab/session (undo close). Requires `restore_closed`. |
 | `set_pinned` | `tab_id`, `pinned` | Pin or unpin a tab. |
 | `set_discarded` | `tab_id`, `discarded` | Discard or wake a tab. |
 | `focus_window` | `window_id` | Focus a browser window. |
@@ -164,6 +166,7 @@ measurements.
   "pin_tab": true,
   "discard_tab": true,
   "focus_window": true,
+  "restore_closed": true,
   "resource_metrics": true,
   "favicon_metadata": true,
   "last_accessed": true
@@ -171,7 +174,10 @@ measurements.
 ```
 
 A command for a capability reported as `false` fails with
-`unsupported_capability`; it is not silently ignored.
+`unsupported_capability`; it is not silently ignored. `restore_closed` was
+added in a backwards-compatible way: older adapters that omit it decode it as
+`false`, so undo is reported as unsupported rather than breaking connection
+decoding. `move_tab_to_new_window` uses the existing `move_tab` capability.
 
 ## 5. Errors, validation, and timeouts
 
@@ -248,6 +254,7 @@ Simulated failures and ordering:
 - **Discard safety:** the mock rejects discarding active, audible, or loading tabs with `command_failed`.
 - **Activation wake:** activating a discarded tab clears its discarded state and emits `tab_discarded: false` alongside `tab_activated`.
 - **Move validation:** moving to an unknown window returns `command_failed`; indices are clamped and shifted consistently.
+- **New window / undo:** `move_tab_to_new_window` creates a mock window and moves the tab; `restore_closed_tab` restores the mock closed-tab stack or fails clearly when empty.
 - **Disconnection:** `disconnect(...)` emits `disconnected`; later sends return `disconnected`.
 - **Invalid incoming JSON:** `send_raw_from_app(...)` returns the mapped protocol error and queues nothing.
 

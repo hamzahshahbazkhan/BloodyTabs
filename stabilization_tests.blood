@@ -1,0 +1,500 @@
+namespace bloodytabs
+
+priv fn stab_state() -> AppState {
+    let transport = MockTransport.new_default()
+    let _ = transport.connect()
+    let state = AppState.new()
+    while true {
+        match transport.poll_to_app() {
+            .Some(envelope) => {
+                let _ = apply_envelope(mut state, move envelope)
+            }
+            .None => break
+        }
+    }
+    state
+}
+
+priv fn stab_connected_transport() -> MockTransport {
+    let t = MockTransport.new_default()
+    let _ = t.connect()
+    t
+}
+
+priv fn stab_press(mut state: AppState, code: u32) -> tui.Action {
+    let ev = terminal.Event.Key { code, mods: 0u8, kind: terminal.KEY_PRESS }
+    handle_key(mut state, ev)
+}
+
+priv fn stab_press_shift(mut state: AppState, code: u32) -> tui.Action {
+    let ev = terminal.Event.Key { code, mods: terminal.MOD_SHIFT, kind: terminal.KEY_PRESS }
+    handle_key(mut state, ev)
+}
+
+priv fn stab_type(mut state: AppState, text: str) {
+    let bytes: [u8] = text
+    for b in bytes {
+        let _ = stab_press(mut state, b.to_u32())
+    }
+}
+
+priv fn stab_flush(mut state: AppState, mut t: MockTransport) {
+    while state.outbound.len() > 0u64 {
+        let envelope = state.outbound.remove(0u64) ?? Envelope {
+            version: PROTOCOL_VERSION
+            payload: .RequestSnapshot
+        }
+        let _ = t.send_from_app(move envelope)
+    }
+}
+
+priv fn stab_pump(mut state: AppState, mut t: MockTransport) {
+    while true {
+        match t.poll_to_app() {
+            .Some(envelope) => {
+                let _ = apply_envelope(mut state, move envelope)
+            }
+            .None => break
+        }
+    }
+}
+
+priv fn stab_tab(id: str, window_id: str, index: u64, title: str, pinned: bool, active: bool) -> Tab {
+    let tab = Tab {
+        id: id.clone()
+        browser_id: MOCK_BROWSER_ID
+        window_id: window_id.clone()
+        index: .Some(index)
+        title: .Some(title.clone())
+        url: .Some("https://example.test/")
+        domain: .Some("example.test")
+        active: .Some(active)
+        pinned: .Some(pinned)
+        discarded: .Some(false)
+        audible: .Some(false)
+        loading: .Some(false)
+        last_accessed_ms: .Some(1_700_000_000_000u64 + index)
+    }
+    tab
+}
+
+priv fn stab_custom_state(move tabs: Vec<Tab>) -> AppState {
+    let state = AppState.new()
+    state.connected = true
+    state.connection_label = "connected"
+    state.browser_id = MOCK_BROWSER_ID
+    state.browser_label = MOCK_BROWSER_NAME
+    state.adapter_label = MOCK_ADAPTER_NAME
+    state.capabilities = .Some(Capabilities.full())
+    state.tabs = tabs
+    refresh_rows(mut state)
+    rebuild_visible(mut state)
+    state
+}
+
+priv fn stab_visible_pos(state: AppState, tab_index: u64) -> u64 {
+    for pos in 0..state.visible.len() {
+        if state.visible[pos] == tab_index {
+            return pos
+        }
+    }
+    99u64
+}
+
+test "visual mode selects current tab, extends downward and upward, and retains range on v" {
+    let state = stab_state()
+    let app = tui.TestApp.new<Msg>(100u16, 30u16)
+    assert stab_press(mut state, 'v') == .Redraw
+    assert state.visual_active
+    assert state.visual_anchor_id == "tab-1"
+    assert state.visual_selected == ["tab-1"]
+    assert state.marked.len() == 0u64
+    let _ = app.draw { mut v => draw(mut v, state) }
+    assert app.contains("VISUAL")
+    assert app.row(4u64).contains("●")
+    assert !app.row(5u64).contains("●")
+    assert tui.lint_layout(app.rt.view.decl, app.rt.laid).len() == 0u64
+
+    assert stab_press(mut state, 'j') == .Redraw
+    assert state.visual_anchor_id == "tab-1"
+    assert state.visual_selected == ["tab-1", "tab-2"]
+    let _ = app.draw { mut v => draw(mut v, state) }
+    assert app.row(4u64).contains("●")
+    assert app.row(5u64).contains("●")
+    assert !app.row(6u64).contains("●")
+
+    assert stab_press(mut state, 'j') == .Redraw
+    assert state.visual_selected == ["tab-1", "tab-2", "tab-3"]
+    assert stab_press(mut state, 'k') == .Redraw
+    assert state.visual_anchor_id == "tab-1"
+    assert state.visual_selected == ["tab-1", "tab-2"]
+    assert stab_press(mut state, 'k') == .Redraw
+    assert state.visual_selected == ["tab-1"]
+
+    // v exits visual mode and retains selected tabs as individual selection.
+    assert stab_press(mut state, 'v') == .Redraw
+    assert !state.visual_active
+    assert state.visual_selected.len() == 0u64
+    assert state.marked == ["tab-1"]
+    assert state.status_message.contains("Visual selection kept")
+    let _ = app.draw { mut v => draw(mut v, state) }
+    assert !app.contains("VISUAL")
+    assert app.row(4u64).contains("●")
+}
+
+test "v twice selects one tab and Esc cancels visual while preserving Space marks" {
+    let state = stab_state()
+    assert stab_press(mut state, ' ') == .Redraw
+    assert state.marked == ["tab-1"]
+    assert stab_press(mut state, 'j') == .Redraw
+    assert stab_press(mut state, 'v') == .Redraw
+    assert state.visual_active
+    assert state.visual_anchor_id == "tab-2"
+    assert state.visual_selected == ["tab-2"]
+    // v twice without moving retains the single current tab.
+    assert stab_press(mut state, 'v') == .Redraw
+    assert !state.visual_active
+    assert state.marked.len() == 2u64
+    assert state.marked.contains("tab-1")
+    assert state.marked.contains("tab-2")
+
+    // Start another visual session, extend, then cancel with Esc.
+    assert stab_press(mut state, 'v') == .Redraw
+    assert stab_press(mut state, 'j') == .Redraw
+    assert state.visual_selected == ["tab-2", "tab-3"]
+    assert stab_press(mut state, terminal.KEY_ESCAPE) == .Redraw
+    assert !state.visual_active
+    assert state.visual_selected.len() == 0u64
+    assert state.selected_id == "tab-3"
+    assert state.marked == ["tab-1", "tab-2"]
+    assert stab_press(mut state, terminal.KEY_ESCAPE) == .Redraw
+    assert state.marked.len() == 0u64
+    assert stab_press(mut state, terminal.KEY_ESCAPE) == .Quit
+}
+
+test "visual mode boundaries, empty results, and Enter twice behavior are stable" {
+    let state = stab_state()
+    assert stab_press(mut state, 'v') == .Redraw
+    assert stab_press(mut state, 'k') == .None
+    assert state.visual_selected == ["tab-1"]
+    assert stab_press(mut state, terminal.KEY_ESCAPE) == .Redraw
+    assert select_row(mut state, 11u64)
+    assert stab_press(mut state, 'v') == .Redraw
+    assert stab_press(mut state, 'j') == .None
+    assert state.visual_selected == ["tab-12"]
+    assert stab_press(mut state, 'k') == .Redraw
+    assert state.visual_selected == ["tab-11", "tab-12"]
+    assert stab_press(mut state, terminal.KEY_ESCAPE) == .Redraw
+    assert !state.visual_active
+
+    // Entering visual mode with empty filtered results does not select anything.
+    state.query = "no-such-tab"
+    rebuild_visible(mut state)
+    assert state.visible.len() == 0u64
+    assert stab_press(mut state, 'v') == .Redraw
+    assert !state.visual_active
+    assert state.status_message.contains("No tab selected")
+    state.query = ""
+    rebuild_visible(mut state)
+
+    // Filtering to nothing while visual is active clears the range safely.
+    assert stab_press(mut state, 'v') == .Redraw
+    assert state.visual_active
+    state.query = "no-such-tab"
+    rebuild_visible(mut state)
+    assert state.visual_selected.len() == 0u64
+    assert stab_press(mut state, 'v') == .Redraw
+    assert !state.visual_active
+    assert state.marked.len() == 0u64
+}
+
+test "visual selection survives sorting and replacement, and filtering selects no unrelated rows" {
+    let state = stab_state()
+    assert stab_press(mut state, 'v') == .Redraw
+    assert stab_press(mut state, 'j') == .Redraw
+    assert state.visual_selected == ["tab-1", "tab-2"]
+    cycle_sort(mut state)
+    assert state.sort == .NameAsc
+    assert state.visual_selected.len() == 2u64
+    assert state.visual_selected.contains("tab-1")
+    assert state.visual_selected.contains("tab-2")
+    assert state.visual_anchor_id == "tab-1"
+    assert state.selected_id == "tab-2"
+
+    // Filtering hides tab-1 (anchor); no unrelated result becomes selected.
+    state.query = "rust"
+    rebuild_visible(mut state)
+    assert state.visible.len() == 1u64
+    assert state.visual_selected.len() == 0u64
+    assert !is_selected_tab(state, "tab-12")
+    // The anchor tab itself still exists; clearing restores no phantom selection.
+    state.query = ""
+    rebuild_visible(mut state)
+    assert state.visual_selected.len() == 0u64
+
+    // A replacement event remaps visual anchor and selected ids.
+    assert state.visual_active
+    assert stab_press(mut state, 'j') == .Redraw
+    let anchored = state.selected_id.clone()
+    assert state.visual_selected.contains(anchored)
+    let replaced = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabReplaced { old_tab_id: anchored.clone(), new_tab_id: "tab-replaced" }
+    }
+    assert apply_envelope(mut state, move replaced)
+    assert find_tab_index(state, "tab-replaced").is_some()
+    assert state.visual_selected.contains("tab-replaced")
+    assert !state.visual_selected.contains(anchored)
+
+    // Closing the anchor keeps visual state consistent and removes it.
+    let old_anchor = state.visual_anchor_id.clone()
+    let closed = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabClosed { tab_id: old_anchor.clone() }
+    }
+    assert apply_envelope(mut state, move closed)
+    assert !state.visual_selected.contains(old_anchor)
+    assert !is_selected_tab(state, old_anchor)
+    assert state.visual_active
+    assert state.visual_anchor_id != old_anchor
+}
+
+test "reordering moves the selected tab physically and preserves selection and visual order" {
+    let t = stab_connected_transport()
+    let state = stab_state()
+    assert state.visible == [0u64, 1u64, 2u64, 3u64, 4u64, 5u64, 6u64, 7u64, 8u64, 9u64, 10u64, 11u64]
+    assert select_row(mut state, 2u64) // tab-3, index 2 in window-1
+    assert state.selected_id == "tab-3"
+    // J moves selected tab down one physical position (Shift+J / uppercase J).
+    assert stab_press_shift(mut state, 'J') == .Redraw
+    assert state.pending.len() == 1u64
+    assert state.outbound.len() == 1u64
+    match state.outbound[0].payload {
+        .MoveTab { tab_id, window_id, index } => {
+            assert tab_id == "tab-3"
+            assert window_id == MOCK_WINDOW_PRIMARY
+            assert index == 3u64
+        }
+        _ => assert false
+    }
+    stab_flush(mut state, mut t)
+    stab_pump(mut state, mut t)
+    assert state.pending.len() == 0u64
+    assert state.selected_id == "tab-3"
+    assert state.tabs[2].index == .Some(3u64)
+    assert state.tabs[3].index == .Some(2u64)
+    // Manual visible order reflects actual physical indices: tab-4 now precedes tab-3.
+    let pos4 = stab_visible_pos(state, 3u64)
+    let pos3 = stab_visible_pos(state, 2u64)
+    assert pos4 < pos3
+    assert state.status_message == "Moved Hacker News"
+
+    // K moves it back up.
+    assert stab_press_shift(mut state, 'K') == .Redraw
+    stab_flush(mut state, mut t)
+    stab_pump(mut state, mut t)
+    assert state.tabs[2].index == .Some(2u64)
+    assert state.tabs[3].index == .Some(3u64)
+    assert state.selected_id == "tab-3"
+
+    // Edge boundaries do not send a command.
+    assert select_row(mut state, 0u64)
+    assert stab_press_shift(mut state, 'K') == .Redraw
+    assert state.outbound.len() == 0u64
+    assert state.status_message.contains("window edge")
+    assert select_row(mut state, 7u64)
+    assert stab_press_shift(mut state, 'J') == .Redraw
+    assert state.outbound.len() == 0u64
+    assert state.status_message.contains("window edge")
+
+    // Pinned boundary: tab-2 (pinned at index 1) cannot cross its unpinned neighbors.
+    assert select_row(mut state, 1u64)
+    assert stab_press_shift(mut state, 'J') == .Redraw
+    assert state.outbound.len() == 0u64
+    assert state.status_message.contains("pinned")
+    assert stab_press_shift(mut state, 'K') == .Redraw
+    assert state.outbound.len() == 0u64
+    assert state.status_message.contains("pinned")
+
+    // Selection stays attached to the tab ID after external move events.
+    assert select_row(mut state, 2u64)
+    let moved = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabMoved { tab_id: "tab-3", window_id: MOCK_WINDOW_SECONDARY, index: 4u64 }
+    }
+    assert apply_envelope(mut state, move moved)
+    assert state.selected_id == "tab-3"
+    assert state.selected == 2u64
+    assert state.tabs[2].window_id == MOCK_WINDOW_SECONDARY
+}
+
+test "move to new window option creates a window and preserves selection" {
+    let t = stab_connected_transport()
+    let state = stab_state()
+    assert stab_press(mut state, 'm') == .Redraw
+    assert state.move_open
+    assert state.move_targets.len() == 2u64
+    assert state.move_targets[1].is_new_window
+    assert state.move_targets[1].label.contains("New Window")
+    assert stab_press(mut state, 'j') == .Redraw
+    assert state.move_selected == 1u64
+    assert stab_press(mut state, terminal.KEY_ENTER) == .Redraw
+    assert !state.move_open
+    assert state.pending.len() == 1u64
+    assert state.outbound.len() == 1u64
+    match state.outbound[0].payload {
+        .MoveTabToNewWindow { tab_id } => assert tab_id == "tab-1"
+        _ => assert false
+    }
+    assert state.status_message.contains("Creating new window")
+    stab_flush(mut state, mut t)
+    stab_pump(mut state, mut t)
+    assert state.pending.len() == 0u64
+    assert state.tabs[0].window_id == "window-3"
+    assert state.tabs[0].index == .Some(0u64)
+    assert state.selected_id == "tab-1"
+    assert state.windows_label == "3 windows"
+    assert state.status_message == "Moved to new window Blood Language Guide"
+}
+
+test "move to new window failure is reported without creating a window" {
+    let options = MockOptions { fail_tab_ids: ["tab-1"], ..MockOptions.standard() }
+    let t = MockTransport.new(options)
+    let _ = t.connect()
+    let state = AppState.new()
+    while true {
+        match t.poll_to_app() {
+            .Some(envelope) => {
+                let _ = apply_envelope(mut state, move envelope)
+            }
+            .None => break
+        }
+    }
+    assert state.selected_id == "tab-1"
+    assert stab_press(mut state, 'm') == .Redraw
+    assert stab_press(mut state, 'j') == .Redraw
+    assert stab_press(mut state, terminal.KEY_ENTER) == .Redraw
+    stab_flush(mut state, mut t)
+    stab_pump(mut state, mut t)
+    assert state.pending.len() == 0u64
+    assert state.status_kind == .Error
+    assert state.status_message.contains("New Window failed")
+    assert state.tabs[0].window_id == MOCK_WINDOW_PRIMARY
+    assert state.windows_label == "2 windows"
+    assert state.selected_id == "tab-1"
+}
+
+test "undo restores the last closed tab and reports failures for empty history" {
+    let t = stab_connected_transport()
+    let state = stab_state()
+    assert select_row(mut state, 2u64)
+    assert stab_press(mut state, 'x') == .Redraw
+    stab_flush(mut state, mut t)
+    stab_pump(mut state, mut t)
+    assert find_tab_index(state, "tab-3").is_none()
+    assert state.tabs.len() == 11u64
+    assert stab_press(mut state, 'u') == .Redraw
+    assert state.pending.len() == 1u64
+    assert state.outbound.len() == 1u64
+    assert state.outbound[0].payload is .RestoreClosedTab
+    assert state.status_message.contains("Restoring closed tab")
+    stab_flush(mut state, mut t)
+    stab_pump(mut state, mut t)
+    assert state.pending.len() == 0u64
+    assert find_tab_index(state, "tab-3").is_some()
+    assert state.tabs.len() == 12u64
+    assert state.status_message == "Restored closed tab"
+    // Second restore has empty closed-tab stack and shows a useful error.
+    assert stab_press(mut state, 'u') == .Redraw
+    stab_flush(mut state, mut t)
+    stab_pump(mut state, mut t)
+    assert state.pending.len() == 0u64
+    assert state.status_kind == .Error
+    assert state.status_message.contains("Restore failed")
+    assert state.status_message.contains("No recently closed tab")
+}
+
+test "undo respects unsupported capability without sending a command" {
+    let caps = Capabilities.full()
+    caps.restore_closed = false
+    let options = MockOptions { capabilities: caps, ..MockOptions.standard() }
+    let t = MockTransport.new(options)
+    let _ = t.connect()
+    let state = AppState.new()
+    while true {
+        match t.poll_to_app() {
+            .Some(envelope) => {
+                let _ = apply_envelope(mut state, move envelope)
+            }
+            .None => break
+        }
+    }
+    match state.capabilities {
+        .Some(caps) => assert !caps.restore_closed
+        .None => assert false
+    }
+    assert stab_press(mut state, 'u') == .Redraw
+    assert state.outbound.len() == 0u64
+    assert state.pending.len() == 0u64
+    assert state.status_kind == .Error
+    assert state.status_message.contains("does not support restoring")
+}
+
+test "pinned tab discard works in mock and protects active tabs" {
+    let t = stab_connected_transport()
+    let state = stab_state()
+    assert select_row(mut state, 1u64) // tab-2 pinned, inactive
+    assert stab_press(mut state, 's') == .Redraw
+    assert state.pending.len() == 1u64
+    stab_flush(mut state, mut t)
+    stab_pump(mut state, mut t)
+    assert state.tabs[1].discarded == .Some(true)
+    assert state.pending.len() == 0u64
+    assert state.status_message == "Discarded GitHub · anomalyco/blood"
+    // Active tab remains protected.
+    assert select_row(mut state, 0u64)
+    assert stab_press(mut state, 's') == .Redraw
+    assert state.outbound.len() == 0u64
+    assert state.status_message.contains("active tab")
+}
+
+
+test "visual indicator and red dots render cleanly at narrow and wide sizes" {
+    let state = stab_state()
+    assert stab_press(mut state, 'v') == .Redraw
+    assert stab_press(mut state, 'j') == .Redraw
+    let wide = tui.TestApp.new<Msg>(100u16, 30u16)
+    let _ = wide.draw { mut v => draw(mut v, state) }
+    assert wide.contains("VISUAL")
+    assert wide.row(4u64).contains("●")
+    assert wide.row(5u64).contains("●")
+    assert tui.lint_layout(wide.rt.view.decl, wide.rt.laid).len() == 0u64
+
+    let narrow = tui.TestApp.new<Msg>(44u16, 10u16)
+    let _ = narrow.draw { mut v => draw(mut v, state) }
+    assert narrow.contains("VISUAL")
+    assert tui.lint_layout(narrow.rt.view.decl, narrow.rt.laid).len() == 0u64
+}
+
+test "tab update with index change reconciles peer indices without corrupting selection" {
+    let tabs: Vec<Tab> = Vec.with_capacity<Tab>(3u64)
+    tabs.push(stab_tab("a", "window-1", 0u64, "A", false, true))
+    tabs.push(stab_tab("b", "window-1", 1u64, "B", false, false))
+    tabs.push(stab_tab("c", "window-1", 2u64, "C", false, false))
+    let state = stab_custom_state(move tabs)
+    assert select_row(mut state, 1u64)
+    let updated = stab_tab("b", "window-1", 0u64, "B", true, false)
+    let event = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabUpdated { tab: updated }
+    }
+    assert apply_envelope(mut state, move event)
+    assert state.tabs[1].index == .Some(0u64)
+    assert state.tabs[0].index == .Some(1u64)
+    assert state.tabs[2].index == .Some(2u64)
+    assert state.selected_id == "b"
+    assert state.rows[1].pinned
+    // Manual order follows reconciled physical indices: b now precedes a.
+    assert state.visible[0] == 1u64
+    assert state.visible[1] == 0u64
+}

@@ -47,11 +47,14 @@ Field weights keep ranking predictable:
 | Window | 2 |
 
 A title match therefore ranks above an incidental URL match, while an exact
-domain match is useful without displacing title matches. Results with equal
-scores use the active sort mode as a deterministic tie-breaker, then browser
-order. Lowercase search fields are cached in `TabRow` on tab refresh so typing
-does not re-normalize every tab's title/URL/domain on every keystroke, and the
-matcher performs no regex compilation or per-tab string allocations.
+domain match is useful without displacing title matches. URL matching accepts
+exact, prefix, and consecutive substring matches but not loose ordered
+subsequences, avoiding false positives from boilerplate such as
+`data:text/html` while still matching real URLs. Results with equal scores use
+the active sort mode as a deterministic tie-breaker, then browser order.
+Lowercase search fields are cached in `TabRow` on tab refresh so typing does not
+re-normalize every tab's title/URL/domain on every keystroke, and the matcher
+performs no regex compilation or per-tab string allocations.
 
 ## Search operators
 

@@ -68,6 +68,8 @@ pub enum MessagePayload {
     ActivateTab { tab_id: str },
     CloseTab { tab_id: str },
     MoveTab { tab_id: str, window_id: str, index: u64 },
+    MoveTabToNewWindow { tab_id: str },
+    RestoreClosedTab,
     SetPinned { tab_id: str, pinned: bool },
     SetDiscarded { tab_id: str, discarded: bool },
     FocusWindow { window_id: str },
@@ -133,6 +135,8 @@ priv fn is_known_message_type(kind: str) -> bool {
         || kind == "activate_tab"
         || kind == "close_tab"
         || kind == "move_tab"
+        || kind == "move_tab_to_new_window"
+        || kind == "restore_closed_tab"
         || kind == "set_pinned"
         || kind == "set_discarded"
         || kind == "focus_window"
@@ -148,6 +152,8 @@ priv fn requires_request_id(payload: MessagePayload) -> bool {
         .ActivateTab { .. } => true
         .CloseTab { .. } => true
         .MoveTab { .. } => true
+        .MoveTabToNewWindow { .. } => true
+        .RestoreClosedTab => true
         .SetPinned { .. } => true
         .SetDiscarded { .. } => true
         .FocusWindow { .. } => true
