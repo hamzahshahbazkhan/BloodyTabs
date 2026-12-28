@@ -18,8 +18,8 @@ def camel_to_snake(name):
 
 
 def main():
-    protocol = open(os.path.join(REPO, "protocol.blood"), encoding="utf-8").read()
-    tab = open(os.path.join(REPO, "tab.blood"), encoding="utf-8").read()
+    protocol = open(os.path.join(REPO, "protocol/protocol.blood"), encoding="utf-8").read()
+    tab = open(os.path.join(REPO, "domain/tab.blood"), encoding="utf-8").read()
     background_path = os.path.join(REPO, "adapters", "chromium", "background.js")
     background = open(background_path, encoding="utf-8").read()
     manifest = json.load(open(os.path.join(REPO, "adapters", "chromium", "manifest.json"), encoding="utf-8"))
