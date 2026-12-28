@@ -1429,7 +1429,8 @@ Consider preserving existing planned polish/configuration tasks:
 - Better status indicators.
 - Optional detail pane.
 - Optional command palette.
-- Configuration file and persistent preferences.
+- Configuration file.
+- Persistent preferences.
 - Configurable keybindings where it improves discoverability without breaking
   existing defaults.
 
