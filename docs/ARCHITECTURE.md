@@ -1,0 +1,190 @@
+# BloodyTabs Architecture
+
+## Current structure (audit before Milestone 8.2 refactor)
+
+BloodyTabs is a single Blood package (`package.blood`, namespace `bloodytabs`)
+with a host entrypoint in namespace `bloodytabs.host`, a plain-JavaScript MV3
+browser extension, Python integration harnesses and shell installation support.
+
+Before the Milestone 8.2 refactor, production Blood sources, tests and mock
+fixtures were mostly flat in the repository root:
+
+| Area | Files | Notes |
+| --- | --- | --- |
+| Domain model | `tab.blood` | Tabs, capabilities and metric sample types |
+| Protocol | `protocol.blood` | v1 envelope/message codecs, validation, request tracker |
+| Core state/events | `model.blood` | `AppState`, rows, sort/search integration, event reconciliation (`apply_envelope`) |
+| Core operations | `operations.blood` | Selection/visual mode, async pending ops, batches, move sequences, move picker, close confirmation and command dispatch |
+| Search | `search.blood` | Query parsing, fuzzy matching and scoring |
+| Resource metrics | `metrics.blood`, `linux_metrics.blood` | Metric freshness/formatting/process sort plus Linux `/proc` collector |
+| TUI | `app.blood` | Rendering, overlays, resource dashboard and key/event handling |
+| Application runtime | `main.blood`, `host_main.blood`, `adapter_ipc.blood`, `chromium_client.blood`, `native_framing.blood`, `native_host.blood` | Entrypoints, worker/runtime loops, Unix socket bridge, native messaging framing and host bridge |
+| Mock adapter | `mock.blood`, `mock_adapter.blood`, `mock_runtime.blood` | Fixture, deterministic transport and embedded tests |
+| Browser adapter | `adapters/chromium/background.js`, `manifest.json` | Thin Chromium MV3 adapter |
+| Tests | Root `*_tests.blood`, `*_bench_tests.blood`, `tests/integration/*.py` | Blood tests mixed at root; mock adapter tests embedded in production file; Python integration scripts grouped by naming convention |
+
+### Existing architectural boundaries
+
+- `tab.blood` is domain data only (plus JSON derives) and does not depend on
+  browser, TUI or runtime code.
+- `protocol.blood` depends on domain types and encodes/decodes the versioned v1
+  browser protocol; it has no browser implementation details.
+- Browser-specific translation lives in `adapters/chromium/background.js`.
+- Mock mode uses the same JSON protocol boundary as Chromium mode.
+- `linux_metrics.blood` already keeps Linux `/proc` parsing/collection separate
+  from platform-independent metric formatting/freshness in `metrics.blood`.
+- TUI runtime I/O is kept off the render path by background worker tasks and a
+  bounded inbox/wake channel.
+
+## Problems found
+
+1. **Oversized files with mixed responsibilities:** `operations.blood` (2455
+   lines), `mock_adapter.blood` (1800), `model.blood` (1440) and `app.blood`
+   (1241) each mix several independent concerns.
+2. **Unclear state ownership:** `AppState` combines domain data, visible/sort
+   state, input/mode state, protocol pending requests, mock/move/confirm overlay
+   state, metrics and errors. Mutations are spread across model, operations,
+   selection, metrics and TUI code.
+3. **Conceptual cycles:** `model` calls operation confirmation helpers while
+   `operations` and `metrics` depend on `AppState` and model helpers; all files
+   share one flat namespace, making dependency direction hard to review.
+4. **Test code mixed with production:** `mock_adapter.blood` contains ~630 lines
+   of tests after the production transport; Blood tests are flat at root.
+5. **Mixed TUI concerns:** `app.blood` contains retained-frame drawing, base
+   table/overlay rendering, resource dashboard rendering, message handling and
+   keyboard dispatch.
+6. **Overlay/picker responsibilities inside operations:** move target
+   construction, overlay navigation/refresh/confirmation and close confirmation
+   live in the same file as pending-operation lifecycle and command dispatch.
+7. **Platform coupling hidden in transport:** `native_host.blood` directly owns
+   `LinuxMetricsCollector` and host timer state; the boundary works today but
+   should be documented and kept isolated for future macOS/Windows collectors.
+8. **Browser-mode naming in runtime:** `main.blood` has hardcoded mock/chromium
+   modes and `chromium_client.blood`/`native_host.blood` are named for the first
+   adapter family; generic adapter boundaries will be needed for Milestone 11.
+9. **Duplicated logic/helpers:** test state builders and mock helpers repeat
+   across test files; tab metric formatting (`model.blood`) partially overlaps
+   resource metric formatting (`metrics.blood`); installation/launch/test
+   commands are repeated across docs with drift (for example stale extension
+   version text in `scripts/install-chromium-host.sh` and duplicate benchmark
+   tables in `docs/SEARCH.md` vs `docs/PERFORMANCE.md`).
+10. **Visibility gaps for tests:** mock transport lifecycle emitter methods are
+    private only because tests lived in the same file; separating tests requires
+    a deliberate public mock-test API.
+11. **Unused scaffold directories:** empty `src/app`, `src/browser`, `src/platform`,
+    `src/tabs`, `src/ui`, `tests/protocol`, `tests/tabs` directories exist but
+    contain no tracked implementation.
+12. **Missing open-source/project infrastructure:** no `README.md`,
+    `CONTRIBUTING.md`, `CHANGELOG.md`, `SECURITY.md`, `.editorconfig`, CI
+    workflow, release/versioning policy or license file; no explicit licensing
+    or dependency-license policy; package version (`0.1.0`) and extension
+    version (`0.4.1`) have no documented relationship.
+
+## Target structure
+
+Blood supports internal subfolders in one package/namespace without extra
+package manifests or runtime dependency overhead. Keep one `bloodytabs` package
+and namespace for the current tightly coupled core/protocol/TUI types; use
+folders to make responsibilities reviewable, while avoiding pointless tiny
+files or artificial package boundaries.
+
+```text
+core/
+  state.blood          # AppState, row cache, sort/search integration, selection state
+  events.blood         # Protocol event reconciliation (snapshots, replacement, closures, moves)
+  operations.blood     # Async pending operations, batches, command dispatch, confirmations
+  selection.blood      # Space marks, visual range, selection prune/sync helpers
+  move.blood           # Bulk move/reorder sequences + move picker/refresh/confirmation
+  search.blood         # Fuzzy parsing/matching/ranking
+  metrics.blood        # Metric model helpers, freshness, formatting, process view logic
+domain/
+  tab.blood            # Tabs, metrics model, capabilities
+protocol/
+  protocol.blood       # v1 envelope/message schema, validation, codec, request tracker
+transport/
+  framing.blood        # Native Messaging framing
+  ipc.blood            # Socket path/listener helpers
+  native_host.blood    # Host bridge + host sampling loop
+  chromium_client.blood# TUI background bridge worker
+adapters/
+  chromium/            # MV3 extension (JS) + manifest
+  mock/
+    fixture.blood      # Deterministic mock tab/metric fixture
+    adapter.blood      # MockTransport implementation (production only)
+    runtime.blood      # Mock worker driver
+    adapter_tests.blood# Mock adapter tests
+platform/
+  linux/
+    metrics.blood      # Linux /proc process-tree collector
+ui/
+  app.blood            # Retained TUI draw composition, base panels and overlays
+  input.blood          # Message/key dispatch and TUI actions
+  resource_view.blood  # Resource dashboard draw/format helpers
+main.blood             # TUI entrypoint
+host_main.blood        # Native host entrypoint
+tests/
+  unit/                # Core/UI/model/operations/selection/stabilization/metrics tests
+  protocol/            # Protocol + framing tests
+  bench/               # Search/sort + event/snapshot benchmarks
+  integration/         # Python host/browser/mock PTY/real Chromium tests + baseline script
+docs/                  # ARCHITECTURE, CHROMIUM, PROTOCOL, SEARCH, PERFORMANCE, PLATFORM, VERSIONING/RELEASING
+```
+
+### Dependency direction
+
+- `domain` owns data types only.
+- `protocol` depends on `domain`.
+- `core/state` owns central state; `core/search`, `core/metrics`, `core/selection`,
+  `core/move`, `core/operations` coordinate state/operations without browser
+  implementation dependencies; `core/events` reconciles protocol events into
+  state and invokes operation confirmation hooks.
+- `ui` depends on core/domain/metrics; `input` dispatches commands to core and
+  `app`/`resource_view` render state.
+- `transport` depends on protocol/framing/ipc and platform collectors; host
+  timer/platform collection remains outside TUI.
+- `adapters/mock` implements the protocol transport for deterministic tests;
+  `adapters/chromium` is an external extension written in JavaScript.
+- Tests may use public mock APIs plus same-package helpers; private methods stay
+  within their owning file, so mock test-facing methods are explicitly public.
+
+### Why folders instead of sub-packages now
+
+Splitting `core`, `protocol`, `domain` and `ui` into separate Blood packages
+would require duplicated manifests/capability grants and make the current
+single `AppState`/protocol coupling harder to migrate safely. Internal folders
+preserve the existing compiled package, FFI/capability declarations and runtime
+performance while establishing clear file ownership. Package boundaries can be
+introduced later when multi-browser adapters justify them.
+
+## Migration plan (incremental, behavior-preserving)
+
+1. Extract embedded mock adapter tests into a dedicated test file; make the
+   documented mock lifecycle API public where tests need it.
+2. Split `operations.blood` into selection, move/overlay and operations modules,
+   preserving all function names/behavior so same-namespace calls remain valid.
+3. Split `model.blood` into state and event-reconciliation modules; split
+   `app.blood` into rendering, input and resource-dashboard modules.
+4. Move existing small files into responsibility folders (domain, protocol,
+   transport, adapters/mock, platform/linux, ui, core) and Blood tests into
+   test category folders; update docs/reference paths.
+5. Add architecture/open-source docs, CI, versioning/release policy, roadmap
+   revision and licensing recommendation (license file only after maintainer
+   approval).
+6. Verify full Blood checks/tests/lint/builds, integration tests, and compare
+   `docs/PERFORMANCE.md` baseline measurements.
+
+## Risks and compatibility concerns
+
+- **Private methods across files:** Blood sibling free functions are callable
+  within the package/namespace, but private methods stay file-local. Keep mock
+  emitter helpers that tests use public.
+- **Nested test discovery:** verify `blood test` discovers moved `*_tests.blood`
+  files before finalizing directories.
+- **Protocol compatibility:** no wire type, field, capability or semantics may
+  change in this milestone; files may move without renaming types/messages.
+- **Performance:** moving files/adding folders must not add runtime abstraction
+  layers or per-frame allocations; re-run baseline comparisons after split.
+- **Docs/scripts references:** `protocol_compat_smoke.py` reads `protocol.blood`
+  and `tab.blood` by path; update it and documentation commands if files move.
+- **User-owned files:** never stage or modify `.gitattributes` or lowercase
+  `bugs.md`; no license file is created until explicit approval.
