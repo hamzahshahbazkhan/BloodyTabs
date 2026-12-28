@@ -23,6 +23,7 @@ Run integration harnesses:
 python3 tests/integration/native_host_pipe_smoke.py ./bloodytabs-host
 python3 tests/integration/protocol_compat_smoke.py
 python3 tests/integration/chromium_adapter_smoke.py ./bloodytabs-host
+python3 tests/integration/external_discard_wake_chromium_smoke.py ./bloodytabs-host
 python3 tests/integration/chromium_metrics_smoke.py ./bloodytabs-host
 python3 tests/integration/tui_chromium_pty_smoke.py
 python3 tests/integration/tui_mock_pty_smoke.py
@@ -94,7 +95,7 @@ chmod 0644 "${XDG_CONFIG_HOME:-$HOME/.config}/chromium/NativeMessagingHosts/com.
 6. Restart Chromium if the native host manifest was installed after Chromium
    started, or simply let the adapter reconnect.
 
-Verify the loaded extension card shows version **0.4.0** and its details list
+Verify the loaded extension card shows version **0.4.1** and its details list
 the permissions `tabs`, `nativeMessaging`, `storage`, `alarms`, and `sessions`
 (for undo/restore of closed tabs). It injects no content scripts and defines no
 browser UI.
@@ -184,6 +185,9 @@ and awaits correlated responses plus authoritative events or snapshots:
   and uses source index shifting in the core model so unaffected resets stay
   consistent without repeated full snapshots.
 - Wake (`w`) uses `activate_tab`; Chromium has no separate background-wake API.
+  Activation/focus normally reloads a discarded background tab; if the tab is
+  already active/focused and still discarded, the extension explicitly calls
+  `chrome.tabs.reload` so externally/browser-discarded active tabs wake too.
 - Visual mode stores stable tab IDs for its range: sorting preserves selected
   IDs, search filtering never selects hidden/unrelated rows, and `v` retains
   the range while `Esc` cancels only the visual session (pre-existing Space
@@ -212,12 +216,12 @@ and awaits correlated responses plus authoritative events or snapshots:
   discard ID replacement is remapped through `tab_replaced`, and pin/unpin works
   on the replacement ID.
 - Undo and New Window are capability-gated (`restore_closed`,
-  `move_tab_to_new_window`). Extension 0.4.0 checks the live `chrome.sessions`
+  `move_tab_to_new_window`). Extension 0.4.1 checks the live `chrome.sessions`
   and `chrome.windows.create` APIs before advertising them, so an outdated
   manifest fails honestly rather than claiming support. The move picker hides
   `New Window` when the connected adapter lacks that capability.
 - The extension identifies itself as
-  `bloodytabs-chromium-extension/0.4.0`; unknown payload types return a
+  `bloodytabs-chromium-extension/0.4.1`; unknown payload types return a
   structured `unknown_message_type` error naming the offending type instead of
   a bare "unknown payload type".
 - BUG-008 workspace focus: only Chromium window focus is implemented; workspace
@@ -228,7 +232,7 @@ and awaits correlated responses plus authoritative events or snapshots:
 Run these checks if a feature appears to fail in your normal Chromium profile:
 
 1. Open `chrome://extensions` and inspect **BloodyTabs Chromium Adapter**.
-   - Expected version: `0.4.0` (or newer).
+   - Expected version: `0.4.1` (or newer).
    - Expected permissions include `sessions`.
    - Expected source path: `/home/friday/Projects/BloodyTabs/adapters/chromium`.
 2. Click **Reload** on the extension card. Reload the TUI (`q`, then restart
@@ -238,11 +242,11 @@ Run these checks if a feature appears to fail in your normal Chromium profile:
 4. Confirm the TUI is not linked to an old running process: close old
    `bloodytabs --chromium` sessions and start one fresh session.
 
-| Symptom in old loaded extension (0.1.0 / pre-Milestone 4) | Missing behavior | Fix in repository/extension 0.4.0 |
+| Symptom in old loaded extension (0.1.0 / pre-Milestone 4) | Missing behavior | Fix in repository/extension 0.4.1 |
 | --- | --- | --- |
-| `s` does not make a tab sleep; after discarding, pin/unpin says tab no longer exists | Older loaded extension did not emit `tab_replaced` when Chromium replaced the tab ID during discard; TUI kept the stale ID | 0.4.0 emits `tab_replaced`, verifies discarded state, and Blood remaps pending/selection/mark IDs |
-| `u` says the browser does not support restoring closed tabs | `restore_closed` capability and `sessions` permission absent | Manifest requests `sessions`; 0.4.0 advertises `restore_closed` only when the API is actually available |
-| `m` → New Window shows unknown payload type | Old extension did not recognize `move_tab_to_new_window` | 0.4.0 handles it; new `move_tab_to_new_window` capability gates the picker option for older adapters |
+| `s` does not make a tab sleep; after discarding, pin/unpin says tab no longer exists | Older loaded extension did not emit `tab_replaced` when Chromium replaced the tab ID during discard; TUI kept the stale ID | 0.4.1 emits `tab_replaced`, verifies discarded state, and Blood remaps pending/selection/mark IDs |
+| `u` says the browser does not support restoring closed tabs | `restore_closed` capability and `sessions` permission absent | Manifest requests `sessions`; 0.4.1 advertises `restore_closed` only when the API is actually available |
+| `m` → New Window shows unknown payload type | Old extension did not recognize `move_tab_to_new_window` | 0.4.1 handles it; new `move_tab_to_new_window` capability gates the picker option for older adapters |
 | `changeInfo` / protocol errors were vague | Unknown types reported without the type name; host dropped rejected browser frames without telling TUI | Extension error names the payload type; host forwards rejected browser frames to both browser and TUI; connection remains usable |
 
 Real-Chromium verification should always be done in a clean temporary profile
@@ -354,7 +358,7 @@ Blood TUI process: bloodytabs --chromium
 - Capturing tab lifecycle events is done with the `tabs` API (`onUpdated`,
   `onCreated`, `onRemoved`, `onActivated`, `onMoved`, `onAttached`, and
   `windows.onFocusChanged`); no page content is read or injected.
-- Verified on Arch Linux x86-64 Chromium 159.0.8154.112 with extension 0.4.0
+- Verified on Arch Linux x86-64 Chromium 159.0.8154.112 with extension 0.4.1
   in clean temporary profiles, including real discard state
   (pinned/unpinned), tab-ID replacement, same-window reorder, new-window move,
   `sessions.restore` undo (tab and multi-tab window metadata), and peer-index

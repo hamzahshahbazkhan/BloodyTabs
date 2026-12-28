@@ -588,7 +588,7 @@ test "browser restart clears metrics and resubscribes while dashboard remains op
         payload: .BrowserConnected {
             browser_id: "browser-restarted"
             browser_name: "Chromium"
-            adapter_name: "bloodytabs-chromium-extension/0.4.0"
+            adapter_name: "bloodytabs-chromium-extension/0.4.1"
             capabilities: Capabilities.full()
         }
     }

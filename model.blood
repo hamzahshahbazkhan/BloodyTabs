@@ -286,12 +286,16 @@ priv fn cpu_is_high(tab: Tab) -> bool {
 }
 
 priv fn display_status(tab: Tab) -> TabStatus {
-    if tab.active is .Some(true) {
+    // An externally discarded tab can still be Chromium's active tab in its
+    // window (especially in a background window, or if discarded by external
+    // tooling). Discarded/sleeping unloaded contents are more informative than
+    // the active flag in that state.
+    if tab.discarded is .Some(true) {
+        .Sleeping
+    } else if tab.active is .Some(true) {
         .Active
     } else if tab.audible is .Some(true) {
         .Audible
-    } else if tab.discarded is .Some(true) {
-        .Sleeping
     } else if tab.loading is .Some(true) {
         .Loading
     } else if tab.active is .Some(false) {

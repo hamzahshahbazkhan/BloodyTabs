@@ -7,7 +7,7 @@ const PROTOCOL_VERSION = 1;
 const HOST_NAME = 'com.bloodytabs.host';
 const RECONNECT_ALARM = 'bloodytabs-reconnect';
 const RECONNECT_DELAY_MS = 1000;
-const EXTENSION_VERSION = '0.4.0';
+const EXTENSION_VERSION = '0.4.1';
 const ADAPTER_NAME = `bloodytabs-chromium-extension/${EXTENSION_VERSION}`;
 const BROWSER_NAME = 'Chromium';
 
@@ -473,6 +473,32 @@ async function resolveTab(browserId, tabId) {
   }
 }
 
+// Activating a tab wakes normal background-discarded tabs as a side effect,
+// but Chromium does not reload a discarded tab that is already active/focused
+// because both tabs.update({active:true}) and windows.update({focused:true})
+// are no-ops. If the tab is still discarded after activation/focus, reload it
+// explicitly so `w` works for externally/browser-discarded active tabs too.
+async function activateAndWakeTab(localId, windowId) {
+  const updated = await chrome.tabs.update(localId, { active: true });
+  if (!updated) {
+    const error = new Error('tab no longer exists');
+    error.code = 'stale_tab_id';
+    throw error;
+  }
+  await chrome.windows.update(windowId, { focused: true });
+  let current = null;
+  try {
+    current = await chrome.tabs.get(localId);
+  } catch (_) {
+    const error = new Error('tab no longer exists');
+    error.code = 'stale_tab_id';
+    throw error;
+  }
+  if (current && current.discarded === true) {
+    await chrome.tabs.reload(localId);
+  }
+}
+
 function commandError(code, message, tabId = null, field = null) {
   const error = { code, message };
   if (tabId) error.tab_id = tabId;
@@ -508,15 +534,14 @@ async function handleCommand(conn, type, payload, requestId) {
       return;
     }
     try {
-      const updated = await chrome.tabs.update(resolved.localId, { active: true });
-      if (!updated) {
-        await commandFailure(conn, requestId, commandError('stale_tab_id', 'tab no longer exists', payload.tab_id));
-        return;
-      }
-      await chrome.windows.update(resolved.tab.windowId, { focused: true });
+      await activateAndWakeTab(resolved.localId, resolved.tab.windowId);
       postCommandResponse(conn, requestId, true);
     } catch (err) {
-      await commandFailure(conn, requestId, commandError('command_failed', chromeErrorMessage(err), payload.tab_id));
+      const message = chromeErrorMessage(err);
+      const code = err && err.code === 'stale_tab_id'
+        ? 'stale_tab_id'
+        : (/no tab|not found|invalid tab/i.test(message) ? 'stale_tab_id' : 'command_failed');
+      await commandFailure(conn, requestId, commandError(code, message, payload.tab_id));
     }
     return;
   }
@@ -701,10 +726,10 @@ async function handleCommand(conn, type, payload, requestId) {
           return;
         }
       } else {
-        // Chromium exposes no separate background-undiscard API; activating and
-        // focusing the tab wakes it and reloads its discarded contents.
-        await chrome.tabs.update(resolved.localId, { active: true });
-        await chrome.windows.update(resolved.tab.windowId, { focused: true });
+        // Chromium exposes no separate background-undiscard API; activating,
+        // focusing and, if still discarded (already active/focused), reloading
+        // wakes discarded contents reliably.
+        await activateAndWakeTab(resolved.localId, resolved.tab.windowId);
       }
       postCommandResponse(conn, requestId, true);
     } catch (err) {

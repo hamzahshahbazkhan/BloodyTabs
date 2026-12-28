@@ -113,7 +113,7 @@ restored tabs (new IDs after restoration); `window_id` is optional. The field
 is optional for backwards compatibility: older adapters that omit it still
 decode, and the TUI falls back to accepting their correlated success response
 without using unrelated `tab_created` events as proof. Because the v1 decoder
-rejects unknown fields, extension 0.4.0 changes should be deployed together
+rejects unknown fields, extension 0.4.1 changes should be deployed together
 with the matching updated TUI/host binaries. When metadata is present,
 the TUI waits until every reported restored tab ID is observed through
 `tab_created` or is present in an authoritative snapshot before confirming the
@@ -409,7 +409,7 @@ adapter, and the Chromium MV3 extension. This table lists every payload type in
 algorithmically checks the Blood/extension type and capability sets, while
 `stabilization_chromium_smoke.py` checks runtime behavior against real Chromium.
 
-| Payload type | Direction | Blood TUI / host | Chromium extension 0.4.0 | Notes |
+| Payload type | Direction | Blood TUI / host | Chromium extension 0.4.1 | Notes |
 | --- | --- | --- | --- | --- |
 | `client_hello` | App -> adapter | Encodes/decodes | Accepts | Sent once when the TUI bridge connection opens; triggers a snapshot. |
 | `browser_connected` | Adapter -> App | Decodes | Emits | Carries capabilities and versioned `adapter_name`. |
@@ -448,7 +448,7 @@ pick up changed JS or manifest permissions after rebuilding the repository. A
 0.1.0 Milestone 3 extension lacked `tab_replaced`, the `sessions` permission and
 `restore_closed` capability, and the Milestone 6 commands. It therefore
 appeared to make discard/pin, undo, and New Window fail and emitted
-`unknown payload type` errors. Extension 0.4.0 includes those handlers,
+`unknown payload type` errors. Extension 0.4.1 includes those handlers,
 capabilities, and restore metadata; it must be reloaded in
 `chrome://extensions` after extension changes. See `docs/CHROMIUM.md` for the
 reload and verification procedure.

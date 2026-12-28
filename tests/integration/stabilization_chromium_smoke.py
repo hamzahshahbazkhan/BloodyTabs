@@ -178,7 +178,7 @@ def main():
             ),
             label="browser_connected",
         )
-        assert connected["payload"]["adapter_name"] == "bloodytabs-chromium-extension/0.4.0", connected
+        assert connected["payload"]["adapter_name"] == "bloodytabs-chromium-extension/0.4.1", connected
         caps = connected["payload"]["capabilities"]
         assert caps["restore_closed"] is True, caps
         assert caps["move_tab_to_new_window"] is True, caps

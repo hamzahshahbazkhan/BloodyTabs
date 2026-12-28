@@ -647,6 +647,38 @@ general bug-fixing pass.
   extension was added.
 - **Status:** fixed (Milestone 6.4 / task track Milestone 7)
 
+### BUG-029 — External/browser discard wake failed for an active/focused tab
+
+- **Description:** User note in `bugs.md`: "if the sleep is from browser the
+  wake is not workiing properly".
+- **Reproduction:** Real Chromium 159 discarding an active/focused tab through
+  the browser API (not BloodyTabs' `set_discarded` command) replaces the local
+  tab ID with a new discarded tab. `activate_tab`/`w` then returned success but
+  never emitted `tab_discarded: false`; the tab stayed discarded while marked
+  active, leaving BloodyTabs pending wake unresolved/timeout.
+- **Root cause:** The Chromium extension woke discarded tabs implicitly through
+  `chrome.tabs.update({active:true})` and `chrome.windows.update({focused:true})`.
+  For a tab already active in the focused window both calls are no-ops, so
+  Chromium never reloaded the discarded contents. Background-window/inactive
+  discarded tabs worked because activation/focus changed state.
+- **Fix:** Shared `activateAndWakeTab` extension helper performs activation and
+  focus, re-reads the tab, and if it is still discarded calls
+  `chrome.tabs.reload` explicitly. Used by both `activate_tab` (TUI `w`) and
+  `set_discarded {discarded:false}`. Discarded state now displays as Sleeping
+  even when Chromium also marks that unloaded tab active. Extension version
+  bumped to 0.4.1.
+- **Verification:** Real Chromium 159 integration
+  `external_discard_wake_chromium_smoke.py` reproduces active/focused
+  discard + replacement ID + wake, verifies `tab_discarded:false` and snapshot,
+  plus `set_discarded false` and background discarded wake; real TUI PTY test
+  `tui_stabilization_chromium_pty_smoke.py` discards the active/focused tab
+  externally, presses `w`, confirms `Woke TUI Beta` and Active state; Blood
+  regression covers replacement/selected-ID/pending response-before-event
+  confirmation. Existing discard/replace/wake tests remain passing.
+- **Severity:** P1 — Functional operation reliability
+- **Affected component:** Chromium extension activation/wake / Blood wake pending
+- **Status:** fixed (Milestone 8.1)
+
 ## Known limitations observed in code and tests
 
 These are not confirmed defects; they are honest current limitations recorded

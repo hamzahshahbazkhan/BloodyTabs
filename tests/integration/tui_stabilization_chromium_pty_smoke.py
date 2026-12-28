@@ -47,6 +47,26 @@ def http_new_tab(port, title):
         return response.read()
 
 
+def sw_eval(port, expression):
+    targets = json.loads(http_json(port, "/json/list"))
+    worker = next(
+        t for t in targets
+        if t.get("type") == "service_worker" and EXTENSION_ID in t.get("url", "")
+    )
+    cdp = CDPClient(worker["webSocketDebuggerUrl"])
+    try:
+        result = cdp.call("Runtime.evaluate", {
+            "expression": expression,
+            "awaitPromise": True,
+            "returnByValue": True,
+        })
+        if "exceptionDetails" in result:
+            raise AssertionError(f"service worker eval failed: {result}")
+        return result.get("result", {}).get("value")
+    finally:
+        cdp.close()
+
+
 def main():
     for executable in (TUI_BIN, HOST_BIN):
         if not os.path.isfile(executable) or not os.access(executable, os.X_OK):
@@ -245,6 +265,31 @@ def main():
         send(b"p")
         wait_for("Unpinned TUI Beta")
         print("chromium tui stabilization: pinned discard + id replacement pin verified")
+
+        # --- Externally/browser-discarded active tab wake ----------------------------
+        search_select("TUI Beta")
+        assert "TUI Beta" in selected_line()
+        discard = sw_eval(
+            debug_port,
+            "(async()=>{const ts=await chrome.tabs.query({active:true,lastFocusedWindow:true});"
+            "const target=ts.find(t=>t.title==='TUI Beta');"
+            "if(!target)return {error:'TUI Beta not active'};"
+            "const r=await chrome.tabs.discard(target.id);"
+            "const t=await chrome.tabs.get(r.id);"
+            "return {id:r.id,discarded:t.discarded,active:t.active};})()",
+        )
+        assert discard.get("discarded") is True and discard.get("active") is True, discard
+        wait_until(
+            lambda _t: "TUI Beta" in selected_line() and "Sleeping" in selected_line(),
+            "externally discarded active TUI Beta row selected",
+        )
+        send(b"w")
+        wait_for("Woke TUI Beta", seconds=12)
+        wait_until(
+            lambda _t: "TUI Beta" in selected_line() and "Sleeping" not in selected_line() and "Active" in selected_line(),
+            "externally discarded active TUI Beta woke",
+        )
+        print("chromium tui stabilization: external active discard/wake verified")
 
         # --- Physical same-window reorder with J/K ---------------------------------
         search_select("TUI Gamma")
