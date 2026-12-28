@@ -1,0 +1,68 @@
+#!/bin/sh
+# Validate BloodyTabs application/extension semantic versions and consistency.
+set -eu
+
+SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+ROOT=$(CDPATH= cd -- "$SCRIPT_DIR/.." && pwd)
+
+EXPECTED_APP=""
+EXPECTED_EXT=""
+
+usage() {
+    echo "usage: $0 [--app X.Y.Z] [--extension X.Y.Z]"
+}
+
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --app)
+            [ $# -ge 2 ] || { usage >&2; exit 2; }
+            EXPECTED_APP=$2
+            shift 2
+            ;;
+        --extension)
+            [ $# -ge 2 ] || { usage >&2; exit 2; }
+            EXPECTED_EXT=$2
+            shift 2
+            ;;
+        -h|--help)
+            usage
+            exit 0
+            ;;
+        *)
+            echo "error: unknown argument: $1" >&2
+            usage >&2
+            exit 2
+            ;;
+    esac
+done
+
+valid_semver() {
+    printf '%s' "$1" | grep -Eq '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
+}
+
+APP_VERSION=$(sed -n 's/^[[:space:]]*version: "\([^"]*\)".*/\1/p' "$ROOT/package.blood" | head -n 1)
+MANIFEST_VERSION=$(sed -n 's/^[[:space:]]*"version": "\([^"]*\)".*/\1/p' "$ROOT/adapters/chromium/manifest.json" | head -n 1)
+JS_VERSION=$(sed -n "s/^const EXTENSION_VERSION = '\\([^']*\\)';$/\\1/p" "$ROOT/adapters/chromium/background.js" | head -n 1)
+
+if ! valid_semver "$APP_VERSION"; then
+    echo "error: package.blood version is not SemVer: '$APP_VERSION'" >&2
+    exit 1
+fi
+if ! valid_semver "$MANIFEST_VERSION"; then
+    echo "error: Chromium manifest version is not SemVer: '$MANIFEST_VERSION'" >&2
+    exit 1
+fi
+if [ "$MANIFEST_VERSION" != "$JS_VERSION" ]; then
+    echo "error: Chromium manifest ($MANIFEST_VERSION) != EXTENSION_VERSION ($JS_VERSION)" >&2
+    exit 1
+fi
+if [ -n "$EXPECTED_APP" ] && [ "$APP_VERSION" != "$EXPECTED_APP" ]; then
+    echo "error: expected app version $EXPECTED_APP, found $APP_VERSION" >&2
+    exit 1
+fi
+if [ -n "$EXPECTED_EXT" ] && [ "$MANIFEST_VERSION" != "$EXPECTED_EXT" ]; then
+    echo "error: expected extension version $EXPECTED_EXT, found $MANIFEST_VERSION" >&2
+    exit 1
+fi
+
+echo "version check ok: application=$APP_VERSION extension=$MANIFEST_VERSION"

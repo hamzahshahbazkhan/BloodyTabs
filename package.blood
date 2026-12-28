@@ -3,6 +3,7 @@ Package {
     version: "0.1.0"
     entry: "bloodytabs.main"
     ffi: Ffi {}
+    toolchain: "0.0.23"
     deps: [
         Dep { name: "tui", source: .Blood, caps: [.Env], allow_ffi: true }
     ]

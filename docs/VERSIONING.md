@@ -1,0 +1,89 @@
+# Versioning and Release Policy
+
+## Current versions (do not change arbitrarily)
+
+- **BloodyTabs application package:** `0.1.0` (`package.blood`; also printed by
+  `./bloodytabs --help`). No tagged release exists yet.
+- **Chromium extension:** `0.4.1` (`adapters/chromium/manifest.json` and
+  `EXTENSION_VERSION` in `adapters/chromium/background.js`; adapter identity is
+  `bloodytabs-chromium-extension/0.4.1`).
+- **Browser protocol:** v1 (`PROTOCOL_VERSION = 1`). Additive compatible changes
+  have kept protocol v1 so far.
+
+Application and extension versions are intentionally separate: the extension
+can receive adapter fixes independently of TUI releases. Do not bump either
+number without a corresponding release/change decision.
+
+## Semantic Versioning policy
+
+Use `MAJOR.MINOR.PATCH`:
+
+- **PATCH (`x.y.Z`):** backwards-compatible bug fixes, documentation or
+  implementation corrections with no new user-facing contract.
+- **MINOR (`x.Y.z`):** backwards-compatible features, new keybindings/overlays,
+  new supported operations or compatible protocol additions (new optional
+  fields/messages/capability flags).
+- **MAJOR (`X.y.z`):** breaking changes to CLI flags/defaults, persisted state
+  format, documented API/behavior expectations, or protocol semantics.
+
+### Browser protocol changes
+
+- Keep `PROTOCOL_VERSION = 1` for additive changes that older adapters/TUI can
+  safely ignore/decode via optional fields or capability flags (for example
+  `restore_closed`, `move_tab_to_new_window`, `host_metrics`).
+- Adding a capability flag requires a safe default (`false`) for older adapters;
+  unsupported commands must fail explicitly, never be silently ignored.
+- Removing/renaming fields, changing existing field semantics, requiring new
+  fields, or rejecting previously valid messages is a breaking protocol change:
+  increment the protocol version, document compatibility, and bump the
+  application major/minor according to impact.
+- Keep `protocol/protocol.blood`, `docs/PROTOCOL.md`, the mock adapter, the
+  Chromium extension and `protocol_compat_smoke.py` in sync. Run the static
+  compatibility check and integration tests.
+
+### Adapter versions
+
+- Each browser adapter has its own SemVer matching its manifest/adapter
+  identifier. Any extension/adapter code or capability change updates that
+  adapter's version (for example `0.4.0 -> 0.4.1` for the external discard wake
+  fix) and is documented in `CHANGELOG.md` and `docs/CHROMIUM.md`.
+- Application releases should state tested adapter/protocol versions in release
+  notes.
+
+## Changelog policy
+
+- Maintain `CHANGELOG.md` in Keep-a-Changelog style.
+- Put unreleased changes under `## [Unreleased]` in categories Added, Changed,
+  Fixed, Security/Documentation as appropriate.
+- Do not rewrite historical released entries; move Unreleased entries under a
+  version heading only when that release is created.
+
+## Tags and releases
+
+- No release tag has been created yet. Do not create/publish a release or tag
+  without explicit maintainer request.
+- When requested, create an annotated tag from `main` after the release
+  checklist passes: `vMAJOR.MINOR.PATCH` (for example `v0.2.0`) for the
+  application release, with extension version recorded in release notes.
+- Release artifacts should be reproducible from a clean checkout using the
+  documented commands (`blood build`, `blood build bloodytabs.host.main -o
+  bloodytabs-host`), include license/third-party notices once licensing is
+  approved, and record checksums.
+
+## Release checklist / future workflow
+
+1. Confirm exact copyright/license files and third-party notices are present.
+2. Update application/extension/changelog versions deliberately (no arbitrary
+   bumps); run `scripts/check-version.sh` and optionally pass expected versions.
+3. Run `blood pkg lock`, `blood check`, `blood test`, `blood lint`, both builds,
+   protocol compatibility, native host pipe, mock PTY and relevant real Chromium
+   tests.
+4. Review `docs/PERFORMANCE.md` baseline/regression results where applicable.
+5. Review `ROADMAP.md`/`BUGS.md` status and known limitations.
+6. Verify clean Git working tree except approved release commits; create
+   annotated tag and release notes only after maintainer approval.
+7. Publish only after explicit request; do not force-push or rewrite tags.
+
+Automation currently supports version consistency with
+`scripts/check-version.sh`; full automated tagging/publishing is intentionally
+not enabled in this milestone.

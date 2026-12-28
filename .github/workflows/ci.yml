@@ -1,0 +1,58 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  quality:
+    runs-on: ubuntu-latest
+    env:
+      BLOOD_VERSION: "0.0.23"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install build prerequisites
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang lld
+
+      - name: Install Blood toolchain
+        run: |
+          curl -fsSLO https://github.com/anomalyco/blood/raw/HEAD/tools/install/install.sh
+          sh install.sh --version "$BLOOD_VERSION"
+          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+
+      - name: Validate versions
+        run: ./scripts/check-version.sh
+
+      - name: Resolve locked Blood dependencies
+        run: blood pkg lock
+
+      - name: Blood check
+        run: blood check
+
+      - name: Blood tests
+        run: blood test
+
+      - name: Blood lint
+        run: blood lint
+
+      - name: Build application and native host
+        run: |
+          blood build
+          blood build bloodytabs.host.main -o bloodytabs-host
+
+      - name: Protocol compatibility (static)
+        run: python3 tests/integration/protocol_compat_smoke.py
+
+      - name: Native host pipe tests
+        run: python3 tests/integration/native_host_pipe_smoke.py ./bloodytabs-host
+
+      - name: Mock TUI PTY smoke test
+        run: python3 tests/integration/tui_mock_pty_smoke.py
+
+      - name: Release search/sort benchmark smoke
+        run: blood test --release -k "search and sorting latency" --show-output
