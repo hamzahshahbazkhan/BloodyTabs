@@ -99,7 +99,8 @@ plain fuzzy text (including URLs and punctuation such as `c++` or `std::vec`).
 | Pinned | Pinned tabs first, then manual order |
 | Active | Active tabs first, then manual order |
 
-Every mode uses manual tab index as its final deterministic tie-breaker.
+Every mode uses physical manual order (window order then tab index) as its final
+deterministic tie-breaker.
 Selection and multi-selection remain bound to stable tab IDs and survive every
 sort change. When a query has fuzzy text terms, fuzzy score is the primary
 order and the selected sort mode breaks equal-score ties.

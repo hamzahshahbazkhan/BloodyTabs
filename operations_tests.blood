@@ -620,14 +620,52 @@ test "move overlay navigates multiple windows and handles destination disappeari
         assert t.send_from_app(close) is .Ok(())
     }
     ops_pump_to_state(mut state, mut t)
-    // Destination disappeared; refresh rebuilt the picker with remaining windows + New Window.
-    if state.move_open {
-        assert state.move_targets.len() == 2u64
-        assert state.move_targets[0].window_id != remove_target
-        assert state.move_targets[1].is_new_window
-    }
-    assert ops_press(mut state, terminal.KEY_ESCAPE) == .Redraw
+    // The selected destination disappeared; the picker must cancel rather than
+    // silently retargeting Enter to New Window.
     assert !state.move_open
+    assert state.status_message.contains("Move cancelled")
+    assert state.status_message.contains("destination")
+    assert state.outbound.len() == 0u64
+    assert state.pending.len() == 0u64
+}
+
+test "move overlay preserves selected destination identity when another window closes" {
+    let t = ops_connected_transport()
+    let state = ops_standard_state(mut t)
+    state.tabs[3].window_id = "window-3"
+    assert ops_press(mut state, 'm') == .Redraw
+    assert state.move_targets.len() == 3u64
+    let first_window = state.move_targets[0].window_id.clone()
+    let selected_window = state.move_targets[1].window_id.clone()
+    assert ops_press(mut state, 'j') == .Redraw
+    assert state.move_selected == 1u64
+    // Close the *other* destination window; selected target must stay selected.
+    let ids_to_close: Vec<str> = Vec.with_capacity<str>(4u64)
+    for i in 0..state.tabs.len() {
+        if state.tabs[i].window_id == first_window {
+            ids_to_close.push(state.tabs[i].id.clone())
+        }
+    }
+    for id in ids_to_close {
+        let close = Envelope {
+            version: PROTOCOL_VERSION
+            payload: .CloseTab { tab_id: id.clone() }
+            request_id: .Some(200u64)
+        }
+        assert t.send_from_app(close) is .Ok(())
+    }
+    ops_pump_to_state(mut state, mut t)
+    assert state.move_open
+    assert state.move_targets.len() == 2u64
+    assert state.move_targets[state.move_selected].window_id == selected_window
+    assert !state.move_targets[state.move_selected].is_new_window
+    assert ops_press(mut state, terminal.KEY_ENTER) == .Redraw
+    assert !state.move_open
+    assert state.outbound.len() == 1u64
+    match state.outbound[0].payload {
+        .MoveTab { window_id, .. } => assert window_id == selected_window
+        _ => assert false
+    }
 }
 
 

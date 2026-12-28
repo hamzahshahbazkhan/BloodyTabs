@@ -495,8 +495,8 @@ pub fn MockTransport.send_from_app(mut t: MockTransport, move envelope: Envelope
                 error_response(mut t, request_id, .CommandFailed, "simulated command failure", .Some(tab_id.clone()))
                 return .Ok(())
             }
-            if !t.capabilities.move_tab {
-                error_response(mut t, request_id, .UnsupportedCapability, "move_tab is not supported", .Some(tab_id.clone()))
+            if !t.capabilities.move_tab_to_new_window {
+                error_response(mut t, request_id, .UnsupportedCapability, "move_tab_to_new_window is not supported", .Some(tab_id.clone()))
                 return .Ok(())
             }
             let found = match t.find_tab(tab_id) {
@@ -508,6 +508,7 @@ pub fn MockTransport.send_from_app(mut t: MockTransport, move envelope: Envelope
             }
             let old_window = t.tabs[found].window_id.clone()
             let old_index = t.tabs[found].index
+            let was_active = t.tabs[found].active == .Some(true)
             match old_index {
                 .Some(old_i) => {
                     for i in 0..t.tabs.len() {
@@ -526,12 +527,36 @@ pub fn MockTransport.send_from_app(mut t: MockTransport, move envelope: Envelope
             let new_window = "window-"
             std.text.push_u64(mut new_window, t.next_window_id)
             t.next_window_id += 1u64
+            let events: Vec<MessagePayload> = Vec.with_capacity<MessagePayload>(3u64)
+            if was_active {
+                let promote = 0u64
+                let found_candidate = false
+                for i in 0..t.tabs.len() {
+                    if i != found && t.tabs[i].window_id == old_window {
+                        if !found_candidate {
+                            promote = i
+                            found_candidate = true
+                        }
+                    }
+                }
+                if found_candidate {
+                    for i in 0..t.tabs.len() {
+                        if i != found && t.tabs[i].window_id == old_window {
+                            t.tabs[i].active = .Some(i == promote)
+                        }
+                    }
+                    events.push(.TabActivated {
+                        tab_id: t.tabs[promote].id.clone()
+                        window_id: old_window.clone()
+                    })
+                }
+            }
             t.tabs[found].window_id = new_window.clone()
             t.tabs[found].index = .Some(0u64)
             t.tabs[found].active = .Some(true)
             t.focused_window = .Some(new_window.clone())
-            let events: Vec<MessagePayload> = Vec.with_capacity<MessagePayload>(2u64)
             events.push(.TabMoved { tab_id: tab_id.clone(), window_id: new_window.clone(), index: 0u64 })
+            events.push(.TabActivated { tab_id: tab_id.clone(), window_id: new_window.clone() })
             events.push(.WindowFocused { window_id: new_window.clone() })
             {
                 command_succeeds(mut t, move events, request_id)
@@ -682,6 +707,21 @@ priv fn MockTransport.emit_tab_created(mut t: MockTransport, tab: Tab) -> bool {
     if !t.connected || t.find_tab(tab.id).is_some() {
         return false
     }
+    match tab.index {
+        .Some(new_index) => {
+            for i in 0..t.tabs.len() {
+                if t.tabs[i].window_id == tab.window_id {
+                    match t.tabs[i].index {
+                        .Some(pos) => if pos >= new_index {
+                            t.tabs[i].index = .Some(pos + 1u64)
+                        }
+                        .None => ()
+                    }
+                }
+            }
+        }
+        .None => ()
+    }
     t.tabs.push(tab.clone())
     queue_event(mut t, .TabCreated { tab: tab.clone() })
     true
@@ -725,7 +765,22 @@ priv fn MockTransport.emit_tab_closed(mut t: MockTransport, tab_id: str) -> bool
         .Some(i) => i
         .None => return false
     }
-    let _ = t.tabs.remove(found) ?? Tab { id: "", browser_id: "", window_id: "" }
+    let removed = t.tabs.remove(found) ?? Tab { id: "", browser_id: "", window_id: "" }
+    match removed.index {
+        .Some(closed_index) => {
+            for i in 0..t.tabs.len() {
+                if t.tabs[i].window_id == removed.window_id {
+                    match t.tabs[i].index {
+                        .Some(pos) => if pos > closed_index {
+                            t.tabs[i].index = .Some(pos - 1u64)
+                        }
+                        .None => ()
+                    }
+                }
+            }
+        }
+        .None => ()
+    }
     queue_event(mut t, .TabClosed { tab_id: tab_id.clone() })
     true
 }

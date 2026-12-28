@@ -745,6 +745,11 @@ pub fn reconcile_snapshot_pending(mut state: AppState) {
                 continue
             }
             i += 1u64
+        } else if op.kind is .Restore {
+            // Restore has no target tab ID until Chromium creates the restored
+            // tab; a snapshot must not turn an in-flight restore into a stale
+            // tab failure.
+            i += 1u64
         } else if !exists {
             finish_pending_at(mut state, i, .Failure, "tab no longer exists")
         } else {
@@ -1451,22 +1456,50 @@ pub fn refresh_move_targets(mut state: AppState) {
         return
     }
     let source_id = state.move_source_id.clone()
-    if find_tab_index(state, source_id).is_none() {
-        close_move_overlay(mut state)
-        set_status(mut state, .Error, "Move cancelled: tab closed")
-        return
+    let source_index = match find_tab_index(state, source_id) {
+        .Some(index) => index
+        .None => {
+            close_move_overlay(mut state)
+            set_status(mut state, .Error, "Move cancelled: tab closed")
+            return
+        }
     }
-    let source_window = state.move_source_window.clone()
+    let source_window = state.tabs[source_index].window_id.clone()
+    state.move_source_window = source_window.clone()
+    let had_selection = state.move_selected < state.move_targets.len()
+    let selected_window = if had_selection { state.move_targets[state.move_selected].window_id.clone() } else { "" }
+    let selected_new = had_selection && state.move_targets[state.move_selected].is_new_window
     let targets = build_move_targets(state, source_window)
     if targets.len() == 0u64 {
         close_move_overlay(mut state)
-        set_status(mut state, .Error, "Move cancelled: destination window closed")
+        set_status(mut state, .Error, "Move cancelled: no destination windows available")
+        return
+    }
+    let next_selected = 0u64
+    let found_selection = false
+    if had_selection {
+        for i in 0..targets.len() {
+            let matches = if selected_new {
+                targets[i].is_new_window
+            } else {
+                targets[i].window_id == selected_window && !targets[i].is_new_window
+            }
+            if matches {
+                next_selected = i
+                found_selection = true
+                break
+            }
+        }
+    } else {
+        found_selection = true
+    }
+    if !found_selection {
+        close_move_overlay(mut state)
+        set_status(mut state, .Error, "Move cancelled: selected destination is no longer available")
         return
     }
     state.move_targets = move targets
-    if state.move_selected >= state.move_targets.len() {
-        state.move_selected = state.move_targets.len() - 1u64
-    }
+    state.move_selected = next_selected
 }
 
 pub fn confirm_move_overlay(mut state: AppState) -> bool {

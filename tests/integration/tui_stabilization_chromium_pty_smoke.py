@@ -11,6 +11,7 @@ import json
 import os
 import pty
 import random
+import re
 import select
 import shutil
 import signal
@@ -33,6 +34,7 @@ CHROMIUM_BIN = os.environ.get("CHROMIUM_BIN", "chromium")
 
 sys.path.insert(0, SCRIPT_DIR)
 from tui_mock_pty_smoke import TerminalScreen  # noqa: E402
+from chromium_adapter_smoke import CDPClient, http_json  # noqa: E402
 
 
 def http_new_tab(port, title):
@@ -147,6 +149,14 @@ def main():
                     return True
             return False
 
+        def row_index(title):
+            pattern = re.compile(r"(?:^|\s)(\d{2})\s+" + re.escape(title) + r"(?:\s|$)")
+            for line in screen.text().splitlines():
+                match = pattern.search(line)
+                if match and any(status in line for status in ("Active", "Idle", "Sleeping", "Audible", "Loading")):
+                    return int(match.group(1))
+            return None
+
         for _ in range(100):
             if os.path.exists(sock_path):
                 break
@@ -252,6 +262,64 @@ def main():
         wait_until(lambda _t: title_order(titles).index("TUI Gamma") < title_order(titles).index(neighbor), "K restored rows")
         assert "TUI Gamma" in selected_line()
         print("chromium tui stabilization: J/K physical reorder verified")
+
+        # --- Peer index reconciliation after middle insert/close --------------------
+        wait_until(lambda _t: all(row_index(title) is not None for title in titles), "baseline row indices")
+        baseline_indices = {title: row_index(title) for title in titles}
+        targets = json.loads(http_json(debug_port, "/json/list"))
+        worker = next(
+            t for t in targets
+            if t.get("type") == "service_worker" and EXTENSION_ID in t.get("url", "")
+        )
+        cdp = CDPClient(worker["webSocketDebuggerUrl"])
+        try:
+            result = cdp.call(
+                "Runtime.evaluate",
+                {
+                    "expression": (
+                        "(async()=>{const t=await chrome.tabs.create({"
+                        "url:'data:text/html,<title>TUI Inserted</title>',"
+                        "index:1,active:false});return t.id;})()"
+                    ),
+                    "awaitPromise": True,
+                    "returnByValue": True,
+                },
+            )
+            assert result.get("result", {}).get("value") is not None, result
+        finally:
+            cdp.close()
+        wait_for("TUI Inserted")
+        wait_for("6 tabs")
+        expected_after_insert = {
+            title: (index + 1 if index >= 2 else index)
+            for title, index in baseline_indices.items()
+        }
+        wait_until(
+            lambda _t: row_index("TUI Inserted") == 2
+            and all(row_index(title) == index for title, index in expected_after_insert.items()),
+            "peer indices shifted after Chromium inserted a middle tab",
+        )
+        search_select("TUI Inserted")
+        wait_until(lambda _t: "TUI Inserted" in selected_line(), "inserted tab selected")
+        send(b"x")
+        wait_for("Closed TUI Inserted")
+        wait_until(lambda _t: not row_has_title("TUI Inserted"), "inserted tab removed")
+        wait_for("5 tabs")
+        wait_until(
+            lambda _t: all(row_index(title) == index for title, index in baseline_indices.items()),
+            "peer indices contracted after Chromium closed a tab",
+        )
+        # Reorder immediately after close must not depend on a stale index gap.
+        search_select("TUI Alpha")
+        wait_until(lambda _t: "TUI Alpha" in selected_line(), "TUI Alpha selected after close")
+        alpha_before = row_index("TUI Alpha")
+        send(b"K")
+        wait_for("Moved TUI Alpha")
+        wait_until(lambda _t: row_index("TUI Alpha") == alpha_before - 1, "K reordered after close")
+        send(b"J")
+        wait_for("Moved TUI Alpha")
+        wait_until(lambda _t: row_index("TUI Alpha") == alpha_before, "J restored after close")
+        print("chromium tui stabilization: create/close peer index reconciliation verified")
 
         # --- Move into a newly created window --------------------------------------
         search_select("TUI Delta")

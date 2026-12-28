@@ -309,3 +309,14 @@ test "TUI consumes adapter frames, handles malformed frames and disconnection" {
     assert app.contains("Adapter Injected Tab")
     assert press_key(mut state, 'j') == .Redraw
 }
+
+test "adapter protocol error survives the immediate transport disconnect" {
+    let state = app_mock_state()
+    assert handle_msg(mut state, .AdapterError("bridge frame length is invalid")) == .Redraw
+    assert state.status_kind == .Error
+    assert state.status_message.contains("bridge frame length is invalid")
+    assert handle_msg(mut state, .AdapterDisconnected) == .Redraw
+    assert !state.connected
+    assert state.status_kind == .Error
+    assert state.status_message.contains("bridge frame length is invalid")
+}

@@ -352,6 +352,8 @@ test "move to new window option creates a window and preserves selection" {
     assert state.pending.len() == 0u64
     assert state.tabs[0].window_id == "window-3"
     assert state.tabs[0].index == .Some(0u64)
+    assert state.tabs[0].active == .Some(true)
+    assert state.tabs[1].active == .Some(true)
     assert state.selected_id == "tab-1"
     assert state.windows_label == "3 windows"
     assert state.status_message == "Moved to new window Blood Language Guide"
@@ -528,4 +530,171 @@ test "tab update with index change reconciles peer indices without corrupting se
     // Manual order follows reconciled physical indices: b now precedes a.
     assert state.visible[0] == 1u64
     assert state.visible[1] == 0u64
+}
+
+test "tab create and close events keep peer indices contiguous for reordering" {
+    let tabs: Vec<Tab> = Vec.with_capacity<Tab>(3u64)
+    tabs.push(stab_tab("a", "window-1", 0u64, "Alpha", false, true))
+    tabs.push(stab_tab("b", "window-1", 1u64, "Beta", false, false))
+    tabs.push(stab_tab("c", "window-1", 2u64, "Gamma", false, false))
+    let state = stab_custom_state(move tabs)
+    let inserted = stab_tab("d", "window-1", 1u64, "Inserted", false, false)
+    let created = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabCreated { tab: inserted }
+    }
+    assert apply_envelope(mut state, move created)
+    assert state.tabs[0].index == .Some(0u64)
+    assert state.tabs[1].index == .Some(2u64)
+    assert state.tabs[2].index == .Some(3u64)
+    assert state.tabs[3].index == .Some(1u64)
+    assert state.rows[0].index_label == "01"
+    assert state.rows[1].index_label == "03"
+    assert state.rows[2].index_label == "04"
+    assert state.rows[3].index_label == "02"
+    assert state.visible == [0u64, 3u64, 1u64, 2u64]
+
+    let closed_inserted = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabClosed { tab_id: "d" }
+    }
+    assert apply_envelope(mut state, move closed_inserted)
+    assert state.tabs[0].index == .Some(0u64)
+    assert state.tabs[1].index == .Some(1u64)
+    assert state.tabs[2].index == .Some(2u64)
+    // Closing a middle tab removes the gap and leaves reordering usable.
+    let closed_mid = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabClosed { tab_id: "b" }
+    }
+    assert apply_envelope(mut state, move closed_mid)
+    assert find_tab_index(state, "b") is .None
+    assert state.tabs[0].index == .Some(0u64)
+    assert state.tabs[1].id == "c"
+    assert state.tabs[1].index == .Some(1u64)
+    // Gamma is now at index 1; K must produce a move to index 0 rather than
+    // believing its old stale index still sits at 2.
+    assert select_row(mut state, 1u64)
+    assert stab_press_shift(mut state, 'K') == .Redraw
+    assert state.outbound.len() == 1u64
+    match state.outbound[0].payload {
+        .MoveTab { tab_id, window_id, index } => {
+            assert tab_id == "c"
+            assert window_id == "window-1"
+            assert index == 0u64
+        }
+        _ => assert false
+    }
+}
+
+test "external close prunes pending close confirmation for remaining tabs" {
+    let state = stab_state()
+    state.marked.push("tab-1")
+    state.marked.push("tab-2")
+    assert stab_press(mut state, 'x') == .Redraw
+    assert state.confirm_open
+    assert state.confirm_ids.len() == 2u64
+    let close_one = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabClosed { tab_id: "tab-1" }
+    }
+    assert apply_envelope(mut state, move close_one)
+    assert state.confirm_open
+    assert state.confirm_ids == ["tab-2"]
+    let close_two = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabClosed { tab_id: "tab-2" }
+    }
+    assert apply_envelope(mut state, move close_two)
+    assert !state.confirm_open
+    assert state.confirm_ids.len() == 0u64
+    assert state.status_message.contains("Close cancelled")
+}
+
+test "snapshot during pending undo does not fail the restore operation" {
+    let state = stab_state()
+    assert stab_press(mut state, 'u') == .Redraw
+    assert state.pending.len() == 1u64
+    assert state.pending[0].kind is .Restore
+    let request_id = match state.pending[0].request_id {
+        id => id
+    }
+    let tabs = state.tabs.clone()
+    let snapshot = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabSnapshot { tabs }
+    }
+    assert apply_envelope(mut state, move snapshot)
+    assert state.pending.len() == 1u64
+    assert state.pending[0].kind is .Restore
+    assert !state.pending[0].event_confirmed
+    let restored = stab_tab("tab-restored", "window-1", 2u64, "Restored", false, false)
+    let created = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabCreated { tab: restored }
+    }
+    assert apply_envelope(mut state, move created)
+    assert state.pending[0].event_confirmed
+    let response = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .CommandResponse { ok: true, message: .None }
+        request_id: .Some(request_id)
+    }
+    assert apply_envelope(mut state, move response)
+    assert state.pending.len() == 0u64
+    assert state.status_kind == .Success
+    assert state.status_message == "Restored closed tab"
+}
+
+test "mock new-window command respects move_tab_to_new_window capability" {
+    let caps = Capabilities.full()
+    caps.move_tab_to_new_window = false
+    let options = MockOptions { capabilities: caps, ..MockOptions.standard() }
+    let t = MockTransport.new(options)
+    let _ = t.connect()
+    let state = AppState.new()
+    while true {
+        match t.poll_to_app() {
+            .Some(envelope) => {
+                let _ = apply_envelope(mut state, move envelope)
+            }
+            .None => break
+        }
+    }
+    let command = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .MoveTabToNewWindow { tab_id: "tab-1" }
+        request_id: .Some(777u64)
+    }
+    assert t.send_from_app(move command) is .Ok(())
+    let response = match t.poll_to_app() {
+        .Some(envelope) => envelope
+        .None => Envelope { version: 0u16, payload: .RequestSnapshot }
+    }
+    assert response.request_id == .Some(777u64)
+    assert response.error is .Some(_)
+    match response.error {
+        .Some(error) => assert error.code == .UnsupportedCapability
+        .None => assert false
+    }
+    match response.payload {
+        .CommandResponse { ok, .. } => assert !ok
+        _ => assert false
+    }
+}
+
+test "mock move to new window activates an inactive moved tab" {
+    let t = stab_connected_transport()
+    let state = stab_state()
+    assert select_row(mut state, 2u64) // tab-3 inactive
+    assert stab_press(mut state, 'm') == .Redraw
+    assert stab_press(mut state, 'j') == .Redraw
+    assert stab_press(mut state, terminal.KEY_ENTER) == .Redraw
+    stab_flush(mut state, mut t)
+    stab_pump(mut state, mut t)
+    assert state.pending.len() == 0u64
+    assert state.tabs[2].window_id == "window-3"
+    assert state.tabs[2].active == .Some(true)
+    assert state.tabs[0].active == .Some(true)
+    assert state.status_message == "Moved to new window Hacker News"
 }

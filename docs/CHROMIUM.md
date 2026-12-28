@@ -156,7 +156,7 @@ and awaits correlated responses plus authoritative events or snapshots:
 | `Enter` | Activate selected tab and focus its window (`activate_tab`) |
 | `x` | Close selected tab, or close confirmed marked tabs (`close_tab`) |
 | `p` | Toggle pin state, or pin/unpin all marked tabs (`set_pinned`) |
-| `m` | Open destination-window picker (`TabMoved`) |
+| `m` | Open destination-window picker (`move_tab` / `move_tab_to_new_window`) |
 | `s` | Discard selected or marked eligible tabs (`set_discarded: true`) |
 | `w` | Wake a discarded selected tab via activation (`activate_tab`) |
 | `Space` | Toggle independent stable-ID multi-selection |
@@ -186,9 +186,11 @@ and awaits correlated responses plus authoritative events or snapshots:
   the range while `Esc` cancels only the visual session (pre-existing Space
   marks are preserved).
 - Stable window order plus physical `tab.index` ordering keep Manual sort
-  aligned with Chromium's real tab order after `J`/`K` reorders and window
-  moves. The `New Window` picker option calls `chrome.windows.create({tabId})`
-  and waits for authoritative `tab_moved` reconciliation.
+  aligned with Chromium's real tab order after `J`/`K` reorders, window moves,
+  tab insertion/restoration, and tab closure. Peer indices are reconciled from
+  Chromium's `tab_created`/`tab_closed`/`tab_updated`/`tab_moved` events. The
+  `New Window` picker option calls `chrome.windows.create({tabId})` and waits
+  for authoritative `tab_moved` reconciliation.
 - Undo uses `chrome.sessions.getRecentlyClosed`/`restore` and reports a clear
   error when no recently closed tab exists; restored tabs are reconciled from
   Chromium's `tab_created` event (which may carry a new tab ID).
@@ -290,9 +292,10 @@ Blood TUI process: bloodytabs --chromium
 - Verified on Arch Linux x86-64 Chromium 159.0.8154.112 with extension 0.2.0
   in clean temporary profiles, including real discard state
   (pinned/unpinned), tab-ID replacement, same-window reorder, new-window move,
-  and `sessions.restore` undo. Milestone 6.1 additionally verified that the
-  user's long-running Chromium had cached an earlier extension build; see
-  `BUGS.md` BUG-013 for the audit evidence.
+  `sessions.restore` undo, and peer-index reconciliation after middle tab
+  insertion/close. Milestone 6.1 additionally verified that the user's
+  long-running Chromium had cached an earlier extension build; see `BUGS.md`
+  BUG-013 for that evidence and BUG-015..023 for the follow-up full audit.
   macOS/Windows native-host installation paths are not implemented yet.
 - Native messaging's browser-to-host limit is larger than the host's practical
   16 MiB safety cap; extremely large snapshots above that cap are rejected and

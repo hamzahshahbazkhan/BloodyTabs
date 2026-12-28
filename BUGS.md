@@ -11,6 +11,8 @@ Severity values:
   incorrect displayed state, inconsistent operations, broken navigation.
 - **P2 — UX and polish:** visual imperfections, spacing/layout issues,
   interaction preferences, presentation issues.
+- **P3 — Low-risk polish/fidelity:** minor inconsistencies or synthetic-fixture
+  fidelity gaps with no data-loss or wrong-target risk.
 
 Most Milestone 4 bug reports are intentionally deferred to a dedicated
 stabilization milestone; Milestone 5 work does not silently expand into a
@@ -284,6 +286,180 @@ general bug-fixing pass.
 - **Affected component:** Blood native host bridge
 - **Status:** fixed
 
+### BUG-015 — Tab creation/close left peer indices stale
+
+- **Severity:** P1 — Functional (incorrect order/index labels and reorder bounds)
+- **Steps to reproduce:** In real Chromium insert a tab at a non-final index
+  (for example `chrome.tabs.create({index: 1})` or restore a closed tab into the
+  middle), or close a middle tab; then inspect the TUI `Idx` column or press
+  `J`/`K` on a shifted tab.
+- **Expected behavior:** Remaining peers in the same window have contiguous
+  updated `index` values; reordering and Manual sort use the new physical
+  positions.
+- **Actual behavior:** Peers kept their old indices after `tab_created` /
+  `tab_closed`, producing duplicate/gapped index labels; `K`/`J` could report
+  "window edge" or target the wrong index after a close.
+- **Root cause:** Blood's `TabCreated`/`TabClosed` handlers pushed/removed the
+  record without shifting peer indices. Real Chromium emits only `tab_created`
+  for an inserted tab (verified via service-worker probe) and only `tab_closed`
+  on removal; it does not send peer index updates.
+- **Reproduced:** Real Chromium TUI (PTY) and deterministic Blood model test.
+- **Fix:** Shift same-window peers `>= inserted index` on `TabCreated` and
+  `> closed index` on `TabClosed`. Tests: `stabilization_tests.blood`
+  (`tab create and close...`) and real Chromium
+  `tui_stabilization_chromium_pty_smoke.py` (insert/close checks plus J/K).
+- **Status:** fixed
+
+### BUG-016 — Move picker could silently retarget Enter to another window
+
+- **Severity:** P1 — Functional (could move a tab to the wrong destination)
+- **Steps to reproduce:** Open `m` with multiple destination windows; select a
+  destination (or leave one selected); close that window (or another target
+  window that shifts list positions) before pressing Enter.
+- **Expected behavior:** Preserve selection by destination window identity; if
+  the selected destination disappears, cancel the move with a clear message.
+- **Actual behavior:** `refresh_move_targets` kept the numeric `move_selected`
+  index after rebuilding the list, so Enter could point at a different window
+  or at `New Window` and create a new window silently.
+- **Root cause:** `refresh_move_targets` rebuilt `move_targets` and only
+  clamped `move_selected` by length; it did not preserve target identity or
+  re-derive the source window from live tab state.
+- **Reproduced:** Deterministic mock/core `operations_tests.blood` (selected
+  target disappearing and non-selected window closing).
+- **Fix:** Refresh derives source window from live tab state; preserves the
+  selected target by `window_id`/`is_new_window`; cancels if that destination
+  is gone. Tests in `operations_tests.blood`.
+- **Status:** fixed
+
+### BUG-017 — Reconnect left stale "Browser disconnected" status
+
+- **Severity:** P2 — UX/state reporting
+- **Steps to reproduce:** Connect to an adapter, disconnect cleanly, then
+  reconnect with the same or restarted browser.
+- **Expected behavior:** After reconnect the status bar no longer displays the
+  stale disconnect message and shows reconnection state.
+- **Actual behavior:** `LINK connected` returned, but status remained
+  `Browser disconnected` until another action overwrote it.
+- **Root cause:** `BrowserConnected` updated connection fields/capabilities
+  but never cleared/replaced the disconnect status message.
+- **Reproduced:** Deterministic model test (`model_tests.blood`).
+- **Fix:** On reconnect (previous session existed while disconnected, or
+  browser ID changed) set status info `Browser reconnected`. Test updated in
+  `model_tests.blood`.
+- **Status:** fixed
+
+### BUG-018 — Sort tie-breakers used Vec arrival order instead of physical order
+
+- **Severity:** P2 — Functional (inconsistent deterministic ordering)
+- **Steps to reproduce:** Have equal-title/equal-key tabs whose `state.tabs`
+  arrival order differs from physical window/index order (for example after
+  live moves/insertions), then sort by Name/Domain/Recent/Pinned/Active.
+- **Expected behavior:** Documentation promises Manual physical order as final
+  tie-breaker in every sort mode.
+- **Actual behavior:** Tie branches called `compare_manual_index(left,right)`
+  on the internal Vec indices rather than comparing `window_rank`/`index`.
+- **Root cause:** Manual comparator duplicated physical comparison only in the
+  `.Manual` branch; other modes used raw array position.
+- **Reproduced:** Deterministic `search_tests.blood` with reversed physical
+  indices.
+- **Fix:** Added `compare_manual_order` and used it for Manual and every tie;
+  regression test in `search_tests.blood`.
+- **Status:** fixed
+
+### BUG-019 — Snapshot while undo was pending failed restore as stale tab
+
+- **Severity:** P2 — Protocol/async edge case
+- **Steps to reproduce:** Dispatch `restore_closed_tab` (press `u`), and deliver
+  a `tab_snapshot` before the restore response/`tab_created` event.
+- **Expected behavior:** Restore remains pending because it has no target tab ID
+  yet; a snapshot must not fail it as "tab no longer exists".
+- **Actual behavior:** `reconcile_snapshot_pending` treated the empty restore
+  `tab_id` as missing and failed the operation immediately.
+- **Root cause:** Generic `!exists` branch did not exempt `.Restore`.
+- **Reproduced:** Deterministic `stabilization_tests.blood` (protocol permits
+  unsolicited snapshots; not observed in normal TUI steady-state path).
+- **Fix:** Keep `.Restore` pending through snapshot reconciliation; regression
+  test in `stabilization_tests.blood`.
+- **Status:** fixed
+
+### BUG-020 — Close confirmation retained IDs of externally closed tabs
+
+- **Severity:** P2 — Incorrect error state after browser events
+- **Steps to reproduce:** Mark two tabs, press `x` to open confirmation, close
+  one or both tabs externally in Chromium, then press Enter/Esc.
+- **Expected behavior:** Closed tab IDs are pruned from the confirmation; count
+  updates; if none remain, confirmation cancels cleanly with no failed close.
+- **Actual behavior:** `confirm_ids` kept stale IDs; confirming attempted to
+  close non-existent tabs and reported failure for tabs already gone.
+- **Root cause:** `TabClosed`/`TabSnapshot` did not prune `confirm_ids`.
+- **Reproduced:** Deterministic `stabilization_tests.blood`.
+- **Fix:** Added `prune_confirm_ids` called on close/snapshot; closes overlay
+  with warning when no confirmed tabs remain. Regression test added.
+- **Status:** fixed
+
+### BUG-021 — Mock new-window capability/event behavior diverged from Chromium
+
+- **Severity:** P2 — Capability contract / mock consistency
+- **Steps to reproduce:** Send `MoveTabToNewWindow` to mock with
+  `move_tab=true` and `move_tab_to_new_window=false`; or move an inactive tab to
+  a new window in mock and compare TUI active state/events.
+- **Expected behavior:** Mock rejects unsupported capability with
+  `unsupported_capability`; moving to a new window emits activation/focus events
+  consistent with real Chromium (`tab_moved`, `tab_activated`,
+  `window_focused`) and leaves old-window active state coherent.
+- **Actual behavior:** Mock checked `capabilities.move_tab` instead of
+  `move_tab_to_new_window`, and set the moved tab active without emitting
+  `tab_activated` (or promoting an old-window tab when moving the active tab),
+  leaving TUI state inconsistent with adapter state until a snapshot.
+- **Root cause:** Capability branch was not updated for the new field; event
+  emission was incomplete compared with real Chromium probe.
+- **Reproduced:** Deterministic `stabilization_tests.blood` + mock adapter.
+- **Fix:** Check the correct capability, emit old-window/new-window activation
+  and focus events, reconcile helper event indices. Regression tests added.
+- **Status:** fixed
+
+### BUG-022 — Mock pin command does not physically reorder pinned tabs
+
+- **Severity:** P3 — Synthetic-fixture fidelity gap
+- **Steps to reproduce:** Compare pinning/unpinning tabs in real Chromium with
+  `bloodytabs --mock`: Chromium emits `tab_pinned` then `tab_moved` and moves
+  pinned tabs to the front pinned block (probe: pin moves to pinned count
+  index; unpin moves after remaining pinned block). Mock only flips `pinned` and
+  emits `tab_pinned`; its fixture also starts with an unpinned tab before a
+  pinned tab.
+- **Expected behavior:** Mock would ideally reproduce pinned-front ordering
+  and `tab_moved` events so mock Manual order matches Chromium.
+- **Actual behavior:** Mock Manual order does not change on pin/unpin; a
+  snapshot after pin still has old physical index order.
+- **Root cause:** Synthetic fixture predates the physical-order model and
+  `SetPinned` mock branch was not updated.
+- **Reproduced:** Real Chromium event probe + mock deterministic inspection.
+- **Proposed next step / deferral:** Redesign the mock fixture to place pinned
+  tabs contiguously first, implement index reorder + `TabMoved` event, and
+  update event-order/PTY tests that currently rely on the old fixture order.
+  Deferred as P3 because real Chromium path is correct and the mock is an
+  explicitly synthetic fixture; changing fixture ordering broadly affects
+  existing tests.
+- **Status:** deferred
+
+### BUG-023 — Bridge protocol error was overwritten by immediate disconnect status
+
+- **Severity:** P3 — Error-reporting polish
+- **Steps to reproduce:** Force the TUI worker to emit `.AdapterError` for an
+  invalid bridge frame length/UTF-8, immediately followed by
+  `.AdapterDisconnected`.
+- **Expected behavior:** The specific protocol/error diagnostic remains visible
+  in the status bar while `LINK disconnected` shows transport state.
+- **Actual behavior:** `mark_adapter_disconnected` set status to
+  `Browser disconnected`, overwriting the error text with no pending operation.
+- **Root cause:** Disconnect handlers unconditionally replaced any non-pending
+  status with the generic disconnect message.
+- **Reproduced:** Deterministic `app_tests.blood`.
+- **Fix:** Preserve an existing `.Error` status when clearing a no-pending
+  disconnect; the link indicator still reports disconnected. Regression test
+  added.
+- **Status:** fixed
+
 ## Known limitations observed in code and tests
 
 These are not confirmed defects; they are honest current limitations recorded
@@ -296,3 +472,64 @@ for follow-up planning.
 - Chromium does not expose per-tab memory/CPU metrics through the extension
   APIs; those columns remain unavailable rather than estimated.
 - Native host installation automation targets Linux/Chromium.
+
+## Audit inventory — potential issues requiring reproduction
+
+These are not confirmed defects yet; they need a concrete reproduction before
+being treated as bugs.
+
+- **BUG-024 — Concurrent external move during pending Move (P2 potential):**
+  `confirm_move_event` updates a pending Move's desired window/index to any
+  matching `tab_moved` event for the same tab. If the browser/user moves the
+  tab independently while the command is in flight, the pending operation may
+  report success for a different final position. Next step: reproduce with a
+  real Chromium move racing a TUI move and decide whether to correlate command
+  target strictly or accept last-authoritative state. (Mock manipulation can
+  synthesize the event sequence, but no real-race reproduction yet.)
+- **BUG-025 — Restore confirmation from unrelated `tab_created` (P2 potential):**
+  `confirm_restore_created` marks any pending undo confirmed on the next
+  `tab_created`. An unrelated new tab created while restore is pending could
+  complete confirmation early. Next step: reproduce a real Chromium race and,
+  if material, correlate restored sessions/tabs or snapshot diff.
+- **BUG-026 — Out-of-order `tab_discarded` before `tab_replaced` (P2 potential):**
+  Chromium 159 emits replacement before discard state; Blood assumes that
+  order. Other Chromium versions or event coalescing could reverse them,
+  dropping state for an unknown ID. Next step: capture event ordering on
+  additional Chromium versions before adding deferred-ID reconciliation.
+
+## Audit inventory — missing product features / gaps (not bugs)
+
+- Bulk move/reorder for multi-selected tabs is not implemented; `m` and `J/K`
+  operate on the selected tab only. Documented in Known limitations.
+- Visual mode does not execute `x`/`p`/`s`/`m`/`u` directly; users press `v` to
+  retain the range as marks and then act (or use Space marks). This is
+  deliberate current interaction rather than a mis-operation, but is a gap
+  versus full Vim-style operator-pending visual mode.
+- No command palette, configurable keybindings, persisted settings, or direct
+  focus-window keybinding (the protocol `focus_window` command is implemented
+  in adapters but unused by the TUI because Enter activates+focuses the tab's
+  window already).
+- No configurable search syntax for quoted multi-word literals or negation.
+- macOS/Windows native-host installers are not implemented (Linux/Chromium
+  installer only).
+- Undo restores Chromium's most recently closed `sessions` entry, which may be
+  a closed window/group rather than a single tab; UI wording says "restored
+  closed tab".
+- Mock fixture intentionally does not simulate Chromium's discarded-tab ID
+  replacement or all window/focus side effects; `TabReplaced` is tested via
+  explicit protocol events and real Chromium.
+
+## Audit inventory — intentional limitations / optional improvements
+
+- **Intentional:** Chromium does not expose per-tab memory/CPU through extension
+  APIs, so metrics stay unavailable rather than estimated (BUG-005); OS
+  workspace switching is deferred behind a future platform adapter (BUG-008);
+  unpacked extensions must be reloaded after updates (BUG-013).
+- **Optional performance improvements (not user-visible bugs):** `refresh_rows`
+  allocates a temporary presence map on every event; repeated batch events can
+  trigger several full visible-list rebuilds. A reusable scratch set or batch
+  coalescing could reduce allocations for very large tab sets; existing
+  benchmark tests show interactive search/sort stays fast.
+- **Optional diagnostics:** Extension connection logs are visible only via the
+  service-worker DevTools console; TUI could surface adapter version in the
+  summary/status for faster stale-extension diagnosis.

@@ -272,6 +272,7 @@ test "reconnection keeps snapshot working and stale browser ids are rejected" {
     assert !state.connected
     assert state.connection_label == "disconnected"
     assert state.tabs.len() == 12u64
+    assert state.status_message == "Browser disconnected"
 
     let stale_tab = Tab {
         id: "other:tab:1"
@@ -299,6 +300,8 @@ test "reconnection keeps snapshot working and stale browser ids are rejected" {
     assert state.connected
     assert state.connection_label == "connected"
     assert state.tabs.len() == 12u64
+    assert state.status_message == "Browser reconnected"
+    assert !state.status_message.contains("disconnected")
     let snapshot = Envelope {
         version: PROTOCOL_VERSION
         payload: .TabSnapshot { tabs: mock_tabs() }

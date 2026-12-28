@@ -651,7 +651,7 @@ verify risky browser operations against real Chromium.
 ### Verified
 
 - Blood compiler 0.0.23; Chromium 159 on Arch Linux x86-64.
-- `blood pkg lock --offline`, `blood check`, `blood test` (91 passed),
+- `blood pkg lock --offline`, `blood check`, `blood test` (99 passed),
   `blood lint` (0 findings), `blood build`,
   `blood build bloodytabs.host.main -o bloodytabs-host`.
 - All existing integration harnesses passed.
@@ -715,10 +715,47 @@ manifest were current, and clean-profile real Chromium 159 tests passed.
   protocol compatibility matrix in `docs/PROTOCOL.md`, and added reminder to
   `install-chromium-host.sh`.
 
+### Milestone 6.2 — Full Application Bug and Gap Audit
+
+**Status: COMPLETE**
+
+A systematic follow-up audit covered keybindings, selection/visual mode,
+search/sort, tab identity/lifecycle, window/move overlays, protocol/capability
+negotiation, native messaging/reconnection, async timeouts/errors, Chromium
+extension lifecycle, TUI rendering/resizing/terminal restoration, status/error
+messages, and documentation. Confirmed fixes (see `BUGS.md` for full details):
+
+- **BUG-015 (P1):** `tab_created` / `tab_closed` did not shift peer physical
+  indices; duplicate/gapped index labels and broken `J`/`K` bounds after tab
+  insert/close. Fixed in Blood model; verified with real Chromium TUI test.
+- **BUG-016 (P1):** move picker could silently retarget Enter to another
+  window or `New Window` after the target list changed; now preserves target
+  identity or cancels cleanly.
+- **BUG-017 (P2):** stale `Browser disconnected` status remained after
+  reconnect; now shows `Browser reconnected` and clears stale error state.
+- **BUG-018 (P2):** sort tie-breakers used array arrival order instead of
+  physical manual order; all modes now use physical `window_rank`/`index` tie
+  order.
+- **BUG-019 (P2):** snapshot during pending restore failed it as stale tab;
+  restore now stays pending.
+- **BUG-020 (P2):** close confirmation retained externally closed tab IDs;
+  confirmations now prune/cancel cleanly on close/snapshot.
+- **BUG-021 (P2):** mock new-window command checked wrong capability and
+  omitted activation events; fixed and covered by mock tests.
+- **BUG-023 (P3):** immediate disconnect overwrote specific bridge protocol
+  error status; error now preserved.
+- **BUG-022 (P3, deferred):** mock pin command does not physically reorder
+  pinned tabs like Chromium; fixture/test redesign needed, real Chromium path
+  is correct.
+
+Potential races needing real reproduction are recorded as BUG-024..026; missing
+features/gaps and intentional limitations are separated in `BUGS.md`.
+
 **Verified:** all Blood checks/tests/lint/build, native-host and protocol
 compatibility tests, all real Chromium adapter/TUI suites including discard
-(pinned/unpinned/active-refusal/ID replacement), undo, reorder, New Window, and
-unknown-command handling. See `BUGS.md` BUG-013/BUG-014.
+(pinned/unpinned/active-refusal/ID replacement), undo, reorder, New Window,
+unknown-command handling, and middle tab insert/close peer-index reconciliation.
+See `BUGS.md` BUG-013..023 and audit inventories.
 
 ---
 

@@ -368,6 +368,34 @@ priv fn compare_manual_index(left: u64, right: u64) -> Ordering {
     if left < right { .Less } else if left > right { .Greater } else { .Equal }
 }
 
+priv fn compare_manual_order(
+    rows: [TabRow],
+    tabs: [Tab],
+    left: u64,
+    right: u64,
+) -> Ordering {
+    let lr = rows[left].window_rank
+    let rr = rows[right].window_rank
+    if lr < rr {
+        return .Less
+    }
+    if lr > rr {
+        return .Greater
+    }
+    match (tabs[left].index, tabs[right].index) {
+        (.Some(li), .Some(ri)) => if li < ri {
+            .Less
+        } else if li > ri {
+            .Greater
+        } else {
+            compare_manual_index(left, right)
+        }
+        (.Some(_), .None) => .Less
+        (.None, .Some(_)) => .Greater
+        (.None, .None) => compare_manual_index(left, right)
+    }
+}
+
 pub fn compare_sort_indices(
     rows: [TabRow],
     tabs: [Tab],
@@ -376,38 +404,17 @@ pub fn compare_sort_indices(
     right: u64,
 ) -> Ordering {
     match mode {
-        .Manual => {
-            let lr = rows[left].window_rank
-            let rr = rows[right].window_rank
-            if lr < rr {
-                return .Less
-            }
-            if lr > rr {
-                return .Greater
-            }
-            match (tabs[left].index, tabs[right].index) {
-                (.Some(li), .Some(ri)) => if li < ri {
-                    return .Less
-                } else if li > ri {
-                    return .Greater
-                } else {
-                    return compare_manual_index(left, right)
-                }
-                (.Some(_), .None) => return .Less
-                (.None, .Some(_)) => return .Greater
-                (.None, .None) => compare_manual_index(left, right)
-            }
-        }
+        .Manual => compare_manual_order(rows, tabs, left, right)
         .NameAsc => {
             let c = compare_lower_bytes(rows[left].title_lower, rows[right].title_lower)
-            if c is .Equal { compare_manual_index(left, right) } else { c }
+            if c is .Equal { compare_manual_order(rows, tabs, left, right) } else { c }
         }
         .NameDesc => {
             let c = compare_lower_bytes(rows[left].title_lower, rows[right].title_lower)
             match c {
                 .Less => .Greater
                 .Greater => .Less
-                .Equal => compare_manual_index(left, right)
+                .Equal => compare_manual_order(rows, tabs, left, right)
             }
         }
         .Domain => {
@@ -429,25 +436,25 @@ pub fn compare_sort_indices(
             if title_cmp != .Equal {
                 return title_cmp
             }
-            compare_manual_index(left, right)
+            compare_manual_order(rows, tabs, left, right)
         }
         .Recent => match (tabs[left].last_accessed_ms, tabs[right].last_accessed_ms) {
             (.Some(a), .Some(b)) => {
-                if a > b { .Less } else if a < b { .Greater } else { compare_manual_index(left, right) }
+                if a > b { .Less } else if a < b { .Greater } else { compare_manual_order(rows, tabs, left, right) }
             }
             (.Some(_), .None) => .Less
             (.None, .Some(_)) => .Greater
-            (.None, .None) => compare_manual_index(left, right)
+            (.None, .None) => compare_manual_order(rows, tabs, left, right)
         }
         .Pinned => {
             let lp = tabs[left].pinned == .Some(true)
             let rp = tabs[right].pinned == .Some(true)
-            if lp && !rp { .Less } else if !lp && rp { .Greater } else { compare_manual_index(left, right) }
+            if lp && !rp { .Less } else if !lp && rp { .Greater } else { compare_manual_order(rows, tabs, left, right) }
         }
         .Active => {
             let la = tabs[left].active == .Some(true)
             let ra = tabs[right].active == .Some(true)
-            if la && !ra { .Less } else if !la && ra { .Greater } else { compare_manual_index(left, right) }
+            if la && !ra { .Less } else if !la && ra { .Greater } else { compare_manual_order(rows, tabs, left, right) }
         }
     }
 }
@@ -702,7 +709,9 @@ pub fn mark_adapter_disconnected(mut state: AppState) -> bool {
         fail_all_pending(mut state, "browser disconnected before operation completed")
     } else {
         state.outbound.clear()
-        set_status(mut state, .Info, "Browser disconnected")
+        if !(state.status_kind is .Error) {
+            set_status(mut state, .Info, "Browser disconnected")
+        }
     }
     true
 }
@@ -724,6 +733,24 @@ priv fn clear_tabs(mut state: AppState) {
     state.visual_anchor_id = ""
     state.visual_selected.clear()
     close_interaction_overlays(mut state)
+}
+
+priv fn prune_confirm_ids(mut state: AppState) {
+    if !state.confirm_open {
+        return
+    }
+    let i = 0u64
+    while i < state.confirm_ids.len() {
+        if find_tab_by_id(state.tabs, state.confirm_ids[i]).is_none() {
+            let _ = state.confirm_ids.remove(i) ?? ""
+        } else {
+            i += 1u64
+        }
+    }
+    if state.confirm_ids.len() == 0u64 {
+        state.confirm_open = false
+        set_status(mut state, .Warning, "Close cancelled: selected tabs no longer exist")
+    }
 }
 
 priv fn reconcile_move_indices(
@@ -817,7 +844,9 @@ pub fn apply_envelope(mut state: AppState, move envelope: Envelope) -> bool {
     }
     match move payload {
         .BrowserConnected { browser_id, browser_name, adapter_name, capabilities } => {
-            if state.browser_id.len() > 0 && state.browser_id != browser_id {
+            let had_session = state.browser_id.len() > 0u64 && !state.connected
+            let browser_changed = state.browser_id.len() > 0u64 && state.browser_id != browser_id
+            if browser_changed {
                 if state.pending.len() > 0u64 {
                     fail_all_pending(mut state, "browser restarted before operation completed")
                 }
@@ -830,6 +859,9 @@ pub fn apply_envelope(mut state: AppState, move envelope: Envelope) -> bool {
             state.adapter_label = adapter_name
             state.capabilities = .Some(capabilities)
             state.last_error = .None
+            if had_session || browser_changed {
+                set_status(mut state, .Info, "Browser reconnected")
+            }
             true
         }
         .CapabilitiesReport { capabilities } => {
@@ -841,6 +873,7 @@ pub fn apply_envelope(mut state: AppState, move envelope: Envelope) -> bool {
             refresh_rows(mut state)
             rebuild_visible(mut state)
             prune_marked(mut state)
+            prune_confirm_ids(mut state)
             reconcile_snapshot_pending(mut state)
             refresh_move_targets(mut state)
             true
@@ -851,6 +884,22 @@ pub fn apply_envelope(mut state: AppState, move envelope: Envelope) -> bool {
             }
             if find_tab_by_id(state.tabs, tab.id).is_some() {
                 return false
+            }
+            let new_window = tab.window_id.clone()
+            match tab.index {
+                .Some(new_index) => {
+                    for i in 0..state.tabs.len() {
+                        if state.tabs[i].window_id == new_window {
+                            match state.tabs[i].index {
+                                .Some(pos) => if pos >= new_index {
+                                    state.tabs[i].index = .Some(pos + 1u64)
+                                }
+                                .None => ()
+                            }
+                        }
+                    }
+                }
+                .None => ()
             }
             state.tabs.push(tab)
             refresh_rows(mut state)
@@ -907,9 +956,26 @@ pub fn apply_envelope(mut state: AppState, move envelope: Envelope) -> bool {
                 .Some(index) => index
                 .None => return false
             }
-            let _ = state.tabs.remove(index) ?? Tab { id: "", browser_id: "", window_id: "" }
+            let removed = state.tabs.remove(index) ?? Tab { id: "", browser_id: "", window_id: "" }
+            let closed_window = removed.window_id.clone()
+            match removed.index {
+                .Some(closed_index) => {
+                    for i in 0..state.tabs.len() {
+                        if state.tabs[i].window_id == closed_window {
+                            match state.tabs[i].index {
+                                .Some(pos) => if pos > closed_index {
+                                    state.tabs[i].index = .Some(pos - 1u64)
+                                }
+                                .None => ()
+                            }
+                        }
+                    }
+                }
+                .None => ()
+            }
             refresh_rows(mut state)
             rebuild_visible(mut state)
+            prune_confirm_ids(mut state)
             confirm_tab_closed(mut state, tab_id)
             refresh_move_targets_after_tabs(mut state)
             true
@@ -1023,7 +1089,9 @@ pub fn apply_envelope(mut state: AppState, move envelope: Envelope) -> bool {
                 fail_all_pending(mut state, detail_text)
             } else {
                 state.outbound.clear()
-                set_status(mut state, .Info, "Browser disconnected")
+                if !(state.status_kind is .Error) {
+                    set_status(mut state, .Info, "Browser disconnected")
+                }
             }
             true
         }

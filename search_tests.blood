@@ -539,3 +539,19 @@ test "help overlay and empty states document search filters and sort modes" {
     assert app.contains("is:pinned/active/discarded")
     assert tui.lint_layout(app.rt.view.decl, app.rt.laid).len() == 0u64
 }
+
+test "sort tie-breakers follow physical manual order after tab moves" {
+    let tabs: Vec<Tab> = Vec.with_capacity<Tab>(2u64)
+    tabs.push(search_tab("late", "window-1", "Same Title", "example.test", "https://example.test/late", .Some(1u64)))
+    tabs.push(search_tab("early", "window-1", "Same Title", "example.test", "https://example.test/early", .Some(1u64)))
+    tabs[0].index = .Some(3u64)
+    tabs[1].index = .Some(1u64)
+    let state = search_state_with_tabs(move tabs, "Test Browser", "test-browser")
+    assert_visible_order(state, [1u64, 0u64])
+    cycle_sort(mut state) // NameAsc
+    assert state.sort == .NameAsc
+    assert_visible_order(state, [1u64, 0u64])
+    cycle_sort(mut state) // NameDesc
+    assert state.sort == .NameDesc
+    assert_visible_order(state, [1u64, 0u64])
+}
