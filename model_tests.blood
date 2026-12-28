@@ -1,0 +1,108 @@
+namespace bloodytabs
+
+test "mock dataset is clearly synthetic and complete" {
+    let tabs = mock_tabs()
+    assert tabs.len() == 12u64
+    for tab in tabs {
+        assert tab.index_label.len() > 0
+        assert tab.title.len() > 0
+        assert tab.domain.len() > 0
+        assert tab.memory_label.len() > 0
+        assert tab.cpu_label.len() > 0
+        assert status_text(tab.status).len() > 0
+    }
+    assert tabs[0].title == "Blood Language Guide"
+    assert tabs[5].status == .Audible
+    assert tabs[11].status == .Sleeping
+}
+
+test "search filters mock records case-insensitively" {
+    let state = AppState.new()
+    assert state.tabs_label == "12 tabs"
+    assert state.visible.len() == 12u64
+
+    state.query = "github"
+    rebuild_visible(mut state)
+    assert state.visible.len() == 1u64
+    assert state.tabs[state.visible[0]].title.contains("GitHub")
+    assert state.selected == state.visible[0]
+    assert state.tabs_label == "1 of 12 tabs"
+
+    state.query = "SLEEPING"
+    rebuild_visible(mut state)
+    assert state.visible.len() == 3u64
+    for i in 0..state.visible.len() {
+        assert state.tabs[state.visible[i]].status == .Sleeping
+    }
+
+    state.query = "no-such-tab"
+    rebuild_visible(mut state)
+    assert state.visible.len() == 0u64
+    assert state.tabs_label == "0 of 12 tabs"
+
+    state.query = ""
+    rebuild_visible(mut state)
+    assert state.visible.len() == 12u64
+    assert state.tabs_label == "12 tabs"
+}
+
+test "name sort updates ordering without corrupting selected record" {
+    let state = AppState.new()
+    assert select_row(mut state, 4u64)
+    let selected_title = state.tabs[state.selected].title.clone()
+
+    cycle_sort(mut state)
+    assert state.sort == .NameAsc
+    assert state.selected == 4u64
+    assert state.selected_slot < state.visible.len()
+    assert state.visible[state.selected_slot] == 4u64
+    assert state.tabs[state.selected].title == selected_title
+    assert state.visible[0] == 0u64
+    assert state.visible[11] == 5u64
+
+    cycle_sort(mut state)
+    assert state.sort == .NameDesc
+    assert state.selected == 4u64
+    assert state.visible[state.selected_slot] == 4u64
+    assert state.tabs[state.selected].title == selected_title
+    assert state.visible[0] == 5u64
+    assert state.visible[11] == 0u64
+
+    cycle_sort(mut state)
+    assert state.sort == .Manual
+    assert state.selected == 4u64
+    assert state.selected_slot == 4u64
+    assert state.tabs[state.selected].title == selected_title
+    for i in 0..12u64 {
+        assert state.visible[i] == i
+    }
+}
+
+test "selection movement clamps at both ends" {
+    let state = AppState.new()
+    assert !move_selection(mut state, -1i64)
+    assert state.selected == 0u64
+    assert move_selection(mut state, 1i64)
+    assert state.selected == 1u64
+    assert move_selection(mut state, -1i64)
+    assert state.selected == 0u64
+    for _ in 0..20u64 {
+        let _ = move_selection(mut state, 1i64)
+    }
+    assert state.selected == 11u64
+    assert state.selected_slot == 11u64
+    assert !move_selection(mut state, 1i64)
+}
+
+test "selecting a filtered-out row is rejected" {
+    let state = AppState.new()
+    assert select_row(mut state, 5u64)
+    state.query = "github"
+    rebuild_visible(mut state)
+    assert state.selected == 1u64
+    assert state.selected_slot == 0u64
+    assert !select_row(mut state, 0u64)
+    assert !select_row(mut state, 5u64)
+    assert state.selected == 1u64
+    assert state.selected_slot == 0u64
+}

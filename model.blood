@@ -1,0 +1,259 @@
+namespace bloodytabs
+
+@derive(Copy, Eq, Show)
+pub enum SortMode {
+    Manual,
+    NameAsc,
+    NameDesc,
+}
+
+@derive(Copy, Eq, Show)
+pub enum Msg {
+    SelectRow(u64)
+}
+
+/// UI state. `visible` stores indices into `tabs`; `selected` is a stable tab
+/// index so sorting and filtering never swap out the selected record.
+pub struct AppState {
+    pub tabs: Vec<MockTab>,
+    pub visible: Vec<u64>,
+    pub selected: u64,
+    pub selected_slot: u64,
+    pub sort: SortMode,
+    pub searching: bool,
+    pub query: str,
+    pub help_visible: bool,
+    pub input: tui.TextInputState,
+    pub tabs_label: str,
+}
+
+pub fn AppState.new() -> AppState {
+    let input = tui.TextInputState.single_line()
+    let state = AppState {
+        tabs: mock_tabs()
+        visible: Vec.with_capacity(16u64)
+        selected: 0u64
+        selected_slot: 0u64
+        sort: .Manual
+        searching: false
+        query: ""
+        help_visible: false
+        input: move input
+        tabs_label: ""
+    }
+    rebuild_visible(mut state)
+    state
+}
+
+pub fn sort_label(sort: SortMode) -> str {
+    match sort {
+        .Manual => "manual",
+        .NameAsc => "name A-Z",
+        .NameDesc => "name Z-A",
+    }
+}
+
+priv fn ascii_lower(b: u8) -> u8 {
+    if b >= 65u8 && b <= 90u8 { b + 32u8 } else { b }
+}
+
+priv fn contains_at(haystack: [u8], needle: [u8], start: u64) -> bool {
+    for j in 0..needle.len() {
+        if ascii_lower(haystack[start + j]) != ascii_lower(needle[j]) {
+            return false
+        }
+    }
+    true
+}
+
+pub fn contains_ci(haystack: str, needle: str) -> bool {
+    if needle.len() == 0 {
+        return true
+    }
+    let h: [u8] = haystack
+    let n: [u8] = needle
+    if n.len() > h.len() {
+        return false
+    }
+    let last = h.len() - n.len()
+    for start in 0..=last {
+        if contains_at(h, n, start) {
+            return true
+        }
+    }
+    false
+}
+
+pub fn tab_matches(tab: MockTab, query: str) -> bool {
+    if query.len() == 0 {
+        return true
+    }
+    contains_ci(tab.title, query)
+        || contains_ci(tab.domain, query)
+        || contains_ci(status_text(tab.status), query)
+}
+
+priv fn cmp_titles(a: MockTab, b: MockTab) -> Ordering {
+    let ab: [u8] = a.title
+    let bb: [u8] = b.title
+    let common = std.num.min<u64>(ab.len(), bb.len())
+    for i in 0..common {
+        let ca = ascii_lower(ab[i])
+        let cb = ascii_lower(bb[i])
+        if ca < cb {
+            return .Less
+        }
+        if ca > cb {
+            return .Greater
+        }
+    }
+    if ab.len() < bb.len() {
+        .Less
+    } else if ab.len() > bb.len() {
+        .Greater
+    } else {
+        .Equal
+    }
+}
+
+priv fn should_swap(a: MockTab, b: MockTab, left: u64, right: u64, descending: bool) -> bool {
+    match cmp_titles(a, b) {
+        .Less => descending
+        .Greater => !descending
+        .Equal => left > right
+    }
+}
+
+priv fn sort_visible_ids(mut ids: Vec<u64>, tabs: Vec<MockTab>, descending: bool) {
+    let n = ids.len()
+    let i = 1u64
+    while i < n {
+        let j = i
+        while j > 0 {
+            let left = ids[j - 1]
+            let right = ids[j]
+            if should_swap(tabs[left], tabs[right], left, right, descending) {
+                ids[j - 1] = right
+                ids[j] = left
+                j -= 1
+            } else {
+                break
+            }
+        }
+        i += 1
+    }
+}
+
+priv fn find_slot(ids: Vec<u64>, target: u64) -> Option<u64> {
+    for i in 0..ids.len() {
+        if ids[i] == target {
+            return .Some(i)
+        }
+    }
+    .None
+}
+
+priv fn update_tabs_label(mut state: AppState) {
+    let label = ""
+    if state.query.len() > 0 {
+        std.text.push_u64(mut label, state.visible.len())
+        label.push(" of ")
+        std.text.push_u64(mut label, state.tabs.len())
+        label.push(" tabs")
+    } else {
+        std.text.push_u64(mut label, state.tabs.len())
+        label.push(" tabs")
+    }
+    state.tabs_label = label
+}
+
+pub fn sync_selection(mut state: AppState) {
+    if state.visible.len() == 0 {
+        state.selected_slot = 0
+        return
+    }
+    match find_slot(state.visible, state.selected) {
+        .Some(slot) => state.selected_slot = slot,
+        .None => {
+            state.selected_slot = 0
+            state.selected = state.visible[0]
+        }
+    }
+}
+
+pub fn rebuild_visible(mut state: AppState) {
+    state.visible.clear()
+    let query = state.query
+    for i in 0..state.tabs.len() {
+        if tab_matches(state.tabs[i], query) {
+            state.visible.push(i)
+        }
+    }
+    match state.sort {
+        .Manual => ()
+        .NameAsc => sort_visible_ids(mut state.visible, state.tabs, false)
+        .NameDesc => sort_visible_ids(mut state.visible, state.tabs, true)
+    }
+    sync_selection(mut state)
+    update_tabs_label(mut state)
+}
+
+pub fn move_selection(mut state: AppState, delta: i64) -> bool {
+    let n = state.visible.len()
+    if n == 0 {
+        return false
+    }
+    let pos = std.num.min<u64>(state.selected_slot, n - 1)
+    let target = if delta > 0 {
+        if pos + 1 < n { pos + 1 } else { pos }
+    } else if delta < 0 {
+        if pos > 0 { pos - 1 } else { pos }
+    } else {
+        pos
+    }
+    if target == pos && state.selected == state.visible[pos] {
+        return false
+    }
+    state.selected_slot = target
+    state.selected = state.visible[target]
+    true
+}
+
+pub fn select_row(mut state: AppState, tab_index: u64) -> bool {
+    match find_slot(state.visible, tab_index) {
+        .Some(slot) => {
+            if state.selected == tab_index && state.selected_slot == slot {
+                return false
+            }
+            state.selected = tab_index
+            state.selected_slot = slot
+            true
+        }
+        .None => false,
+    }
+}
+
+pub fn cycle_sort(mut state: AppState) {
+    state.sort = match state.sort {
+        .Manual => .NameAsc
+        .NameAsc => .NameDesc
+        .NameDesc => .Manual
+    }
+    rebuild_visible(mut state)
+}
+
+pub fn enter_search(mut state: AppState) {
+    state.searching = true
+}
+
+pub fn clear_search(mut state: AppState) {
+    state.input.clear()
+    state.query = ""
+    state.searching = false
+    rebuild_visible(mut state)
+}
+
+pub fn sync_query_from_input(mut state: AppState) {
+    state.query = state.input.text()
+    rebuild_visible(mut state)
+}

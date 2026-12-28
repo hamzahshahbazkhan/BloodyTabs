@@ -1,0 +1,157 @@
+namespace bloodytabs
+
+/// Synthetic tab state used only by Milestone 1. No browser process feeds these
+/// records; `mock_tabs()` is a fixed, self-contained fixture.
+@derive(Copy, Eq, Show)
+pub enum TabStatus {
+    Active,
+    Idle,
+    Sleeping,
+    Audible,
+}
+
+pub struct MockTab {
+    pub id: u64,
+    pub index_label: str,
+    pub title: str,
+    pub domain: str,
+    pub memory_label: str,
+    pub cpu_label: str,
+    pub cpu_tenths: u64,
+    pub status: TabStatus,
+}
+
+pub fn status_text(status: TabStatus) -> str {
+    match status {
+        .Active => "Active",
+        .Idle => "Idle",
+        .Sleeping => "Sleeping",
+        .Audible => "Audible",
+    }
+}
+
+/// Mock records intentionally ordered by hand so that sorting changes are visible.
+pub fn mock_tabs() -> Vec<MockTab> {
+    let tabs: Vec<MockTab> = Vec.with_capacity(12u64)
+    tabs.push(MockTab {
+        id: 1u64
+        index_label: "01"
+        title: "Blood Language Guide"
+        domain: "docs.blood-lang.org"
+        memory_label: "148 MB"
+        cpu_label: "2.4%"
+        cpu_tenths: 24u64
+        status: .Active
+    })
+    tabs.push(MockTab {
+        id: 2u64
+        index_label: "02"
+        title: "GitHub · anomalyco/blood"
+        domain: "github.com"
+        memory_label: "96 MB"
+        cpu_label: "0.8%"
+        cpu_tenths: 8u64
+        status: .Idle
+    })
+    tabs.push(MockTab {
+        id: 3u64
+        index_label: "03"
+        title: "Hacker News"
+        domain: "news.ycombinator.com"
+        memory_label: "44 MB"
+        cpu_label: "0.2%"
+        cpu_tenths: 2u64
+        status: .Idle
+    })
+    tabs.push(MockTab {
+        id: 4u64
+        index_label: "04"
+        title: "Terminal Graphics Protocols"
+        domain: "sw.kovidgoyal.net"
+        memory_label: "118 MB"
+        cpu_label: "3.1%"
+        cpu_tenths: 31u64
+        status: .Active
+    })
+    tabs.push(MockTab {
+        id: 5u64
+        index_label: "05"
+        title: "Linear · Active Issues"
+        domain: "linear.app"
+        memory_label: "214 MB"
+        cpu_label: "1.2%"
+        cpu_tenths: 12u64
+        status: .Idle
+    })
+    tabs.push(MockTab {
+        id: 6u64
+        index_label: "06"
+        title: "YouTube Music"
+        domain: "music.youtube.com"
+        memory_label: "386 MB"
+        cpu_label: "5.6%"
+        cpu_tenths: 56u64
+        status: .Audible
+    })
+    tabs.push(MockTab {
+        id: 7u64
+        index_label: "07"
+        title: "Wikipedia"
+        domain: "en.wikipedia.org"
+        memory_label: "52 MB"
+        cpu_label: "0.0%"
+        cpu_tenths: 0u64
+        status: .Sleeping
+    })
+    tabs.push(MockTab {
+        id: 8u64
+        index_label: "08"
+        title: "Figma · BloodyTabs Mockups"
+        domain: "figma.com"
+        memory_label: "278 MB"
+        cpu_label: "1.8%"
+        cpu_tenths: 18u64
+        status: .Idle
+    })
+    tabs.push(MockTab {
+        id: 9u64
+        index_label: "09"
+        title: "Proton Mail"
+        domain: "mail.proton.me"
+        memory_label: "88 MB"
+        cpu_label: "0.4%"
+        cpu_tenths: 4u64
+        status: .Idle
+    })
+    tabs.push(MockTab {
+        id: 10u64
+        index_label: "10"
+        title: "MDN Web Docs"
+        domain: "developer.mozilla.org"
+        memory_label: "74 MB"
+        cpu_label: "0.0%"
+        cpu_tenths: 0u64
+        status: .Sleeping
+    })
+    tabs.push(MockTab {
+        id: 11u64
+        index_label: "11"
+        title: "Localhost · BloodyTabs Dev"
+        domain: "localhost:3000"
+        memory_label: "134 MB"
+        cpu_label: "0.9%"
+        cpu_tenths: 9u64
+        status: .Active
+    })
+    tabs.push(MockTab {
+        id: 12u64
+        index_label: "12"
+        title: "Rust std::collections"
+        domain: "doc.rust-lang.org"
+        memory_label: "66 MB"
+        cpu_label: "0.0%"
+        cpu_tenths: 0u64
+        status: .Sleeping
+    })
+    tabs
+}

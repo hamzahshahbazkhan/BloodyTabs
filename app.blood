@@ -1,0 +1,470 @@
+namespace bloodytabs
+
+@derive(Copy)
+struct Columns {
+    show_domain: bool,
+    show_memory: bool,
+    show_cpu: bool,
+    domain_w: u16,
+}
+
+priv fn columns_for(width: u16) -> Columns {
+    Columns {
+        show_domain: width >= 74u16
+        show_memory: width >= 62u16
+        show_cpu: width >= 54u16
+        domain_w: 22u16
+    }
+}
+
+priv fn status_color(status: TabStatus, th: tui.Theme) -> tui.Color {
+    match status {
+        .Active => th.ok.foreground
+        .Idle => th.text.foreground
+        .Sleeping => th.faint.foreground
+        .Audible => th.accent.foreground
+    }
+}
+
+priv fn status_live(status: TabStatus) -> bool {
+    match status {
+        .Active => true
+        .Audible => true
+        .Idle => false
+        .Sleeping => false
+    }
+}
+
+priv fn draw_header(mut v: tui.View<Msg>) {
+    let th = v.theme()
+    let width = v.width()
+    v.row_keyed("header", width: .Fill, height: .fixed(1), background: th.raised, padding: .x(1), gap: 1, align: .Center) { mut v =>
+        v.badge("◆ BLOODYTABS", tui.Style {
+            foreground: th.base
+            background: th.accent.foreground
+            bold: true
+        })
+        if width >= 52u16 {
+            v.text("tab manager", foreground: th.quiet.foreground, dim: true)
+        }
+        v.spacer(.Fill, .fixed(1))
+        v.badge("MOCK DATA", tui.Style {
+            foreground: th.base
+            background: th.warn.foreground
+            bold: true
+        })
+    }
+}
+
+priv fn draw_search(mut v: tui.View<Msg>, state: AppState) {
+    let th = v.theme()
+    let width = v.width()
+    if state.searching {
+        v.row_keyed("search_active", width: .Fill, height: .fixed(1), background: th.selected, padding: .x(1), gap: 1) { mut v =>
+            v.text("SEARCH", foreground: th.accent.foreground, bold: true)
+            v.rich(width: .Fill) { mut v =>
+                if state.query.len() == 0 {
+                    v.span("▌ ", tui.Style { foreground: th.accent.foreground, bold: true })
+                    v.span("Type to filter by title, domain, or status", tui.Style { foreground: th.faint.foreground, dim: true })
+                } else {
+                    v.span(state.query, tui.Style { foreground: th.text.foreground, bold: true })
+                    v.span("▌", tui.Style { foreground: th.accent.foreground, bold: true })
+                }
+            }
+            if width >= 64u16 {
+                v.text("Esc clear", foreground: th.quiet.foreground, dim: true)
+            }
+        }
+        return
+    }
+    if state.query.len() > 0 {
+        v.row_keyed("search_filtered", width: .Fill, height: .fixed(1), background: th.raised, padding: .x(1), gap: 1) { mut v =>
+            v.text("FILTER", foreground: th.accent.foreground, bold: true)
+            v.rich(width: .Fill) { mut v =>
+                v.span(state.query, tui.Style { foreground: th.text.foreground, bold: true })
+            }
+            if width >= 58u16 {
+                v.text("Esc clear · / edit", foreground: th.quiet.foreground, dim: true)
+            }
+        }
+        return
+    }
+    v.row_keyed("search_idle", width: .Fill, height: .fixed(1), background: th.sunken, padding: .x(1), gap: 1) { mut v =>
+        v.text("/", foreground: th.accent.foreground, bold: true)
+        v.text("Search tabs by title, domain, or status", foreground: th.faint.foreground, dim: true)
+        v.spacer(.Fill, .fixed(1))
+        if width >= 66u16 {
+            v.text("Press / to filter", foreground: th.faint.foreground, dim: true)
+        }
+    }
+}
+
+priv fn draw_summary(mut v: tui.View<Msg>, state: AppState) {
+    let th = v.theme()
+    let width = v.width()
+    v.row_keyed("summary", width: .Fill, height: .fixed(1), gap: 3, padding: .x(1)) { mut v =>
+        v.rich { mut v =>
+            v.span("TABS ", tui.Style { foreground: th.quiet.foreground, bold: true })
+            v.span(state.tabs_label, tui.Style { foreground: th.accent.foreground, bold: true })
+        }
+        v.rich { mut v =>
+            v.span("SORT ", tui.Style { foreground: th.quiet.foreground, bold: true })
+            v.span(sort_label(state.sort), tui.Style { foreground: th.text.foreground })
+        }
+        v.rich { mut v =>
+            v.span("SOURCE ", tui.Style { foreground: th.quiet.foreground, bold: true })
+            v.span("mock fixture", tui.Style { foreground: th.warn.foreground })
+        }
+        v.spacer(.Fill, .fixed(1))
+        if width >= 84u16 {
+            v.text("BloodyTabs · Milestone 1", foreground: th.faint.foreground, dim: true)
+        }
+    }
+}
+
+priv fn draw_table_header(mut v: tui.View<Msg>, state: AppState, cols: Columns) {
+    let th = v.theme()
+    v.row_keyed("table_header", width: .Fill, height: .fixed(1), background: th.raised, padding: .x(1), gap: 1) { mut v =>
+        v.text(" ", width: .fixed(1), height: .fixed(1), foreground: th.quiet.foreground, bold: true)
+        v.text("Idx", width: .fixed(4), height: .fixed(1), foreground: th.quiet.foreground, bold: true, align: .End)
+        match state.sort {
+            .NameAsc => v.text_with_suffix("Title", " ↑", width: .Fill, height: .fixed(1), foreground: th.accent.foreground, bold: true)
+            .NameDesc => v.text_with_suffix("Title", " ↓", width: .Fill, height: .fixed(1), foreground: th.accent.foreground, bold: true)
+            .Manual => v.text("Title", width: .Fill, height: .fixed(1), foreground: th.quiet.foreground, bold: true)
+        }
+        if cols.show_domain {
+            v.text("Domain", width: .fixed(cols.domain_w), height: .fixed(1), foreground: th.quiet.foreground, bold: true)
+        }
+        if cols.show_memory {
+            v.text("Memory", width: .fixed(8), height: .fixed(1), foreground: th.quiet.foreground, bold: true, align: .End)
+        }
+        if cols.show_cpu {
+            v.text("CPU", width: .fixed(6), height: .fixed(1), foreground: th.quiet.foreground, bold: true, align: .End)
+        }
+        v.text("Status", width: .fixed(9), height: .fixed(1), foreground: th.quiet.foreground, bold: true)
+    }
+}
+
+priv fn draw_tab_row(mut v: tui.View<Msg>, state: AppState, tab_index: u64, selected: bool, cols: Columns) {
+    let th = v.theme()
+    let tab = state.tabs[tab_index]
+    let hover_bg = if selected { tui.Color.default() } else { th.overlay }
+    v.indexed(tab.id) { mut v =>
+        v.row_keyed("row", width: .Fill, height: .fixed(1), gap: 1, padding: .x(1), selected: selected, hover_background: hover_bg) { mut v =>
+            v.text(if selected { "▸" } else { " " }, width: .fixed(1), height: .fixed(1), foreground: th.accent.foreground, bold: true)
+            v.text(tab.index_label, width: .fixed(4), height: .fixed(1), foreground: if selected { th.text.foreground } else { th.quiet.foreground }, align: .End)
+            v.text(tab.title, width: .Fill, height: .fixed(1), cut: .Right, foreground: th.text.foreground, bold: selected)
+            if cols.show_domain {
+                v.text(tab.domain, width: .fixed(cols.domain_w), height: .fixed(1), cut: .Right, foreground: th.quiet.foreground)
+            }
+            if cols.show_memory {
+                v.text(tab.memory_label, width: .fixed(8), height: .fixed(1), foreground: th.text.foreground, align: .End)
+            }
+            if cols.show_cpu {
+                let cpu_fg = if tab.cpu_tenths >= 40u64 { th.warn.foreground } else { th.quiet.foreground }
+                v.text(tab.cpu_label, width: .fixed(6), height: .fixed(1), foreground: cpu_fg, align: .End)
+            }
+            v.text(status_text(tab.status), width: .fixed(9), height: .fixed(1), cut: .Right, foreground: status_color(tab.status, th), bold: status_live(tab.status))
+        }
+        v.on_click(.SelectRow(tab_index))
+    }
+}
+
+priv fn scroll_start(selected_slot: u64, count: u64, body_rows: u64) -> u64 {
+    if body_rows == 0u64 || count <= body_rows {
+        return 0u64
+    }
+    let half = body_rows / 2u64
+    let desired = if selected_slot > half { selected_slot - half } else { 0u64 }
+    let max_start = count - body_rows
+    std.num.min<u64>(desired, max_start)
+}
+
+priv fn draw_empty_state(mut v: tui.View<Msg>, state: AppState) {
+    let th = v.theme()
+    v.col_keyed("empty", width: .Fill, height: .Fill, padding: .xy(2, 1), gap: 1) { mut v =>
+        v.row(width: .Fill, height: .fixed(1)) { mut v =>
+            v.rich { mut v =>
+                v.span("No tabs match ", tui.Style { foreground: th.text.foreground, bold: true })
+                if state.query.len() > 0 {
+                    v.span(state.query, tui.Style { foreground: th.accent.foreground, bold: true })
+                } else {
+                    v.span("the current filter", tui.Style { foreground: th.accent.foreground, bold: true })
+                }
+            }
+        }
+        v.text("Try another title, domain, or status.", foreground: th.faint.foreground, dim: true)
+        v.rich { mut v =>
+            v.span("Esc", tui.Style { foreground: th.accent.foreground, bold: true })
+            v.span(" clear search", tui.Style { foreground: th.quiet.foreground })
+        }
+    }
+}
+
+priv fn draw_body(mut v: tui.View<Msg>, state: AppState, body_rows: u64, cols: Columns) {
+    if state.visible.len() == 0u64 {
+        draw_empty_state(mut v, state)
+        return
+    }
+    let count = state.visible.len()
+    let start = scroll_start(state.selected_slot, count, body_rows)
+    let end = std.num.min<u64>(start + body_rows, count)
+    v.col_keyed("body", width: .Fill, height: .Fill, gap: 0) { mut v =>
+        for pos in start..end {
+            let tab_index = state.visible[pos]
+            let selected = tab_index == state.selected
+            draw_tab_row(mut v, state, tab_index, selected, cols)
+        }
+    }
+}
+
+priv fn key_hint(mut v: tui.View<Msg>, key: str, label: str, th: tui.Theme) {
+    v.rich { mut v =>
+        v.span(key, tui.Style { foreground: th.accent.foreground, bold: true })
+        v.span(" ", tui.Style { foreground: th.quiet.foreground })
+        v.span(label, tui.Style { foreground: th.quiet.foreground })
+    }
+}
+
+priv fn draw_footer(mut v: tui.View<Msg>, state: AppState) {
+    let th = v.theme()
+    v.row_keyed("shortcuts", width: .Fill, height: .fixed(1), background: th.sunken, padding: .x(1), gap: 2, clip: true) { mut v =>
+        if state.searching {
+            key_hint(mut v, "type", "filter", th)
+            key_hint(mut v, "↑/↓", "move", th)
+            key_hint(mut v, "Enter", "apply", th)
+            key_hint(mut v, "Esc", "clear", th)
+            key_hint(mut v, "^C", "quit", th)
+        } else if state.help_visible {
+            key_hint(mut v, "?", "close help", th)
+            key_hint(mut v, "Esc", "close help", th)
+            key_hint(mut v, "q", "quit", th)
+        } else if state.query.len() > 0 {
+            key_hint(mut v, "j/k ↑↓", "move", th)
+            key_hint(mut v, "/", "edit", th)
+            key_hint(mut v, "Esc", "clear", th)
+            key_hint(mut v, "n", "sort", th)
+            key_hint(mut v, "?", "help", th)
+            key_hint(mut v, "q", "quit", th)
+        } else {
+            key_hint(mut v, "j/k ↑↓", "move", th)
+            key_hint(mut v, "/", "search", th)
+            key_hint(mut v, "n", "sort", th)
+            key_hint(mut v, "?", "help", th)
+            key_hint(mut v, "q", "quit", th)
+        }
+    }
+}
+
+priv fn draw_help_line(mut v: tui.View<Msg>, key: str, description: str, th: tui.Theme) {
+    v.row(width: .Fill, height: .fixed(1), gap: 1) { mut v =>
+        v.text(key, width: .fixed(10), height: .fixed(1), foreground: th.accent.foreground, bold: true)
+        v.text(description, width: .Fill, height: .fixed(1), cut: .Right, foreground: th.text.foreground)
+    }
+}
+
+priv fn draw_help(mut v: tui.View<Msg>) {
+    let th = v.theme()
+    let width = v.width()
+    let total_rows = v.height()
+    let panel_h = std.num.min<u16>(11u16, total_rows)
+    let content_rows = if panel_h > 2u16 { (panel_h - 2u16).to_u64() } else { 0u64 }
+    let panel_w = if width >= 72u16 {
+        64u16
+    } else if width >= 20u16 {
+        width - 4u16
+    } else {
+        width
+    }
+    v.overlay("help", tui.Overlay {
+        width: .fixed(panel_w)
+        height: .fixed(panel_h)
+        background: th.overlay
+        border: .Rounded
+        border_color: th.border_focus
+        padding: .x(2)
+        anchor: .Center
+        backdrop_alpha: 120u8
+    }) { mut v =>
+        if content_rows >= 1u64 {
+            v.text("Keyboard shortcuts", foreground: th.accent.foreground, bold: true)
+        }
+        if content_rows >= 2u64 {
+            v.divider(foreground: th.border)
+        }
+        if content_rows >= 3u64 {
+            draw_help_line(mut v, "j / ↓", "Move selection down", th)
+        }
+        if content_rows >= 4u64 {
+            draw_help_line(mut v, "k / ↑", "Move selection up", th)
+        }
+        if content_rows >= 5u64 {
+            draw_help_line(mut v, "/", "Search title, domain, or status", th)
+        }
+        if content_rows >= 6u64 {
+            draw_help_line(mut v, "Esc", "Clear search, close help, or exit", th)
+        }
+        if content_rows >= 7u64 {
+            draw_help_line(mut v, "n", "Cycle sort by name", th)
+        }
+        if content_rows >= 8u64 {
+            draw_help_line(mut v, "?", "Toggle this help", th)
+        }
+        if content_rows >= 9u64 {
+            draw_help_line(mut v, "q", "Quit BloodyTabs", th)
+        }
+    }
+}
+
+pub fn draw(mut v: tui.View<Msg>, state: AppState) {
+    let th = v.theme()
+    let total_rows = v.height()
+    let width = v.width()
+    let show_header = total_rows >= 3u16
+    let show_search = total_rows >= 4u16
+    let show_summary = total_rows >= 11u16
+    let show_table_header = total_rows >= 5u16
+    let show_footer = total_rows >= 6u16
+    let fixed: u16 = (if show_header { 1u16 } else { 0u16 })
+        + (if show_search { 1u16 } else { 0u16 })
+        + (if show_summary { 1u16 } else { 0u16 })
+        + (if show_table_header { 1u16 } else { 0u16 })
+        + (if show_footer { 1u16 } else { 0u16 })
+    let body_rows = if total_rows > fixed { (total_rows - fixed).to_u64() } else { 0u64 }
+    let cols = columns_for(width)
+
+    v.col_keyed("root", width: .Fill, height: .Fill, background: th.base, padding: .x(1), gap: 0) { mut v =>
+        if show_header {
+            draw_header(mut v)
+        }
+        if show_search {
+            draw_search(mut v, state)
+        }
+        if show_summary {
+            draw_summary(mut v, state)
+        }
+        if show_table_header {
+            draw_table_header(mut v, state, cols)
+        }
+        if body_rows > 0u64 {
+            draw_body(mut v, state, body_rows, cols)
+        }
+        if show_footer {
+            draw_footer(mut v, state)
+        }
+    }
+    if state.help_visible && total_rows >= 5u16 {
+        draw_help(mut v)
+    }
+}
+
+priv fn is_ctrl_c(ev: terminal.Event) -> bool {
+    if ev is terminal.Event.Key { code, mods, kind, key, .. } {
+        if kind == terminal.KEY_RELEASE {
+            return false
+        }
+        if tui.matches_chord(tui.chord('c', terminal.MOD_CTRL), ev) {
+            return true
+        }
+        if code == 3u32 && (mods & (terminal.MOD_CTRL | terminal.MOD_ALT | terminal.MOD_SHIFT)) == 0u8 {
+            return true
+        }
+        if (mods & terminal.MOD_CTRL) != 0u8 && (code == 99u32 || code == 67u32 || key == 99u32 || key == 67u32) {
+            return true
+        }
+    }
+    false
+}
+
+priv fn key_is(ev: terminal.Event, code: u32) -> bool {
+    tui.matches_chord(tui.chord(code, 0u8), ev)
+}
+
+priv fn symbol_key_is(ev: terminal.Event, wanted: u32) -> bool {
+    if ev is terminal.Event.Key { code, mods, kind, .. } {
+        if kind == terminal.KEY_RELEASE || code != wanted {
+            return false
+        }
+        return (mods & (terminal.MOD_CTRL | terminal.MOD_ALT | terminal.MOD_SUPER)) == 0u8
+    }
+    false
+}
+
+pub fn handle_msg(mut state: AppState, msg: Msg) -> tui.Action {
+    match msg {
+        .SelectRow(tab_index) => if select_row(mut state, tab_index) { .Redraw } else { .None }
+    }
+}
+
+pub fn handle_key(mut state: AppState, ev: terminal.Event) -> tui.Action {
+    if is_ctrl_c(ev) {
+        return .Quit
+    }
+    if state.help_visible {
+        if symbol_key_is(ev, '?') || key_is(ev, terminal.KEY_ESCAPE) {
+            state.help_visible = false
+            return .Redraw
+        }
+        if key_is(ev, 'q') {
+            return .Quit
+        }
+        return .None
+    }
+    if state.searching {
+        if key_is(ev, terminal.KEY_ESCAPE) {
+            clear_search(mut state)
+            return .Redraw
+        }
+        if key_is(ev, terminal.KEY_UP) {
+            return if move_selection(mut state, -1i64) { .Redraw } else { .None }
+        }
+        if key_is(ev, terminal.KEY_DOWN) {
+            return if move_selection(mut state, 1i64) { .Redraw } else { .None }
+        }
+        if ev is terminal.Event.Key { code, mods, kind, .. } {
+            let key_event = tui.KeyEvent { code, mods, kind }
+            let action = state.input.handle_key(key_event)
+            match action {
+                .Changed => {
+                    sync_query_from_input(mut state)
+                    .Redraw
+                }
+                .Submit => {
+                    state.searching = false
+                    .Redraw
+                }
+                .Cancel => {
+                    clear_search(mut state)
+                    .Redraw
+                }
+                .None => .None
+            }
+        } else {
+            .None
+        }
+    } else if symbol_key_is(ev, '?') {
+        state.help_visible = true
+        .Redraw
+    } else if symbol_key_is(ev, '/') {
+        enter_search(mut state)
+        .Redraw
+    } else if key_is(ev, terminal.KEY_ESCAPE) {
+        if state.query.len() > 0 {
+            clear_search(mut state)
+            .Redraw
+        } else {
+            .Quit
+        }
+    } else if key_is(ev, 'q') {
+        .Quit
+    } else if key_is(ev, 'n') {
+        cycle_sort(mut state)
+        .Redraw
+    } else if key_is(ev, 'j') || key_is(ev, terminal.KEY_DOWN) {
+        if move_selection(mut state, 1i64) { .Redraw } else { .None }
+    } else if key_is(ev, 'k') || key_is(ev, terminal.KEY_UP) {
+        if move_selection(mut state, -1i64) { .Redraw } else { .None }
+    } else {
+        .None
+    }
+}

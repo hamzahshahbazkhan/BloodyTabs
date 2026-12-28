@@ -1,0 +1,238 @@
+namespace bloodytabs
+
+priv fn press_key(mut state: AppState, code: u32) -> tui.Action {
+    let ev = terminal.Event.Key { code, mods: 0u8, kind: terminal.KEY_PRESS }
+    handle_key(mut state, ev)
+}
+
+priv fn press_key_mod(mut state: AppState, code: u32, mods: u8) -> tui.Action {
+    let ev = terminal.Event.Key { code, mods, kind: terminal.KEY_PRESS }
+    handle_key(mut state, ev)
+}
+
+priv fn type_ascii(mut state: AppState, text: str) {
+    let bytes: [u8] = text
+    for b in bytes {
+        let _ = press_key(mut state, b.to_u32())
+    }
+}
+
+test "initial screen renders branded header, full table, count, and key bar" {
+    let state = AppState.new()
+    let app = tui.TestApp.new<Msg>(100u16, 30u16)
+    let _ = app.draw { mut v => draw(mut v, state) }
+    assert app.contains("BLOODYTABS")
+    assert app.contains("MOCK DATA")
+    assert app.contains("12 tabs")
+    assert app.contains("mock fixture")
+    assert app.contains("Idx")
+    assert app.contains("Title")
+    assert app.contains("Domain")
+    assert app.contains("Memory")
+    assert app.contains("CPU")
+    assert app.contains("Status")
+    assert app.contains("Blood Language Guide")
+    assert app.contains("docs.blood-lang.org")
+    assert app.contains("148 MB")
+    assert app.contains("2.4%")
+    assert app.contains("Active")
+    assert app.contains("▸")
+    assert app.contains("j/k")
+    assert app.contains("search")
+    assert app.contains("sort")
+    assert app.contains("help")
+    assert tui.lint_layout(app.rt.view.decl, app.rt.laid).len() == 0u64
+}
+
+test "keyboard j, k, and arrow keys move selection" {
+    let state = AppState.new()
+    assert press_key(mut state, 'j') == .Redraw
+    assert state.selected == 1u64
+    assert press_key(mut state, terminal.KEY_DOWN) == .Redraw
+    assert state.selected == 2u64
+    assert press_key(mut state, terminal.KEY_UP) == .Redraw
+    assert state.selected == 1u64
+    assert press_key(mut state, 'k') == .Redraw
+    assert state.selected == 0u64
+    assert press_key(mut state, 'k') == .None
+    assert state.selected == 0u64
+}
+
+test "search filters live, shows a clean empty state, and Escape clears then exits" {
+    let state = AppState.new()
+    let app = tui.TestApp.new<Msg>(100u16, 30u16)
+    let _ = app.draw { mut v => draw(mut v, state) }
+    assert !state.searching
+
+    assert press_key(mut state, '/') == .Redraw
+    assert state.searching
+    let _ = app.draw { mut v => draw(mut v, state) }
+    assert app.contains("SEARCH")
+    assert app.contains("Type to filter by title, domain, or status")
+    assert tui.lint_layout(app.rt.view.decl, app.rt.laid).len() == 0u64
+
+    type_ascii(mut state, "github")
+    assert state.query == "github"
+    assert state.visible.len() == 1u64
+    assert state.tabs[state.selected].title == "GitHub · anomalyco/blood"
+    let _ = app.draw { mut v => draw(mut v, state) }
+    assert app.contains("github")
+    assert app.contains("1 of 12 tabs")
+    assert app.contains("GitHub · anomalyco/blood")
+    assert !app.contains("Blood Language Guide")
+
+    let _ = press_key(mut state, '/')
+    type_ascii(mut state, "/zzzz")
+    assert state.visible.len() == 0u64
+    let _ = app.draw { mut v => draw(mut v, state) }
+    assert app.contains("No tabs match")
+    assert app.contains("Try another title, domain, or status.")
+    assert app.contains("Esc")
+    assert tui.lint_layout(app.rt.view.decl, app.rt.laid).len() == 0u64
+
+    let cleared = press_key(mut state, terminal.KEY_ESCAPE)
+    assert cleared == .Redraw
+    assert !state.searching
+    assert state.query == ""
+    assert state.visible.len() == 12u64
+    let _ = app.draw { mut v => draw(mut v, state) }
+    assert app.contains("12 tabs")
+    assert !app.contains("SEARCH")
+
+    assert press_key(mut state, terminal.KEY_ESCAPE) == .Quit
+}
+
+test "Enter keeps an active filter while returning to navigation" {
+    let state = AppState.new()
+    let app = tui.TestApp.new<Msg>(100u16, 30u16)
+    let _ = press_key(mut state, '/')
+    type_ascii(mut state, "rust")
+    assert state.visible.len() == 1u64
+    assert press_key(mut state, terminal.KEY_ENTER) == .Redraw
+    assert !state.searching
+    assert state.query == "rust"
+    assert state.visible.len() == 1u64
+    let _ = app.draw { mut v => draw(mut v, state) }
+    assert app.contains("FILTER")
+    assert app.contains("1 of 12 tabs")
+    assert press_key(mut state, terminal.KEY_ESCAPE) == .Redraw
+    assert state.query == ""
+    assert state.visible.len() == 12u64
+    assert press_key(mut state, terminal.KEY_ESCAPE) == .Quit
+}
+
+test "sorting by name keeps the selected record and updates the header" {
+    let state = AppState.new()
+    let app = tui.TestApp.new<Msg>(100u16, 30u16)
+    assert select_row(mut state, 4u64)
+    let selected_title = state.tabs[state.selected].title.clone()
+
+    assert press_key(mut state, 'n') == .Redraw
+    assert state.sort == .NameAsc
+    assert state.selected == 4u64
+    assert state.tabs[state.selected].title == selected_title
+    assert state.visible[state.selected_slot] == 4u64
+    let _ = app.draw { mut v => draw(mut v, state) }
+    assert app.contains("Title ↑")
+    assert app.contains("name A-Z")
+    let asc_text = app.text()
+    let first = asc_text.find("Blood Language Guide") ?? std.u64.MAX
+    let last = asc_text.find("YouTube Music") ?? std.u64.MAX
+    assert first < last
+    assert tui.lint_layout(app.rt.view.decl, app.rt.laid).len() == 0u64
+
+    assert press_key(mut state, 'n') == .Redraw
+    assert state.sort == .NameDesc
+    assert state.selected == 4u64
+    assert state.tabs[state.selected].title == selected_title
+    assert state.visible[state.selected_slot] == 4u64
+    let _ = app.draw { mut v => draw(mut v, state) }
+    assert app.contains("Title ↓")
+    assert app.contains("name Z-A")
+
+    assert press_key(mut state, 'n') == .Redraw
+    assert state.sort == .Manual
+    assert state.selected == 4u64
+    assert state.selected_slot == 4u64
+    let _ = app.draw { mut v => draw(mut v, state) }
+    assert !app.contains("Title ↑")
+    assert !app.contains("Title ↓")
+}
+
+test "help overlay toggles and Escape closes it before exiting" {
+    let state = AppState.new()
+    let app = tui.TestApp.new<Msg>(100u16, 30u16)
+    let _ = app.draw { mut v => draw(mut v, state) }
+
+    assert press_key(mut state, '?') == .Redraw
+    assert state.help_visible
+    let _ = app.draw { mut v => draw(mut v, state) }
+    assert app.contains("Keyboard shortcuts")
+    assert app.contains("Move selection down")
+    assert app.contains("Search title, domain, or status")
+    assert app.contains("Toggle this help")
+    assert tui.lint_layout(app.rt.view.decl, app.rt.laid).len() == 0u64
+
+    assert press_key(mut state, terminal.KEY_ESCAPE) == .Redraw
+    assert !state.help_visible
+    let _ = app.draw { mut v => draw(mut v, state) }
+    assert !app.contains("Keyboard shortcuts")
+
+    assert press_key(mut state, '?') == .Redraw
+    assert press_key(mut state, '?') == .Redraw
+    assert !state.help_visible
+    assert press_key(mut state, terminal.KEY_ESCAPE) == .Quit
+    assert press_key(mut state, 'q') == .Quit
+    assert press_key_mod(mut state, 'c', terminal.MOD_CTRL) == .Quit
+}
+
+test "resize keeps layout valid, adapts columns, and keeps selection visible" {
+    let state = AppState.new()
+    assert select_row(mut state, 11u64)
+    let app = tui.TestApp.new<Msg>(100u16, 30u16)
+    let _ = app.draw { mut v => draw(mut v, state) }
+
+    app.resize(52u16, 12u16)
+    let _ = app.draw { mut v => draw(mut v, state) }
+    assert tui.lint_layout(app.rt.view.decl, app.rt.laid).len() == 0u64
+    assert app.contains("BLOODYTABS")
+    assert !app.contains("Domain")
+    assert !app.contains("Memory")
+    assert app.contains("Rust std::collections")
+    assert app.contains("▸")
+
+    app.resize(120u16, 40u16)
+    let _ = app.draw { mut v => draw(mut v, state) }
+    assert tui.lint_layout(app.rt.view.decl, app.rt.laid).len() == 0u64
+    assert app.contains("Domain")
+    assert app.contains("Memory")
+    assert app.contains("CPU")
+    assert app.contains("Blood Language Guide")
+    assert app.contains("Rust std::collections")
+
+    app.resize(44u16, 8u16)
+    let _ = app.draw { mut v => draw(mut v, state) }
+    assert tui.lint_layout(app.rt.view.decl, app.rt.laid).len() == 0u64
+    assert app.contains("BLOODYTABS")
+    assert app.contains("Rust std::collections")
+
+    assert press_key(mut state, '?') == .Redraw
+    let _ = app.draw { mut v => draw(mut v, state) }
+    assert app.contains("Keyboard shortcuts")
+    assert tui.lint_layout(app.rt.view.decl, app.rt.laid).len() == 0u64
+}
+
+test "clicking a visible row selects it" {
+    let state = AppState.new()
+    let app = tui.TestApp.new<Msg>(100u16, 30u16)
+    let _ = app.draw { mut v => draw(mut v, state) }
+    let clicked = app.click(12u16, 5u16)
+    assert clicked is .Some(_)
+    if clicked is .Some(ix) {
+        if app.rt.msg_at(ix) is .Some(msg) {
+            let action = handle_msg(mut state, msg)
+            assert action == .Redraw
+            assert state.selected == 1u64
+        }
+    }
+}
