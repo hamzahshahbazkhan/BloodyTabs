@@ -30,7 +30,10 @@ test "mock fixture is browser-neutral and complete" {
     assert tabs[0].title == .Some("Blood Language Guide")
     assert tabs[0].domain == .Some("docs.blood-lang.org")
     assert tabs[0].favicon is .Some(_)
+    assert tabs[0].pinned == .Some(true)
     assert tabs[1].pinned == .Some(true)
+    assert tabs[0].index == .Some(0u64)
+    assert tabs[1].index == .Some(1u64)
     assert tabs[2].last_accessed_ms is .None
     assert tabs[3].favicon is .None
     assert tabs[5].audible == .Some(true)

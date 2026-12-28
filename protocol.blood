@@ -40,6 +40,24 @@ pub enum DisconnectReason {
     ProtocolError,
 }
 
+@derive(std.Json, std.Eq, std.Show, Copy)
+@std.Json(rename_all: "snake_case")
+pub enum RestoreKind {
+    Tab,
+    Window,
+}
+
+/// Result metadata returned by adapters that can identify restored sessions.
+/// Older adapters may omit this optional `command_response` field.
+@derive(std.Json, std.Eq, std.Show)
+@std.Json(deny_unknown_fields, rename_all: "snake_case")
+pub struct RestoreResult {
+    pub kind: RestoreKind
+    pub tab_ids: Vec<str>
+    @std.Json(omit_empty)
+    pub window_id: Option<str> = .None
+}
+
 /// Wire payload union. `type` is the message type tag on the wire.
 @derive(std.Json, std.Eq, std.Show)
 @std.Json(tag: "type", rename_all: "snake_case", deny_unknown_fields)
@@ -77,6 +95,8 @@ pub enum MessagePayload {
         ok: bool
         @std.Json(omit_empty)
         message: Option<str> = .None
+        @std.Json(omit_empty)
+        restored: Option<RestoreResult> = .None
     },
     Error { error: ProtocolError },
     Disconnected {

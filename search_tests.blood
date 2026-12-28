@@ -163,7 +163,7 @@ test "fuzzy search covers title URL domain browser window and status fields" {
 test "search filter operators combine with fuzzy text and report invalid filters" {
     let state = search_mock_state()
     search_query(mut state, "is:pinned")
-    assert_visible_order(state, [1u64])
+    assert_visible_order(state, [0u64, 1u64])
     search_query(mut state, "is:active")
     assert_visible_order(state, [0u64, 10u64])
     search_query(mut state, "is:discarded")
@@ -270,7 +270,7 @@ test "sorting modes produce deterministic order and preserve selection and marks
 
     cycle_sort(mut state)
     assert state.sort == .Pinned
-    assert_visible_order(state, [1u64, 0u64, 2u64, 3u64, 4u64, 5u64, 6u64, 7u64, 8u64, 9u64, 10u64, 11u64])
+    assert_visible_order(state, [0u64, 1u64, 2u64, 3u64, 4u64, 5u64, 6u64, 7u64, 8u64, 9u64, 10u64, 11u64])
     assert state.selected_id == selected_id
     assert state.marked == marked_before
 

@@ -7,7 +7,7 @@ const PROTOCOL_VERSION = 1;
 const HOST_NAME = 'com.bloodytabs.host';
 const RECONNECT_ALARM = 'bloodytabs-reconnect';
 const RECONNECT_DELAY_MS = 1000;
-const EXTENSION_VERSION = '0.2.0';
+const EXTENSION_VERSION = '0.3.0';
 const ADAPTER_NAME = `bloodytabs-chromium-extension/${EXTENSION_VERSION}`;
 const BROWSER_NAME = 'Chromium';
 
@@ -127,6 +127,53 @@ function toProtocolTab(tab, browserId) {
   };
 }
 
+function restoreSessionId(entry) {
+  if (!entry || typeof entry !== 'object') return null;
+  if (entry.tab && typeof entry.tab.sessionId === 'string' && entry.tab.sessionId.length > 0) {
+    return entry.tab.sessionId;
+  }
+  if (entry.window && typeof entry.window.sessionId === 'string' && entry.window.sessionId.length > 0) {
+    return entry.window.sessionId;
+  }
+  return null;
+}
+
+async function restoreSummary(restored, browserId, fallbackKind) {
+  let kind = fallbackKind;
+  let windowId = null;
+  const tabIds = [];
+  if (restored && restored.window) {
+    kind = 'window';
+    const restoredWindow = restored.window;
+    if (typeof restoredWindow.id === 'number') {
+      windowId = windowIdFor(browserId, restoredWindow.id);
+    }
+    let tabs = Array.isArray(restoredWindow.tabs) ? restoredWindow.tabs : [];
+    if (tabs.length === 0 && typeof restoredWindow.id === 'number') {
+      try {
+        const live = await chrome.windows.get(restoredWindow.id, { populate: true });
+        if (live && Array.isArray(live.tabs)) tabs = live.tabs;
+      } catch (_) {
+        // Keep the empty metadata; the restore itself succeeded.
+      }
+    }
+    for (const tab of tabs) {
+      if (tab && typeof tab.id === 'number') tabIds.push(tabIdFor(browserId, tab.id));
+    }
+  } else if (restored && restored.tab) {
+    kind = 'tab';
+    if (typeof restored.tab.id === 'number') {
+      tabIds.push(tabIdFor(browserId, restored.tab.id));
+    }
+    if (typeof restored.tab.windowId === 'number') {
+      windowId = windowIdFor(browserId, restored.tab.windowId);
+    }
+  }
+  const summary = { kind, tab_ids: tabIds };
+  if (windowId !== null) summary.window_id = windowId;
+  return summary;
+}
+
 function postEnvelope(conn, payload, requestId = undefined, error = undefined) {
   if (!activeConnection || activeConnection !== conn) return false;
   const envelope = { version: PROTOCOL_VERSION, payload };
@@ -149,9 +196,10 @@ function postErrorEnvelope(conn, requestId, code, message, field = null, tabId =
   return postEnvelope(conn, { type: 'error', error }, requestId);
 }
 
-function postCommandResponse(conn, requestId, ok, message = null, error = null) {
+function postCommandResponse(conn, requestId, ok, message = null, error = null, restored = null) {
   const payload = { type: 'command_response', ok };
   if (message) payload.message = message;
+  if (restored) payload.restored = restored;
   return postEnvelope(conn, payload, requestId, error);
 }
 
@@ -543,15 +591,21 @@ async function handleCommand(conn, type, payload, requestId) {
     try {
       const recentlyClosed = await chrome.sessions.getRecentlyClosed({ maxResults: 1 });
       if (!Array.isArray(recentlyClosed) || recentlyClosed.length === 0) {
-        await commandFailure(conn, requestId, commandError('command_failed', 'No recently closed tab to restore'));
+        await commandFailure(conn, requestId, commandError('command_failed', 'No recently closed tab or window to restore'));
         return;
       }
-      const restored = await chrome.sessions.restore();
+      const entry = recentlyClosed[0];
+      const fallbackKind = entry && entry.window ? 'window' : 'tab';
+      const sessionId = restoreSessionId(entry);
+      const restored = sessionId !== null
+        ? await chrome.sessions.restore(sessionId)
+        : await chrome.sessions.restore();
       if (!restored) {
-        await commandFailure(conn, requestId, commandError('command_failed', 'No recently closed tab to restore'));
+        await commandFailure(conn, requestId, commandError('command_failed', 'No recently closed tab or window to restore'));
         return;
       }
-      postCommandResponse(conn, requestId, true);
+      const restoredMeta = await restoreSummary(restored, browserId, fallbackKind);
+      postCommandResponse(conn, requestId, true, null, null, restoredMeta);
     } catch (err) {
       await commandFailure(conn, requestId, commandError('command_failed', chromeErrorMessage(err)));
     }

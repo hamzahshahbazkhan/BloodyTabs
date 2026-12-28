@@ -446,7 +446,7 @@ priv fn draw_help(mut v: tui.View<Msg>) {
             draw_help_line(mut v, "n", "Sort: manual/name/domain/recent/pinned/active", th)
         }
         if content_rows >= 17u64 {
-            draw_help_line(mut v, "u", "Undo last closed tab", th)
+            draw_help_line(mut v, "u", "Undo last closed tab/window", th)
         }
         if content_rows >= 18u64 {
             draw_help_line(mut v, "?", "Toggle this help", th)

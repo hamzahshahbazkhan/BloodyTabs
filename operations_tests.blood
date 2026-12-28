@@ -315,31 +315,34 @@ test "bulk close requires confirmation and reports partial failures" {
 test "bulk pin sets one target and bulk discard skips unsafe tabs" {
     let t = ops_connected_transport()
     let state = ops_standard_state(mut t)
-    // tab-1 unpinned, tab-2 pinned -> bulk pin targets true.
+    // The fixture starts with tab-1 and tab-2 pinned in the pinned block.
+    assert state.tabs[0].pinned == .Some(true)
+    assert state.tabs[1].pinned == .Some(true)
     state.marked.push("tab-1")
     state.marked.push("tab-2")
+    // Both are pinned -> bulk pin targets false and sends both commands.
     assert ops_press(mut state, 'p') == .Redraw
-    assert state.outbound.len() == 1u64
+    assert state.outbound.len() == 2u64
     match state.outbound[0].payload {
         .SetPinned { tab_id, pinned } => {
             assert tab_id == "tab-1"
-            assert pinned == true
+            assert pinned == false
         }
         _ => assert false
     }
     ops_flush_to_transport(mut state, mut t)
     ops_pump_to_state(mut state, mut t)
-    assert state.tabs[0].pinned == .Some(true)
-    assert state.tabs[1].pinned == .Some(true)
-    assert state.status_message == "Pinned 2 tabs"
-    // Now all pinned -> bulk pin targets false.
+    assert state.tabs[0].pinned == .Some(false)
+    assert state.tabs[1].pinned == .Some(false)
+    assert state.status_message == "Unpinned 2 tabs"
+    // Now all unpinned -> bulk pin targets true.
     assert ops_press(mut state, 'p') == .Redraw
     assert state.outbound.len() == 2u64
     ops_flush_to_transport(mut state, mut t)
     ops_pump_to_state(mut state, mut t)
-    assert state.tabs[0].pinned == .Some(false)
-    assert state.tabs[1].pinned == .Some(false)
-    assert state.status_message == "Unpinned 2 tabs"
+    assert state.tabs[0].pinned == .Some(true)
+    assert state.tabs[1].pinned == .Some(true)
+    assert state.status_message == "Pinned 2 tabs"
     // Bulk discard with active, eligible, audible and already-discarded tabs.
     state.marked.clear()
     state.marked.push("tab-1") // active
@@ -736,4 +739,99 @@ test "move overlay and bulk confirmation render and lint cleanly" {
     assert ops_press(mut state, terminal.KEY_ESCAPE) == .Redraw
     assert !state.confirm_open
     assert state.marked.len() == 2u64
+}
+
+test "external tab move cannot confirm a pending move to a different destination" {
+    let t = ops_connected_transport()
+    let state = ops_standard_state(mut t)
+    assert dispatch_move(mut state, "tab-3", MOCK_WINDOW_SECONDARY, 2u64)
+    assert state.pending.len() == 1u64
+    let request_id = state.pending[0].request_id
+    let external = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabMoved { tab_id: "tab-3", window_id: MOCK_WINDOW_PRIMARY, index: 0u64 }
+    }
+    assert apply_envelope(mut state, move external)
+    assert state.tabs[2].index == .Some(0u64)
+    assert state.pending.len() == 1u64
+    assert !state.pending[0].event_confirmed
+    let response = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .CommandResponse { ok: true, message: .None }
+        request_id: .Some(request_id)
+    }
+    assert apply_envelope(mut state, move response)
+    assert state.pending.len() == 1u64
+    assert state.pending[0].response_received
+    assert !state.pending[0].event_confirmed
+    assert state.status_kind == .Pending
+    assert !state.status_message.contains("Moved")
+    let actual = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabMoved { tab_id: "tab-3", window_id: MOCK_WINDOW_SECONDARY, index: 2u64 }
+    }
+    assert apply_envelope(mut state, move actual)
+    assert state.pending.len() == 0u64
+    assert state.tabs[2].window_id == MOCK_WINDOW_SECONDARY
+    assert state.tabs[2].index == .Some(2u64)
+    assert state.status_kind == .Success
+    assert state.status_message == "Moved Hacker News"
+}
+
+test "external move to an existing window cannot confirm a pending new-window move" {
+    let t = ops_connected_transport()
+    let state = ops_standard_state(mut t)
+    assert dispatch_move_to_new_window(mut state, "tab-3")
+    assert state.pending.len() == 1u64
+    let request_id = state.pending[0].request_id
+    let external = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabMoved { tab_id: "tab-3", window_id: MOCK_WINDOW_SECONDARY, index: 0u64 }
+    }
+    assert apply_envelope(mut state, move external)
+    assert state.tabs[2].window_id == MOCK_WINDOW_SECONDARY
+    assert state.pending.len() == 1u64
+    assert !state.pending[0].event_confirmed
+    let response = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .CommandResponse { ok: true, message: .None }
+        request_id: .Some(request_id)
+    }
+    assert apply_envelope(mut state, move response)
+    assert state.pending.len() == 1u64
+    assert state.status_kind == .Pending
+    let actual = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabMoved { tab_id: "tab-3", window_id: "window-new", index: 0u64 }
+    }
+    assert apply_envelope(mut state, move actual)
+    assert state.pending.len() == 0u64
+    assert state.tabs[2].window_id == "window-new"
+    assert state.status_kind == .Success
+    assert state.status_message == "Moved to new window Hacker News"
+}
+
+test "snapshot can confirm a pending new-window operation without a tab_moved event" {
+    let t = ops_connected_transport()
+    let state = ops_standard_state(mut t)
+    assert dispatch_move_to_new_window(mut state, "tab-3")
+    let request_id = state.pending[0].request_id
+    let response = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .CommandResponse { ok: true, message: .None }
+        request_id: .Some(request_id)
+    }
+    assert apply_envelope(mut state, move response)
+    assert state.pending.len() == 1u64
+    let tabs = state.tabs.clone()
+    tabs[2].window_id = "window-9"
+    tabs[2].index = .Some(0u64)
+    let snapshot = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabSnapshot { tabs }
+    }
+    assert apply_envelope(mut state, move snapshot)
+    assert state.pending.len() == 0u64
+    assert state.status_kind == .Success
+    assert state.status_message == "Moved to new window Hacker News"
 }

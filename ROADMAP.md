@@ -651,7 +651,7 @@ verify risky browser operations against real Chromium.
 ### Verified
 
 - Blood compiler 0.0.23; Chromium 159 on Arch Linux x86-64.
-- `blood pkg lock --offline`, `blood check`, `blood test` (99 passed),
+- `blood pkg lock --offline`, `blood check`, `blood test` (113 passed),
   `blood lint` (0 findings), `blood build`,
   `blood build bloodytabs.host.main -o bloodytabs-host`.
 - All existing integration harnesses passed.
@@ -748,14 +748,53 @@ messages, and documentation. Confirmed fixes (see `BUGS.md` for full details):
   pinned tabs like Chromium; fixture/test redesign needed, real Chromium path
   is correct.
 
-Potential races needing real reproduction are recorded as BUG-024..026; missing
-features/gaps and intentional limitations are separated in `BUGS.md`.
+Potential races recorded as BUG-024..026 were resolved in Milestone 6.3;
+missing features/gaps and intentional limitations are separated in `BUGS.md`.
 
 **Verified:** all Blood checks/tests/lint/build, native-host and protocol
 compatibility tests, all real Chromium adapter/TUI suites including discard
 (pinned/unpinned/active-refusal/ID replacement), undo, reorder, New Window,
 unknown-command handling, and middle tab insert/close peer-index reconciliation.
 See `BUGS.md` BUG-013..023 and audit inventories.
+
+---
+
+### Milestone 6.3 — Race Conditions, Mock Fidelity and Lifecycle Correctness
+
+**Status: COMPLETE**
+
+Resolved every outstanding finding from the Milestone 6.2 audit without
+starting Resource Monitoring or adding unrelated features:
+
+- **BUG-024 (P1, fixed):** pending Move confirmation no longer accepts
+  unrelated browser moves or rewrites the requested target; New Window
+  confirmation requires an observed new-window destination (or snapshot
+  window-set proof) rather than any window change. Deterministic controlled
+  ordering tests cover external moves and snapshot reconciliation.
+- **BUG-025 (P1, fixed):** restore confirmation now uses optional
+  `CommandResponse.restored` metadata (`kind`, new `tab_ids`, optional
+  `window_id`). Unrelated `tab_created` events cannot confirm undo; matching
+  restored IDs through events or snapshots do. Legacy metadata-less responses
+  fall back to correlated response success rather than unrelated events.
+- **BUG-026 (P1, fixed):** out-of-order `tab_discarded`/`tab_replaced`,
+  deferred closures, duplicate events, missing replacement events reconciled
+  by snapshot ID inference, aliases and closure during replacement are handled
+  without duplicate tabs, stale IDs, lost selection or lost pending operations.
+- **BUG-027 (P2, fixed):** undo captures the exact recently-closed `sessionId`,
+  restores that session, reports restored tab vs window with tab count, and no
+  longer mislabels a restored window as a single tab. Real Chromium probe/test
+  verified tab and multi-tab window restoration metadata; Chromium does not
+  expose reliable group-vs-window distinction through `sessions` in 159.
+- **BUG-022 (P3, fixed):** mock fixture now has a valid contiguous pinned
+  block; mock pin/unpin physically reorders tabs with `tab_pinned` followed by
+  `tab_moved`, peer index reconciliation and stable selection IDs, matching
+  real Chromium probe behavior. Existing fixture/test expectations updated
+  deliberately.
+
+**Verified:** `blood check`, `blood test` (113 passed), lint 0, builds, native
+host/protocol integration, mock PTY smoke, all real Chromium adapter/TUI suites
+including real tab + closed-window restore metadata, pin ordering and existing
+discard/reorder/new-window/visual tests. See `BUGS.md` BUG-022, BUG-024..027.
 
 ---
 

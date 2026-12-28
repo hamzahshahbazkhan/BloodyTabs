@@ -54,7 +54,7 @@ pub fn mock_tabs() -> Vec<Tab> {
         domain: .Some("docs.blood-lang.org")
         favicon: mock_favicon("docs.blood-lang.org")
         active: .Some(true)
-        pinned: .Some(false)
+        pinned: .Some(true)
         discarded: .Some(false)
         audible: .Some(false)
         loading: .Some(false)

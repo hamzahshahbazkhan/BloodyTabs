@@ -140,13 +140,20 @@ priv fn queue_event(mut t: MockTransport, move payload: MessagePayload) {
     queue_message(mut t, move payload, .None, .None, 0u64)
 }
 
-priv fn command_succeeds(
+priv fn command_succeeds_with_restore(
     mut t: MockTransport,
     move events: Vec<MessagePayload>,
     request_id: Option<u64>,
+    restored: Option<RestoreResult>,
 ) {
     if t.response_before_event {
-        queue_message(mut t, .CommandResponse { ok: true, message: .None }, request_id, .None, t.response_delay_ms)
+        queue_message(
+            mut t,
+            .CommandResponse { ok: true, message: .None, restored: restored.clone() },
+            request_id,
+            .None,
+            t.response_delay_ms,
+        )
         for event_payload in move events {
             queue_message(mut t, move event_payload, .None, .None, t.event_delay_ms)
         }
@@ -154,8 +161,22 @@ priv fn command_succeeds(
         for event_payload in move events {
             queue_message(mut t, move event_payload, .None, .None, t.event_delay_ms)
         }
-        queue_message(mut t, .CommandResponse { ok: true, message: .None }, request_id, .None, t.response_delay_ms)
+        queue_message(
+            mut t,
+            .CommandResponse { ok: true, message: .None, restored: restored.clone() },
+            request_id,
+            .None,
+            t.response_delay_ms,
+        )
     }
+}
+
+priv fn command_succeeds(
+    mut t: MockTransport,
+    move events: Vec<MessagePayload>,
+    request_id: Option<u64>,
+) {
+    command_succeeds_with_restore(mut t, move events, request_id, .None)
 }
 
 priv fn command_fails_for(t: MockTransport, tab_id: str) -> bool {
@@ -182,6 +203,49 @@ priv fn MockTransport.window_tab_count(t: MockTransport, window_id: str) -> u64 
         }
     }
     count
+}
+
+priv fn MockTransport.reorder_pinned_tab(mut t: MockTransport, found: u64) -> Option<u64> {
+    let window_id = t.tabs[found].window_id.clone()
+    let old_index = match t.tabs[found].index {
+        .Some(index) => index
+        .None => return .None
+    }
+    let other_pinned = 0u64
+    for i in 0..t.tabs.len() {
+        if i != found && t.tabs[i].window_id == window_id && t.tabs[i].pinned == .Some(true) {
+            other_pinned += 1u64
+        }
+    }
+    let target = other_pinned
+    if target == old_index {
+        return .None
+    }
+    if target > old_index {
+        for i in 0..t.tabs.len() {
+            if i != found && t.tabs[i].window_id == window_id {
+                match t.tabs[i].index {
+                    .Some(pos) => if pos > old_index && pos <= target {
+                        t.tabs[i].index = .Some(pos - 1u64)
+                    }
+                    .None => ()
+                }
+            }
+        }
+    } else {
+        for i in 0..t.tabs.len() {
+            if i != found && t.tabs[i].window_id == window_id {
+                match t.tabs[i].index {
+                    .Some(pos) => if pos >= target && pos < old_index {
+                        t.tabs[i].index = .Some(pos + 1u64)
+                    }
+                    .None => ()
+                }
+            }
+        }
+    }
+    t.tabs[found].index = .Some(target)
+    .Some(target)
 }
 
 pub fn MockTransport.poll_to_app(mut t: MockTransport) -> Option<Envelope> {
@@ -601,11 +665,18 @@ pub fn MockTransport.send_from_app(mut t: MockTransport, move envelope: Envelope
                 }
             }
             restored_tab.active = .Some(!has_active)
+            let restored_ids: Vec<str> = Vec.with_capacity<str>(1u64)
+            restored_ids.push(restored_tab.id.clone())
+            let restored_result = RestoreResult {
+                kind: .Tab
+                tab_ids: restored_ids
+                window_id: .Some(restored_tab.window_id.clone())
+            }
             t.tabs.push(restored_tab.clone())
             let events: Vec<MessagePayload> = Vec.with_capacity<MessagePayload>(1u64)
             events.push(.TabCreated { tab: restored_tab })
             {
-                command_succeeds(mut t, move events, request_id)
+                command_succeeds_with_restore(mut t, move events, request_id, .Some(restored_result))
                 .Ok(())
             }
         }
@@ -625,9 +696,20 @@ pub fn MockTransport.send_from_app(mut t: MockTransport, move envelope: Envelope
                     return .Ok(())
                 }
             }
+            let old_pinned = t.tabs[found].pinned == .Some(true)
             t.tabs[found].pinned = .Some(pinned)
-            let events: Vec<MessagePayload> = Vec.with_capacity<MessagePayload>(1u64)
+            let events: Vec<MessagePayload> = Vec.with_capacity<MessagePayload>(2u64)
             events.push(.TabPinned { tab_id: tab_id.clone(), pinned })
+            if old_pinned != pinned {
+                match t.reorder_pinned_tab(found) {
+                    .Some(new_index) => events.push(.TabMoved {
+                        tab_id: tab_id.clone()
+                        window_id: t.tabs[found].window_id.clone()
+                        index: new_index
+                    })
+                    .None => ()
+                }
+            }
             {
                 command_succeeds(mut t, move events, request_id)
                 .Ok(())
@@ -807,8 +889,19 @@ priv fn MockTransport.emit_tab_pinned(mut t: MockTransport, tab_id: str, pinned:
         .Some(i) => i
         .None => return false
     }
+    let old_pinned = t.tabs[found].pinned == .Some(true)
     t.tabs[found].pinned = .Some(pinned)
     queue_event(mut t, .TabPinned { tab_id: tab_id.clone(), pinned })
+    if old_pinned != pinned {
+        match t.reorder_pinned_tab(found) {
+            .Some(new_index) => queue_event(mut t, .TabMoved {
+                tab_id: tab_id.clone()
+                window_id: t.tabs[found].window_id.clone()
+                index: new_index
+            })
+            .None => ()
+        }
+    }
     true
 }
 
@@ -1253,13 +1346,15 @@ test "lifecycle events arrive in order and update the model" {
     let created_event = mock_take(mut t)
     let updated_event = mock_take(mut t)
     let pinned_event = mock_take(mut t)
+    let moved_event = mock_take(mut t)
     let discarded_event = mock_take(mut t)
     let closed_event = mock_take(mut t)
     assert created_event.sequence == .Some(3u64)
     assert updated_event.sequence == .Some(4u64)
     assert pinned_event.sequence == .Some(5u64)
-    assert discarded_event.sequence == .Some(6u64)
-    assert closed_event.sequence == .Some(7u64)
+    assert moved_event.sequence == .Some(6u64)
+    assert discarded_event.sequence == .Some(7u64)
+    assert closed_event.sequence == .Some(8u64)
 
     assert apply_envelope(mut state, move created_event)
     assert state.tabs.len() == 13u64
@@ -1269,11 +1364,17 @@ test "lifecycle events arrive in order and update the model" {
     assert state.rows[12].status == .Sleeping
     assert apply_envelope(mut state, move pinned_event)
     assert state.tabs[12].pinned == .Some(true)
+    assert apply_envelope(mut state, move moved_event)
+    assert state.tabs[12].index == .Some(2u64)
+    assert state.rows[12].index_label == "03"
     assert apply_envelope(mut state, move discarded_event)
     assert state.tabs[12].discarded == .Some(true)
     assert apply_envelope(mut state, move closed_event)
     assert state.tabs.len() == 12u64
     assert state.selected_id == "tab-1"
+    assert state.tabs[0].pinned == .Some(true)
+    assert state.tabs[1].pinned == .Some(true)
+    assert state.tabs[2].index == .Some(2u64)
 }
 
 test "movement, activation, window focus and metrics events update state" {
@@ -1349,4 +1450,113 @@ test "disconnection is delivered, blocks new commands, and leaves TUI responsive
         .Ok(_) => assert false
     }
     assert !t.disconnect(.BrowserClosed, .None)
+}
+
+test "mock pin and unpin reorder physical tabs with matching events" {
+    let t = mock_connected()
+    let state = mock_state_from_transport(mut t)
+    assert state.tabs[0].pinned == .Some(true)
+    assert state.tabs[1].pinned == .Some(true)
+    assert state.tabs[0].index == .Some(0u64)
+    assert state.tabs[1].index == .Some(1u64)
+    assert select_row(mut state, 3u64) // tab-4, unpinned at index 3
+    assert state.selected_id == "tab-4"
+    let pin = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .SetPinned { tab_id: "tab-4", pinned: true }
+        request_id: .Some(30u64)
+    }
+    assert t.send_from_app(move pin) is .Ok(())
+    let pin_event = mock_take(mut t)
+    let moved_event = mock_take(mut t)
+    let pin_response = mock_take(mut t)
+    assert pin_response.request_id == .Some(30u64)
+    match pin_event.payload {
+        .TabPinned { tab_id, pinned } => {
+            assert tab_id == "tab-4"
+            assert pinned
+        }
+        _ => assert false
+    }
+    match moved_event.payload {
+        .TabMoved { tab_id, window_id, index } => {
+            assert tab_id == "tab-4"
+            assert window_id == MOCK_WINDOW_PRIMARY
+            assert index == 2u64
+        }
+        _ => assert false
+    }
+    assert apply_envelope(mut state, move pin_event)
+    assert apply_envelope(mut state, move moved_event)
+    assert apply_envelope(mut state, move pin_response)
+    assert state.tabs[3].index == .Some(2u64)
+    assert state.tabs[2].index == .Some(3u64)
+    assert state.selected_id == "tab-4"
+    assert state.tabs[0].pinned == .Some(true)
+    assert state.tabs[1].pinned == .Some(true)
+    assert state.tabs[3].pinned == .Some(true)
+
+    // Adapter snapshot agrees with model: pinned block is contiguous and peers shifted.
+    let snapshot_request = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .RequestSnapshot
+        request_id: .Some(31u64)
+    }
+    assert t.send_from_app(move snapshot_request) is .Ok(())
+    let snapshot = mock_take(mut t)
+    match snapshot.payload {
+        .TabSnapshot { tabs } => {
+            for tab in tabs {
+                if tab.id == "tab-4" {
+                    assert tab.index == .Some(2u64)
+                    assert tab.pinned == .Some(true)
+                }
+                if tab.id == "tab-3" {
+                    assert tab.index == .Some(3u64)
+                }
+            }
+        }
+        _ => assert false
+    }
+
+    // Unpin tab-2 from the middle of the pinned block: it moves after the
+    // remaining pinned tabs (tab-1, tab-4), which shift left.
+    assert select_row(mut state, 1u64)
+    assert state.selected_id == "tab-2"
+    let unpin = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .SetPinned { tab_id: "tab-2", pinned: false }
+        request_id: .Some(32u64)
+    }
+    assert t.send_from_app(move unpin) is .Ok(())
+    let unpin_event = mock_take(mut t)
+    let unpin_moved = mock_take(mut t)
+    let unpin_response = mock_take(mut t)
+    assert unpin_response.request_id == .Some(32u64)
+    match unpin_event.payload {
+        .TabPinned { tab_id, pinned } => {
+            assert tab_id == "tab-2"
+            assert !pinned
+        }
+        _ => assert false
+    }
+    match unpin_moved.payload {
+        .TabMoved { tab_id, window_id, index } => {
+            assert tab_id == "tab-2"
+            assert window_id == MOCK_WINDOW_PRIMARY
+            assert index == 2u64
+        }
+        _ => assert false
+    }
+    assert apply_envelope(mut state, move unpin_event)
+    assert apply_envelope(mut state, move unpin_moved)
+    assert apply_envelope(mut state, move unpin_response)
+    assert state.tabs[0].pinned == .Some(true)
+    assert state.tabs[3].pinned == .Some(true)
+    assert state.tabs[3].index == .Some(1u64)
+    assert state.tabs[1].id == "tab-2"
+    assert state.tabs[1].pinned == .Some(false)
+    assert state.tabs[1].index == .Some(2u64)
+    assert state.tabs[2].index == .Some(3u64)
+    assert state.selected_id == "tab-2"
 }

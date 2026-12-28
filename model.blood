@@ -56,6 +56,18 @@ pub struct SearchHit {
     pub score: u64,
 }
 
+@derive(Eq, Show)
+pub struct DeferredDiscard {
+    pub tab_id: str
+    pub discarded: bool
+}
+
+@derive(Eq, Show)
+pub struct ReplacedTabAlias {
+    pub old_tab_id: str
+    pub new_tab_id: str
+}
+
 /// UI state. `visible` stores indices into `tabs`; `selected_id` is the stable
 /// protocol tab identifier so sorting and adapter updates preserve selection.
 pub struct AppState {
@@ -105,6 +117,9 @@ pub struct AppState {
     pub search_hits: Vec<SearchHit>,
     pub windows_label: str,
     pub window_order: Vec<str>,
+    pub deferred_discards: Vec<DeferredDiscard>,
+    pub deferred_closures: Vec<str>,
+    pub replaced_aliases: Vec<ReplacedTabAlias>,
 }
 
 pub fn AppState.new() -> AppState {
@@ -156,6 +171,9 @@ pub fn AppState.new() -> AppState {
         search_hits: Vec.with_capacity<SearchHit>(16u64)
         windows_label: "0 windows"
         window_order: Vec.with_capacity<str>(4u64)
+        deferred_discards: Vec.with_capacity<DeferredDiscard>(4u64)
+        deferred_closures: Vec.with_capacity<str>(4u64)
+        replaced_aliases: Vec.with_capacity<ReplacedTabAlias>(8u64)
     }
     state
 }
@@ -704,6 +722,7 @@ pub fn mark_adapter_disconnected(mut state: AppState) -> bool {
     let had_pending = state.pending.len() > 0u64
     state.connected = false
     state.connection_label = "disconnected"
+    clear_reconciliation_caches(mut state)
     close_interaction_overlays(mut state)
     if had_pending {
         fail_all_pending(mut state, "browser disconnected before operation completed")
@@ -732,6 +751,7 @@ priv fn clear_tabs(mut state: AppState) {
     state.visual_active = false
     state.visual_anchor_id = ""
     state.visual_selected.clear()
+    clear_reconciliation_caches(mut state)
     close_interaction_overlays(mut state)
 }
 
@@ -750,6 +770,246 @@ priv fn prune_confirm_ids(mut state: AppState) {
     if state.confirm_ids.len() == 0u64 {
         state.confirm_open = false
         set_status(mut state, .Warning, "Close cancelled: selected tabs no longer exist")
+    }
+}
+
+priv fn clear_reconciliation_caches(mut state: AppState) {
+    state.deferred_discards.clear()
+    state.deferred_closures.clear()
+    state.replaced_aliases.clear()
+}
+
+priv fn clear_deferred_events(mut state: AppState) {
+    state.deferred_discards.clear()
+    state.deferred_closures.clear()
+}
+
+priv fn remember_replacement_alias(mut state: AppState, old_tab_id: str, new_tab_id: str) {
+    let exists = false
+    for alias in state.replaced_aliases {
+        if alias.old_tab_id == old_tab_id && alias.new_tab_id == new_tab_id {
+            exists = true
+        }
+    }
+    if !exists {
+        state.replaced_aliases.push(ReplacedTabAlias {
+            old_tab_id: old_tab_id.clone()
+            new_tab_id: new_tab_id.clone()
+        })
+        if state.replaced_aliases.len() > 64u64 {
+            let _ = state.replaced_aliases.remove(0u64) ?? ReplacedTabAlias { old_tab_id: "", new_tab_id: "" }
+        }
+    }
+}
+
+priv fn resolve_tab_alias(state: AppState, tab_id: str) -> str {
+    let current = tab_id.clone()
+    for _ in 0..state.replaced_aliases.len() {
+        let changed = false
+        for alias in state.replaced_aliases {
+            if alias.old_tab_id == current {
+                current = alias.new_tab_id.clone()
+                changed = true
+            }
+        }
+        if !changed {
+            break
+        }
+    }
+    current
+}
+
+priv fn remap_tab_references(mut state: AppState, old_tab_id: str, new_tab_id: str) {
+    if state.selected_id == old_tab_id {
+        state.selected_id = new_tab_id.clone()
+    }
+    for i in 0..state.marked.len() {
+        if state.marked[i] == old_tab_id {
+            state.marked[i] = new_tab_id.clone()
+        }
+    }
+    for i in 0..state.pending.len() {
+        if state.pending[i].tab_id == old_tab_id {
+            state.pending[i].tab_id = new_tab_id.clone()
+        }
+    }
+    if state.move_source_id == old_tab_id {
+        state.move_source_id = new_tab_id.clone()
+    }
+    for i in 0..state.confirm_ids.len() {
+        if state.confirm_ids[i] == old_tab_id {
+            state.confirm_ids[i] = new_tab_id.clone()
+        }
+    }
+    if state.visual_anchor_id == old_tab_id {
+        state.visual_anchor_id = new_tab_id.clone()
+    }
+    for i in 0..state.visual_selected.len() {
+        if state.visual_selected[i] == old_tab_id {
+            state.visual_selected[i] = new_tab_id.clone()
+        }
+    }
+    for i in 0..state.deferred_discards.len() {
+        if state.deferred_discards[i].tab_id == old_tab_id {
+            state.deferred_discards[i].tab_id = new_tab_id.clone()
+        }
+    }
+    for i in 0..state.deferred_closures.len() {
+        if state.deferred_closures[i] == old_tab_id {
+            state.deferred_closures[i] = new_tab_id.clone()
+        }
+    }
+    for i in 0..state.replaced_aliases.len() {
+        if state.replaced_aliases[i].new_tab_id == old_tab_id {
+            state.replaced_aliases[i].new_tab_id = new_tab_id.clone()
+        }
+    }
+}
+
+priv fn store_deferred_discard(mut state: AppState, tab_id: str, discarded: bool) {
+    for i in 0..state.deferred_discards.len() {
+        if state.deferred_discards[i].tab_id == tab_id {
+            state.deferred_discards[i].discarded = discarded
+            return
+        }
+    }
+    state.deferred_discards.push(DeferredDiscard { tab_id: tab_id.clone(), discarded })
+    if state.deferred_discards.len() > 64u64 {
+        let _ = state.deferred_discards.remove(0u64) ?? DeferredDiscard { tab_id: "", discarded: false }
+    }
+}
+
+priv fn apply_deferred_discard(mut state: AppState, tab_id: str) -> bool {
+    let i = 0u64
+    while i < state.deferred_discards.len() {
+        if state.deferred_discards[i].tab_id == tab_id {
+            let discarded = state.deferred_discards[i].discarded
+            let _ = state.deferred_discards.remove(i) ?? DeferredDiscard { tab_id: "", discarded: false }
+            match find_tab_by_id(state.tabs, tab_id) {
+                .Some(tab_index) => {
+                    state.tabs[tab_index].discarded = .Some(discarded)
+                    return true
+                }
+                .None => return false
+            }
+        }
+        i += 1u64
+    }
+    false
+}
+
+priv fn remove_deferred_discard(mut state: AppState, tab_id: str) {
+    let i = 0u64
+    while i < state.deferred_discards.len() {
+        if state.deferred_discards[i].tab_id == tab_id {
+            let _ = state.deferred_discards.remove(i) ?? DeferredDiscard { tab_id: "", discarded: false }
+        } else {
+            i += 1u64
+        }
+    }
+}
+
+priv fn has_deferred_closure(state: AppState, tab_id: str) -> bool {
+    state.deferred_closures.contains(tab_id)
+}
+
+priv fn remove_deferred_closure(mut state: AppState, tab_id: str) {
+    let i = 0u64
+    while i < state.deferred_closures.len() {
+        if state.deferred_closures[i] == tab_id {
+            let _ = state.deferred_closures.remove(i) ?? ""
+        } else {
+            i += 1u64
+        }
+    }
+}
+
+priv fn store_deferred_closure(mut state: AppState, tab_id: str) {
+    if !state.deferred_closures.contains(tab_id) {
+        state.deferred_closures.push(tab_id.clone())
+        if state.deferred_closures.len() > 64u64 {
+            let _ = state.deferred_closures.remove(0u64) ?? ""
+        }
+    }
+}
+
+priv fn apply_tab_closed_at(mut state: AppState, index: u64, event_tab_id: str) {
+    let removed = state.tabs.remove(index) ?? Tab { id: "", browser_id: "", window_id: "" }
+    let removed_id = removed.id.clone()
+    remove_deferred_discard(mut state, removed_id)
+    remove_deferred_discard(mut state, event_tab_id)
+    remove_deferred_closure(mut state, removed_id)
+    remove_deferred_closure(mut state, event_tab_id)
+    let closed_window = removed.window_id.clone()
+    match removed.index {
+        .Some(closed_index) => {
+            for i in 0..state.tabs.len() {
+                if state.tabs[i].window_id == closed_window {
+                    match state.tabs[i].index {
+                        .Some(pos) => if pos > closed_index {
+                            state.tabs[i].index = .Some(pos - 1u64)
+                        }
+                        .None => ()
+                    }
+                }
+            }
+        }
+        .None => ()
+    }
+    refresh_rows(mut state)
+    rebuild_visible(mut state)
+    prune_confirm_ids(mut state)
+    confirm_tab_closed(mut state, event_tab_id)
+    refresh_move_targets_after_tabs(mut state)
+}
+
+priv fn tab_id_in_list(tabs: [Tab], tab_id: str) -> bool {
+    for tab in tabs {
+        if tab.id == tab_id {
+            return true
+        }
+    }
+    false
+}
+
+priv fn infer_snapshot_replacements(mut state: AppState, old_tabs: Vec<Tab>, new_tabs: [Tab]) {
+    let old_view: [Tab] = old_tabs.view_of()
+    for i in 0..old_view.len() {
+        let old_tab = old_view[i]
+        if tab_id_in_list(new_tabs, old_tab.id) {
+            continue
+        }
+        if old_tab.discarded == .Some(true) {
+            continue
+        }
+        let matches = 0u64
+        let matched_id = ""
+        for new_tab in new_tabs {
+            if tab_id_in_list(old_view, new_tab.id) {
+                continue
+            }
+            if new_tab.discarded != .Some(true) {
+                continue
+            }
+            if new_tab.browser_id != old_tab.browser_id || new_tab.window_id != old_tab.window_id {
+                continue
+            }
+            if new_tab.index != old_tab.index {
+                continue
+            }
+            let same_url = match (old_tab.url, new_tab.url) {
+                (.Some(a), .Some(b)) => a == b,
+                _ => false
+            }
+            if same_url {
+                matches += 1u64
+                matched_id = new_tab.id.clone()
+            }
+        }
+        if matches == 1u64 {
+            remap_tab_references(mut state, old_tab.id, matched_id)
+            remember_replacement_alias(mut state, old_tab.id, matched_id)
+        }
     }
 }
 
@@ -869,7 +1129,13 @@ pub fn apply_envelope(mut state: AppState, move envelope: Envelope) -> bool {
             true
         }
         .TabSnapshot { tabs } => {
+            let old_tabs = state.tabs.clone()
+            let old_view: [Tab] = old_tabs.view_of()
+            let new_view: [Tab] = tabs.view_of()
+            infer_snapshot_replacements(mut state, old_tabs, new_view)
+            confirm_new_window_snapshot(mut state, old_view, new_view)
             state.tabs = move tabs
+            clear_deferred_events(mut state)
             refresh_rows(mut state)
             rebuild_visible(mut state)
             prune_marked(mut state)
@@ -901,10 +1167,11 @@ pub fn apply_envelope(mut state: AppState, move envelope: Envelope) -> bool {
                 }
                 .None => ()
             }
+            let created_id = tab.id.clone()
             state.tabs.push(tab)
             refresh_rows(mut state)
             rebuild_visible(mut state)
-            confirm_restore_created(mut state)
+            observe_restore_created(mut state, created_id)
             confirm_events(mut state)
             refresh_move_targets_after_tabs(mut state)
             true
@@ -922,12 +1189,19 @@ pub fn apply_envelope(mut state: AppState, move envelope: Envelope) -> bool {
             let old_index = state.tabs[index].index
             let new_window = tab.window_id.clone()
             let new_index = tab.index
+            let target_has_other = false
+            for i in 0..state.tabs.len() {
+                if i != index && state.tabs[i].window_id == new_window {
+                    target_has_other = true
+                }
+            }
+            let target_is_new_window = new_window != old_window && !target_has_other
             state.tabs[index] = tab
             match new_index {
                 .Some(ni) => {
                     if new_window != old_window || old_index != .Some(ni) {
                         reconcile_move_indices(mut state, index, old_window, old_index, new_window.clone(), ni)
-                        confirm_move_event(mut state, tab_id, new_window, ni)
+                        confirm_move_event(mut state, tab_id, new_window, ni, target_is_new_window)
                     }
                 }
                 .None => ()
@@ -939,9 +1213,10 @@ pub fn apply_envelope(mut state: AppState, move envelope: Envelope) -> bool {
             true
         }
         .TabActivated { tab_id, window_id } => {
+            let active_id = resolve_tab_alias(state, tab_id)
             for i in 0..state.tabs.len() {
                 if state.tabs[i].window_id == window_id {
-                    state.tabs[i].active = .Some(state.tabs[i].id == tab_id)
+                    state.tabs[i].active = .Some(state.tabs[i].id == active_id)
                 }
             }
             state.focused_window = .Some(window_id.clone())
@@ -952,32 +1227,18 @@ pub fn apply_envelope(mut state: AppState, move envelope: Envelope) -> bool {
             true
         }
         .TabClosed { tab_id } => {
-            let index = match find_tab_by_id(state.tabs, tab_id) {
+            let actual_id = resolve_tab_alias(state, tab_id)
+            let index = match find_tab_by_id(state.tabs, actual_id) {
                 .Some(index) => index
-                .None => return false
-            }
-            let removed = state.tabs.remove(index) ?? Tab { id: "", browser_id: "", window_id: "" }
-            let closed_window = removed.window_id.clone()
-            match removed.index {
-                .Some(closed_index) => {
-                    for i in 0..state.tabs.len() {
-                        if state.tabs[i].window_id == closed_window {
-                            match state.tabs[i].index {
-                                .Some(pos) => if pos > closed_index {
-                                    state.tabs[i].index = .Some(pos - 1u64)
-                                }
-                                .None => ()
-                            }
-                        }
+                .None => {
+                    if actual_id != tab_id || has_deferred_closure(state, actual_id) {
+                        return false
                     }
+                    store_deferred_closure(mut state, actual_id)
+                    return true
                 }
-                .None => ()
             }
-            refresh_rows(mut state)
-            rebuild_visible(mut state)
-            prune_confirm_ids(mut state)
-            confirm_tab_closed(mut state, tab_id)
-            refresh_move_targets_after_tabs(mut state)
+            apply_tab_closed_at(mut state, index, actual_id)
             true
         }
         .TabReplaced { old_tab_id, new_tab_id } => {
@@ -985,55 +1246,45 @@ pub fn apply_envelope(mut state: AppState, move envelope: Envelope) -> bool {
                 .Some(found) => found
                 .None => return false
             }
-            if find_tab_by_id(state.tabs, new_tab_id).is_some() {
+            if old_tab_id == new_tab_id || find_tab_by_id(state.tabs, new_tab_id).is_some() {
                 return false
             }
+            if has_deferred_closure(state, new_tab_id) || has_deferred_closure(state, old_tab_id) {
+                remove_deferred_closure(mut state, new_tab_id.clone())
+                remove_deferred_closure(mut state, old_tab_id.clone())
+                remember_replacement_alias(mut state, old_tab_id.clone(), new_tab_id.clone())
+                apply_tab_closed_at(mut state, found, old_tab_id)
+                return true
+            }
             state.tabs[found].id = new_tab_id.clone()
-            if state.selected_id == old_tab_id {
-                state.selected_id = new_tab_id.clone()
-            }
-            for i in 0..state.marked.len() {
-                if state.marked[i] == old_tab_id {
-                    state.marked[i] = new_tab_id.clone()
-                }
-            }
-            for i in 0..state.pending.len() {
-                if state.pending[i].tab_id == old_tab_id {
-                    state.pending[i].tab_id = new_tab_id.clone()
-                }
-            }
-            if state.move_source_id == old_tab_id {
-                state.move_source_id = new_tab_id.clone()
-            }
-            for i in 0..state.confirm_ids.len() {
-                if state.confirm_ids[i] == old_tab_id {
-                    state.confirm_ids[i] = new_tab_id.clone()
-                }
-            }
-            if state.visual_anchor_id == old_tab_id {
-                state.visual_anchor_id = new_tab_id.clone()
-            }
-            for i in 0..state.visual_selected.len() {
-                if state.visual_selected[i] == old_tab_id {
-                    state.visual_selected[i] = new_tab_id.clone()
-                }
-            }
+            remap_tab_references(mut state, old_tab_id.clone(), new_tab_id.clone())
+            remember_replacement_alias(mut state, old_tab_id, new_tab_id.clone())
+            remove_deferred_closure(mut state, new_tab_id.clone())
+            let _ = apply_deferred_discard(mut state, new_tab_id)
             refresh_rows(mut state)
             rebuild_visible(mut state)
             confirm_events(mut state)
             true
         }
         .TabMoved { tab_id, window_id, index } => {
-            let found = match find_tab_by_id(state.tabs, tab_id) {
+            let moved_id = resolve_tab_alias(state, tab_id)
+            let found = match find_tab_by_id(state.tabs, moved_id) {
                 .Some(found) => found
                 .None => return false
             }
             let old_window = state.tabs[found].window_id.clone()
             let old_index = state.tabs[found].index
+            let target_has_other = false
+            for i in 0..state.tabs.len() {
+                if i != found && state.tabs[i].window_id == window_id {
+                    target_has_other = true
+                }
+            }
+            let target_is_new_window = window_id != old_window && !target_has_other
             reconcile_move_indices(mut state, found, old_window, old_index, window_id.clone(), index)
             state.tabs[found].window_id = window_id.clone()
             state.tabs[found].index = .Some(index)
-            confirm_move_event(mut state, tab_id, window_id, index)
+            confirm_move_event(mut state, moved_id, window_id, index, target_is_new_window)
             refresh_rows(mut state)
             rebuild_visible(mut state)
             confirm_events(mut state)
@@ -1041,7 +1292,8 @@ pub fn apply_envelope(mut state: AppState, move envelope: Envelope) -> bool {
             true
         }
         .TabPinned { tab_id, pinned } => {
-            let found = match find_tab_by_id(state.tabs, tab_id) {
+            let pinned_id = resolve_tab_alias(state, tab_id)
+            let found = match find_tab_by_id(state.tabs, pinned_id) {
                 .Some(found) => found
                 .None => return false
             }
@@ -1052,11 +1304,16 @@ pub fn apply_envelope(mut state: AppState, move envelope: Envelope) -> bool {
             true
         }
         .TabDiscarded { tab_id, discarded } => {
-            let found = match find_tab_by_id(state.tabs, tab_id) {
+            let discarded_id = resolve_tab_alias(state, tab_id)
+            let found = match find_tab_by_id(state.tabs, discarded_id) {
                 .Some(found) => found
-                .None => return false
+                .None => {
+                    store_deferred_discard(mut state, discarded_id, discarded)
+                    return true
+                }
             }
             state.tabs[found].discarded = .Some(discarded)
+            remove_deferred_discard(mut state, discarded_id)
             refresh_rows(mut state)
             rebuild_visible(mut state)
             confirm_events(mut state)
@@ -1080,6 +1337,7 @@ pub fn apply_envelope(mut state: AppState, move envelope: Envelope) -> bool {
             let had_pending = state.pending.len() > 0u64
             state.connected = false
             state.connection_label = "disconnected"
+            clear_reconciliation_caches(mut state)
             close_interaction_overlays(mut state)
             if had_pending {
                 let detail_text = match detail {
@@ -1099,9 +1357,9 @@ pub fn apply_envelope(mut state: AppState, move envelope: Envelope) -> bool {
             apply_protocol_error(mut state, request_id, error)
             true
         }
-        .CommandResponse { ok, message } => {
+        .CommandResponse { ok, message, restored } => {
             match request_id {
-                .Some(id) => apply_command_response(mut state, id, ok, message, envelope_error)
+                .Some(id) => apply_command_response(mut state, id, ok, message, envelope_error, restored)
                 .None => ()
             }
             true

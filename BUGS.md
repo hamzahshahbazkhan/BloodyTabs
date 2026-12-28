@@ -434,13 +434,17 @@ general bug-fixing pass.
 - **Root cause:** Synthetic fixture predates the physical-order model and
   `SetPinned` mock branch was not updated.
 - **Reproduced:** Real Chromium event probe + mock deterministic inspection.
-- **Proposed next step / deferral:** Redesign the mock fixture to place pinned
-  tabs contiguously first, implement index reorder + `TabMoved` event, and
-  update event-order/PTY tests that currently rely on the old fixture order.
-  Deferred as P3 because real Chromium path is correct and the mock is an
-  explicitly synthetic fixture; changing fixture ordering broadly affects
-  existing tests.
-- **Status:** deferred
+- **Resolution (Milestone 6.3):** Updated the synthetic fixture so pinned tabs
+  are a valid contiguous block at the front (`tab-1`, `tab-2`), implemented
+  Chromium-matching pin/unpin reordering in the mock adapter, and emitted
+  `tab_pinned` followed by `tab_moved` when the physical index changes. The
+  ordering formula matches real Chromium probes: the moved tab lands after the
+  count of other pinned tabs in its window (both pin and unpin), with peer
+  indices shifted. Added deterministic mock tests checking event order, peer
+  indices, snapshots and selection-ID preservation. Updated existing fixture
+  expectations (pinned filter/sort, bulk pin, pinned reorder boundary) to the
+  corrected Chromium-valid fixture rather than masking errors.
+- **Status:** fixed (Milestone 6.3)
 
 ### BUG-023 — Bridge protocol error was overwritten by immediate disconnect status
 
@@ -460,6 +464,143 @@ general bug-fixing pass.
   added.
 - **Status:** fixed
 
+### BUG-024 — Concurrent external move could confirm the wrong pending move
+
+- **Severity:** P1 — Functional (incorrect operation confirmation/target)
+- **Root cause:** `confirm_move_event` replaced a pending Move's
+  `desired_window`/`desired_index` with any `tab_moved` or index-changing
+  `tab_updated` event for the same tab. A concurrent browser/user move could
+  therefore mark an unrelated event as confirmation, after which a command
+  response reported success for the wrong position. The same helper also
+  accepted any move to `window_id != source_window` as New Window confirmation,
+  so an external move into another existing window could falsely confirm a
+  pending New Window operation.
+- **Reproduction (deterministic controlled ordering):** With a pending Move to
+  `window-2` index 2, inject an external `tab_moved` to `window-1` index 0 and
+  then a correlated success response. Previously this finished as success at
+  the wrong position. Regression tests:
+  `operations_tests.blood` — external move cannot confirm pending move;
+  external move to existing window cannot confirm new-window move; snapshot
+  confirms pending new-window only when tab is in a window absent from the
+  prior snapshot.
+- **Fix:** Move confirmation now requires the observed window/index to equal the
+  originally requested target; external events never rewrite the target.
+  New Window confirmation tracks an observed `expected_window` and only accepts
+  a destination window that did not contain another tab (or did not exist in
+  the previous snapshot for snapshot reconciliation). Snapshot confirmation for
+  New Window checks the prior snapshot's window set.
+- **Regression verification:** deterministic Blood tests above; existing real
+  Chromium move/reorder/new-window suites still pass. Normal real Chromium
+  `tab_moved` events for valid targets match; racing external moves are not
+  directly forceable through Chrome's public API so controlled event ordering
+  is the deterministic proof.
+- **Remaining limitation:** If Chromium clamps a requested move to a different
+  index due to a concurrent window change, strict confirmation reports a timeout
+  rather than false success. A concurrent external move into an unrelated
+  brand-new window while a New Window command is pending is still
+  indistinguishable without created-window metadata in the command response.
+- **Status:** fixed (Milestone 6.3)
+
+### BUG-025 — Any `tab_created` event could confirm undo
+
+- **Severity:** P1 — Functional (false success / incorrect confirmation)
+- **Root cause:** `confirm_restore_created` marked any pending Restore confirmed
+  on the next `tab_created`, regardless of which tab was created. No session or
+  tab identity was carried in the restore response.
+- **Reproduction (deterministic controlled ordering):** Dispatch `u`, inject an
+  unrelated `tab_created`, then inject a restore response with metadata for the
+  actual restored tab ID. Previously success was reported immediately on the
+  unrelated event; now the operation remains pending until the matching
+  restored tab is observed. Tests in `stabilization_tests.blood`:
+  `unrelated tab creation cannot confirm a pending undo`,
+  `window restore requires all restored tab identities...`,
+  `restored tab present in authoritative snapshot confirms pending undo`,
+  `legacy restore response without metadata...`.
+- **Fix:** Added optional `CommandResponse.restored = RestoreResult { kind,
+  tab_ids, window_id? }`. The Chromium extension extracts the exact restored
+  entry's `sessionId`, restores that session ID, and returns the restored
+  `tab`/`window` shape and new tab IDs. Blood records observed `tab_created`
+  IDs while restore is pending and confirms only when every reported restored
+  tab ID has been observed or is present in an authoritative snapshot. Legacy
+  responses without metadata confirm on their correlated success response
+  instead of using unrelated events.
+- **Real Chromium verification:** `stabilization_chromium_smoke.py` verifies the
+  restore response metadata for a tab and for a closed two-tab window matches
+  the actual restored Chromium tabs/window and `/json/list` titles.
+- **Remaining limitation:** Older adapters that omit `restored` metadata fall
+  back to response-success confirmation and cannot provide per-tab event
+  correlation. Chromium's `sessions` API does not expose a reliable separate
+  closed-tab-group kind; window-shaped multi-tab entries are reported as
+  windows with a tab count.
+- **Status:** fixed (Milestone 6.3)
+
+### BUG-026 — `tab_discarded`/`tab_replaced` event ordering and replacement reconciliation
+
+- **Severity:** P1 — Functional (state loss/stale IDs under reordered events)
+- **Root cause:** Blood applied `tab_discarded` only to an existing table row
+  and dropped events for unknown replacement IDs; `tab_replaced` only handled
+  replacement-before-discard ordering; out-of-order closure events for the new
+  ID were ignored; missing replacement events during snapshot reconciliation
+  left stale IDs and pending operations on the old ID. There was no alias or
+  deferred-event mechanism.
+- **Reproduction and regression coverage (deterministic controlled ordering):**
+  All six required orderings are covered in `stabilization_tests.blood` and
+  `operations_tests.blood`:
+  1. replacement before discard (existing test + normal real Chromium path);
+  2. discard before replacement with pending discard — deferred state applied
+     after replacement, selection/marks/pending IDs remapped;
+  3. both events during pending operations including response-before/after
+     variants;
+  4. duplicate discard/replacement/close events — idempotent, no duplicate
+     tabs, duplicates ignored;
+  5. missing events followed by authoritative snapshot — snapshot infers a
+     replaced discarded tab by unique same window/index/URL match, remaps
+     selection/marks/pending IDs, and confirms pending discard from actual
+     snapshot state;
+  6. tab closure during replacement reconciliation — closure of new ID before
+     replacement removes the tab and fails pending discard cleanly; late close
+     of old ID resolves alias and closes the replacement tab.
+- **Fix:** Added bounded deferred-discard, deferred-closure and replacement-alias
+  caches to `AppState`; alias-aware resolution for delete/discard/move/pin/
+  activate events; snapshot replacement inference for discarded ID changes;
+  cleanup of caches on snapshot/disconnect/browser reset; and closure-during-
+  replacement handling.
+- **Real Chromium verification:** Chromium 159 real discard/ID-replacement flows
+  remain verified by adapter/TUI suites. Public Chrome APIs currently emit
+  replacement before discard; reverse order and missing events are tested
+  deterministically without claiming Chromium produces them naturally.
+- **Remaining limitation:** A pre-replacement `tab_updated` carrying an unknown
+  new ID (not `tab_discarded`) is not buffered; it is ignored until replacement
+  or snapshot. No real Chromium reproduction has been observed.
+- **Status:** fixed (Milestone 6.3)
+
+### BUG-027 — Undo session selection race and misleading restored-item wording
+
+- **Severity:** P2 — Incorrect UX/lifecycle semantics
+- **Root cause:** The extension queried `getRecentlyClosed({maxResults:1})` only
+  to check non-emptiness, then called `sessions.restore()` without the queried
+  `sessionId`. Another close between query and restore could change which item
+  was restored. The TUI always reported `Restored closed tab`, even when
+  Chromium restored a multi-tab window/group-shaped entry.
+- **Reproduction:** Real Chromium sessions probe showed `getRecentlyClosed`
+  returns `tab` or `window` entries with `sessionId`, and
+  `restore(sessionId)` returns the restored shape with new tab IDs (window
+  restore returned two tabs). Existing extension UI always reported tab.
+- **Fix:** Extension now captures `entry.tab.sessionId`/`entry.window.sessionId`
+  and passes it explicitly to `sessions.restore(sessionId)`; builds
+  `RestoreResult` from the actual returned shape; Blood stores kind/tab IDs and
+  displays `Restored closed window (N tabs)` vs `Restored closed tab`, with
+  `Restoring closed tab/window…` and accurate confirming text. Help/docs now say
+  “Undo last closed tab/window”.
+- **Regression verification:** deterministic window/tab undo status tests in
+  `stabilization_tests.blood`; real Chromium tab and multi-tab window restore
+  tests in `stabilization_chromium_smoke.py`; TUI status check remains real
+  Chromium PTY.
+- **Remaining limitation:** Chromium `sessions` API does not expose a reliable
+  tab-group vs window distinction in tested Chromium 159; window-shaped entries
+  are described as windows with tab count rather than claiming group identity.
+- **Status:** fixed (Milestone 6.3)
+
 ## Known limitations observed in code and tests
 
 These are not confirmed defects; they are honest current limitations recorded
@@ -475,27 +616,13 @@ for follow-up planning.
 
 ## Audit inventory — potential issues requiring reproduction
 
-These are not confirmed defects yet; they need a concrete reproduction before
-being treated as bugs.
-
-- **BUG-024 — Concurrent external move during pending Move (P2 potential):**
-  `confirm_move_event` updates a pending Move's desired window/index to any
-  matching `tab_moved` event for the same tab. If the browser/user moves the
-  tab independently while the command is in flight, the pending operation may
-  report success for a different final position. Next step: reproduce with a
-  real Chromium move racing a TUI move and decide whether to correlate command
-  target strictly or accept last-authoritative state. (Mock manipulation can
-  synthesize the event sequence, but no real-race reproduction yet.)
-- **BUG-025 — Restore confirmation from unrelated `tab_created` (P2 potential):**
-  `confirm_restore_created` marks any pending undo confirmed on the next
-  `tab_created`. An unrelated new tab created while restore is pending could
-  complete confirmation early. Next step: reproduce a real Chromium race and,
-  if material, correlate restored sessions/tabs or snapshot diff.
-- **BUG-026 — Out-of-order `tab_discarded` before `tab_replaced` (P2 potential):**
-  Chromium 159 emits replacement before discard state; Blood assumes that
-  order. Other Chromium versions or event coalescing could reverse them,
-  dropping state for an unknown ID. Next step: capture event ordering on
-  additional Chromium versions before adding deferred-ID reconciliation.
+Previously listed BUG-024, BUG-025 and BUG-026 were reproduced with controlled
+deterministic event ordering and fixed in Milestone 6.3; full entries are above.
+No uninvestigated potential bug remains from that inventory. Remaining edge
+limitations are noted inside the fixed entries and Known limitations (strict
+clamped-move timeout, New Window concurrent unrelated-new-window correlation,
+unknown pre-replacement `tab_updated`, legacy restore metadata fallback, and
+tab-group vs window shape in Chromium `sessions`).
 
 ## Audit inventory — missing product features / gaps (not bugs)
 
@@ -513,8 +640,10 @@ being treated as bugs.
 - macOS/Windows native-host installers are not implemented (Linux/Chromium
   installer only).
 - Undo restores Chromium's most recently closed `sessions` entry, which may be
-  a closed window/group rather than a single tab; UI wording says "restored
-  closed tab".
+  a closed window or a window-shaped tab-group entry rather than a single tab.
+  The UI now reports restored window with tab count when Chromium returns a
+  window shape; Chromium does not expose a reliable separate tab-group kind in
+  tested version 159.
 - Mock fixture intentionally does not simulate Chromium's discarded-tab ID
   replacement or all window/focus side effects; `TabReplaced` is tested via
   explicit protocol events and real Chromium.

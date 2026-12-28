@@ -83,12 +83,46 @@ Commands require `request_id`.
 | `close_tab` | `tab_id` | Close a tab. |
 | `move_tab` | `tab_id`, `window_id`, `index` | Move a tab within a window or to another existing window. |
 | `move_tab_to_new_window` | `tab_id` | Create a browser window and move the tab into it. Requires `move_tab`. |
-| `restore_closed_tab` | none | Reopen the most recently closed tab/session (undo close). Requires `restore_closed`. |
+| `restore_closed_tab` | none | Reopen the most recently closed tab/window entry via its captured session ID. Requires `restore_closed`. |
 | `set_pinned` | `tab_id`, `pinned` | Pin or unpin a tab. |
 | `set_discarded` | `tab_id`, `discarded` | Discard or wake a tab. |
 | `focus_window` | `window_id` | Focus a browser window. |
-| `command_response` | `ok`, optional `message` | Correlated response to a command; failures also carry `error`. |
+| `command_response` | `ok`, optional `message`, optional `restored` | Correlated response to a command; failures also carry `error`. `restored` identifies tabs/window returned by `restore_closed_tab`. |
 | `error` | `error` | Adapter-originated error notification. |
+
+### Restore result metadata
+
+`command_response` may include optional `restored` metadata for a successful
+`restore_closed_tab` command:
+
+```json
+{
+  "ok": true,
+  "restored": {
+    "kind": "window",
+    "tab_ids": ["browser:tab:11", "browser:tab:12"],
+    "window_id": "browser:win:3"
+  }
+}
+```
+
+`kind` is `tab` or `window`; `tab_ids` lists the browser-assigned IDs of the
+restored tabs (new IDs after restoration); `window_id` is optional. The field
+is optional for backwards compatibility: older adapters that omit it still
+decode, and the TUI falls back to accepting their correlated success response
+without using unrelated `tab_created` events as proof. Because the v1 decoder
+rejects unknown fields, this extension 0.3.0 change should be deployed together
+with the matching updated TUI/host binaries. When metadata is present,
+the TUI waits until every reported restored tab ID is observed through
+`tab_created` or is present in an authoritative snapshot before confirming the
+operation. This prevents an unrelated new tab from confirming undo.
+
+Chromium's `sessions.getRecentlyClosed` entries expose either `tab` or `window`
+(with `sessionId`); the extension restores that exact session ID and returns
+the shape returned by `chrome.sessions.restore(sessionId)`. Chromium does not
+expose a reliable separate closed-tab-group kind through this API in the tested
+version; a multi-tab window-shaped entry is reported as a window with its tab
+count rather than claimed to be a single tab.
 
 ## 3. Browser-independent tab model
 
@@ -258,7 +292,8 @@ Simulated failures and ordering:
 - **Discard safety:** the mock rejects discarding active, audible, or loading tabs with `command_failed`.
 - **Activation wake:** activating a discarded tab clears its discarded state and emits `tab_discarded: false` alongside `tab_activated`.
 - **Move validation:** moving to an unknown window returns `command_failed`; indices are clamped and shifted consistently.
-- **New window / undo:** `move_tab_to_new_window` creates a mock window and moves the tab; `restore_closed_tab` restores the mock closed-tab stack or fails clearly when empty.
+- **New window / undo:** `move_tab_to_new_window` creates a mock window and moves the tab; `restore_closed_tab` restores the mock closed-tab stack, returns `restored` metadata, or fails clearly when empty.
+- **Pin ordering:** mock `set_pinned` physically moves pinned tabs into the front pinned block and unpinned tabs after the remaining pinned block, emitting `tab_pinned` then `tab_moved` when indices change, matching Chromium probe behavior.
 - **Disconnection:** `disconnect(...)` emits `disconnected`; later sends return `disconnected`.
 - **Invalid incoming JSON:** `send_raw_from_app(...)` returns the mapped protocol error and queues nothing.
 
@@ -315,7 +350,7 @@ adapter, and the Chromium MV3 extension. This table lists every payload type in
 algorithmically checks the Blood/extension type and capability sets, while
 `stabilization_chromium_smoke.py` checks runtime behavior against real Chromium.
 
-| Payload type | Direction | Blood TUI / host | Chromium extension 0.2.0 | Notes |
+| Payload type | Direction | Blood TUI / host | Chromium extension 0.3.0 | Notes |
 | --- | --- | --- | --- | --- |
 | `client_hello` | App -> adapter | Encodes/decodes | Accepts | Sent once when the TUI bridge connection opens; triggers a snapshot. |
 | `browser_connected` | Adapter -> App | Decodes | Emits | Carries capabilities and versioned `adapter_name`. |
@@ -327,10 +362,10 @@ algorithmically checks the Blood/extension type and capability sets, while
 | `tab_updated` | Adapter -> App | Decodes | Emits | Full tab record; core reconciles changed indices and peers. |
 | `tab_activated` | Adapter -> App | Decodes | Emits | Active-tab changes and activation confirmation. |
 | `tab_closed` | Adapter -> App | Decodes | Emits | Close confirmation and state removal. |
-| `tab_replaced` | Adapter -> App | Decodes | Emits | Chromium discard tab-ID replacement; remaps selection, visual range, marks, and pending operations. |
+| `tab_replaced` | Adapter -> App | Decodes | Emits | Chromium discard tab-ID replacement; remaps selection, visual range, marks, and pending operations; handles deferred discard/closure events and aliases. |
 | `tab_moved` | Adapter -> App | Decodes | Emits | Same-window reorder, cross-window move, and new-window move. |
 | `tab_pinned` | Adapter -> App | Decodes | Emits | Pin/unpin confirmation. |
-| `tab_discarded` | Adapter -> App | Decodes | Emits | Discard/wake confirmation. |
+| `tab_discarded` | Adapter -> App | Decodes | Emits | Discard/wake confirmation. Blood buffers out-of-order discard state until replacement reconciliation. |
 | `window_focused` | Adapter -> App | Decodes | Emits | Browser window focus change. |
 | `metrics_updated` | Adapter -> App | Decodes | Not emitted | Chromium reports `resource_metrics: false`; no fabricated metrics. |
 | `activate_tab` | App -> adapter | Encodes/decodes | Accepts | `Enter`/wake activation; also focuses the browser window on Chromium. |
@@ -341,7 +376,7 @@ algorithmically checks the Blood/extension type and capability sets, while
 | `set_pinned` | App -> adapter | Encodes/decodes | Accepts | Pin/unpin selected/marked tabs. |
 | `set_discarded` | App -> adapter | Encodes/decodes | Accepts | Discard/wake; extension verifies real discarded state after possible ID replacement. |
 | `focus_window` | App -> adapter | Encodes/decodes | Accepts | Browser-window focus command (not desktop workspace switching). |
-| `command_response` | Adapter -> App | Decodes | Emits | Correlated response; failures carry structured `error`. |
+| `command_response` | Adapter -> App | Decodes | Emits | Correlated response; failures carry structured `error`; restore responses include optional `restored` metadata. |
 | `error` | Both directions | Encodes/decodes | Accepts/emits | Structured protocol/command failures. Unknown incoming command types return `unknown_message_type` with the offending type in `message` and `field: "payload.type"`; malformed browser frames are forwarded to the TUI by the host. The connection remains usable. |
 | `disconnected` | Adapter -> App | Decodes | Not emitted | Chromium transport loss closes the native port/socket; the TUI marks the adapter disconnected and waits for reconnect. Used directly by the mock adapter/tests. |
 
@@ -352,6 +387,7 @@ pick up changed JS or manifest permissions after rebuilding the repository. A
 0.1.0 Milestone 3 extension lacked `tab_replaced`, the `sessions` permission and
 `restore_closed` capability, and the Milestone 6 commands. It therefore
 appeared to make discard/pin, undo, and New Window fail and emitted
-`unknown payload type` errors. Extension 0.2.0 adds the missing handlers and
-capabilities; it must be reloaded in `chrome://extensions` after extension
-changes. See `docs/CHROMIUM.md` for the reload and verification procedure.
+`unknown payload type` errors. Extension 0.3.0 includes those handlers,
+capabilities, and restore metadata; it must be reloaded in
+`chrome://extensions` after extension changes. See `docs/CHROMIUM.md` for the
+reload and verification procedure.

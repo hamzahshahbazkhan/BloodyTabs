@@ -229,3 +229,53 @@ test "request tracker correlates ids and expires timed-out requests" {
     assert request_tracker_pending_count(tracker) == 0u64
     assert request_tracker_take_expired(mut tracker, 2000u64) is .None
 }
+
+test "restore result metadata round-trips and legacy command responses omit it" {
+    let ids: Vec<str> = Vec.with_capacity<str>(2u64)
+    ids.push("w:tab:1")
+    ids.push("w:tab:2")
+    let response = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .CommandResponse {
+            ok: true
+            message: .None
+            restored: .Some(RestoreResult {
+                kind: .Window
+                tab_ids: ids
+                window_id: .Some("w:win:1")
+            })
+        }
+        request_id: .Some(55u64)
+    }
+    let encoded = encode_message(response)
+    assert encoded.contains("\"restored\"") && encoded.contains("\"window\"")
+    let decoded = match decode_message(encoded) {
+        .Ok(envelope) => envelope
+        .Err(_) => Envelope { version: 0u16, payload: .RequestSnapshot }
+    }
+    assert decoded == response
+    let legacy = "{\"version\":1,\"request_id\":56,\"payload\":{\"type\":\"command_response\",\"ok\":true}}"
+    let legacy_decoded = match decode_message(legacy) {
+        .Ok(envelope) => envelope
+        .Err(_) => Envelope { version: 0u16, payload: .RequestSnapshot }
+    }
+    match legacy_decoded.payload {
+        .CommandResponse { ok, restored, .. } => {
+            assert ok
+            assert restored is .None
+        }
+        _ => assert false
+    }
+    let tab_result = RestoreResult {
+        kind: .Tab
+        tab_ids: ["w:tab:3"]
+        window_id: .None
+    }
+    let tab_encoded = encode_message(Envelope {
+        version: PROTOCOL_VERSION
+        payload: .CommandResponse { ok: true, message: .None, restored: .Some(tab_result) }
+        request_id: .Some(57u64)
+    })
+    assert tab_encoded.contains("\"tab\"")
+    assert !tab_encoded.contains("window_id")
+}

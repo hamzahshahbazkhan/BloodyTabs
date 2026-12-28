@@ -1,4 +1,4 @@
-# BloodyTabs Chromium Integration (Milestones 3–6.1)
+# BloodyTabs Chromium Integration (Milestones 3–6.3)
 
 Chromium support is a thin Manifest V3 extension plus the Blood native-messaging
 host. The Blood TUI remains the primary application; the extension only maps
@@ -92,7 +92,7 @@ chmod 0644 "${XDG_CONFIG_HOME:-$HOME/.config}/chromium/NativeMessagingHosts/com.
 6. Restart Chromium if the native host manifest was installed after Chromium
    started, or simply let the adapter reconnect.
 
-Verify the loaded extension card shows version **0.2.0** and its details list
+Verify the loaded extension card shows version **0.3.0** and its details list
 the permissions `tabs`, `nativeMessaging`, `storage`, `alarms`, and `sessions`
 (for undo/restore of closed tabs). It injects no content scripts and defines no
 browser UI.
@@ -164,7 +164,7 @@ and awaits correlated responses plus authoritative events or snapshots:
 | `Esc` | Cancel visual session, overlay/search, or clear selection |
 | `J` / `K` | Physically move selected tab down/up in Chromium order (`move_tab`) |
 | `m` → `New Window` | Create a Chromium window and move the tab (`move_tab_to_new_window`) |
-| `u` | Undo last closed tab (`restore_closed_tab` via `chrome.sessions`) |
+| `u` | Undo last closed tab/window (`restore_closed_tab` via `chrome.sessions`) |
 
 - Multi-selection stores protocol tab IDs, so sorting and filtering cannot
   select the wrong row; closed tabs and replaced IDs are pruned/remapped.
@@ -191,21 +191,30 @@ and awaits correlated responses plus authoritative events or snapshots:
   Chromium's `tab_created`/`tab_closed`/`tab_updated`/`tab_moved` events. The
   `New Window` picker option calls `chrome.windows.create({tabId})` and waits
   for authoritative `tab_moved` reconciliation.
-- Undo uses `chrome.sessions.getRecentlyClosed`/`restore` and reports a clear
-  error when no recently closed tab exists; restored tabs are reconciled from
-  Chromium's `tab_created` event (which may carry a new tab ID).
+- Undo uses `chrome.sessions.getRecentlyClosed` to identify the most recent
+  closed entry and its exact `sessionId`, restores that session ID, and returns
+  `restored` metadata with `kind` (`tab` or `window`), the new tab IDs, and
+  optional window ID. Blood confirms undo only when the reported restored tab
+  IDs are observed through `tab_created` or an authoritative snapshot, so an
+  unrelated new tab cannot confirm undo. Status wording reports
+  `Restored closed tab` or `Restored closed window (N tabs)` accurately.
+  Chromium's `sessions` API exposes tab/window-shaped entries; no separate
+  reliable closed-tab-group kind is available in tested Chromium 159, so
+  multi-tab group/window-shaped entries are reported as windows with tab count.
+  Legacy adapters omitting `restored` metadata fall back to their correlated
+  success response (documented limitation in `BUGS.md`).
 - Discard verification checks `chrome.tabs.discard`'s result and, if Chromium
   replaces the tab ID or returns an ambiguous result, verifies the discarded
   tab in the same window by index/URL before reporting success. Chromium
   discard ID replacement is remapped through `tab_replaced`, and pin/unpin works
   on the replacement ID.
 - Undo and New Window are capability-gated (`restore_closed`,
-  `move_tab_to_new_window`). Extension 0.2.0 checks the live `chrome.sessions`
+  `move_tab_to_new_window`). Extension 0.3.0 checks the live `chrome.sessions`
   and `chrome.windows.create` APIs before advertising them, so an outdated
   manifest fails honestly rather than claiming support. The move picker hides
   `New Window` when the connected adapter lacks that capability.
 - The extension identifies itself as
-  `bloodytabs-chromium-extension/0.2.0`; unknown payload types return a
+  `bloodytabs-chromium-extension/0.3.0`; unknown payload types return a
   structured `unknown_message_type` error naming the offending type instead of
   a bare "unknown payload type".
 - BUG-008 workspace focus: only Chromium window focus is implemented; workspace
@@ -216,7 +225,7 @@ and awaits correlated responses plus authoritative events or snapshots:
 Run these checks if a feature appears to fail in your normal Chromium profile:
 
 1. Open `chrome://extensions` and inspect **BloodyTabs Chromium Adapter**.
-   - Expected version: `0.2.0` (or newer).
+   - Expected version: `0.3.0` (or newer).
    - Expected permissions include `sessions`.
    - Expected source path: `/home/friday/Projects/BloodyTabs/adapters/chromium`.
 2. Click **Reload** on the extension card. Reload the TUI (`q`, then restart
@@ -226,11 +235,11 @@ Run these checks if a feature appears to fail in your normal Chromium profile:
 4. Confirm the TUI is not linked to an old running process: close old
    `bloodytabs --chromium` sessions and start one fresh session.
 
-| Symptom in old loaded extension (0.1.0 / pre-Milestone 4) | Missing behavior | Fix in repository/extension 0.2.0 |
+| Symptom in old loaded extension (0.1.0 / pre-Milestone 4) | Missing behavior | Fix in repository/extension 0.3.0 |
 | --- | --- | --- |
-| `s` does not make a tab sleep; after discarding, pin/unpin says tab no longer exists | Older loaded extension did not emit `tab_replaced` when Chromium replaced the tab ID during discard; TUI kept the stale ID | 0.2.0 emits `tab_replaced`, verifies discarded state, and Blood remaps pending/selection/mark IDs |
-| `u` says the browser does not support restoring closed tabs | `restore_closed` capability and `sessions` permission absent | Manifest requests `sessions`; 0.2.0 advertises `restore_closed` only when the API is actually available |
-| `m` → New Window shows unknown payload type | Old extension did not recognize `move_tab_to_new_window` | 0.2.0 handles it; new `move_tab_to_new_window` capability gates the picker option for older adapters |
+| `s` does not make a tab sleep; after discarding, pin/unpin says tab no longer exists | Older loaded extension did not emit `tab_replaced` when Chromium replaced the tab ID during discard; TUI kept the stale ID | 0.3.0 emits `tab_replaced`, verifies discarded state, and Blood remaps pending/selection/mark IDs |
+| `u` says the browser does not support restoring closed tabs | `restore_closed` capability and `sessions` permission absent | Manifest requests `sessions`; 0.3.0 advertises `restore_closed` only when the API is actually available |
+| `m` → New Window shows unknown payload type | Old extension did not recognize `move_tab_to_new_window` | 0.3.0 handles it; new `move_tab_to_new_window` capability gates the picker option for older adapters |
 | `changeInfo` / protocol errors were vague | Unknown types reported without the type name; host dropped rejected browser frames without telling TUI | Extension error names the payload type; host forwards rejected browser frames to both browser and TUI; connection remains usable |
 
 Real-Chromium verification should always be done in a clean temporary profile
@@ -289,13 +298,14 @@ Blood TUI process: bloodytabs --chromium
 - Capturing tab lifecycle events is done with the `tabs` API (`onUpdated`,
   `onCreated`, `onRemoved`, `onActivated`, `onMoved`, `onAttached`, and
   `windows.onFocusChanged`); no page content is read or injected.
-- Verified on Arch Linux x86-64 Chromium 159.0.8154.112 with extension 0.2.0
+- Verified on Arch Linux x86-64 Chromium 159.0.8154.112 with extension 0.3.0
   in clean temporary profiles, including real discard state
   (pinned/unpinned), tab-ID replacement, same-window reorder, new-window move,
-  `sessions.restore` undo, and peer-index reconciliation after middle tab
-  insertion/close. Milestone 6.1 additionally verified that the user's
-  long-running Chromium had cached an earlier extension build; see `BUGS.md`
-  BUG-013 for that evidence and BUG-015..023 for the follow-up full audit.
+  `sessions.restore` undo (tab and multi-tab window metadata), and peer-index
+  reconciliation after middle tab insertion/close. Milestone 6.1 additionally
+  verified that the user's long-running Chromium had cached an earlier
+  extension build; see `BUGS.md` BUG-013 for that evidence and BUG-015..027 for
+  the follow-up audits and race/lifecycle fixes.
   macOS/Windows native-host installation paths are not implemented yet.
 - Native messaging's browser-to-host limit is larger than the host's practical
   16 MiB safety cap; extremely large snapshots above that cap are rejected and

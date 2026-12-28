@@ -178,7 +178,7 @@ def main():
             ),
             label="browser_connected",
         )
-        assert connected["payload"]["adapter_name"] == "bloodytabs-chromium-extension/0.2.0", connected
+        assert connected["payload"]["adapter_name"] == "bloodytabs-chromium-extension/0.3.0", connected
         caps = connected["payload"]["capabilities"]
         assert caps["restore_closed"] is True, caps
         assert caps["move_tab_to_new_window"] is True, caps
@@ -243,9 +243,17 @@ def main():
         pin_a = h.command({"type": "set_pinned", "tab_id": a["id"], "pinned": True})
         assert pin_a["payload"]["ok"] is True
         h.wait_event("tab_pinned", lambda p: p.get("tab_id") == a["id"] and p.get("pinned") is True, "A pinned")
+        h.wait_event(
+            "tab_moved",
+            lambda p: p.get("tab_id") == a["id"] and p.get("index") == 0,
+            "A pinned moved to front of window",
+        )
         h.wait_snapshot(
-            lambda tabs: next((t for t in tabs if t.get("id") == a["id"] and t.get("pinned") is True), None),
-            "A pinned snapshot",
+            lambda tabs: next(
+                (t for t in tabs if t.get("id") == a["id"] and t.get("pinned") is True and t.get("index") == 0),
+                None,
+            ),
+            "A pinned at front snapshot",
         )
         unpin_a = h.command({"type": "set_pinned", "tab_id": a["id"], "pinned": False})
         assert unpin_a["payload"]["ok"] is True
@@ -443,17 +451,89 @@ def main():
         )
         restore_resp = h.command({"type": "restore_closed_tab"})
         assert restore_resp["payload"]["ok"] is True, restore_resp
-        h.wait_event("tab_created", lambda p: p.get("tab", {}).get("title") == "StabB", "B restored event")
+        restore_meta = restore_resp["payload"].get("restored")
+        assert restore_meta is not None, restore_resp
+        assert restore_meta["kind"] == "tab", restore_meta
+        assert len(restore_meta["tab_ids"]) == 1, restore_meta
+        h.wait_event(
+            "tab_created",
+            lambda p: p.get("tab", {}).get("id") == restore_meta["tab_ids"][0],
+            "B restored event",
+        )
         restored = h.wait_snapshot(
             lambda ts: next(
-                (t for t in ts if t.get("title") == "StabB" and t.get("id") != victim["id"]), None
+                (t for t in ts if t.get("id") == restore_meta["tab_ids"][0] and t.get("title") == "StabB"),
+                None,
             ),
-            "B restored in snapshot",
+            "B restored in snapshot with reported tab id",
         )
         assert restored is not None
+        assert restored["id"] != victim["id"]
         targets = json.loads(cas.http_json(port, "/json/list"))
         assert any(t.get("title") == "StabB" for t in targets)
-        print("chromium stabilization: undo closed tab verified")
+        print("chromium stabilization: undo closed tab and restore metadata verified")
+
+        # Restore a closed multi-tab window: Chromium returns a window-shaped
+        # session and Blood must report window semantics with all restored tab IDs.
+        targets = json.loads(cas.http_json(port, "/json/list"))
+        worker = next(
+            t for t in targets
+            if t.get("type") == "service_worker" and cas.EXTENSION_ID in t.get("url", "")
+        )
+        cdp = cas.CDPClient(worker["webSocketDebuggerUrl"])
+        try:
+            expr = (
+                "(async()=>{const w=await chrome.windows.create({"
+                "url:'data:text/html,<title>RestoreWinA</title>'});"
+                "await chrome.tabs.create({windowId:w.id,"
+                "url:'data:text/html,<title>RestoreWinB</title>',active:false});"
+                "return w.id;})()"
+            )
+            result = cdp.call("Runtime.evaluate", {
+                "expression": expr,
+                "awaitPromise": True,
+                "returnByValue": True,
+            })
+            win_id = result.get("result", {}).get("value")
+            assert isinstance(win_id, int), result
+            time.sleep(0.5)
+            close_result = cdp.call("Runtime.evaluate", {
+                "expression": f"chrome.windows.remove({win_id}).then(()=>true)",
+                "awaitPromise": True,
+                "returnByValue": True,
+            })
+            assert close_result.get("result", {}).get("value") is True, close_result
+        finally:
+            cdp.close()
+        time.sleep(0.4)
+        window_restore = h.command({"type": "restore_closed_tab"})
+        assert window_restore["payload"]["ok"] is True, window_restore
+        window_meta = window_restore["payload"].get("restored")
+        assert window_meta is not None, window_restore
+        assert window_meta["kind"] == "window", window_meta
+        assert len(window_meta["tab_ids"]) == 2, window_meta
+        for restored_id in window_meta["tab_ids"]:
+            h.wait_event(
+                "tab_created",
+                lambda p, rid=restored_id: p.get("tab", {}).get("id") == rid,
+                f"restored window tab {restored_id}",
+            )
+        def restored_window_tabs(ts):
+            matches = [t for t in ts if t.get("id") in window_meta["tab_ids"]]
+            if len(matches) != 2:
+                return None
+            if len({t.get("window_id") for t in matches}) != 1:
+                return None
+            titles = {t.get("title") for t in matches}
+            if titles == {"RestoreWinA", "RestoreWinB"}:
+                return matches
+            return None
+        restored_tabs = h.wait_snapshot(restored_window_tabs, "restored window tabs in snapshot")
+        assert len(restored_tabs) == 2
+        targets = json.loads(cas.http_json(port, "/json/list"))
+        titles = {t.get("title") for t in targets}
+        assert "RestoreWinA" in titles and "RestoreWinB" in titles
+        print("chromium stabilization: undo closed window and window metadata verified")
 
         print("all stabilization Chromium integration tests passed")
         return 0
