@@ -6,7 +6,10 @@ pub struct MockOptions {
     pub adapter_name: str
     pub capabilities: Capabilities
     pub response_delay_ms: u64
+    pub event_delay_ms: u64
+    pub response_before_event: bool
     pub fail_commands: bool
+    pub fail_tab_ids: Vec<str>
 }
 
 pub fn MockOptions.standard() -> MockOptions {
@@ -16,7 +19,10 @@ pub fn MockOptions.standard() -> MockOptions {
         adapter_name: MOCK_ADAPTER_NAME
         capabilities: Capabilities.full()
         response_delay_ms: 0u64
+        event_delay_ms: 0u64
+        response_before_event: false
         fail_commands: false
+        fail_tab_ids: Vec.with_capacity<str>(0u64)
     }
 }
 
@@ -34,7 +40,10 @@ pub struct MockTransport {
     pub capabilities: Capabilities
     pub connected: bool
     pub response_delay_ms: u64
+    pub event_delay_ms: u64
+    pub response_before_event: bool
     pub fail_commands: bool
+    pub fail_tab_ids: Vec<str>
     pub now_ms: u64
     pub focused_window: Option<str>
     priv tabs: Vec<Tab>
@@ -54,7 +63,10 @@ pub fn MockTransport.new(options: MockOptions) -> MockTransport {
         capabilities: options.capabilities
         connected: false
         response_delay_ms: options.response_delay_ms
+        event_delay_ms: options.event_delay_ms
+        response_before_event: options.response_before_event
         fail_commands: options.fail_commands
+        fail_tab_ids: options.fail_tab_ids.clone()
         now_ms: 0u64
         focused_window: .None
         tabs
@@ -75,7 +87,7 @@ priv fn MockTransport.advance(mut t: MockTransport, delta_ms: u64) {
     t.now_ms += delta_ms
 }
 
-priv fn MockTransport.advance_to(mut t: MockTransport, now_ms: u64) {
+pub fn MockTransport.advance_to(mut t: MockTransport, now_ms: u64) {
     if now_ms > t.now_ms {
         t.now_ms = now_ms
     }
@@ -124,18 +136,79 @@ priv fn queue_event(mut t: MockTransport, move payload: MessagePayload) {
     queue_message(mut t, move payload, .None, .None, 0u64)
 }
 
+priv fn command_succeeds(
+    mut t: MockTransport,
+    move events: Vec<MessagePayload>,
+    request_id: Option<u64>,
+) {
+    if t.response_before_event {
+        queue_message(mut t, .CommandResponse { ok: true, message: .None }, request_id, .None, t.response_delay_ms)
+        for event_payload in move events {
+            queue_message(mut t, move event_payload, .None, .None, t.event_delay_ms)
+        }
+    } else {
+        for event_payload in move events {
+            queue_message(mut t, move event_payload, .None, .None, t.event_delay_ms)
+        }
+        queue_message(mut t, .CommandResponse { ok: true, message: .None }, request_id, .None, t.response_delay_ms)
+    }
+}
+
+priv fn command_fails_for(t: MockTransport, tab_id: str) -> bool {
+    if t.fail_commands {
+        return true
+    }
+    t.fail_tab_ids.contains(tab_id)
+}
+
+priv fn MockTransport.window_exists(t: MockTransport, window_id: str) -> bool {
+    for tab in t.tabs {
+        if tab.window_id == window_id {
+            return true
+        }
+    }
+    false
+}
+
+priv fn MockTransport.window_tab_count(t: MockTransport, window_id: str) -> u64 {
+    let count = 0u64
+    for tab in t.tabs {
+        if tab.window_id == window_id {
+            count += 1u64
+        }
+    }
+    count
+}
+
 pub fn MockTransport.poll_to_app(mut t: MockTransport) -> Option<Envelope> {
     if t.queue.len() == 0u64 {
         return .None
     }
-    if t.now_ms < t.queue[0u64].due_ms {
+    let earliest = t.queue[0u64].due_ms
+    for i in 1..t.queue.len() {
+        if t.queue[i].due_ms < earliest {
+            earliest = t.queue[i].due_ms
+        }
+    }
+    if t.now_ms < earliest {
         return .None
     }
-    let item = t.queue.remove(0u64) ?? QueuedMessage { due_ms: 0u64, envelope: empty_envelope() }
+    let idx = 0u64
+    while idx < t.queue.len() {
+        if t.queue[idx].due_ms == earliest {
+            break
+        }
+        idx += 1u64
+    }
+    let item = t.queue.remove(idx) ?? QueuedMessage { due_ms: 0u64, envelope: empty_envelope() }
     .Some(item.envelope)
 }
 
-pub fn MockTransport.poll_raw_to_app(mut t: MockTransport) -> Option<str> {
+priv fn MockTransport.queue_event_delayed(mut t: MockTransport, move payload: MessagePayload, delay_ms: u64) {
+    queue_message(mut t, move payload, .None, .None, delay_ms)
+}
+
+priv fn MockTransport.poll_raw_to_app(mut t: MockTransport) -> Option<str> {
     match t.poll_to_app() {
         .Some(envelope) => .Some(encode_message(envelope))
         .None => .None
@@ -183,7 +256,7 @@ priv fn error_response(
     )
 }
 
-priv fn MockTransport.send_from_app(mut t: MockTransport, move envelope: Envelope) -> Result<(), ProtocolError> {
+pub fn MockTransport.send_from_app(mut t: MockTransport, move envelope: Envelope) -> Result<(), ProtocolError> {
     match validate_envelope(envelope) {
         .Ok(()) => ()
         .Err(issue) => return .Err(decode_error_to_protocol(move issue))
@@ -216,7 +289,7 @@ priv fn MockTransport.send_from_app(mut t: MockTransport, move envelope: Envelop
             .Ok(())
         }
         .ActivateTab { tab_id } => {
-            if t.fail_commands {
+            if command_fails_for(t, tab_id) {
                 error_response(mut t, request_id, .CommandFailed, "simulated command failure", .Some(tab_id.clone()))
                 return .Ok(())
             }
@@ -232,24 +305,28 @@ priv fn MockTransport.send_from_app(mut t: MockTransport, move envelope: Envelop
                 }
             }
             let target_window = t.tabs[index].window_id.clone()
+            let was_discarded = t.tabs[index].discarded == .Some(true)
             for i in 0..t.tabs.len() {
                 if t.tabs[i].window_id == target_window {
                     t.tabs[i].active = .Some(t.tabs[i].id == tab_id)
                 }
             }
+            if was_discarded {
+                t.tabs[index].discarded = .Some(false)
+            }
             t.focused_window = .Some(target_window.clone())
-            queue_event(mut t, .TabActivated { tab_id, window_id: target_window })
-            queue_message(
-                mut t,
-                .CommandResponse { ok: true, message: .None },
-                request_id,
-                .None,
-                t.response_delay_ms,
-            )
-            .Ok(())
+            let events: Vec<MessagePayload> = Vec.with_capacity<MessagePayload>(2u64)
+            events.push(.TabActivated { tab_id: tab_id.clone(), window_id: target_window })
+            if was_discarded {
+                events.push(.TabDiscarded { tab_id: tab_id.clone(), discarded: false })
+            }
+            {
+                command_succeeds(mut t, move events, request_id)
+                .Ok(())
+            }
         }
         .CloseTab { tab_id } => {
-            if t.fail_commands {
+            if command_fails_for(t, tab_id) {
                 error_response(mut t, request_id, .CommandFailed, "simulated command failure", .Some(tab_id.clone()))
                 return .Ok(())
             }
@@ -264,23 +341,56 @@ priv fn MockTransport.send_from_app(mut t: MockTransport, move envelope: Envelop
                     return .Ok(())
                 }
             }
-            let _ = t.tabs.remove(index) ?? Tab {
-                id: ""
-                browser_id: ""
-                window_id: ""
+            let removed = t.tabs.remove(index) ?? Tab { id: "", browser_id: "", window_id: "" }
+            let old_window = removed.window_id.clone()
+            let was_active = removed.active == .Some(true)
+            match removed.index {
+                .Some(old_i) => {
+                    for i in 0..t.tabs.len() {
+                        if t.tabs[i].window_id == old_window {
+                            match t.tabs[i].index {
+                                .Some(pos) => if pos > old_i {
+                                    t.tabs[i].index = .Some(pos - 1u64)
+                                }
+                                .None => ()
+                            }
+                        }
+                    }
+                }
+                .None => ()
             }
-            queue_event(mut t, .TabClosed { tab_id })
-            queue_message(
-                mut t,
-                .CommandResponse { ok: true, message: .None },
-                request_id,
-                .None,
-                t.response_delay_ms,
-            )
-            .Ok(())
+            let events: Vec<MessagePayload> = Vec.with_capacity<MessagePayload>(2u64)
+            events.push(.TabClosed { tab_id: tab_id.clone() })
+            if was_active {
+                let promote = 0u64
+                let found_candidate = false
+                for i in 0..t.tabs.len() {
+                    if t.tabs[i].window_id == old_window {
+                        if !found_candidate {
+                            promote = i
+                            found_candidate = true
+                        }
+                    }
+                }
+                if found_candidate {
+                    for i in 0..t.tabs.len() {
+                        if t.tabs[i].window_id == old_window {
+                            t.tabs[i].active = .Some(i == promote)
+                        }
+                    }
+                    events.push(.TabActivated {
+                        tab_id: t.tabs[promote].id.clone()
+                        window_id: old_window.clone()
+                    })
+                }
+            }
+            {
+                command_succeeds(mut t, move events, request_id)
+                .Ok(())
+            }
         }
         .MoveTab { tab_id, window_id, index } => {
-            if t.fail_commands {
+            if command_fails_for(t, tab_id) {
                 error_response(mut t, request_id, .CommandFailed, "simulated command failure", .Some(tab_id.clone()))
                 return .Ok(())
             }
@@ -295,20 +405,85 @@ priv fn MockTransport.send_from_app(mut t: MockTransport, move envelope: Envelop
                     return .Ok(())
                 }
             }
+            if !t.window_exists(window_id) {
+                error_response(mut t, request_id, .CommandFailed, "destination window does not exist", .Some(tab_id.clone()))
+                return .Ok(())
+            }
+            let old_window = t.tabs[found].window_id.clone()
+            let old_index = t.tabs[found].index
+            let actual_index = if old_window == window_id {
+                let max_i = if t.window_tab_count(window_id) > 0u64 { t.window_tab_count(window_id) - 1u64 } else { 0u64 }
+                std.num.min<u64>(index, max_i)
+            } else {
+                std.num.min<u64>(index, t.window_tab_count(window_id))
+            }
+            if old_window != window_id {
+                match old_index {
+                    .Some(old_i) => {
+                        for i in 0..t.tabs.len() {
+                            if i != found && t.tabs[i].window_id == old_window {
+                                match t.tabs[i].index {
+                                    .Some(pos) => if pos > old_i {
+                                        t.tabs[i].index = .Some(pos - 1u64)
+                                    }
+                                    .None => ()
+                                }
+                            }
+                        }
+                    }
+                    .None => ()
+                }
+                for i in 0..t.tabs.len() {
+                    if i != found && t.tabs[i].window_id == window_id {
+                        match t.tabs[i].index {
+                            .Some(pos) => if pos >= actual_index {
+                                t.tabs[i].index = .Some(pos + 1u64)
+                            }
+                            .None => ()
+                        }
+                    }
+                }
+            } else {
+                match old_index {
+                    .Some(old_i) => {
+                        if actual_index > old_i {
+                            for i in 0..t.tabs.len() {
+                                if i != found && t.tabs[i].window_id == window_id {
+                                    match t.tabs[i].index {
+                                        .Some(pos) => if pos > old_i && pos <= actual_index {
+                                            t.tabs[i].index = .Some(pos - 1u64)
+                                        }
+                                        .None => ()
+                                    }
+                                }
+                            }
+                        } else if actual_index < old_i {
+                            for i in 0..t.tabs.len() {
+                                if i != found && t.tabs[i].window_id == window_id {
+                                    match t.tabs[i].index {
+                                        .Some(pos) => if pos >= actual_index && pos < old_i {
+                                            t.tabs[i].index = .Some(pos + 1u64)
+                                        }
+                                        .None => ()
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    .None => ()
+                }
+            }
             t.tabs[found].window_id = window_id.clone()
-            t.tabs[found].index = .Some(index)
-            queue_event(mut t, .TabMoved { tab_id, window_id, index })
-            queue_message(
-                mut t,
-                .CommandResponse { ok: true, message: .None },
-                request_id,
-                .None,
-                t.response_delay_ms,
-            )
-            .Ok(())
+            t.tabs[found].index = .Some(actual_index)
+            let events: Vec<MessagePayload> = Vec.with_capacity<MessagePayload>(1u64)
+            events.push(.TabMoved { tab_id: tab_id.clone(), window_id: window_id.clone(), index: actual_index })
+            {
+                command_succeeds(mut t, move events, request_id)
+                .Ok(())
+            }
         }
         .SetPinned { tab_id, pinned } => {
-            if t.fail_commands {
+            if command_fails_for(t, tab_id) {
                 error_response(mut t, request_id, .CommandFailed, "simulated command failure", .Some(tab_id.clone()))
                 return .Ok(())
             }
@@ -324,18 +499,15 @@ priv fn MockTransport.send_from_app(mut t: MockTransport, move envelope: Envelop
                 }
             }
             t.tabs[found].pinned = .Some(pinned)
-            queue_event(mut t, .TabPinned { tab_id, pinned })
-            queue_message(
-                mut t,
-                .CommandResponse { ok: true, message: .None },
-                request_id,
-                .None,
-                t.response_delay_ms,
-            )
-            .Ok(())
+            let events: Vec<MessagePayload> = Vec.with_capacity<MessagePayload>(1u64)
+            events.push(.TabPinned { tab_id: tab_id.clone(), pinned })
+            {
+                command_succeeds(mut t, move events, request_id)
+                .Ok(())
+            }
         }
         .SetDiscarded { tab_id, discarded } => {
-            if t.fail_commands {
+            if command_fails_for(t, tab_id) {
                 error_response(mut t, request_id, .CommandFailed, "simulated command failure", .Some(tab_id.clone()))
                 return .Ok(())
             }
@@ -350,16 +522,19 @@ priv fn MockTransport.send_from_app(mut t: MockTransport, move envelope: Envelop
                     return .Ok(())
                 }
             }
+            if discarded {
+                if t.tabs[found].active == .Some(true) || t.tabs[found].audible == .Some(true) || t.tabs[found].loading == .Some(true) {
+                    error_response(mut t, request_id, .CommandFailed, "tab cannot be discarded while active, audible, or loading", .Some(tab_id.clone()))
+                    return .Ok(())
+                }
+            }
             t.tabs[found].discarded = .Some(discarded)
-            queue_event(mut t, .TabDiscarded { tab_id, discarded })
-            queue_message(
-                mut t,
-                .CommandResponse { ok: true, message: .None },
-                request_id,
-                .None,
-                t.response_delay_ms,
-            )
-            .Ok(())
+            let events: Vec<MessagePayload> = Vec.with_capacity<MessagePayload>(1u64)
+            events.push(.TabDiscarded { tab_id: tab_id.clone(), discarded })
+            {
+                command_succeeds(mut t, move events, request_id)
+                .Ok(())
+            }
         }
         .FocusWindow { window_id } => {
             if t.fail_commands {
@@ -370,16 +545,17 @@ priv fn MockTransport.send_from_app(mut t: MockTransport, move envelope: Envelop
                 error_response(mut t, request_id, .UnsupportedCapability, "focus_window is not supported", .None)
                 return .Ok(())
             }
+            if !t.window_exists(window_id) {
+                error_response(mut t, request_id, .CommandFailed, "window does not exist", .None)
+                return .Ok(())
+            }
             t.focused_window = .Some(window_id.clone())
-            queue_event(mut t, .WindowFocused { window_id: window_id.clone() })
-            queue_message(
-                mut t,
-                .CommandResponse { ok: true, message: .None },
-                request_id,
-                .None,
-                t.response_delay_ms,
-            )
-            .Ok(())
+            let events: Vec<MessagePayload> = Vec.with_capacity<MessagePayload>(1u64)
+            events.push(.WindowFocused { window_id: window_id.clone() })
+            {
+                command_succeeds(mut t, move events, request_id)
+                .Ok(())
+            }
         }
         _ => .Err(ProtocolError {
             code: .InvalidMessage

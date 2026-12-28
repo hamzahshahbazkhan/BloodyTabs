@@ -1,0 +1,689 @@
+namespace bloodytabs
+
+priv fn ops_state_from_transport(mut t: MockTransport) -> AppState {
+    let state = AppState.new()
+    while true {
+        match t.poll_to_app() {
+            .Some(envelope) => {
+                let _ = apply_envelope(mut state, move envelope)
+            }
+            .None => break
+        }
+    }
+    state
+}
+
+priv fn ops_pump_to_state(mut state: AppState, mut t: MockTransport) {
+    while true {
+        match t.poll_to_app() {
+            .Some(envelope) => {
+                let _ = apply_envelope(mut state, move envelope)
+            }
+            .None => break
+        }
+    }
+}
+
+priv fn ops_flush_to_transport(mut state: AppState, mut t: MockTransport) {
+    while state.outbound.len() > 0u64 {
+        let envelope = state.outbound.remove(0u64) ?? Envelope {
+            version: PROTOCOL_VERSION
+            payload: .RequestSnapshot
+        }
+        let _ = t.send_from_app(move envelope)
+    }
+}
+
+priv fn ops_press(mut state: AppState, code: u32) -> tui.Action {
+    let ev = terminal.Event.Key { code, mods: 0u8, kind: terminal.KEY_PRESS }
+    handle_key(mut state, ev)
+}
+
+priv fn ops_connected_transport() -> MockTransport {
+    let t = MockTransport.new_default()
+    let _ = t.connect()
+    t
+}
+
+priv fn ops_standard_state(mut t: MockTransport) -> AppState {
+    let state = ops_state_from_transport(mut t)
+    state
+}
+
+test "Enter dispatches activation and waits for event when response arrives first" {
+    let options = MockOptions { response_before_event: true, ..MockOptions.standard() }
+    let t = MockTransport.new(options)
+    let _ = t.connect()
+    let state = ops_standard_state(mut t)
+    assert select_row(mut state, 1u64)
+    assert ops_press(mut state, terminal.KEY_ENTER) == .Redraw
+    assert state.pending.len() == 1u64
+    assert state.status_message.contains("Activating")
+    assert state.tabs[1].active == .Some(false)
+    assert state.outbound.len() == 1u64
+    match state.outbound[0].payload {
+        .ActivateTab { tab_id } => assert tab_id == "tab-2"
+        _ => assert false
+    }
+    ops_flush_to_transport(mut state, mut t)
+    let response = t.poll_to_app() ?? Envelope { version: 0u16, payload: .RequestSnapshot }
+    // Response arrived before the authoritative event: pending confirmation remains.
+    let _ = apply_envelope(mut state, move response)
+    assert state.pending.len() == 1u64
+    assert state.pending[0].response_received
+    assert !state.pending[0].event_confirmed
+    assert state.status_message.contains("Confirming")
+    let event = t.poll_to_app() ?? Envelope { version: 0u16, payload: .RequestSnapshot }
+    let _ = apply_envelope(mut state, move event)
+    assert state.tabs[1].active == .Some(true)
+    assert state.pending.len() == 0u64
+    assert state.status_kind == .Success
+    assert state.status_message == "Activated GitHub · anomalyco/blood"
+    assert state.last_error is .None
+}
+
+test "event before response reconciles state without optimistic mutation" {
+    let t = ops_connected_transport()
+    let state = ops_standard_state(mut t)
+    assert select_row(mut state, 1u64)
+    assert ops_press(mut state, 'p') == .Redraw
+    assert state.tabs[1].pinned == .Some(true)
+    // Sending the command does not mutate authoritative tab state yet.
+    assert state.pending.len() == 1u64
+    assert state.status_message.contains("Unpinning")
+    ops_flush_to_transport(mut state, mut t)
+    let event = t.poll_to_app() ?? Envelope { version: 0u16, payload: .RequestSnapshot }
+    let _ = apply_envelope(mut state, move event)
+    assert state.tabs[1].pinned == .Some(false)
+    assert state.pending.len() == 1u64
+    assert state.pending[0].event_confirmed
+    let response = t.poll_to_app() ?? Envelope { version: 0u16, payload: .RequestSnapshot }
+    let _ = apply_envelope(mut state, move response)
+    assert state.tabs[1].pinned == .Some(false)
+    assert state.pending.len() == 0u64
+    assert state.status_kind == .Success
+    assert state.status_message == "Unpinned GitHub · anomalyco/blood"
+}
+
+test "delayed responses time out deterministically and late responses are ignored" {
+    let options = MockOptions { response_delay_ms: 500u64, ..MockOptions.standard() }
+    let t = MockTransport.new(options)
+    let _ = t.connect()
+    let state = ops_standard_state(mut t)
+    state.now_ms = 1000u64
+    assert select_row(mut state, 1u64)
+    assert ops_press(mut state, 'p') == .Redraw
+    ops_flush_to_transport(mut state, mut t)
+    let event = t.poll_to_app() ?? Envelope { version: 0u16, payload: .RequestSnapshot }
+    let _ = apply_envelope(mut state, move event)
+    assert state.pending.len() == 1u64
+    assert !tick_operations(mut state, 1099u64)
+    assert state.pending.len() == 1u64
+    assert tick_operations(mut state, 6000u64)
+    assert state.pending.len() == 0u64
+    assert state.status_kind == .Error
+    assert state.status_message.contains("timed out")
+    assert request_tracker_pending_count(state.tracker) == 0u64
+    // Advance virtual time so the late response becomes available and apply it.
+    t.advance_to(2000u64)
+    t.advance_to(6000u64)
+    ops_pump_to_state(mut state, mut t)
+    assert state.pending.len() == 0u64
+    assert state.status_kind == .Error
+    assert state.status_message.contains("timed out")
+}
+
+test "unsupported capabilities reject commands before sending" {
+    let caps = Capabilities.full()
+    caps.move_tab = false
+    caps.discard_tab = false
+    let options = MockOptions { capabilities: caps, ..MockOptions.standard() }
+    let t = MockTransport.new(options)
+    let _ = t.connect()
+    let state = ops_standard_state(mut t)
+    assert ops_press(mut state, 'm') == .Redraw
+    assert !state.move_open
+    assert state.outbound.len() == 0u64
+    assert state.status_kind == .Error
+    assert state.status_message.contains("does not support moving")
+    assert ops_press(mut state, 's') == .Redraw
+    assert state.outbound.len() == 0u64
+    assert state.status_message.contains("does not support discarding")
+    assert state.pending.len() == 0u64
+}
+
+test "stale tab identifiers return structured failures and clear pending state" {
+    let t = ops_connected_transport()
+    let state = ops_standard_state(mut t)
+    let _ = state.outbound.clear()
+    state.selected_id = "missing-tab"
+    assert ops_press(mut state, 'x') == .Redraw
+    assert state.outbound.len() == 0u64
+    assert state.pending.len() == 0u64
+    assert state.status_kind == .Error
+    // Send a close command for a tab removed before execution and match its response.
+    assert select_row(mut state, 2u64)
+    let envelope = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .CloseTab { tab_id: "tab-3" }
+        request_id: .Some(900u64)
+    }
+    // Remove tab-3 externally through a mock event path using a close command.
+    let remove = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .CloseTab { tab_id: "tab-3" }
+        request_id: .Some(901u64)
+    }
+    assert t.send_from_app(remove) is .Ok(())
+    ops_pump_to_state(mut state, mut t)
+    assert find_tab_index(state, "tab-3").is_none()
+    assert t.send_from_app(envelope) is .Ok(())
+    let stale = t.poll_to_app() ?? Envelope { version: 0u16, payload: .RequestSnapshot }
+    assert stale.request_id == .Some(900u64)
+    match stale.error {
+        .Some(error) => {
+            assert error.code == .StaleTabId
+            assert error.tab_id == .Some("tab-3")
+        }
+        .None => assert false
+    }
+}
+
+test "move overlay lists other windows, navigates, confirms and preserves selection" {
+    let t = ops_connected_transport()
+    let state = ops_standard_state(mut t)
+    assert ops_press(mut state, 'm') == .Redraw
+    assert state.move_open
+    assert state.move_targets.len() == 1u64
+    assert state.move_targets[0].window_id == MOCK_WINDOW_SECONDARY
+    assert state.move_targets[0].label.contains("Window 2")
+    assert state.move_targets[0].label.contains("4 tabs")
+    // Only one destination: j/k clamp and remain open.
+    assert ops_press(mut state, 'j') == .None
+    assert state.move_open
+    assert ops_press(mut state, 'k') == .None
+    assert ops_press(mut state, terminal.KEY_ESCAPE) == .Redraw
+    assert !state.move_open
+    assert state.outbound.len() == 0u64
+    // Reopen and confirm.
+    assert ops_press(mut state, 'm') == .Redraw
+    assert ops_press(mut state, terminal.KEY_ENTER) == .Redraw
+    assert !state.move_open
+    assert state.outbound.len() == 1u64
+    match state.outbound[0].payload {
+        .MoveTab { tab_id, window_id, index } => {
+            assert tab_id == "tab-1"
+            assert window_id == MOCK_WINDOW_SECONDARY
+            assert index == 4u64
+        }
+        _ => assert false
+    }
+    ops_flush_to_transport(mut state, mut t)
+    ops_pump_to_state(mut state, mut t)
+    assert state.pending.len() == 0u64
+    assert state.tabs[0].window_id == MOCK_WINDOW_SECONDARY
+    assert state.tabs[0].index == .Some(4u64)
+    assert state.selected_id == "tab-1"
+    assert state.status_message == "Moved Blood Language Guide"
+}
+
+test "multi-selection is stable across sort/filter, prunes closed tabs and clears on Esc" {
+    let t = ops_connected_transport()
+    let state = ops_standard_state(mut t)
+    assert ops_press(mut state, ' ') == .Redraw
+    assert ops_press(mut state, 'j') == .Redraw
+    assert ops_press(mut state, ' ') == .Redraw
+    assert state.marked.len() == 2u64
+    assert state.marked.contains("tab-1")
+    assert state.marked.contains("tab-2")
+    assert ops_press(mut state, 'n') == .Redraw
+    assert state.sort == .NameAsc
+    assert state.marked.len() == 2u64
+    assert state.marked.contains("tab-1")
+    assert state.marked.contains("tab-2")
+    state.query = "git"
+    rebuild_visible(mut state)
+    assert state.visible.len() == 1u64
+    assert state.marked.len() == 2u64
+    assert state.marked.contains("tab-1")
+    assert state.marked.contains("tab-2")
+    // Close tab-2 externally and confirm it leaves the selection set.
+    let close = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .CloseTab { tab_id: "tab-2" }
+        request_id: .Some(70u64)
+    }
+    assert t.send_from_app(close) is .Ok(())
+    ops_pump_to_state(mut state, mut t)
+    assert find_tab_index(state, "tab-2").is_none()
+    assert state.marked.len() == 1u64
+    assert state.marked.contains("tab-1")
+    // Esc clears the active filter first, then the selection.
+    assert ops_press(mut state, terminal.KEY_ESCAPE) == .Redraw
+    assert state.query == ""
+    assert state.marked.len() == 1u64
+    assert ops_press(mut state, terminal.KEY_ESCAPE) == .Redraw
+    assert state.marked.len() == 0u64
+    assert state.status_message == "Selection cleared"
+    assert ops_press(mut state, terminal.KEY_ESCAPE) == .Quit
+}
+
+test "bulk close requires confirmation and reports partial failures" {
+    let options = MockOptions {
+        fail_tab_ids: ["tab-2"]
+        ..MockOptions.standard()
+    }
+    let t = MockTransport.new(options)
+    let _ = t.connect()
+    let state = ops_standard_state(mut t)
+    assert ops_press(mut state, ' ') == .Redraw
+    assert ops_press(mut state, 'j') == .Redraw
+    assert ops_press(mut state, ' ') == .Redraw
+    assert ops_press(mut state, 'x') == .Redraw
+    assert state.confirm_open
+    assert state.confirm_ids.len() == 2u64
+    assert state.outbound.len() == 0u64
+    assert ops_press(mut state, terminal.KEY_ENTER) == .Redraw
+    assert !state.confirm_open
+    assert state.pending.len() == 2u64
+    assert state.outbound.len() == 2u64
+    assert state.outbound[0].request_id is .Some(_)
+    assert state.outbound[1].request_id is .Some(_)
+    match (state.outbound[0].request_id, state.outbound[1].request_id) {
+        (.Some(a), .Some(b)) => assert a != b
+        _ => assert false
+    }
+    ops_flush_to_transport(mut state, mut t)
+    ops_pump_to_state(mut state, mut t)
+    assert state.pending.len() == 0u64
+    assert state.batches.len() == 0u64
+    assert find_tab_index(state, "tab-1").is_none()
+    assert find_tab_index(state, "tab-2").is_some()
+    assert state.status_kind == .Error
+    assert state.status_message.contains("1 of 2 tabs")
+    assert state.status_message.contains("1 failed")
+    // Marked set pruned the closed tab and kept the failed one.
+    assert state.marked.len() == 1u64
+    assert state.marked.contains("tab-2")
+}
+
+test "bulk pin sets one target and bulk discard skips unsafe tabs" {
+    let t = ops_connected_transport()
+    let state = ops_standard_state(mut t)
+    // tab-1 unpinned, tab-2 pinned -> bulk pin targets true.
+    state.marked.push("tab-1")
+    state.marked.push("tab-2")
+    assert ops_press(mut state, 'p') == .Redraw
+    assert state.outbound.len() == 1u64
+    match state.outbound[0].payload {
+        .SetPinned { tab_id, pinned } => {
+            assert tab_id == "tab-1"
+            assert pinned == true
+        }
+        _ => assert false
+    }
+    ops_flush_to_transport(mut state, mut t)
+    ops_pump_to_state(mut state, mut t)
+    assert state.tabs[0].pinned == .Some(true)
+    assert state.tabs[1].pinned == .Some(true)
+    assert state.status_message == "Pinned 2 tabs"
+    // Now all pinned -> bulk pin targets false.
+    assert ops_press(mut state, 'p') == .Redraw
+    assert state.outbound.len() == 2u64
+    ops_flush_to_transport(mut state, mut t)
+    ops_pump_to_state(mut state, mut t)
+    assert state.tabs[0].pinned == .Some(false)
+    assert state.tabs[1].pinned == .Some(false)
+    assert state.status_message == "Unpinned 2 tabs"
+    // Bulk discard with active, eligible, audible and already-discarded tabs.
+    state.marked.clear()
+    state.marked.push("tab-1") // active
+    state.marked.push("tab-2") // eligible
+    state.marked.push("tab-6") // audible
+    state.marked.push("tab-7") // already discarded
+    assert ops_press(mut state, 's') == .Redraw
+    assert state.outbound.len() == 1u64
+    match state.outbound[0].payload {
+        .SetDiscarded { tab_id, discarded } => {
+            assert tab_id == "tab-2"
+            assert discarded
+        }
+        _ => assert false
+    }
+    ops_flush_to_transport(mut state, mut t)
+    ops_pump_to_state(mut state, mut t)
+    assert state.tabs[1].discarded == .Some(true)
+    assert state.tabs[0].discarded == .Some(false)
+    assert state.tabs[5].discarded == .Some(false)
+    assert state.tabs[6].discarded == .Some(true)
+    assert state.status_kind == .Warning
+    assert state.status_message.contains("1 of 4 tabs")
+    assert state.status_message.contains("3 skipped")
+}
+
+test "discard safety rejects active, audible or loading tabs and wake uses activation" {
+    let t = ops_connected_transport()
+    let state = ops_standard_state(mut t)
+    assert ops_press(mut state, 's') == .Redraw
+    assert state.outbound.len() == 0u64
+    assert state.status_kind == .Warning
+    assert state.status_message.contains("active tab")
+    assert select_row(mut state, 5u64)
+    assert ops_press(mut state, 's') == .Redraw
+    assert state.outbound.len() == 0u64
+    assert state.status_message.contains("audible tab")
+    assert select_row(mut state, 2u64)
+    state.tabs[2].loading = .Some(true)
+    assert ops_press(mut state, 's') == .Redraw
+    assert state.outbound.len() == 0u64
+    assert state.status_message.contains("loading tab")
+    // Wake a discarded tab through activate_tab, not set_discarded.
+    state.tabs[2].loading = .Some(false)
+    assert select_row(mut state, 6u64)
+    assert state.tabs[6].discarded == .Some(true)
+    assert ops_press(mut state, 'w') == .Redraw
+    assert state.outbound.len() == 1u64
+    match state.outbound[0].payload {
+        .ActivateTab { tab_id } => assert tab_id == "tab-7"
+        _ => assert false
+    }
+    assert state.status_message.contains("Waking")
+    ops_flush_to_transport(mut state, mut t)
+    ops_pump_to_state(mut state, mut t)
+    assert state.tabs[6].discarded == .Some(false)
+    assert state.tabs[6].active == .Some(true)
+    assert state.pending.len() == 0u64
+    assert state.status_message == "Woke Wikipedia"
+    // Waking an already awake tab sends nothing.
+    assert ops_press(mut state, 'w') == .Redraw
+    assert state.outbound.len() == 0u64
+    assert state.status_message.contains("already awake")
+}
+
+test "disconnect clears pending operations, batches and outbound commands" {
+    let options = MockOptions { response_delay_ms: 1000u64, ..MockOptions.standard() }
+    let t = MockTransport.new(options)
+    let _ = t.connect()
+    let state = ops_standard_state(mut t)
+    state.marked.push("tab-1")
+    state.marked.push("tab-2")
+    state.confirm_open = true
+    state.confirm_ids.push("tab-1")
+    state.confirm_ids.push("tab-2")
+    assert ops_press(mut state, terminal.KEY_ENTER) == .Redraw
+    assert state.pending.len() == 2u64
+    assert state.batches.len() == 1u64
+    ops_flush_to_transport(mut state, mut t)
+    assert mark_adapter_disconnected(mut state)
+    assert !state.connected
+    assert state.pending.len() == 0u64
+    assert state.batches.len() == 0u64
+    assert state.outbound.len() == 0u64
+    assert request_tracker_pending_count(state.tracker) == 0u64
+    assert state.status_kind == .Error
+    assert state.status_message.contains("failed")
+}
+
+test "duplicate events and duplicate responses are idempotent" {
+    let t = ops_connected_transport()
+    let state = ops_standard_state(mut t)
+    assert select_row(mut state, 1u64)
+    assert ops_press(mut state, 'p') == .Redraw
+    ops_flush_to_transport(mut state, mut t)
+    ops_pump_to_state(mut state, mut t)
+    assert state.pending.len() == 0u64
+    assert state.tabs[1].pinned == .Some(false)
+    let pinned_event = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabPinned { tab_id: "tab-2", pinned: false }
+    }
+    assert apply_envelope(mut state, move pinned_event)
+    let again = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabPinned { tab_id: "tab-2", pinned: false }
+    }
+    assert apply_envelope(mut state, move again)
+    assert state.pending.len() == 0u64
+    assert state.tabs[1].pinned == .Some(false)
+    assert state.status_message == "Unpinned GitHub · anomalyco/blood"
+    let duplicate_response = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .CommandResponse { ok: true, message: .None }
+        request_id: .Some(1u64)
+    }
+    let _ = apply_envelope(mut state, move duplicate_response)
+    assert state.pending.len() == 0u64
+    assert state.tabs[1].pinned == .Some(false)
+}
+
+
+test "tab replacement remaps identifiers, selection, marked set and pending operations" {
+    let t = ops_connected_transport()
+    let state = ops_standard_state(mut t)
+    assert select_row(mut state, 2u64)
+    state.marked.push("tab-3")
+    assert ops_press(mut state, 's') == .Redraw
+    assert state.pending.len() == 1u64
+    let request_id = state.pending[0].request_id
+    let old_id = "tab-3"
+    let new_id = "tab-3-replaced"
+    let replaced = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabReplaced { old_tab_id: old_id.clone(), new_tab_id: new_id.clone() }
+    }
+    assert apply_envelope(mut state, move replaced)
+    assert find_tab_index(state, old_id).is_none()
+    assert find_tab_index(state, new_id).is_some()
+    assert state.selected_id == new_id
+    assert state.marked.contains(new_id)
+    assert !state.marked.contains(old_id)
+    assert state.pending[0].tab_id == new_id
+    // Discard event for the replacement id confirms the migrated pending op.
+    let discarded = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabDiscarded { tab_id: new_id.clone(), discarded: true }
+    }
+    assert apply_envelope(mut state, move discarded)
+    assert state.pending.len() == 1u64
+    assert state.pending[0].event_confirmed
+    let response = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .CommandResponse { ok: true, message: .None }
+        request_id: .Some(request_id)
+    }
+    assert apply_envelope(mut state, move response)
+    assert state.pending.len() == 0u64
+    assert state.status_kind == .Success
+    assert state.status_message == "Discarded Hacker News"
+    let index = match find_tab_index(state, new_id) {
+        .Some(i) => i
+        .None => 0u64
+    }
+    assert state.tabs[index].discarded == .Some(true)
+}
+
+test "mock adapter supports response-before-event and event-before-response ordering" {
+    let before = MockOptions { response_before_event: true, ..MockOptions.standard() }
+    let t1 = MockTransport.new(before)
+    let _ = t1.connect()
+    let state1 = ops_standard_state(mut t1)
+    assert select_row(mut state1, 1u64)
+    assert ops_press(mut state1, 'p') == .Redraw
+    ops_flush_to_transport(mut state1, mut t1)
+    let first1 = t1.poll_to_app() ?? Envelope { version: 0u16, payload: .RequestSnapshot }
+    assert first1.payload is .CommandResponse { .. }
+    let _ = apply_envelope(mut state1, move first1)
+    assert state1.pending.len() == 1u64
+    assert state1.tabs[1].pinned == .Some(true)
+    let second1 = t1.poll_to_app() ?? Envelope { version: 0u16, payload: .RequestSnapshot }
+    assert second1.payload is .TabPinned { .. }
+    let _ = apply_envelope(mut state1, move second1)
+    assert state1.pending.len() == 0u64
+    assert state1.tabs[1].pinned == .Some(false)
+
+    let t2 = ops_connected_transport()
+    let state2 = ops_standard_state(mut t2)
+    assert select_row(mut state2, 1u64)
+    assert ops_press(mut state2, 'p') == .Redraw
+    ops_flush_to_transport(mut state2, mut t2)
+    let first2 = t2.poll_to_app() ?? Envelope { version: 0u16, payload: .RequestSnapshot }
+    assert first2.payload is .TabPinned { .. }
+    let _ = apply_envelope(mut state2, move first2)
+    assert state2.pending.len() == 1u64
+    let second2 = t2.poll_to_app() ?? Envelope { version: 0u16, payload: .RequestSnapshot }
+    assert second2.payload is .CommandResponse { .. }
+    let _ = apply_envelope(mut state2, move second2)
+    assert state2.pending.len() == 0u64
+}
+
+
+test "single close waits for authoritative closure and selects a neighboring tab" {
+    let t = ops_connected_transport()
+    let state = ops_standard_state(mut t)
+    assert select_row(mut state, 2u64)
+    assert state.selected_id == "tab-3"
+    assert ops_press(mut state, 'x') == .Redraw
+    assert state.pending.len() == 1u64
+    assert state.tabs.len() == 12u64
+    assert find_tab_index(state, "tab-3").is_some()
+    assert state.status_message == "Closing Hacker News…"
+    // Response alone does not remove the tab; the authoritative event does.
+    ops_flush_to_transport(mut state, mut t)
+    let first = t.poll_to_app() ?? Envelope { version: 0u16, payload: .RequestSnapshot }
+    match first.payload {
+        .TabClosed { .. } => {
+            let _ = apply_envelope(mut state, move first)
+            assert find_tab_index(state, "tab-3").is_none()
+            assert state.pending.len() == 1u64
+        }
+        .CommandResponse { .. } => {
+            let _ = apply_envelope(mut state, move first)
+            assert find_tab_index(state, "tab-3").is_some()
+            assert state.pending.len() == 1u64
+            let second = t.poll_to_app() ?? Envelope { version: 0u16, payload: .RequestSnapshot }
+            let _ = apply_envelope(mut state, move second)
+        }
+        _ => assert false
+    }
+    ops_pump_to_state(mut state, mut t)
+    assert find_tab_index(state, "tab-3").is_none()
+    assert state.pending.len() == 0u64
+    assert state.tabs.len() == 11u64
+    assert state.status_message == "Closed Hacker News"
+    // The next row slides into the closed tab's slot (sensible neighbor).
+    assert state.selected_id == "tab-4"
+}
+
+test "move overlay navigates multiple windows and handles destination disappearing" {
+    let t = ops_connected_transport()
+    let state = ops_standard_state(mut t)
+    // Reassign one fixture tab to a third real window id.
+    state.tabs[3].window_id = "window-3"
+    assert ops_press(mut state, 'm') == .Redraw
+    assert state.move_open
+    assert state.move_targets.len() == 2u64
+    let first_window = state.move_targets[0].window_id.clone()
+    let second_window = state.move_targets[1].window_id.clone()
+    assert first_window != second_window
+    assert state.move_selected == 0u64
+    assert ops_press(mut state, 'j') == .Redraw
+    assert state.move_selected == 1u64
+    assert ops_press(mut state, terminal.KEY_DOWN) == .None
+    assert ops_press(mut state, 'k') == .Redraw
+    assert state.move_selected == 0u64
+    assert ops_press(mut state, terminal.KEY_UP) == .None
+    // Remove all tabs from the selected destination window while overlay open.
+    let remove_target = state.move_targets[0].window_id.clone()
+    let ids_to_close: Vec<str> = Vec.with_capacity<str>(2u64)
+    for i in 0..state.tabs.len() {
+        if state.tabs[i].window_id == remove_target {
+            ids_to_close.push(state.tabs[i].id.clone())
+        }
+    }
+    assert ids_to_close.len() > 0u64
+    for id in ids_to_close {
+        let close = Envelope {
+            version: PROTOCOL_VERSION
+            payload: .CloseTab { tab_id: id.clone() }
+            request_id: .Some(100u64)
+        }
+        assert t.send_from_app(close) is .Ok(())
+    }
+    ops_pump_to_state(mut state, mut t)
+    // Destination disappeared; refresh rebuilt the picker with only remaining windows.
+    if state.move_open {
+        assert state.move_targets.len() == 1u64
+        assert state.move_targets[0].window_id != remove_target
+    }
+    assert ops_press(mut state, terminal.KEY_ESCAPE) == .Redraw
+    assert !state.move_open
+}
+
+
+test "closing the last remaining tab leaves a stable empty state" {
+    let t = ops_connected_transport()
+    let state = ops_standard_state(mut t)
+    let request_id = 1u64
+    let i = 0u64
+    while i < 12u64 {
+        let tab_id = state.tabs[i].id.clone()
+        let close = Envelope {
+            version: PROTOCOL_VERSION
+            payload: .CloseTab { tab_id }
+            request_id: .Some(request_id + i)
+        }
+        assert t.send_from_app(close) is .Ok(())
+        i += 1u64
+    }
+    ops_pump_to_state(mut state, mut t)
+    assert state.tabs.len() == 0u64
+    assert state.visible.len() == 0u64
+    assert state.tabs_label == "0 tabs"
+    assert state.selected_id == ""
+    assert selected_tab_id(state) is .None
+    assert ops_press(mut state, terminal.KEY_ENTER) == .Redraw
+    assert state.status_message.contains("No tab selected")
+    assert state.pending.len() == 0u64
+    assert state.outbound.len() == 0u64
+}
+
+test "help overlay documents every implemented shortcut" {
+    let t = ops_connected_transport()
+    let state = ops_standard_state(mut t)
+    let app = tui.TestApp.new<Msg>(100u16, 34u16)
+    assert ops_press(mut state, '?') == .Redraw
+    let _ = app.draw { mut v => draw(mut v, state) }
+    assert app.contains("Keyboard shortcuts")
+    assert app.contains("Activate selected tab")
+    assert app.contains("Close selected tab or marked tabs")
+    assert app.contains("Pin or unpin selected tab")
+    assert app.contains("Move tab to another window")
+    assert app.contains("Discard eligible selected tab")
+    assert app.contains("Wake discarded selected tab")
+    assert app.contains("Toggle multi-selection")
+    assert app.contains("Cancel interaction or clear selection")
+    assert tui.lint_layout(app.rt.view.decl, app.rt.laid).len() == 0u64
+}
+
+test "move overlay and bulk confirmation render and lint cleanly" {
+    let t = ops_connected_transport()
+    let state = ops_standard_state(mut t)
+    let app = tui.TestApp.new<Msg>(100u16, 30u16)
+    assert ops_press(mut state, 'm') == .Redraw
+    let _ = app.draw { mut v => draw(mut v, state) }
+    assert app.contains("Move tab to window")
+    assert app.contains("Window 2")
+    assert app.contains("4 tabs")
+    assert tui.lint_layout(app.rt.view.decl, app.rt.laid).len() == 0u64
+    assert ops_press(mut state, terminal.KEY_ESCAPE) == .Redraw
+    state.marked.push("tab-1")
+    state.marked.push("tab-2")
+    assert ops_press(mut state, 'x') == .Redraw
+    let _ = app.draw { mut v => draw(mut v, state) }
+    assert app.contains("Close 2 selected tabs?")
+    assert app.contains("Enter confirm")
+    assert tui.lint_layout(app.rt.view.decl, app.rt.laid).len() == 0u64
+    assert ops_press(mut state, terminal.KEY_ESCAPE) == .Redraw
+    assert !state.confirm_open
+    assert state.marked.len() == 2u64
+}

@@ -59,6 +59,7 @@ pub enum MessagePayload {
     TabUpdated { tab: Tab },
     TabActivated { tab_id: str, window_id: str },
     TabClosed { tab_id: str },
+    TabReplaced { old_tab_id: str, new_tab_id: str },
     TabMoved { tab_id: str, window_id: str, index: u64 },
     TabPinned { tab_id: str, pinned: bool },
     TabDiscarded { tab_id: str, discarded: bool },
@@ -123,6 +124,7 @@ priv fn is_known_message_type(kind: str) -> bool {
         || kind == "tab_updated"
         || kind == "tab_activated"
         || kind == "tab_closed"
+        || kind == "tab_replaced"
         || kind == "tab_moved"
         || kind == "tab_pinned"
         || kind == "tab_discarded"
@@ -158,6 +160,7 @@ priv fn requires_request_id(payload: MessagePayload) -> bool {
         .TabUpdated { .. } => false
         .TabActivated { .. } => false
         .TabClosed { .. } => false
+        .TabReplaced { .. } => false
         .TabMoved { .. } => false
         .TabPinned { .. } => false
         .TabDiscarded { .. } => false

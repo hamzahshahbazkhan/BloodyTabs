@@ -388,6 +388,17 @@ async function resolveTab(browserId, tabId) {
   }
 }
 
+function commandError(code, message, tabId = null, field = null) {
+  const error = { code, message };
+  if (tabId) error.tab_id = tabId;
+  if (field) error.field = field;
+  return error;
+}
+
+async function commandFailure(conn, requestId, error) {
+  postCommandResponse(conn, requestId, false, null, error);
+}
+
 async function handleCommand(conn, type, payload, requestId) {
   const browserId = await getBrowserId();
   if (type === 'request_capabilities') {
@@ -401,101 +412,159 @@ async function handleCommand(conn, type, payload, requestId) {
   if (type === 'activate_tab') {
     const resolved = await resolveTab(browserId, payload.tab_id);
     if (!resolved.ok) {
-      postCommandResponse(conn, requestId, false, null, { code: resolved.code, message: resolved.message, tab_id: payload.tab_id });
+      await commandFailure(conn, requestId, commandError(resolved.code, resolved.message, payload.tab_id));
       return;
     }
     try {
-      await chrome.tabs.update(resolved.localId, { active: true });
+      const updated = await chrome.tabs.update(resolved.localId, { active: true });
+      if (!updated) {
+        await commandFailure(conn, requestId, commandError('stale_tab_id', 'tab no longer exists', payload.tab_id));
+        return;
+      }
       await chrome.windows.update(resolved.tab.windowId, { focused: true });
       postCommandResponse(conn, requestId, true);
     } catch (err) {
-      postCommandResponse(conn, requestId, false, null, { code: 'command_failed', message: chromeErrorMessage(err), tab_id: payload.tab_id });
+      await commandFailure(conn, requestId, commandError('command_failed', chromeErrorMessage(err), payload.tab_id));
     }
     return;
   }
   if (type === 'close_tab') {
     const resolved = await resolveTab(browserId, payload.tab_id);
     if (!resolved.ok) {
-      postCommandResponse(conn, requestId, false, null, { code: resolved.code, message: resolved.message, tab_id: payload.tab_id });
+      await commandFailure(conn, requestId, commandError(resolved.code, resolved.message, payload.tab_id));
       return;
     }
     try {
       await chrome.tabs.remove(resolved.localId);
       postCommandResponse(conn, requestId, true);
     } catch (err) {
-      postCommandResponse(conn, requestId, false, null, { code: 'command_failed', message: chromeErrorMessage(err), tab_id: payload.tab_id });
+      const message = chromeErrorMessage(err);
+      const code = /no tab|not found|invalid tab/i.test(message) ? 'stale_tab_id' : 'command_failed';
+      await commandFailure(conn, requestId, commandError(code, message, payload.tab_id));
     }
     return;
   }
   if (type === 'move_tab') {
     const localWindow = parseLocalId(browserId, payload.window_id, 'win');
     if (localWindow === null) {
-      postCommandResponse(conn, requestId, false, null, { code: 'stale_tab_id', message: 'window identifier is stale or unknown', tab_id: payload.tab_id });
+      await commandFailure(conn, requestId, commandError('stale_tab_id', 'window identifier is stale or unknown', payload.tab_id, 'window_id'));
       return;
     }
     const resolved = await resolveTab(browserId, payload.tab_id);
     if (!resolved.ok) {
-      postCommandResponse(conn, requestId, false, null, { code: resolved.code, message: resolved.message, tab_id: payload.tab_id });
+      await commandFailure(conn, requestId, commandError(resolved.code, resolved.message, payload.tab_id));
       return;
     }
     try {
-      await chrome.tabs.move(resolved.localId, { windowId: localWindow, index: payload.index });
+      const destinationWindow = await chrome.windows.get(localWindow);
+      if (!destinationWindow) {
+        await commandFailure(conn, requestId, commandError('command_failed', 'destination window no longer exists', payload.tab_id, 'window_id'));
+        return;
+      }
+      const destinationTabs = await chrome.tabs.query({ windowId: localWindow });
+      const clampedIndex = Math.min(payload.index, destinationTabs.length);
+      await chrome.tabs.move(resolved.localId, { windowId: localWindow, index: clampedIndex });
       postCommandResponse(conn, requestId, true);
     } catch (err) {
-      postCommandResponse(conn, requestId, false, null, { code: 'command_failed', message: chromeErrorMessage(err), tab_id: payload.tab_id });
+      const message = chromeErrorMessage(err);
+      const code = /no tab|not found|invalid tab/i.test(message) ? 'stale_tab_id' : 'command_failed';
+      await commandFailure(conn, requestId, commandError(code, message, payload.tab_id));
     }
     return;
   }
   if (type === 'set_pinned') {
     const resolved = await resolveTab(browserId, payload.tab_id);
     if (!resolved.ok) {
-      postCommandResponse(conn, requestId, false, null, { code: resolved.code, message: resolved.message, tab_id: payload.tab_id });
+      await commandFailure(conn, requestId, commandError(resolved.code, resolved.message, payload.tab_id));
       return;
     }
     try {
-      await chrome.tabs.update(resolved.localId, { pinned: payload.pinned });
+      const updated = await chrome.tabs.update(resolved.localId, { pinned: payload.pinned });
+      if (!updated) {
+        await commandFailure(conn, requestId, commandError('stale_tab_id', 'tab no longer exists', payload.tab_id));
+        return;
+      }
       postCommandResponse(conn, requestId, true);
     } catch (err) {
-      postCommandResponse(conn, requestId, false, null, { code: 'command_failed', message: chromeErrorMessage(err), tab_id: payload.tab_id });
+      const message = chromeErrorMessage(err);
+      const code = /no tab|not found|invalid tab/i.test(message) ? 'stale_tab_id' : 'command_failed';
+      await commandFailure(conn, requestId, commandError(code, message, payload.tab_id));
     }
     return;
   }
   if (type === 'set_discarded') {
     const resolved = await resolveTab(browserId, payload.tab_id);
     if (!resolved.ok) {
-      postCommandResponse(conn, requestId, false, null, { code: resolved.code, message: resolved.message, tab_id: payload.tab_id });
+      await commandFailure(conn, requestId, commandError(resolved.code, resolved.message, payload.tab_id));
       return;
     }
     try {
       if (payload.discarded) {
-        await chrome.tabs.discard(resolved.localId);
+        if (resolved.tab.active || resolved.tab.audible || resolved.tab.status === 'loading') {
+          await commandFailure(conn, requestId, commandError(
+            'command_failed',
+            'tab cannot be discarded while active, audible, or loading',
+            payload.tab_id,
+          ));
+          return;
+        }
+        if (resolved.tab.discarded) {
+          await commandFailure(conn, requestId, commandError('command_failed', 'tab is already discarded', payload.tab_id));
+          return;
+        }
+        let discardedTab = null;
+        try {
+          discardedTab = await chrome.tabs.discard(resolved.localId);
+        } catch (discardErr) {
+          await commandFailure(conn, requestId, commandError('command_failed', 'discard failed: ' + chromeErrorMessage(discardErr), payload.tab_id));
+          return;
+        }
+        let after = discardedTab;
+        if (!after || after.discarded !== true) {
+          try {
+            after = await chrome.tabs.get(resolved.localId);
+          } catch (verifyErr) {
+            await commandFailure(conn, requestId, commandError('command_failed', 'discard verify failed: ' + chromeErrorMessage(verifyErr), payload.tab_id));
+            return;
+          }
+        }
+        if (!after || after.discarded !== true) {
+          await commandFailure(conn, requestId, commandError('command_failed', 'tab could not be discarded', payload.tab_id));
+          return;
+        }
       } else {
-        // Chromium has no separate background-undiscard API; activating the
-        // discarded tab wakes and reloads it.
+        // Chromium exposes no separate background-undiscard API; activating and
+        // focusing the tab wakes it and reloads its discarded contents.
         await chrome.tabs.update(resolved.localId, { active: true });
         await chrome.windows.update(resolved.tab.windowId, { focused: true });
       }
       postCommandResponse(conn, requestId, true);
     } catch (err) {
-      postCommandResponse(conn, requestId, false, null, { code: 'command_failed', message: chromeErrorMessage(err), tab_id: payload.tab_id });
+      const message = chromeErrorMessage(err);
+      const code = /no tab|not found|invalid tab/i.test(message) ? 'stale_tab_id' : 'command_failed';
+      await commandFailure(conn, requestId, commandError(code, message, payload.tab_id));
     }
     return;
   }
   if (type === 'focus_window') {
     const localWindow = parseLocalId(browserId, payload.window_id, 'win');
     if (localWindow === null) {
-      postCommandResponse(conn, requestId, false, null, { code: 'stale_tab_id', message: 'window identifier is stale or unknown' });
+      await commandFailure(conn, requestId, commandError('stale_tab_id', 'window identifier is stale or unknown', null, 'window_id'));
       return;
     }
     try {
-      await chrome.windows.update(localWindow, { focused: true });
+      const focused = await chrome.windows.update(localWindow, { focused: true });
+      if (!focused) {
+        await commandFailure(conn, requestId, commandError('command_failed', 'window no longer exists', null, 'window_id'));
+        return;
+      }
       postCommandResponse(conn, requestId, true);
     } catch (err) {
-      postCommandResponse(conn, requestId, false, null, { code: 'command_failed', message: chromeErrorMessage(err) });
+      await commandFailure(conn, requestId, commandError('command_failed', chromeErrorMessage(err), null, 'window_id'));
     }
     return;
   }
-  postCommandResponse(conn, requestId, false, null, { code: 'unknown_message_type', message: 'unknown command' });
+  await commandFailure(conn, requestId, commandError('unknown_message_type', 'unknown command'));
 }
 
 async function handleNativeMessage(conn, message) {
@@ -569,6 +638,18 @@ function registerTabEvents() {
         type: 'tab_activated',
         tab_id: tabIdFor(browserId, activeInfo.tabId),
         window_id: windowIdFor(browserId, activeInfo.windowId),
+      });
+    });
+  });
+
+  chrome.tabs.onReplaced.addListener((addedTabId, removedTabId) => {
+    if (typeof addedTabId !== 'number' || typeof removedTabId !== 'number') return;
+    withConnection(async (conn) => {
+      const browserId = await getBrowserId();
+      postEnvelope(conn, {
+        type: 'tab_replaced',
+        old_tab_id: tabIdFor(browserId, removedTabId),
+        new_tab_id: tabIdFor(browserId, addedTabId),
       });
     });
   });

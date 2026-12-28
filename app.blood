@@ -115,6 +115,12 @@ priv fn draw_summary(mut v: tui.View<Msg>, state: AppState) {
             v.span("SORT ", tui.Style { foreground: th.quiet.foreground, bold: true })
             v.span(sort_label(state.sort), tui.Style { foreground: th.text.foreground })
         }
+        if state.marked.len() > 0u64 && width >= 90u16 {
+            v.rich { mut v =>
+                v.span("SEL ", tui.Style { foreground: th.quiet.foreground, bold: true })
+                v.span("${state.marked.len()}", tui.Style { foreground: th.warn.foreground, bold: true })
+            }
+        }
         v.rich { mut v =>
             v.span("SOURCE ", tui.Style { foreground: th.quiet.foreground, bold: true })
             v.span(state.source_label, tui.Style { foreground: th.warn.foreground })
@@ -126,7 +132,7 @@ priv fn draw_summary(mut v: tui.View<Msg>, state: AppState) {
         }
         v.spacer(.Fill, .fixed(1))
         if width >= 104u16 {
-            v.text("BloodyTabs · Milestone 3", foreground: th.faint.foreground, dim: true)
+            v.text("BloodyTabs · Milestone 4", foreground: th.faint.foreground, dim: true)
         }
     }
 }
@@ -134,6 +140,7 @@ priv fn draw_summary(mut v: tui.View<Msg>, state: AppState) {
 priv fn draw_table_header(mut v: tui.View<Msg>, state: AppState, cols: Columns) {
     let th = v.theme()
     v.row_keyed("table_header", width: .Fill, height: .fixed(1), background: th.raised, padding: .x(1), gap: 1) { mut v =>
+        v.text(" ", width: .fixed(1), height: .fixed(1), foreground: th.quiet.foreground, bold: true)
         v.text(" ", width: .fixed(1), height: .fixed(1), foreground: th.quiet.foreground, bold: true)
         v.text("Idx", width: .fixed(4), height: .fixed(1), foreground: th.quiet.foreground, bold: true, align: .End)
         match state.sort {
@@ -157,10 +164,12 @@ priv fn draw_table_header(mut v: tui.View<Msg>, state: AppState, cols: Columns) 
 priv fn draw_tab_row(mut v: tui.View<Msg>, state: AppState, tab_index: u64, selected: bool, cols: Columns) {
     let th = v.theme()
     let row = state.rows[tab_index]
+    let marked = is_marked(state, state.tabs[tab_index].id)
     let hover_bg = if selected { tui.Color.default() } else { th.overlay }
     v.indexed(tab_index) { mut v =>
         v.row_keyed("row", width: .Fill, height: .fixed(1), gap: 1, padding: .x(1), selected: selected, hover_background: hover_bg) { mut v =>
             v.text(if selected { "▸" } else { " " }, width: .fixed(1), height: .fixed(1), foreground: th.accent.foreground, bold: true)
+            v.text(if marked { "●" } else { " " }, width: .fixed(1), height: .fixed(1), foreground: th.accent.foreground, bold: true)
             v.text(row.index_label, width: .fixed(4), height: .fixed(1), foreground: if selected { th.text.foreground } else { th.quiet.foreground }, align: .End)
             v.text(row.title, width: .Fill, height: .fixed(1), cut: .Right, foreground: th.text.foreground, bold: selected)
             if cols.show_domain {
@@ -237,7 +246,7 @@ priv fn key_hint(mut v: tui.View<Msg>, key: str, label: str, th: tui.Theme) {
 
 priv fn draw_footer(mut v: tui.View<Msg>, state: AppState) {
     let th = v.theme()
-    v.row_keyed("shortcuts", width: .Fill, height: .fixed(1), background: th.sunken, padding: .x(1), gap: 2, clip: true) { mut v =>
+    v.row_keyed("shortcuts", width: .Fill, height: .fixed(1), background: th.sunken, padding: .x(1), gap: 1, clip: true) { mut v =>
         if state.searching {
             key_hint(mut v, "type", "filter", th)
             key_hint(mut v, "↑/↓", "move", th)
@@ -248,6 +257,15 @@ priv fn draw_footer(mut v: tui.View<Msg>, state: AppState) {
             key_hint(mut v, "?", "close help", th)
             key_hint(mut v, "Esc", "close help", th)
             key_hint(mut v, "q", "quit", th)
+        } else if state.move_open {
+            key_hint(mut v, "j/k ↑↓", "choose", th)
+            key_hint(mut v, "Enter", "move", th)
+            key_hint(mut v, "Esc", "cancel", th)
+            key_hint(mut v, "q", "quit", th)
+        } else if state.confirm_open {
+            key_hint(mut v, "Enter", "confirm close", th)
+            key_hint(mut v, "Esc", "cancel", th)
+            key_hint(mut v, "q", "quit", th)
         } else if state.query.len() > 0 {
             key_hint(mut v, "j/k ↑↓", "move", th)
             key_hint(mut v, "/", "edit", th)
@@ -256,11 +274,38 @@ priv fn draw_footer(mut v: tui.View<Msg>, state: AppState) {
             key_hint(mut v, "?", "help", th)
             key_hint(mut v, "q", "quit", th)
         } else {
-            key_hint(mut v, "j/k ↑↓", "move", th)
+            key_hint(mut v, "j/k", "move", th)
             key_hint(mut v, "/", "search", th)
+            key_hint(mut v, "Enter", "open", th)
+            key_hint(mut v, "x", "close", th)
+            key_hint(mut v, "p", "pin", th)
+            key_hint(mut v, "m", "move", th)
+            key_hint(mut v, "s", "sleep", th)
+            key_hint(mut v, "w", "wake", th)
+            key_hint(mut v, "Space", "mark", th)
             key_hint(mut v, "n", "sort", th)
             key_hint(mut v, "?", "help", th)
             key_hint(mut v, "q", "quit", th)
+        }
+    }
+}
+
+priv fn draw_status(mut v: tui.View<Msg>, state: AppState) {
+    let th = v.theme()
+    let width = v.width()
+    let (mark, fg) = match state.status_kind {
+        .Info => ("•", th.accent.foreground)
+        .Pending => ("…", th.warn.foreground)
+        .Success => ("✓", th.ok.foreground)
+        .Warning => ("!", th.warn.foreground)
+        .Error => ("✗", th.danger.foreground)
+    }
+    v.row_keyed("status", width: .Fill, height: .fixed(1), background: th.raised, padding: .x(1), gap: 1) { mut v =>
+        v.text(mark, width: .fixed(1), height: .fixed(1), foreground: fg, bold: true)
+        v.text(state.status_message, width: .Fill, height: .fixed(1), cut: .Right, foreground: fg, bold: state.status_kind is .Error || state.status_kind is .Pending)
+        if width >= 76u16 && state.pending.len() > 0u64 {
+            let pending_label = "pending ${state.pending.len()}"
+            v.text(pending_label, width: .fixed(12), height: .fixed(1), foreground: th.quiet.foreground, align: .End)
         }
     }
 }
@@ -276,7 +321,7 @@ priv fn draw_help(mut v: tui.View<Msg>) {
     let th = v.theme()
     let width = v.width()
     let total_rows = v.height()
-    let panel_h = std.num.min<u16>(11u16, total_rows)
+    let panel_h = std.num.min<u16>(20u16, total_rows)
     let content_rows = if panel_h > 2u16 { (panel_h - 2u16).to_u64() } else { 0u64 }
     let panel_w = if width >= 72u16 {
         64u16
@@ -308,19 +353,140 @@ priv fn draw_help(mut v: tui.View<Msg>) {
             draw_help_line(mut v, "k / ↑", "Move selection up", th)
         }
         if content_rows >= 5u64 {
-            draw_help_line(mut v, "/", "Search title, domain, or status", th)
+            draw_help_line(mut v, "Enter", "Activate selected tab", th)
         }
         if content_rows >= 6u64 {
-            draw_help_line(mut v, "Esc", "Clear search, close help, or exit", th)
+            draw_help_line(mut v, "x", "Close selected tab or marked tabs", th)
         }
         if content_rows >= 7u64 {
-            draw_help_line(mut v, "n", "Cycle sort by name", th)
+            draw_help_line(mut v, "p", "Pin or unpin selected tab", th)
         }
         if content_rows >= 8u64 {
-            draw_help_line(mut v, "?", "Toggle this help", th)
+            draw_help_line(mut v, "m", "Move tab to another window", th)
         }
         if content_rows >= 9u64 {
+            draw_help_line(mut v, "s", "Discard eligible selected tab", th)
+        }
+        if content_rows >= 10u64 {
+            draw_help_line(mut v, "w", "Wake discarded selected tab", th)
+        }
+        if content_rows >= 11u64 {
+            draw_help_line(mut v, "Space", "Toggle multi-selection", th)
+        }
+        if content_rows >= 12u64 {
+            draw_help_line(mut v, "Esc", "Cancel interaction or clear selection", th)
+        }
+        if content_rows >= 13u64 {
+            draw_help_line(mut v, "/", "Search title, domain, or status", th)
+        }
+        if content_rows >= 14u64 {
+            draw_help_line(mut v, "n", "Cycle sort by name", th)
+        }
+        if content_rows >= 15u64 {
+            draw_help_line(mut v, "?", "Toggle this help", th)
+        }
+        if content_rows >= 16u64 {
             draw_help_line(mut v, "q", "Quit BloodyTabs", th)
+        }
+    }
+}
+
+priv fn draw_move_overlay(mut v: tui.View<Msg>, state: AppState) {
+    let th = v.theme()
+    let width = v.width()
+    let total_rows = v.height()
+    let panel_w = if width >= 72u16 {
+        64u16
+    } else if width >= 20u16 {
+        width - 4u16
+    } else {
+        width
+    }
+    let desired_content = 3u64 + state.move_targets.len()
+    let max_content = if total_rows > 2u16 { (total_rows - 2u16).to_u64() } else { 0u64 }
+    let content_target = std.num.min<u64>(desired_content, max_content)
+    let panel_h = if content_target + 2u64 <= total_rows.to_u64() {
+        (content_target + 2u64).to_u16()
+    } else {
+        total_rows
+    }
+    let content_rows = if panel_h > 2u16 { (panel_h - 2u16).to_u64() } else { 0u64 }
+    let panel_h = std.num.max<u16>(panel_h, std.num.min<u16>(4u16, total_rows))
+    v.overlay("move_picker", tui.Overlay {
+        width: .fixed(panel_w)
+        height: .fixed(panel_h)
+        background: th.overlay
+        border: .Rounded
+        border_color: th.border_focus
+        padding: .x(2)
+        anchor: .Center
+        backdrop_alpha: 120u8
+    }) { mut v =>
+        if content_rows >= 1u64 {
+            v.text("Move tab to window", foreground: th.accent.foreground, bold: true)
+        }
+        if content_rows >= 2u64 {
+            let source = "Tab: ${state.move_source_title}"
+            v.text(source, width: .Fill, height: .fixed(1), cut: .Right, foreground: th.quiet.foreground)
+        }
+        if content_rows >= 3u64 {
+            v.divider(foreground: th.border)
+        }
+        let list_rows = if content_rows > 3u64 { content_rows - 3u64 } else { 0u64 }
+        if list_rows > 0u64 {
+            let n = state.move_targets.len()
+            let start = scroll_start(state.move_selected, n, list_rows)
+            let end = std.num.min<u64>(start + list_rows, n)
+            for pos in start..end {
+                let target = state.move_targets[pos]
+                let chosen = pos == state.move_selected
+                v.row_keyed("move_target", width: .Fill, height: .fixed(1), padding: .x(1), gap: 1, background: if chosen { th.selected } else { th.overlay }) { mut v =>
+                    v.text(if chosen { "▸" } else { " " }, width: .fixed(1), height: .fixed(1), foreground: th.accent.foreground, bold: true)
+                    v.text(target.label, width: .Fill, height: .fixed(1), cut: .Right, foreground: if chosen { th.text.foreground } else { th.text.foreground }, bold: chosen)
+                }
+            }
+        }
+    }
+}
+
+priv fn draw_confirm_overlay(mut v: tui.View<Msg>, state: AppState) {
+    let th = v.theme()
+    let width = v.width()
+    let total_rows = v.height()
+    let panel_w = if width >= 66u16 {
+        54u16
+    } else if width >= 20u16 {
+        width - 4u16
+    } else {
+        width
+    }
+    let panel_h = std.num.min<u16>(8u16, total_rows)
+    let content_rows = if panel_h > 2u16 { (panel_h - 2u16).to_u64() } else { 0u64 }
+    let count = state.confirm_ids.len()
+    v.overlay("confirm_close", tui.Overlay {
+        width: .fixed(panel_w)
+        height: .fixed(panel_h)
+        background: th.overlay
+        border: .Rounded
+        border_color: th.warn.foreground
+        padding: .x(2)
+        anchor: .Center
+        backdrop_alpha: 120u8
+    }) { mut v =>
+        if content_rows >= 1u64 {
+            let margin = ""
+            let title = "Close ${count} selected tabs?"
+            let _ = margin
+            v.text(title, foreground: th.warn.foreground, bold: true)
+        }
+        if content_rows >= 2u64 {
+            v.divider(foreground: th.border)
+        }
+        if content_rows >= 3u64 {
+            v.text("This closes the selected tabs in the browser.", width: .Fill, height: .fixed(1), cut: .Right, foreground: th.text.foreground)
+        }
+        if content_rows >= 4u64 {
+            v.text("Enter confirm  ·  Esc cancel", foreground: th.quiet.foreground)
         }
     }
 }
@@ -334,10 +500,12 @@ pub fn draw(mut v: tui.View<Msg>, state: AppState) {
     let show_summary = total_rows >= 11u16
     let show_table_header = total_rows >= 5u16
     let show_footer = total_rows >= 6u16
+    let show_status = state.status_message.len() > 0u64 && total_rows >= 8u16
     let fixed: u16 = (if show_header { 1u16 } else { 0u16 })
         + (if show_search { 1u16 } else { 0u16 })
         + (if show_summary { 1u16 } else { 0u16 })
         + (if show_table_header { 1u16 } else { 0u16 })
+        + (if show_status { 1u16 } else { 0u16 })
         + (if show_footer { 1u16 } else { 0u16 })
     let body_rows = if total_rows > fixed { (total_rows - fixed).to_u64() } else { 0u64 }
     let cols = columns_for(width)
@@ -358,9 +526,18 @@ pub fn draw(mut v: tui.View<Msg>, state: AppState) {
         if body_rows > 0u64 {
             draw_body(mut v, state, body_rows, cols)
         }
+        if show_status {
+            draw_status(mut v, state)
+        }
         if show_footer {
             draw_footer(mut v, state)
         }
+    }
+    if state.move_open && total_rows >= 5u16 {
+        draw_move_overlay(mut v, state)
+    }
+    if state.confirm_open && total_rows >= 5u16 {
+        draw_confirm_overlay(mut v, state)
     }
     if state.help_visible && total_rows >= 5u16 {
         draw_help(mut v)
@@ -405,10 +582,30 @@ pub fn handle_msg(mut state: AppState, msg: Msg) -> tui.Action {
         .AdapterFrame(body) => if apply_adapter_frame(mut state, body) { .Redraw } else { .None }
         .AdapterDisconnected => if mark_adapter_disconnected(mut state) { .Redraw } else { .None }
         .AdapterError(detail) => {
-            state.last_error = .Some(ProtocolError { code: .InvalidMessage, message: detail.clone() })
+            let error = ProtocolError { code: .InvalidMessage, message: detail.clone() }
+            state.last_error = .Some(error)
+            set_status(mut state, .Error, "Adapter error: ${detail}")
             .Redraw
         }
+        .Tick(now_ms) => if tick_operations(mut state, now_ms) { .Redraw } else { .None }
     }
+}
+
+priv fn selected_ids_for_action(state: AppState) -> Vec<str> {
+    let ids: Vec<str> = Vec.with_capacity<str>(4u64)
+    if state.marked.len() > 0u64 {
+        for id in state.marked {
+            if find_tab_index(state, id).is_some() {
+                ids.push(id.clone())
+            }
+        }
+        return ids
+    }
+    match selected_tab_id(state) {
+        .Some(id) => ids.push(id)
+        .None => ()
+    }
+    ids
 }
 
 pub fn handle_key(mut state: AppState, ev: terminal.Event) -> tui.Action {
@@ -457,6 +654,35 @@ pub fn handle_key(mut state: AppState, ev: terminal.Event) -> tui.Action {
         } else {
             .None
         }
+    } else if state.move_open {
+        if key_is(ev, terminal.KEY_ESCAPE) {
+            close_move_overlay(mut state)
+            set_status(mut state, .Info, "Move cancelled")
+            .Redraw
+        } else if key_is(ev, 'j') || key_is(ev, terminal.KEY_DOWN) {
+            if move_overlay_move(mut state, 1i64) { .Redraw } else { .None }
+        } else if key_is(ev, 'k') || key_is(ev, terminal.KEY_UP) {
+            if move_overlay_move(mut state, -1i64) { .Redraw } else { .None }
+        } else if key_is(ev, terminal.KEY_ENTER) {
+            confirm_move_overlay(mut state)
+            .Redraw
+        } else if key_is(ev, 'q') {
+            .Quit
+        } else {
+            .None
+        }
+    } else if state.confirm_open {
+        if key_is(ev, terminal.KEY_ESCAPE) {
+            cancel_close_confirmation(mut state)
+            .Redraw
+        } else if key_is(ev, terminal.KEY_ENTER) {
+            confirm_close_confirmation(mut state)
+            .Redraw
+        } else if key_is(ev, 'q') {
+            .Quit
+        } else {
+            .None
+        }
     } else if symbol_key_is(ev, '?') {
         state.help_visible = true
         .Redraw
@@ -466,6 +692,10 @@ pub fn handle_key(mut state: AppState, ev: terminal.Event) -> tui.Action {
     } else if key_is(ev, terminal.KEY_ESCAPE) {
         if state.query.len() > 0 {
             clear_search(mut state)
+            .Redraw
+        } else if state.marked.len() > 0 {
+            let _ = clear_marked(mut state)
+            set_status(mut state, .Info, "Selection cleared")
             .Redraw
         } else {
             .Quit
@@ -479,6 +709,41 @@ pub fn handle_key(mut state: AppState, ev: terminal.Event) -> tui.Action {
         if move_selection(mut state, 1i64) { .Redraw } else { .None }
     } else if key_is(ev, 'k') || key_is(ev, terminal.KEY_UP) {
         if move_selection(mut state, -1i64) { .Redraw } else { .None }
+    } else if key_is(ev, terminal.KEY_ENTER) {
+        dispatch_activate(mut state, false)
+        .Redraw
+    } else if key_is(ev, 'x') {
+        let ids = selected_ids_for_action(state)
+        if state.marked.len() > 1u64 && ids.len() > 1u64 {
+            open_close_confirmation(mut state, ids)
+        } else {
+            dispatch_close_tabs(mut state, ids)
+        }
+        .Redraw
+    } else if key_is(ev, 'p') {
+        let ids = selected_ids_for_action(state)
+        if state.marked.len() > 0u64 {
+            match bulk_pin_target(state, ids) {
+                .Some(target) => { let _ = dispatch_pin_tabs(mut state, ids, .Some(target)); }
+                .None => set_status(mut state, .Error, "No selected tabs")
+            }
+        } else {
+            let _ = dispatch_pin_tabs(mut state, ids, .None)
+        }
+        .Redraw
+    } else if key_is(ev, 'm') {
+        open_move_overlay(mut state)
+        .Redraw
+    } else if key_is(ev, 's') {
+        let ids = selected_ids_for_action(state)
+        dispatch_discard_tabs(mut state, ids)
+        .Redraw
+    } else if key_is(ev, 'w') {
+        dispatch_activate(mut state, true)
+        .Redraw
+    } else if key_is(ev, ' ') {
+        toggle_mark_selected(mut state)
+        .Redraw
     } else {
         .None
     }

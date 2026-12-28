@@ -1,0 +1,99 @@
+namespace bloodytabs
+
+pub const RUNTIME_TICK_INTERVAL_MS: u64 = 200u64
+priv const MOCK_WORKER_WAIT_NS: u64 = 50_000_000u64
+
+priv fn emit_mock_message(
+    sink: std.sync.Sink<Msg>,
+    waker: terminal.Waker,
+    move message: Msg,
+) -> bool needs { terminal.TermWakeSys } {
+    let sent = match sink.send(move message) {
+        .Ok(()) => true
+        .Err(_) => false
+    }
+    if sent {
+        let _ = waker.wake()
+    }
+    sent
+}
+
+priv fn drain_mock_transport(
+    mut transport: MockTransport,
+    sink: std.sync.Sink<Msg>,
+    waker: terminal.Waker,
+) -> bool needs { terminal.TermWakeSys } {
+    while true {
+        match transport.poll_to_app() {
+            .Some(envelope) => {
+                let text = encode_message(envelope)
+                if !emit_mock_message(sink, waker, .AdapterFrame(text)) {
+                    return false
+                }
+            }
+            .None => break
+        }
+    }
+    true
+}
+
+/// Deterministic mock adapter driver for `bloodytabs --mock`. Commands and
+/// events travel through the same JSON protocol boundary as Chromium mode.
+pub fn mock_worker(
+    out_ch: std.sync.Channel<str>,
+    sink: std.sync.Sink<Msg>,
+    waker: terminal.Waker,
+    stop_flag: std.sync.Atomic<bool>,
+) -> u8 needs { terminal.TermWakeSys, std.sys.Clock } {
+    let transport = MockTransport.new_default()
+    let _ = transport.connect()
+    let last_tick_ms = 0u64
+    let running = true
+    while running && stop_flag.load(std.sync.Ordering.Relaxed) == false {
+        let now_ms = std.sys.Clock.now() / 1_000_000u64
+        transport.advance_to(now_ms)
+        if !drain_mock_transport(mut transport, sink, waker) {
+            break
+        }
+        if now_ms >= last_tick_ms + RUNTIME_TICK_INTERVAL_MS {
+            last_tick_ms = now_ms
+            if !emit_mock_message(sink, waker, .Tick(now_ms)) {
+                break
+            }
+        }
+        let waited = std.sync.Channel.recv_timeout(out_ch, MOCK_WORKER_WAIT_NS)
+        match move waited {
+            .Ok(text) => {
+                match decode_message(text) {
+                    .Ok(envelope) => {
+                        match transport.send_from_app(move envelope) {
+                            .Ok(()) => ()
+                            .Err(error) => {
+                                let detail = error.message.clone()
+                                if !emit_mock_message(sink, waker, .AdapterError(detail)) {
+                                    break
+                                }
+                            }
+                        }
+                    }
+                    .Err(issue) => {
+                        let error = decode_error_to_protocol(move issue)
+                        if !emit_mock_message(sink, waker, .AdapterError(error.message)) {
+                            break
+                        }
+                    }
+                }
+                let now_after = std.sys.Clock.now() / 1_000_000u64
+                transport.advance_to(now_after)
+                if !drain_mock_transport(mut transport, sink, waker) {
+                    break
+                }
+            }
+            .Err(error) => match error {
+                .Timeout => ()
+                .Closed => running = false
+            }
+        }
+    }
+    0u8
+}

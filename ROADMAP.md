@@ -32,8 +32,8 @@ The application must manage real browser tabs, not just display information.
 | 1         | Native Blood TUI foundation                   | COMPLETE |
 | 2         | Browser protocol and mock adapter             | COMPLETE |
 | 3         | Chromium extension and native bridge          | COMPLETE |
-| 4         | Real tab management operations                | NEXT     |
-| 5         | Search, sorting and advanced interaction      | PLANNED  |
+| 4         | Real tab management operations                | COMPLETE |
+| 5         | Search, sorting and advanced interaction      | NEXT     |
 | 6         | Resource monitoring                           | PLANNED  |
 | 7         | Firefox integration                           | PLANNED  |
 | 8         | Cross-platform launcher and focus integration | PLANNED  |
@@ -388,7 +388,7 @@ Commit message:
 
 # Milestone 4 — Real Tab Management Operations
 
-**Status: PLANNED**
+**Status: COMPLETE**
 
 ### Objective
 
@@ -431,15 +431,58 @@ Before discarding tabs:
 
 Manual user actions should be distinguishable from automatic policies.
 
+### Implemented
+
+- Asynchronous command lifecycle with unique request IDs, pending-operation
+  tracking, request timeouts, correlation with `command_response`, and
+  confirmation from authoritative browser events or fresh snapshots.
+- Enter activation + window focus, `x` close, `p` pin/unpin, `s` safe discard,
+  `w` wake-via-activation, `m` destination-window picker, Space stable-ID
+  multi-selection, and Esc cancel/clear behavior.
+- Bulk close with confirmation, bulk pin/unpin, and bulk discard with aggregate
+  success/failure/skipped counts. Partial failures do not abort other tabs.
+- Capability checks before sending commands; concise TUI status feedback for
+  pending, confirming, success, failure, skipped, selection count, and overlays.
+- Safe discard guards for active, audible, loading, and already-discarded tabs
+  in both the Blood core and the Chromium extension.
+- Chromium `tab_replaced` v1 event (emitted from `tabs.onReplaced`) to remap
+  selection, marks, and pending operations when Chromium changes a tab ID on
+  discard (observed in Chromium 159 and documented in `docs/PROTOCOL.md`).
+- Mock adapter support for deterministic response/event ordering, per-tab
+  failures, discard safety, move validation, wake state updates, and a
+  background mock worker using the same JSON protocol boundary as Chromium.
+- Updated help overlay, responsive footer hints, move picker, confirmation
+  overlay, status line, and selection indicator.
+- Bulk move, Firefox, resource metrics, and cross-platform launcher work remain
+  in later milestones.
+
+### Verified
+
+- Blood compiler: 0.0.23; Chromium 159 on Arch Linux x86-64.
+- `blood pkg lock --offline`
+- `blood check` — ok.
+- `blood test` — 62 tests passed, 0 failed.
+- `blood lint` — 0 findings.
+- `blood build` and `blood build bloodytabs.host.main -o bloodytabs-host`.
+- Native host pipe smoke test passed.
+- Mock PTY operations smoke test passed (keys → protocol → mock worker →
+  status/list updates → terminal restoration).
+- Real Chromium adapter smoke test passed activation, pin/unpin, discard with
+  tab-ID replacement, wake, cross-window move, close, stale-ID errors, and
+  reconnect.
+- Real Chromium TUI operations PTY test passed activation, pin/unpin, discard,
+  wake, single close, bulk selection confirmation/close, actual browser target
+  verification, and terminal restoration.
+
 ### Completion criteria
 
-- [ ] All supported single-tab operations work.
-- [ ] Multi-selection works.
-- [ ] Bulk operations work safely.
-- [ ] Browser responses update the TUI.
-- [ ] Failed operations show useful feedback.
-- [ ] Tests cover command success and failure.
-- [ ] Git commit created.
+- [x] All supported single-tab operations work.
+- [x] Multi-selection works.
+- [x] Bulk operations work safely.
+- [x] Browser responses update the TUI.
+- [x] Failed operations show useful feedback.
+- [x] Tests cover command success and failure.
+- [x] Git commit created.
 
 ---
 

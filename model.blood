@@ -13,6 +13,7 @@ pub enum Msg {
     AdapterFrame(str)
     AdapterDisconnected
     AdapterError(str)
+    Tick(u64)
 }
 
 @derive(Copy, Eq, Show)
@@ -62,6 +63,23 @@ pub struct AppState {
     pub last_error: Option<ProtocolError>,
     pub adapter_badge: str,
     pub source_label: str,
+    pub now_ms: u64,
+    pub tracker: RequestTracker,
+    pub pending: Vec<PendingOp>,
+    pub outbound: Vec<Envelope>,
+    pub batches: Vec<BulkBatch>,
+    pub next_batch_id: u64,
+    pub marked: Vec<str>,
+    pub move_open: bool,
+    pub move_source_id: str,
+    pub move_source_title: str,
+    pub move_source_window: str,
+    pub move_targets: Vec<MoveTarget>,
+    pub move_selected: u64,
+    pub confirm_open: bool,
+    pub confirm_ids: Vec<str>,
+    pub status_message: str,
+    pub status_kind: StatusKind,
 }
 
 pub fn AppState.new() -> AppState {
@@ -89,6 +107,23 @@ pub fn AppState.new() -> AppState {
         last_error: .None
         adapter_badge: "MOCK DATA"
         source_label: "mock fixture"
+        now_ms: 0u64
+        tracker: request_tracker_new(DEFAULT_COMMAND_TIMEOUT_MS)
+        pending: Vec.with_capacity<PendingOp>(8u64)
+        outbound: Vec.with_capacity<Envelope>(8u64)
+        batches: Vec.with_capacity<BulkBatch>(4u64)
+        next_batch_id: 1u64
+        marked: Vec.with_capacity<str>(8u64)
+        move_open: false
+        move_source_id: ""
+        move_source_title: ""
+        move_source_window: ""
+        move_targets: Vec.with_capacity<MoveTarget>(4u64)
+        move_selected: 0u64
+        confirm_open: false
+        confirm_ids: Vec.with_capacity<str>(8u64)
+        status_message: ""
+        status_kind: .Info
     }
     state
 }
@@ -348,6 +383,12 @@ priv fn update_tabs_label(mut state: AppState) {
 }
 
 pub fn sync_selection(mut state: AppState) {
+    if state.tabs.len() == 0 {
+        state.selected = 0u64
+        state.selected_id = ""
+        state.selected_slot = 0u64
+        return
+    }
     if state.visible.len() == 0 {
         state.selected_slot = 0
         return
@@ -364,8 +405,9 @@ pub fn sync_selection(mut state: AppState) {
         }
         .None => ()
     }
-    state.selected_slot = 0
-    state.selected = state.visible[0]
+    let max_slot = state.visible.len() - 1u64
+    state.selected_slot = std.num.min<u64>(state.selected_slot, max_slot)
+    state.selected = state.visible[state.selected_slot]
     state.selected_id = state.tabs[state.selected].id.clone()
 }
 
@@ -461,9 +503,27 @@ pub fn apply_adapter_frame(mut state: AppState, body: str) -> bool {
     }
 }
 
+priv fn close_interaction_overlays(mut state: AppState) {
+    if state.move_open {
+        close_move_overlay(mut state)
+    }
+    if state.confirm_open {
+        state.confirm_open = false
+        state.confirm_ids.clear()
+    }
+}
+
 pub fn mark_adapter_disconnected(mut state: AppState) -> bool {
+    let had_pending = state.pending.len() > 0u64
     state.connected = false
     state.connection_label = "disconnected"
+    close_interaction_overlays(mut state)
+    if had_pending {
+        fail_all_pending(mut state, "browser disconnected before operation completed")
+    } else {
+        state.outbound.clear()
+        set_status(mut state, .Info, "Browser disconnected")
+    }
     true
 }
 
@@ -475,6 +535,13 @@ priv fn clear_tabs(mut state: AppState) {
     state.selected_id = ""
     state.selected_slot = 0u64
     state.tabs_label = "0 tabs"
+    state.marked.clear()
+    close_interaction_overlays(mut state)
+}
+
+priv fn refresh_move_targets_after_tabs(mut state: AppState) {
+    prune_marked(mut state)
+    refresh_move_targets(mut state)
 }
 
 /// Applies one adapter envelope to the browser-independent core model.
@@ -488,7 +555,9 @@ pub fn apply_envelope(mut state: AppState, move envelope: Envelope) -> bool {
         })
         return true
     }
+    let request_id = envelope.request_id
     let Envelope { error, payload, .. } = envelope
+    let envelope_error = error.clone()
     match error {
         .Some(err) => state.last_error = .Some(err)
         .None => ()
@@ -496,6 +565,9 @@ pub fn apply_envelope(mut state: AppState, move envelope: Envelope) -> bool {
     match move payload {
         .BrowserConnected { browser_id, browser_name, adapter_name, capabilities } => {
             if state.browser_id.len() > 0 && state.browser_id != browser_id {
+                if state.pending.len() > 0u64 {
+                    fail_all_pending(mut state, "browser restarted before operation completed")
+                }
                 clear_tabs(mut state)
             }
             state.connected = true
@@ -515,6 +587,9 @@ pub fn apply_envelope(mut state: AppState, move envelope: Envelope) -> bool {
             state.tabs = move tabs
             refresh_rows(mut state)
             rebuild_visible(mut state)
+            prune_marked(mut state)
+            reconcile_snapshot_pending(mut state)
+            refresh_move_targets(mut state)
             true
         }
         .TabCreated { tab } => {
@@ -527,6 +602,7 @@ pub fn apply_envelope(mut state: AppState, move envelope: Envelope) -> bool {
             state.tabs.push(tab)
             refresh_rows(mut state)
             rebuild_visible(mut state)
+            refresh_move_targets_after_tabs(mut state)
             true
         }
         .TabUpdated { tab } => {
@@ -540,6 +616,8 @@ pub fn apply_envelope(mut state: AppState, move envelope: Envelope) -> bool {
             state.tabs[index] = tab
             refresh_rows(mut state)
             rebuild_visible(mut state)
+            confirm_events(mut state)
+            refresh_move_targets_after_tabs(mut state)
             true
         }
         .TabActivated { tab_id, window_id } => {
@@ -548,9 +626,11 @@ pub fn apply_envelope(mut state: AppState, move envelope: Envelope) -> bool {
                     state.tabs[i].active = .Some(state.tabs[i].id == tab_id)
                 }
             }
-            state.focused_window = .Some(window_id)
+            state.focused_window = .Some(window_id.clone())
             refresh_rows(mut state)
             rebuild_visible(mut state)
+            confirm_events(mut state)
+            refresh_move_targets_after_tabs(mut state)
             true
         }
         .TabClosed { tab_id } => {
@@ -561,6 +641,43 @@ pub fn apply_envelope(mut state: AppState, move envelope: Envelope) -> bool {
             let _ = state.tabs.remove(index) ?? Tab { id: "", browser_id: "", window_id: "" }
             refresh_rows(mut state)
             rebuild_visible(mut state)
+            confirm_tab_closed(mut state, tab_id)
+            refresh_move_targets_after_tabs(mut state)
+            true
+        }
+        .TabReplaced { old_tab_id, new_tab_id } => {
+            let found = match find_tab_by_id(state.tabs, old_tab_id) {
+                .Some(found) => found
+                .None => return false
+            }
+            if find_tab_by_id(state.tabs, new_tab_id).is_some() {
+                return false
+            }
+            state.tabs[found].id = new_tab_id.clone()
+            if state.selected_id == old_tab_id {
+                state.selected_id = new_tab_id.clone()
+            }
+            for i in 0..state.marked.len() {
+                if state.marked[i] == old_tab_id {
+                    state.marked[i] = new_tab_id.clone()
+                }
+            }
+            for i in 0..state.pending.len() {
+                if state.pending[i].tab_id == old_tab_id {
+                    state.pending[i].tab_id = new_tab_id.clone()
+                }
+            }
+            if state.move_source_id == old_tab_id {
+                state.move_source_id = new_tab_id.clone()
+            }
+            for i in 0..state.confirm_ids.len() {
+                if state.confirm_ids[i] == old_tab_id {
+                    state.confirm_ids[i] = new_tab_id.clone()
+                }
+            }
+            refresh_rows(mut state)
+            rebuild_visible(mut state)
+            confirm_events(mut state)
             true
         }
         .TabMoved { tab_id, window_id, index } => {
@@ -568,10 +685,70 @@ pub fn apply_envelope(mut state: AppState, move envelope: Envelope) -> bool {
                 .Some(found) => found
                 .None => return false
             }
+            let old_window = state.tabs[found].window_id.clone()
+            let old_index = state.tabs[found].index
+            if old_window != window_id {
+                match old_index {
+                    .Some(old_i) => {
+                        for i in 0..state.tabs.len() {
+                            if i != found && state.tabs[i].window_id == old_window {
+                                match state.tabs[i].index {
+                                    .Some(pos) => if pos > old_i {
+                                        state.tabs[i].index = .Some(pos - 1u64)
+                                    }
+                                    .None => ()
+                                }
+                            }
+                        }
+                    }
+                    .None => ()
+                }
+                for i in 0..state.tabs.len() {
+                    if i != found && state.tabs[i].window_id == window_id {
+                        match state.tabs[i].index {
+                            .Some(pos) => if pos >= index {
+                                state.tabs[i].index = .Some(pos + 1u64)
+                            }
+                            .None => ()
+                        }
+                    }
+                }
+            } else {
+                match old_index {
+                    .Some(old_i) => {
+                        if index > old_i {
+                            for i in 0..state.tabs.len() {
+                                if i != found && state.tabs[i].window_id == window_id {
+                                    match state.tabs[i].index {
+                                        .Some(pos) => if pos > old_i && pos <= index {
+                                            state.tabs[i].index = .Some(pos - 1u64)
+                                        }
+                                        .None => ()
+                                    }
+                                }
+                            }
+                        } else if index < old_i {
+                            for i in 0..state.tabs.len() {
+                                if i != found && state.tabs[i].window_id == window_id {
+                                    match state.tabs[i].index {
+                                        .Some(pos) => if pos >= index && pos < old_i {
+                                            state.tabs[i].index = .Some(pos + 1u64)
+                                        }
+                                        .None => ()
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    .None => ()
+                }
+            }
             state.tabs[found].window_id = window_id
             state.tabs[found].index = .Some(index)
             refresh_rows(mut state)
             rebuild_visible(mut state)
+            confirm_events(mut state)
+            refresh_move_targets_after_tabs(mut state)
             true
         }
         .TabPinned { tab_id, pinned } => {
@@ -582,6 +759,7 @@ pub fn apply_envelope(mut state: AppState, move envelope: Envelope) -> bool {
             state.tabs[found].pinned = .Some(pinned)
             refresh_rows(mut state)
             rebuild_visible(mut state)
+            confirm_events(mut state)
             true
         }
         .TabDiscarded { tab_id, discarded } => {
@@ -592,6 +770,7 @@ pub fn apply_envelope(mut state: AppState, move envelope: Envelope) -> bool {
             state.tabs[found].discarded = .Some(discarded)
             refresh_rows(mut state)
             rebuild_visible(mut state)
+            confirm_events(mut state)
             true
         }
         .WindowFocused { window_id } => {
@@ -608,18 +787,31 @@ pub fn apply_envelope(mut state: AppState, move envelope: Envelope) -> bool {
             rebuild_visible(mut state)
             true
         }
-        .Disconnected { reason: _, detail: _ } => {
+        .Disconnected { reason: _, detail } => {
+            let had_pending = state.pending.len() > 0u64
             state.connected = false
             state.connection_label = "disconnected"
+            close_interaction_overlays(mut state)
+            if had_pending {
+                let detail_text = match detail {
+                    .Some(text) => text.clone()
+                    .None => "browser disconnected before operation completed"
+                }
+                fail_all_pending(mut state, detail_text)
+            } else {
+                state.outbound.clear()
+                set_status(mut state, .Info, "Browser disconnected")
+            }
             true
         }
         .Error { error } => {
-            state.last_error = .Some(error)
+            apply_protocol_error(mut state, request_id, error)
             true
         }
-        .CommandResponse { ok, message: _ } => {
-            if ok {
-                state.last_error = .None
+        .CommandResponse { ok, message } => {
+            match request_id {
+                .Some(id) => apply_command_response(mut state, id, ok, message, envelope_error)
+                .None => ()
             }
             true
         }

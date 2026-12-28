@@ -34,24 +34,42 @@ priv fn wants_help(args: Vec<str>) -> bool {
     false
 }
 
-priv fn build_mock_state() -> AppState {
-    let transport = MockTransport.new_default()
-    let _ = transport.connect()
-    let state = AppState.new()
-    while true {
-        match transport.poll_raw_to_app() {
-            .Some(text) => match decode_message(text) {
-                .Ok(envelope) => {
-                    let _ = apply_envelope(mut state, move envelope)
-                }
-                .Err(issue) => {
-                    state.last_error = .Some(decode_error_to_protocol(move issue))
-                }
-            }
-            .None => break
+priv fn initial_state(mode: AdapterMode, now_ms: u64) -> AppState {
+    let initial = AppState.new()
+    initial.now_ms = now_ms
+    match mode {
+        .Mock => {
+            initial.adapter_badge = "MOCK DATA"
+            initial.source_label = "mock fixture"
+            initial.connection_label = "offline"
+        }
+        .Chromium => {
+            initial.adapter_badge = "CHROMIUM"
+            initial.source_label = "chromium adapter"
+            initial.connection_label = "offline"
         }
     }
-    state
+    initial
+}
+
+priv fn flush_outbound_plain(mut state: AppState, sink: std.sync.Sink<str>) -> bool {
+    let sent = false
+    for i in 0..state.outbound.len() {
+        let text = encode_message(state.outbound[i])
+        let _ = sink.try_send(text)
+        sent = true
+    }
+    state.outbound.clear()
+    sent
+}
+
+priv fn wake_worker(wake_tx: std.os.Fd) needs { std.sys.Net } {
+    let _ = try {
+        std.sys.Net.send(wake_tx, b"x")?
+        true
+    } catch {
+        std.sys.IoError { .. } => false
+    }
 }
 
 fn run_app() -> u8 needs {
@@ -60,6 +78,7 @@ fn run_app() -> u8 needs {
     std.sys.Unix,
     std.sys.Net,
     std.sys.Poll,
+    std.sys.Clock,
     std.os.Libc,
     std.os.ExitCleanup,
     terminal.HostSys,
@@ -87,29 +106,49 @@ fn run_app() -> u8 needs {
     defer terminal.WakeChannel.close(move wake)
     let inbox = std.sync.Channel.new<Msg>(64u64)
     defer std.sync.Channel.release(move inbox)
-
-    let state = match mode {
-        .Mock => build_mock_state()
-        .Chromium => {
-            let initial = AppState.new()
-            initial.adapter_badge = "CHROMIUM"
-            initial.source_label = "chromium adapter"
-            initial.connection_label = "offline"
-            initial
-        }
-    }
+    let state = initial_state(mode, std.sys.Clock.now() / 1_000_000u64)
 
     let status = match mode {
-        .Mock => tui.run(
-            mut rt,
-            mut state,
-            config,
-            wake,
-            inbox,
-            { mut s, mut v => draw(mut v, s) },
-            { mut s, move msg => handle_msg(mut s, msg) },
-            { mut s, ev, _ => handle_key(mut s, ev) },
-        )
+        .Mock => {
+            let status_holder = 0i32
+            let stop_flag = std.sync.Atomic.new<bool>(false)
+            let out_ch = std.sync.Channel.unbounded<str>()
+            let out_sink_msg = out_ch.sink()
+            let out_sink_ev = out_ch.sink()
+            scope {
+                let sink = inbox.sink()
+                let waker = wake.waker()
+                let worker = fork {
+                    mock_worker(out_ch, sink, waker, stop_flag)
+                }
+                status_holder = tui.run(
+                    mut rt,
+                    mut state,
+                    config,
+                    wake,
+                    inbox,
+                    { mut s, mut v => draw(mut v, s) },
+                    { mut s, move msg => {
+                        let action = handle_msg(mut s, msg)
+                        let _ = flush_outbound_plain(mut s, out_sink_msg)
+                        action
+                    } },
+                    { mut s, ev, _ => {
+                        let action = handle_key(mut s, ev)
+                        let _ = flush_outbound_plain(mut s, out_sink_ev)
+                        action
+                    } },
+                )
+                std.sync.Channel.close(inbox)
+                stop_flag.store(true, std.sync.Ordering.Release)
+                let _ = std.tasks.Task.join(move worker)
+                std.sync.Sink.release<Msg>(move sink)
+            }
+            std.sync.Channel.release(move out_ch)
+            std.sync.Sink.release(move out_sink_msg)
+            std.sync.Sink.release(move out_sink_ev)
+            status_holder
+        }
         .Chromium => {
             let listener_result = open_listener(socket_path)
             let listener = match listener_result {
@@ -119,13 +158,26 @@ fn run_app() -> u8 needs {
                     return 1u8
                 }
             }
+            let wake_pair: Option<(std.os.Fd, std.os.Fd)> = try {
+                .Some(std.sys.Unix.pair_nonblocking()?)
+            } catch {
+                std.sys.IoError { .. } => .None
+            }
+            let .Some((wake_tx, wake_rx)) = wake_pair else {
+                std.sys.Stdio.eprintln("error: cannot create worker wake channel")
+                std.os.close_quiet(move listener)
+                return 1u8
+            }
             let status_holder = 0i32
             let stop_flag = std.sync.Atomic.new<bool>(false)
+            let out_ch = std.sync.Channel.unbounded<str>()
+            let out_sink_msg = out_ch.sink()
+            let out_sink_ev = out_ch.sink()
             scope {
                 let sink = inbox.sink()
                 let waker = wake.waker()
                 let worker = fork {
-                    chromium_worker(listener, sink, waker, stop_flag)
+                    chromium_worker(listener, out_ch, sink, waker, stop_flag, wake_rx)
                 }
                 status_holder = tui.run(
                     mut rt,
@@ -134,14 +186,32 @@ fn run_app() -> u8 needs {
                     wake,
                     inbox,
                     { mut s, mut v => draw(mut v, s) },
-                    { mut s, move msg => handle_msg(mut s, msg) },
-                    { mut s, ev, _ => handle_key(mut s, ev) },
+                    { mut s, move msg => {
+                        let action = handle_msg(mut s, msg)
+                        if flush_outbound_plain(mut s, out_sink_msg) {
+                            wake_worker(wake_tx)
+                        }
+                        action
+                    } },
+                    { mut s, ev, _ => {
+                        let action = handle_key(mut s, ev)
+                        if flush_outbound_plain(mut s, out_sink_ev) {
+                            wake_worker(wake_tx)
+                        }
+                        action
+                    } },
                 )
                 std.sync.Channel.close(inbox)
                 stop_flag.store(true, std.sync.Ordering.Release)
+                wake_worker(wake_tx)
                 let _ = std.tasks.Task.join(move worker)
                 std.sync.Sink.release<Msg>(move sink)
             }
+            std.sync.Channel.release(move out_ch)
+            std.os.close_quiet(move wake_rx)
+            std.os.close_quiet(move wake_tx)
+            std.sync.Sink.release(move out_sink_msg)
+            std.sync.Sink.release(move out_sink_ev)
             std.os.close_quiet(move listener)
             std.os.unlink_quiet(socket_path)
             status_holder

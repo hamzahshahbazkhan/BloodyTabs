@@ -66,6 +66,7 @@ Message types are snake_case values in `payload.type`.
 | `tab_updated` | `tab` | Full updated tab record. |
 | `tab_activated` | `tab_id`, `window_id` | Tab became active in a window. |
 | `tab_closed` | `tab_id` | Tab was closed. |
+| `tab_replaced` | `old_tab_id`, `new_tab_id` | Browser remapped a tab identifier while preserving the same tab (for example Chromium discarding a tab in Chrome 159). |
 | `tab_moved` | `tab_id`, `window_id`, `index` | Tab moved to a window/index. |
 | `tab_pinned` | `tab_id`, `pinned` | Pin state changed. |
 | `tab_discarded` | `tab_id`, `discarded` | Discard/sleep state changed. |
@@ -197,6 +198,15 @@ Decode classification (`decode_message`):
 - Unknown `payload.type` -> `DecodeError.UnknownMessageType`
 - Missing `request_id` on requests/commands/responses -> `DecodeError.MissingField { field: "request_id" }`
 
+Commands are asynchronous. A successful response alone does not prove that the
+browser accepted or applied the state change; the application keeps an
+operation pending until an authoritative lifecycle event (or fresh snapshot)
+reconciles the desired state. Event-before-response, response-before-event,
+duplicate events, disconnects, and timeouts all resolve the pending operation
+without optimistic tab mutations. `tab_replaced` must be applied to selected,
+multi-selected, and pending-operation identifiers before subsequent events for
+the replacement tab arrive.
+
 The package-internal `RequestTracker` helpers correlate non-blocking requests
 with timeouts:
 
@@ -225,14 +235,19 @@ It supports:
 - Lifecycle emitters: `emit_tab_created`, `emit_tab_updated`, `emit_tab_activated`, `emit_tab_closed`, `emit_tab_moved`, `emit_tab_pinned`, `emit_tab_discarded`, `emit_window_focused`, `emit_metrics_updated`.
 - `disconnect(reason, detail)` -> emits `disconnected` and rejects further sends.
 - `advance(delta_ms)` / `advance_to(now_ms)` -> deterministic virtual clock for delayed responses and timeout tests.
-- `MockOptions`: capabilities override, `response_delay_ms`, and `fail_commands`.
+- `MockOptions`: capabilities override, `response_delay_ms`, `event_delay_ms`,
+  `response_before_event`, `fail_commands`, and per-tab `fail_tab_ids`.
 
-Simulated failures:
+Simulated failures and ordering:
 
-- **Failed command:** `fail_commands: true` returns `command_failed` with `ok: false`.
+- **Failed command:** `fail_commands: true` or a tab in `fail_tab_ids` returns `command_failed` with `ok: false`.
 - **Stale tab ID:** commands targeting a missing/closed tab return `stale_tab_id` with `error.tab_id`.
 - **Unsupported capability:** commands whose capability flag is `false` return `unsupported_capability`.
 - **Delayed response:** `response_delay_ms > 0` holds responses until the virtual clock advances.
+- **Response/event ordering:** `response_before_event` emits the response before the event; the default emits the event first. `event_delay_ms` delays events independently.
+- **Discard safety:** the mock rejects discarding active, audible, or loading tabs with `command_failed`.
+- **Activation wake:** activating a discarded tab clears its discarded state and emits `tab_discarded: false` alongside `tab_activated`.
+- **Move validation:** moving to an unknown window returns `command_failed`; indices are clamped and shifted consistently.
 - **Disconnection:** `disconnect(...)` emits `disconnected`; later sends return `disconnected`.
 - **Invalid incoming JSON:** `send_raw_from_app(...)` returns the mapped protocol error and queues nothing.
 

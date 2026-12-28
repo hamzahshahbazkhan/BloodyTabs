@@ -1,4 +1,4 @@
-# BloodyTabs Chromium Integration (Milestone 3)
+# BloodyTabs Chromium Integration (Milestones 3–4)
 
 Chromium support is a thin Manifest V3 extension plus the Blood native-messaging
 host. The Blood TUI remains the primary application; the extension only maps
@@ -17,12 +17,14 @@ blood build
 blood build bloodytabs.host.main -o bloodytabs-host
 ```
 
-Run optional integration harnesses:
+Run integration harnesses:
 
 ```sh
 python3 tests/integration/native_host_pipe_smoke.py ./bloodytabs-host
 python3 tests/integration/chromium_adapter_smoke.py ./bloodytabs-host
 python3 tests/integration/tui_chromium_pty_smoke.py
+python3 tests/integration/tui_mock_pty_smoke.py
+python3 tests/integration/tui_operations_chromium_pty_smoke.py
 ```
 
 The Chromium harnesses need `chromium` on `PATH` (or
@@ -122,6 +124,38 @@ shows `LINK disconnected` and keeps its last snapshot responsive. When Chromium
 reconnects, the extension launches a fresh native host that connects to the
 same TUI socket and sends a fresh snapshot.
 
+## Tab management operations
+
+The TUI dispatches keyboard operations through the same v1 protocol commands
+and awaits correlated responses plus authoritative events or snapshots:
+
+| Key | Operation |
+| --- | --- |
+| `Enter` | Activate selected tab and focus its window (`activate_tab`) |
+| `x` | Close selected tab, or close confirmed marked tabs (`close_tab`) |
+| `p` | Toggle pin state, or pin/unpin all marked tabs (`set_pinned`) |
+| `m` | Open destination-window picker (`TabMoved`) |
+| `s` | Discard selected or marked eligible tabs (`set_discarded: true`) |
+| `w` | Wake a discarded selected tab via activation (`activate_tab`) |
+| `Space` | Toggle stable-ID multi-selection |
+| `Esc` | Cancel overlay/search or clear multi-selection |
+
+- Multi-selection stores protocol tab IDs, so sorting and filtering cannot
+  select the wrong row; closed tabs and replaced IDs are pruned/remapped.
+- Bulk close asks for confirmation when more than one tab is marked. Bulk
+  pin/unpin and discard report aggregate success/failure/skipped counts.
+- Discard guards prevent active, audible, loading, and already-discarded tabs
+  from being sent to the extension; the extension repeats those checks against
+  live Chromium tab state and verifies the discarded result.
+- Chromium changes a tab's local ID when it is discarded (Chrome 159 behavior)
+  and fires `chrome.tabs.onReplaced`. The extension emits `tab_replaced` so the
+  Blood core remaps selection, marks, and pending operations before processing
+  the subsequent `tab_discarded`/`tab_updated` event.
+- Moving a tab clamps the destination index to Chromium's actual window length
+  and uses source index shifting in the core model so unaffected resets stay
+  consistent without repeated full snapshots.
+- Wake (`w`) uses `activate_tab`; Chromium has no separate background-wake API.
+
 ## Architecture
 
 ```text
@@ -157,9 +191,10 @@ Blood TUI process: bloodytabs --chromium
 ## Chromium limitations in this milestone
 
 - Resource metrics are unavailable from the extension API.
-- Discard true uses `chrome.tabs.discard`; wake (`discarded: false`) activates
-  and focuses the tab, because Chromium exposes no separate background-undiscard
-  API.
+- Discard true uses `chrome.tabs.discard`; Chromium 159 assigns the discarded
+  tab a new local ID and emits `tabs.onReplaced`, handled through the v1
+  `tab_replaced` event. Wake (`discarded: false`) activates and focuses the tab,
+  because Chromium exposes no separate background-undiscard API.
 - Capturing tab lifecycle events is done with the `tabs` API (`onUpdated`,
   `onCreated`, `onRemoved`, `onActivated`, `onMoved`, `onAttached`, and
   `windows.onFocusChanged`); no page content is read or injected.

@@ -1,0 +1,280 @@
+#!/usr/bin/env python3
+"""PTY smoke test for Milestone 4 operations through the mock adapter.
+
+Runs the real BloodyTabs binary in --mock mode inside a pseudo-terminal and
+exercises activation, pin/unpin, discard, wake, move overlay, multi-selection,
+bulk close confirmation, and terminal restoration through actual key presses.
+"""
+
+import codecs
+import fcntl
+import os
+import pty
+import select
+import signal
+import struct
+import sys
+import termios
+import time
+import unicodedata
+
+REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+TUI_BIN = os.path.join(REPO, "bloodytabs")
+
+
+class TerminalScreen:
+    """Small VT screen model for checking incremental retained-frame updates."""
+
+    def __init__(self, rows, cols):
+        self.rows = rows
+        self.cols = cols
+        self.grid = [[" "] * cols for _ in range(rows)]
+        self.row = 0
+        self.col = 0
+        self.state = "normal"
+        self.csi = ""
+        self.decoder = codecs.getincrementaldecoder("utf-8")("replace")
+        self.saved = (0, 0)
+
+    def _put(self, ch):
+        width = 2 if unicodedata.east_asian_width(ch) in ("W", "F") else 1
+        if width == 1 and unicodedata.combining(ch):
+            return
+        if 0 <= self.row < self.rows and 0 <= self.col < self.cols:
+            self.grid[self.row][self.col] = ch
+            if width == 2 and self.col + 1 < self.cols:
+                self.grid[self.row][self.col + 1] = ""
+        self.col = min(self.cols, self.col + width)
+
+    def _params(self, raw):
+        cleaned = raw.lstrip("?")
+        if cleaned == "":
+            return []
+        return [int(part) if part.isdigit() else 0 for part in cleaned.split(";")]
+
+    def _apply_csi(self, raw, final):
+        params = self._params(raw)
+        def p(i, default=1):
+            return params[i] if len(params) > i and params[i] != 0 else default
+        if final in ("H", "f"):
+            self.row = max(0, min(self.rows - 1, p(0) - 1))
+            self.col = max(0, min(self.cols - 1, p(1) - 1))
+        elif final == "A":
+            self.row = max(0, self.row - p(0))
+        elif final == "B":
+            self.row = min(self.rows - 1, self.row + p(0))
+        elif final == "C":
+            self.col = min(self.cols - 1, self.col + p(0))
+        elif final == "D":
+            self.col = max(0, self.col - p(0))
+        elif final == "G":
+            self.col = max(0, min(self.cols - 1, p(0) - 1))
+        elif final == "d":
+            self.row = max(0, min(self.rows - 1, p(0) - 1))
+        elif final == "J":
+            mode = params[0] if params else 0
+            if mode in (2, 3):
+                self.grid = [[" "] * self.cols for _ in range(self.rows)]
+            elif mode == 0:
+                for c in range(self.col, self.cols):
+                    self.grid[self.row][c] = " "
+                for r in range(self.row + 1, self.rows):
+                    self.grid[r] = [" "] * self.cols
+            elif mode == 1:
+                for r in range(0, self.row):
+                    self.grid[r] = [" "] * self.cols
+                for c in range(0, self.col + 1):
+                    self.grid[self.row][c] = " "
+        elif final == "K":
+            mode = params[0] if params else 0
+            if mode == 0:
+                for c in range(self.col, self.cols):
+                    self.grid[self.row][c] = " "
+            elif mode == 1:
+                for c in range(0, self.col + 1):
+                    self.grid[self.row][c] = " "
+            elif mode == 2:
+                self.grid[self.row] = [" "] * self.cols
+        elif final == "X":
+            n = p(0)
+            for c in range(self.col, min(self.cols, self.col + n)):
+                self.grid[self.row][c] = " "
+        elif final == "s":
+            self.saved = (self.row, self.col)
+        elif final == "u":
+            self.row, self.col = self.saved
+
+    def feed(self, data):
+        for ch in self.decoder.decode(data):
+            if self.state == "normal":
+                if ch == "\x1b":
+                    self.state = "esc"
+                elif ch == "\r":
+                    self.col = 0
+                elif ch == "\n":
+                    self.row = min(self.rows - 1, self.row + 1)
+                elif ch == "\b":
+                    self.col = max(0, self.col - 1)
+                elif ord(ch) >= 32:
+                    self._put(ch)
+            elif self.state == "esc":
+                if ch == "[":
+                    self.state = "csi"
+                    self.csi = ""
+                elif ch == "]":
+                    self.state = "osc"
+                elif ch in ("(", ")"):
+                    self.state = "charset"
+                elif ch == "7":
+                    self.saved = (self.row, self.col)
+                    self.state = "normal"
+                elif ch == "8":
+                    self.row, self.col = self.saved
+                    self.state = "normal"
+                else:
+                    self.state = "normal"
+            elif self.state == "charset":
+                self.state = "normal"
+            elif self.state == "osc":
+                if ch == "\x07":
+                    self.state = "normal"
+                elif ch == "\x1b":
+                    self.state = "osc_esc"
+            elif self.state == "osc_esc":
+                self.state = "normal" if ch == "\\" else "osc"
+            elif self.state == "csi":
+                if "@" <= ch <= "~":
+                    self._apply_csi(self.csi, ch)
+                    self.state = "normal"
+                else:
+                    self.csi += ch
+
+    def text(self):
+        return "\n".join("".join(row).rstrip() for row in self.grid)
+
+
+def main():
+    if not os.path.isfile(TUI_BIN) or not os.access(TUI_BIN, os.X_OK):
+        print(f"error: missing executable: {TUI_BIN}", file=sys.stderr)
+        return 2
+
+    env = os.environ.copy()
+    env["TERM"] = "xterm-256color"
+    env["COLORTERM"] = "truecolor"
+    pid, fd = pty.fork()
+    if pid == 0:
+        os.execve(TUI_BIN, ["bloodytabs", "--mock"], env)
+    fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack("HHHH", 30, 140, 0, 0))
+    output = b""
+    screen = TerminalScreen(30, 140)
+    try:
+        def drain(seconds=0.1):
+            nonlocal output
+            end = time.time() + seconds
+            while time.time() < end:
+                ready, _, _ = select.select([fd], [], [], 0.05)
+                if not ready:
+                    continue
+                try:
+                    chunk = os.read(fd, 65536)
+                except OSError:
+                    break
+                if not chunk:
+                    break
+                output += chunk
+                screen.feed(chunk)
+
+        def wait_for(needle, seconds=5.0):
+            expected = needle if isinstance(needle, str) else needle.decode("utf-8")
+            end = time.time() + seconds
+            while time.time() < end:
+                if expected in screen.text():
+                    return True
+                drain(0.1)
+            raise AssertionError(f"timed out waiting for {needle!r}; screen:\n{screen.text()}")
+
+        def send(keys):
+            os.write(fd, keys if isinstance(keys, bytes) else keys.encode("utf-8"))
+            drain(0.15)
+
+        wait_for(b"12 tabs")
+        wait_for(b"LINK connected")
+        wait_for(b"j/k")
+        wait_for(b"Space")
+        wait_for(b"mark")
+
+        # Cursor is on tab-1. Move to tab-2 and toggle selection twice.
+        send(b"j")
+        send(b" ")
+        wait_for(b"1 selected")
+        send(b" ")
+        wait_for(b"Selection cleared")
+
+        # Activate tab-2; then toggle its pinned state.
+        send(b"\r")
+        wait_for(b"Activated GitHub")
+        send(b"p")
+        wait_for(b"Unpinned GitHub")
+
+        # Active tab cannot be discarded.
+        send(b"s")
+        wait_for(b"Cannot discard")
+        wait_for(b"active tab")
+
+        # Move to tab-3, discard and wake it.
+        send(b"j")
+        send(b"s")
+        wait_for(b"Discarded Hacker News")
+        send(b"w")
+        wait_for(b"Woke Hacker News")
+
+        # Move tab-3 to window-2 through the overlay.
+        send(b"m")
+        wait_for(b"Move tab to window")
+        wait_for(b"Window 2")
+        send(b"\r")
+        wait_for(b"Moved Hacker News")
+
+        # Mark tab-3 and tab-4, confirm bulk close.
+        send(b" ")
+        send(b"j")
+        send(b" ")
+        wait_for(b"2 selected")
+        send(b"x")
+        wait_for(b"Close 2 selected tabs?")
+        send(b"\r")
+        wait_for(b"Closed 2 tabs")
+        wait_for(b"10 tabs")
+
+        # Esc exits cleanly when there is nothing left to cancel.
+        send(b"q")
+        drain(0.5)
+        waited, status = os.waitpid(pid, os.WNOHANG)
+        if waited == 0:
+            time.sleep(0.5)
+            waited, status = os.waitpid(pid, os.WNOHANG)
+        if waited != pid:
+            raise AssertionError("TUI did not exit after q")
+        code = os.waitstatus_to_exitcode(status)
+        if code != 0:
+            raise AssertionError(f"TUI exited with {code}")
+        if b"\x1b[?1049l" not in output or b"\x1b[?25h" not in output:
+            raise AssertionError("terminal alternate screen/cursor not restored")
+        print("TUI mock PTY operations smoke test: ok")
+        return 0
+    finally:
+        try:
+            os.close(fd)
+        except OSError:
+            pass
+        try:
+            waited, _ = os.waitpid(pid, os.WNOHANG)
+            if waited == 0:
+                os.kill(pid, signal.SIGKILL)
+                os.waitpid(pid, 0)
+        except OSError:
+            pass
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
