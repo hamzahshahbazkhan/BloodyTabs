@@ -2072,3 +2072,74 @@ only the adapters, not the core hot paths; the structural guarantees remain:
 unchanged snapshots/metadata updates do not rebuild unrelated tab rows, group
 searches use cached row metadata, and real extension snapshot latency remains
 governed by browser API/IPC rather than core row rebuilds.
+
+## Milestone 12 Phase 4 Native Groups TUI measurements
+
+Measured on 2026-12-30 on the same Arch Linux test host with the release
+benchmark:
+
+```sh
+blood test --release -k "native groups view construction navigation search updates and rendering" --show-output
+blood test --release -k "native group snapshot update membership and search latency" --show-output
+```
+
+The Native Groups view benchmark builds mixed grouped/ungrouped shapes directly
+from authoritative tab/row state (`state.tabs` + `state.native_groups`), enters
+the Native Groups view, then measures full cache rebuild, incremental
+metadata-only group updates, membership updates, search (`is:grouped`), browser
+filter cycling, cached navigation, group fold (splice flattened nodes), and
+full `TestApp` rendering (140×40 terminal). Values below are one representative
+release run after the final Phase 4 refactor; sub-millisecond and microsecond
+values vary between runs (for example earlier same-host runs measured the
+multi-browser metadata-update sample from 33–96 µs and single-browser 5,000-tab
+cold build from 2.1–3.5 ms).
+
+| Shape (mixed grouped/ungrouped) | Cold build | Rebuild | Metadata update | Membership update | Search | Browser filter | Nav | Fold | Render |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1,000 tabs / 50 groups / 1 browser (500 grouped, 500 ungrouped) | 0.52 ms | 0.41 ms | 13 µs | 0.41 ms | 0.35 ms | 0.40 ms | 10 ns | 3.4 µs | 0.16 ms |
+| 5,000 tabs / 500 groups / 1 browser (2,500 grouped, 2,500 ungrouped) | 2.06 ms | 1.89 ms | 29 µs | 2.06 ms | 1.98 ms | 2.36 ms | 10 ns | 22.0 µs | 0.22 ms |
+| 5,000 tabs / 500 groups / 2 browsers (2,500 grouped, 2,500 ungrouped) | 2.46 ms | 2.35 ms | 33 µs | 2.36 ms | 2.39 ms | 2.50 ms | 10 ns | 22.4 µs | 0.22 ms |
+
+Raw benchmark output for that run:
+
+```text
+BENCH native_groups_view tabs=1000 groups=50 browsers=1 mixed_grouped=500 mixed_ungrouped=500 cold_build_us=522 rebuild_us=409 metadata_update_us=13 membership_update_us=410 search_us=353 filter_us=400 nav_ns=10 fold_ns=3405 render_us=164
+BENCH native_groups_view tabs=5000 groups=500 browsers=1 mixed_grouped=2500 mixed_ungrouped=2500 cold_build_us=2063 rebuild_us=1894 metadata_update_us=29 membership_update_us=2057 search_us=1983 filter_us=2358 nav_ns=10 fold_ns=21981 render_us=215
+BENCH native_groups_view tabs=5000 groups=500 browsers=2 mixed_grouped=2500 mixed_ungrouped=2500 cold_build_us=2459 rebuild_us=2352 metadata_update_us=33 membership_update_us=2360 search_us=2385 filter_us=2495 nav_ns=10 fold_ns=22434 render_us=222
+```
+
+Structural interpretation:
+
+- Metadata-only `tab_group_updated` events refresh the affected group
+  presentation/title/color/collapsed state in place without rebuilding cache
+  groups/nodes (asserted by unchanged `rebuilds`/`node_rebuilds`); the
+  measured 13–33 µs matches the Phase 2 core metadata-update range.
+- Navigation uses cached flattened nodes (10 ns per `j`/`k` step), while
+  viewport rendering walks only visible rows and stays ~0.16–0.22 ms from
+  1,000–5,000 tabs. TUI `h/l` folding splices flattened nodes without browser
+  calls and scales with total node count (~3.4 µs at 1,000 tabs / 50 groups vs
+  ~22 µs at 5,000 tabs / 500 groups).
+- Membership updates, search/filter rebuilds, and cold/rebuild paths rebuild
+  the derived hierarchy/cache linearly (5,000-tab/500-group rebuild
+  ~1.9–2.4 ms). No background polling, per-frame full scans or second mutable
+  member lists were added; all operations remain event-driven.
+- Two-browser 5,000-tab/500-group mixed shape is comparable to the single-
+  browser shape, with browser-scoped isolation and badges adding no order-of-
+  magnitude overhead.
+
+Comparison with the fresh Phase 2 release benchmark on the same session (the
+Phase 2 benchmark uses the same 50% grouped/ungrouped mix and 1,000/50 and
+5,000/500 shapes; its timings cover core state/snapshot/row-cache work rather
+than the derived Native Groups TUI hierarchy cache):
+
+- `BENCH native_groups tabs=1000 groups=50 initial_snapshot_us=1392 unchanged_snapshot_us=271 metadata_update_us=12 membership_update_us=2 group_search_us=33 flat_search_us=261`
+- `BENCH native_groups tabs=5000 groups=500 initial_snapshot_us=11269 unchanged_snapshot_us=3250 metadata_update_us=39 membership_update_us=5 group_search_us=288 flat_search_us=1341`
+
+Phase 2's flat-mode caches remain the search/row baseline; Phase 4 adds the
+separate TUI hierarchy cache on top (cold build ~0.52 ms at 1,000 tabs and
+~2.1–2.5 ms at 5,000 tabs), while metadata-only updates stay in the same tens-
+of-microseconds range and rendering/navigation remain viewport/cached-node
+bound. Earlier recorded Phase 2 ranges (1.80 ms / 9.80 ms initial snapshot,
+13/35 µs metadata, 38/180 µs group search) differ within shared-host variance
+from the fresh runs above; no performance threshold claim is made from any
+single sample.

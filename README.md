@@ -23,7 +23,8 @@ safe asynchronous operations and minimal runtime overhead.
   and physical tab reorder (`J`/`K`).
 - **Fuzzy search and filters:** title, URL, domain, browser/window metadata and
   status, with `is:pinned`, `is:active`, `is:discarded`/`is:sleeping`,
-  `is:audible`, `is:loading`, `domain:` and `window:` operators.
+  `is:audible`, `is:loading`, `is:grouped`, `is:ungrouped`, `group:`, `domain:`
+  and `window:` operators.
 - **Sorting modes:** Manual, Name A-Z/Z-A, Domain, Recent (newest first),
   Oldest (oldest first), Pinned and Active with deterministic ties and missing
   values last.
@@ -45,6 +46,15 @@ safe asynchronous operations and minimal runtime overhead.
   operation batch/confirmation system. Flat Mode remains the default and keeps
   its own selection/marks across mode switches. See
   [docs/DOMAIN_TREE.md](docs/DOMAIN_TREE.md).
+- **Native Groups Mode (`T`):** a separate view for browser-native tab groups
+  derived from authoritative group metadata/membership, with Browser → Window →
+  Native group → member tabs plus ungrouped tabs, multi-browser badges, stable
+  selection/search/sort integration, TUI folds separate from browser-native
+  collapsed state, capability-gated create/add/remove-tabs/rename/color/native
+  collapse/remove-group actions, explicit overlays/confirmations, honest
+  metadata-unavailable/membership-only and ambiguous-group states, and removal
+  that always ungroups and keeps tabs open. See
+  [docs/NATIVE_GROUPS.md](docs/NATIVE_GROUPS.md).
 - **Resource monitor (`r`):** Linux browser-process-tree CPU/memory/process
   count via the native host and `/proc`, process sorting, freshness and explicit
   unavailable/estimated/shared labels. Per-tab CPU/memory is not fabricated and
@@ -66,7 +76,8 @@ safe asynchronous operations and minimal runtime overhead.
 | Chromium other versions/platforms | May work, but not currently verified; native-host installation automation is Linux-focused |
 | Mock adapter | Cross-platform development/testing mode |
 | Domain Tree Mode | Implemented in Milestone 10 (multi-browser aware in Milestone 11) |
-| Native browser tab groups / action-history popup | Planned in Milestones 12 and 13 — not implemented yet |
+| Native browser tab groups | Implemented in Milestone 12 Phases 1–4 (Chromium/Firefox/Zen + mock, separate Native Groups view `T`); Zen window-sync mirroring remains experimental (BUG-056) |
+| Action-history popup | Planned in Milestone 13 — not implemented yet |
 
 ## Installation
 
@@ -115,7 +126,8 @@ overview.
   Register the host with `./scripts/install-firefox-host.sh` or
   `./scripts/install-zen-host.sh`. Details: [docs/FIREFOX.md](docs/FIREFOX.md),
   [docs/ZEN.md](docs/ZEN.md), and native group capability/limitations in
-  [docs/NATIVE_GROUPS.md](docs/NATIVE_GROUPS.md). Native Groups TUI is Phase 4.
+  [docs/NATIVE_GROUPS.md](docs/NATIVE_GROUPS.md); native groups use the separate
+  Native Groups view (`T`).
 
 ## Usage
 
@@ -162,6 +174,7 @@ shows `LINK n/m connected`, and `b` cycles the browser-instance filter.
 | `u` | Undo last closed tab/window (Chromium `sessions.restore`) |
 | `r` | Toggle resource monitor dashboard (`m`/`c`/`t` sort processes) |
 | `t` | Toggle Domain Tree Mode (tree: `j/k` move, `h/l` collapse/expand or parent/child, `Enter` toggle/open, `gg/G` first/last, `x/p/s/m` group actions, `Space` mark group/leaf, `w` wake leaf, `n` sort, `Esc` clear search or return to flat) |
+| `T` | Toggle Native Groups Mode (native: `j/k` move, `h/l` TUI-only fold, `Enter`, `c` create, `a` add selected tabs, `d` ungroup selected tabs, `R` rename, `C` color, `z` native browser collapse/expand, `X` remove group/ungroup all keeping tabs open, `Space` mark, `v` visual; capability-gated) |
 | `?` | Toggle help overlay (tree-specific help inside Tree Mode) |
 | `Esc` | Cancel overlay/visual/search or clear selection; quit when nothing to cancel |
 | `q` / `Ctrl-C` | Quit cleanly and restore terminal |
@@ -222,6 +235,8 @@ python3 tests/integration/multi_browser_worker_smoke.py
 python3 tests/integration/startup_reconnect_smoke.py
 python3 tests/integration/tui_mock_pty_smoke.py
 python3 tests/integration/tui_domain_tree_mock_pty_smoke.py
+python3 tests/integration/tui_native_groups_mock_pty_smoke.py
+python3 tests/integration/tui_native_groups_bridge_pty_smoke.py
 python3 tests/integration/tui_move_picker_mock_pty_smoke.py
 ```
 

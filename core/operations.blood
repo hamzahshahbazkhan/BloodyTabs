@@ -145,6 +145,7 @@ priv fn begin_group_pending(
         payload: normalized_group_payload(move payload, spec)
         request_id: .Some(request_id)
     })
+    native_groups_after_pending_change(mut state)
     .Some(request_id)
 }
 
@@ -918,6 +919,9 @@ priv fn finish_pending_at(
     if state.pending.len() == 0u64 && state.batches.len() == 0u64 && state.move_sequences.len() == 0u64 {
         state.suppress_enter_until_event = false
     }
+    if group_op_kind(op.kind) {
+        native_groups_after_pending_change(mut state)
+    }
 }
 
 priv fn pending_index_by_request(state: AppState, request_id: u64) -> Option<u64> {
@@ -1355,6 +1359,7 @@ pub fn apply_command_response_with_group(
             }
             .None => ()
         }
+        native_groups_after_pending_change(mut state)
     }
     if !state.pending[index].event_confirmed && state_confirms_op(state, state.pending[index]) {
         state.pending[index].event_confirmed = true

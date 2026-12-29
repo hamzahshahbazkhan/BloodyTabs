@@ -1,0 +1,750 @@
+namespace bloodytabs
+
+@derive(Copy, Eq, Show)
+pub enum NativeGroupOverlayKind {
+    None,
+    Create,
+    Rename,
+    Color,
+    AddPicker,
+    RemoveConfirm,
+}
+
+pub struct NativeGroupPickerTarget {
+    pub browser_id: str
+    pub window_id: str
+    pub group_id: str
+    pub label: str
+    pub meta_text: str
+    pub disabled: bool
+    pub disabled_reason: str,
+}
+
+pub struct NativeGroupOverlay {
+    pub kind: NativeGroupOverlayKind
+    pub browser_id: str
+    pub window_id: str
+    pub group_id: str
+    pub group_label: str
+    pub tab_ids: Vec<str>
+    pub color_index: u64
+    pub picker_index: u64
+    pub targets: Vec<NativeGroupPickerTarget>
+    pub metadata_available: bool
+    pub title_available: bool
+    pub color_available: bool
+    pub member_count: u64,
+}
+
+pub fn NativeGroupOverlay.empty() -> NativeGroupOverlay {
+    NativeGroupOverlay {
+        kind: .None
+        browser_id: ""
+        window_id: ""
+        group_id: ""
+        group_label: ""
+        tab_ids: Vec.with_capacity<str>(4u64)
+        color_index: 0u64
+        picker_index: 0u64
+        targets: Vec.with_capacity<NativeGroupPickerTarget>(8u64)
+        metadata_available: false
+        title_available: false
+        color_available: false
+        member_count: 0u64
+    }
+}
+
+pub fn clear_native_group_overlay(mut state: AppState) {
+    state.group_overlay = NativeGroupOverlay.empty()
+    state.group_title_input.clear()
+}
+
+pub fn native_group_overlay_active(state: AppState) -> bool {
+    !(state.group_overlay.kind is .None)
+}
+
+struct NativeGroupsSelectionCheck {
+    ok: bool,
+    message: str,
+    browser_id: str,
+    window_id: str,
+}
+
+priv fn ng_selection_ok(browser_id: str, window_id: str) -> NativeGroupsSelectionCheck {
+    NativeGroupsSelectionCheck {
+        ok: true
+        message: ""
+        browser_id: browser_id.clone()
+        window_id: window_id.clone()
+    }
+}
+
+priv fn ng_selection_failed(prefix: str, detail: str) -> NativeGroupsSelectionCheck {
+    NativeGroupsSelectionCheck {
+        ok: false
+        message: "${prefix}: ${detail}"
+        browser_id: ""
+        window_id: ""
+    }
+}
+
+pub fn native_groups_preferred_action_ids(state: AppState) -> Vec<str> {
+    if effective_selection_count(state) > 0u64 {
+        return effective_selection_ids(state)
+    }
+    let ids: Vec<str> = Vec.with_capacity<str>(1u64)
+    match native_groups_selected_node(state) {
+        .Some(node) if node.kind is .Tab && node.tab_index < state.tabs.len() => {
+            ids.push(tab_selection_ref(state, node.tab_index))
+        }
+        .Some(_) => ()
+        .None => ()
+    }
+    ids
+}
+
+priv fn ng_validate_selection(
+    state: AppState,
+    ids: Vec<str>,
+    require_same_window: bool,
+    prefix: str,
+) -> NativeGroupsSelectionCheck {
+    if ids.len() == 0u64 {
+        return ng_selection_failed(prefix, "no tabs selected")
+    }
+    let browser_id = ""
+    let window_id = ""
+    for id in ids {
+        let index = match find_tab_index(state, id) {
+            .Some(value) => value
+            .None => return ng_selection_failed(prefix, "tab no longer exists")
+        }
+        let tab = state.tabs[index]
+        if browser_id.len() == 0u64 {
+            browser_id = tab.browser_id.clone()
+            window_id = tab.window_id.clone()
+        } else {
+            if tab.browser_id != browser_id {
+                return ng_selection_failed(prefix, "tabs belong to different browser instances")
+            }
+            if require_same_window && tab.window_id != window_id {
+                return ng_selection_failed(prefix, "cannot group tabs across windows; move tabs into one window first")
+            }
+        }
+    }
+    ng_selection_ok(browser_id, window_id)
+}
+
+priv fn ng_selected_group_index_or_error(mut state: AppState) -> Option<u64> {
+    match native_groups_selected_group_index(state) {
+        .Some(gi) => .Some(gi)
+        .None => {
+            set_status(mut state, .Error, "Select a native group row or group member first")
+            .None
+        }
+    }
+}
+
+pub fn open_native_group_create_overlay(mut state: AppState) -> bool {
+    ensure_native_groups_view(mut state)
+    let ids = native_groups_preferred_action_ids(state)
+    let check = ng_validate_selection(state, ids, true, "Create group rejected")
+    if !check.ok {
+        set_status(mut state, .Error, check.message)
+        return true
+    }
+    if !browser_is_connected(state, check.browser_id) {
+        set_status(mut state, .Error, "Create group failed: browser is disconnected")
+        return true
+    }
+    let caps = match browser_capabilities(state, check.browser_id) {
+        .Some(value) => value
+        .None => {
+            set_status(mut state, .Error, "Browser capabilities are not available")
+            return true
+        }
+    }
+    if !caps.tab_group_create {
+        set_status(mut state, .Error, "This browser does not support creating tab groups")
+        return true
+    }
+    if !caps.tab_group_membership {
+        set_status(mut state, .Error, "This browser does not report native group membership")
+        return true
+    }
+    state.group_overlay = NativeGroupOverlay.empty()
+    state.group_overlay.kind = .Create
+    state.group_overlay.browser_id = check.browser_id
+    state.group_overlay.window_id = check.window_id
+    state.group_overlay.tab_ids = ids
+    state.group_overlay.metadata_available = caps.tab_group_metadata
+    state.group_overlay.title_available = caps.tab_group_metadata && caps.tab_group_update_title
+    state.group_overlay.color_available = caps.tab_group_metadata && caps.tab_group_update_color
+    state.group_overlay.color_index = 0u64
+    state.group_title_input.clear()
+    set_status(mut state, .Info, "New native group · Enter create · Esc cancel")
+    true
+}
+
+pub fn open_native_group_rename_overlay(mut state: AppState) -> bool {
+    ensure_native_groups_view(mut state)
+    let gi = match ng_selected_group_index_or_error(mut state) {
+        .Some(value) => value
+        .None => return true
+    }
+    let browser_id = state.native_groups_view.groups[gi].browser_id.clone()
+    let window_id = state.native_groups_view.groups[gi].window_id.clone()
+    let group_id = state.native_groups_view.groups[gi].group_id.clone()
+    let metadata_known = state.native_groups_view.groups[gi].metadata_known
+    let ambiguous = state.native_groups_view.groups[gi].ambiguous
+    let label = state.native_groups_view.groups[gi].label.clone()
+    let title = state.native_groups_view.groups[gi].title.clone()
+    if !browser_is_connected(state, browser_id) {
+        set_status(mut state, .Error, "Update group failed: browser is disconnected")
+        return true
+    }
+    if ambiguous {
+        set_status(mut state, .Error, "Cannot update group: ambiguous group ID across windows; disable zen.window-sync.enabled to operate safely")
+        return true
+    }
+    if !metadata_known {
+        set_status(mut state, .Error, "Cannot rename group: group metadata unavailable")
+        return true
+    }
+    let caps = match browser_capabilities(state, browser_id) {
+        .Some(value) => value
+        .None => {
+            set_status(mut state, .Error, "Browser capabilities are not available")
+            return true
+        }
+    }
+    if !caps.tab_group_metadata {
+        set_status(mut state, .Error, "This browser does not report native group metadata")
+        return true
+    }
+    if !caps.tab_group_update_title {
+        set_status(mut state, .Error, "This browser does not support renaming tab groups")
+        return true
+    }
+    state.group_overlay = NativeGroupOverlay.empty()
+    state.group_overlay.kind = .Rename
+    state.group_overlay.browser_id = browser_id
+    state.group_overlay.window_id = window_id
+    state.group_overlay.group_id = group_id
+    state.group_overlay.group_label = label
+    state.group_overlay.metadata_available = true
+    state.group_overlay.title_available = true
+    let initial = match title {
+        .Some(text) => text.clone()
+        .None => ""
+    }
+    state.group_title_input.clear()
+    state.group_title_input.set_text(initial)
+    set_status(mut state, .Info, "Rename group · Enter rename · Esc cancel")
+    true
+}
+
+pub fn open_native_group_color_overlay(mut state: AppState) -> bool {
+    ensure_native_groups_view(mut state)
+    let gi = match ng_selected_group_index_or_error(mut state) {
+        .Some(value) => value
+        .None => return true
+    }
+    let browser_id = state.native_groups_view.groups[gi].browser_id.clone()
+    let window_id = state.native_groups_view.groups[gi].window_id.clone()
+    let group_id = state.native_groups_view.groups[gi].group_id.clone()
+    let metadata_known = state.native_groups_view.groups[gi].metadata_known
+    let ambiguous = state.native_groups_view.groups[gi].ambiguous
+    let label = state.native_groups_view.groups[gi].label.clone()
+    let current = state.native_groups_view.groups[gi].color
+    if !browser_is_connected(state, browser_id) {
+        set_status(mut state, .Error, "Update group failed: browser is disconnected")
+        return true
+    }
+    if ambiguous {
+        set_status(mut state, .Error, "Cannot update group: ambiguous group ID across windows; disable zen.window-sync.enabled to operate safely")
+        return true
+    }
+    if !metadata_known {
+        set_status(mut state, .Error, "Cannot change group color: group metadata unavailable")
+        return true
+    }
+    let caps = match browser_capabilities(state, browser_id) {
+        .Some(value) => value
+        .None => {
+            set_status(mut state, .Error, "Browser capabilities are not available")
+            return true
+        }
+    }
+    if !caps.tab_group_metadata {
+        set_status(mut state, .Error, "This browser does not report native group metadata")
+        return true
+    }
+    if !caps.tab_group_update_color {
+        set_status(mut state, .Error, "This browser does not support changing tab group colors")
+        return true
+    }
+    state.group_overlay = NativeGroupOverlay.empty()
+    state.group_overlay.kind = .Color
+    state.group_overlay.browser_id = browser_id
+    state.group_overlay.window_id = window_id
+    state.group_overlay.group_id = group_id
+    state.group_overlay.group_label = label
+    state.group_overlay.metadata_available = true
+    state.group_overlay.title_available = false
+    state.group_overlay.color_available = true
+    state.group_overlay.color_index = match current {
+        .Some(color) => native_group_color_index(color)
+        .None => 0u64
+    }
+    set_status(mut state, .Info, "Change group color · Enter apply · Esc cancel")
+    true
+}
+
+priv fn ng_build_picker_targets(state: AppState, browser_id: str, window_id: str, tab_ids: Vec<str>, metadata_supported: bool) -> Vec<NativeGroupPickerTarget> {
+    let targets: Vec<NativeGroupPickerTarget> = Vec.with_capacity<NativeGroupPickerTarget>(8u64)
+    let bi = match state.native_groups_view.browser_map.lookup(browser_id) { .Some(v) => v, .None => return targets }
+    if bi >= state.native_groups_view.browsers.len() {
+        return targets
+    }
+    let wkey = native_group_view_key(browser_id, window_id, "")
+    let wi = match state.native_groups_view.window_map.lookup(wkey) { .Some(v) => v, .None => return targets }
+    if wi >= state.native_groups_view.windows.len() {
+        return targets
+    }
+    let group_indices = state.native_groups_view.windows[wi].group_indices.clone()
+    for gi in group_indices {
+        if gi >= state.native_groups_view.groups.len() {
+            continue
+        }
+        let group = state.native_groups_view.groups[gi]
+        let label = group.label.clone()
+        let meta = ""
+        meta.push(group.counts_text)
+        if group.meta_text.len() > 0u64 {
+            meta.push(" · ")
+            meta.push(group.meta_text)
+        }
+        let disabled = false
+        let reason = ""
+        if group.ambiguous {
+            disabled = true
+            reason = "ambiguous group ID across windows; disable zen.window-sync.enabled to operate safely"
+        } else if metadata_supported && !group.metadata_known {
+            disabled = true
+            reason = "group metadata is unavailable"
+        } else {
+            let mut_any = for tab_id in tab_ids {
+                match find_tab_index(state, tab_id) {
+                    .Some(tab_index) => if state.tabs[tab_index].group_id != .Some(group.group_id.clone()) {
+                        break true
+                    }
+                    .None => ()
+                }
+            } else {
+                false
+            }
+            if !mut_any {
+                disabled = true
+                reason = "selected tabs are already in this group"
+            } else {
+                let mut_pending = for op in state.pending {
+                    if op.browser_id.len() > 0u64 && op.browser_id != browser_id {
+                        continue
+                    }
+                    if op.group_id != group.group_id {
+                        continue
+                    }
+                    if op.kind is .CreateGroup || op.kind is .UpdateGroup
+                        || op.kind is .RemoveGroup || op.kind is .AddGroupTabs
+                    {
+                        break true
+                    }
+                } else {
+                    false
+                }
+                if mut_pending {
+                    disabled = true
+                    reason = "group already has a pending operation"
+                }
+            }
+        }
+        targets.push(NativeGroupPickerTarget {
+            browser_id: browser_id.clone()
+            window_id: window_id.clone()
+            group_id: group.group_id.clone()
+            label
+            meta_text: meta
+            disabled
+            disabled_reason: reason
+        })
+    }
+    targets
+}
+
+pub fn open_native_group_add_overlay(mut state: AppState) -> bool {
+    ensure_native_groups_view(mut state)
+    let ids = native_groups_preferred_action_ids(state)
+    let check = ng_validate_selection(state, ids, true, "Add to group rejected")
+    if !check.ok {
+        set_status(mut state, .Error, check.message)
+        return true
+    }
+    if !browser_is_connected(state, check.browser_id) {
+        set_status(mut state, .Error, "Add to group failed: browser is disconnected")
+        return true
+    }
+    let caps = match browser_capabilities(state, check.browser_id) {
+        .Some(value) => value
+        .None => {
+            set_status(mut state, .Error, "Browser capabilities are not available")
+            return true
+        }
+    }
+    if !caps.tab_group_add_tabs {
+        set_status(mut state, .Error, "This browser does not support adding tabs to groups")
+        return true
+    }
+    if !caps.tab_group_membership {
+        set_status(mut state, .Error, "This browser does not report native group membership")
+        return true
+    }
+    let targets = ng_build_picker_targets(state, check.browser_id, check.window_id, ids, caps.tab_group_metadata)
+    if targets.len() == 0u64 {
+        set_status(mut state, .Info, "No native groups available in this window; create one first with c")
+        return true
+    }
+    let mut_first = for i in 0..targets.len() {
+        if !targets[i].disabled {
+            break i
+        }
+    } else {
+        0u64
+    }
+    state.group_overlay = NativeGroupOverlay.empty()
+    state.group_overlay.kind = .AddPicker
+    state.group_overlay.browser_id = check.browser_id
+    state.group_overlay.window_id = check.window_id
+    state.group_overlay.tab_ids = ids
+    state.group_overlay.targets = targets
+    state.group_overlay.picker_index = mut_first
+    state.group_overlay.metadata_available = caps.tab_group_metadata
+    set_status(mut state, .Info, "Choose native group · Enter add · Esc cancel")
+    true
+}
+
+pub fn open_native_group_remove_overlay(mut state: AppState) -> bool {
+    ensure_native_groups_view(mut state)
+    let gi = match ng_selected_group_index_or_error(mut state) {
+        .Some(value) => value
+        .None => return true
+    }
+    let browser_id = state.native_groups_view.groups[gi].browser_id.clone()
+    let window_id = state.native_groups_view.groups[gi].window_id.clone()
+    let group_id = state.native_groups_view.groups[gi].group_id.clone()
+    let metadata_known = state.native_groups_view.groups[gi].metadata_known
+    let ambiguous = state.native_groups_view.groups[gi].ambiguous
+    let label = state.native_groups_view.groups[gi].label.clone()
+    let count = state.native_groups_view.groups[gi].total_tabs
+    if !browser_is_connected(state, browser_id) {
+        set_status(mut state, .Error, "Remove group failed: browser is disconnected")
+        return true
+    }
+    if ambiguous {
+        set_status(mut state, .Error, "Cannot remove group: ambiguous group ID across windows; disable zen.window-sync.enabled to operate safely")
+        return true
+    }
+    if !metadata_known {
+        set_status(mut state, .Error, "Cannot remove group: group metadata unavailable")
+        return true
+    }
+    let caps = match browser_capabilities(state, browser_id) {
+        .Some(value) => value
+        .None => {
+            set_status(mut state, .Error, "Browser capabilities are not available")
+            return true
+        }
+    }
+    if !caps.tab_group_remove {
+        set_status(mut state, .Error, "This browser does not support removing tab groups")
+        return true
+    }
+    if !caps.tab_group_metadata {
+        set_status(mut state, .Error, "This browser does not report native group metadata")
+        return true
+    }
+    if !caps.tab_group_membership {
+        set_status(mut state, .Error, "This browser does not report native group membership")
+        return true
+    }
+    for op in state.pending {
+        if op.kind is .RemoveGroup && op.browser_id == browser_id && op.group_id == group_id {
+            set_status(mut state, .Info, "Group removal already pending")
+            return true
+        }
+    }
+    state.group_overlay = NativeGroupOverlay.empty()
+    state.group_overlay.kind = .RemoveConfirm
+    state.group_overlay.browser_id = browser_id
+    state.group_overlay.window_id = window_id
+    state.group_overlay.group_id = group_id
+    state.group_overlay.group_label = label
+    state.group_overlay.member_count = count
+    state.group_overlay.metadata_available = true
+    set_status(mut state, .Warning, "Confirm remove group / ungroup all tabs")
+    true
+}
+
+pub fn native_group_overlay_cycle_color(mut state: AppState, delta: i64) -> bool {
+    let count = if state.group_overlay.kind is .Create {
+        if !state.group_overlay.color_available {
+            return false
+        }
+        10u64
+    } else if state.group_overlay.kind is .Color {
+        9u64
+    } else {
+        return false
+    }
+    let current = state.group_overlay.color_index % count
+    let next = if delta >= 0i64 {
+        (current + 1u64) % count
+    } else if current == 0u64 {
+        count - 1u64
+    } else {
+        current - 1u64
+    }
+    state.group_overlay.color_index = next
+    true
+}
+
+pub fn native_group_overlay_picker_to(mut state: AppState, index: u64) -> bool {
+    if !(state.group_overlay.kind is .AddPicker) || state.group_overlay.targets.len() == 0u64 {
+        return false
+    }
+    let target = std.num.min<u64>(index, state.group_overlay.targets.len() - 1u64)
+    if target == state.group_overlay.picker_index {
+        return false
+    }
+    state.group_overlay.picker_index = target
+    true
+}
+
+pub fn native_group_overlay_picker_move(mut state: AppState, delta: i64) -> bool {
+    if !(state.group_overlay.kind is .AddPicker) || state.group_overlay.targets.len() == 0u64 {
+        return false
+    }
+    let current = std.num.min<u64>(state.group_overlay.picker_index, state.group_overlay.targets.len() - 1u64)
+    let wanted = current.to_i64() + delta
+    let target = if wanted < 0i64 {
+        0u64
+    } else if wanted >= state.group_overlay.targets.len().to_i64() {
+        state.group_overlay.targets.len() - 1u64
+    } else {
+        wanted.to_u64()
+    }
+    native_group_overlay_picker_to(mut state, target)
+}
+
+pub fn cancel_native_group_overlay(mut state: AppState) -> bool {
+    if !native_group_overlay_active(state) {
+        return false
+    }
+    clear_native_group_overlay(mut state)
+    set_status(mut state, .Info, "Group action cancelled")
+    true
+}
+
+pub fn confirm_native_group_overlay(mut state: AppState) -> bool {
+    if !native_group_overlay_active(state) {
+        return false
+    }
+    let kind = state.group_overlay.kind
+    match kind {
+        .Create => {
+            let tab_ids = state.group_overlay.tab_ids.clone()
+            let title_available = state.group_overlay.title_available
+            let color_available = state.group_overlay.color_available
+            let color_index = state.group_overlay.color_index
+            let title_text = state.group_title_input.text().clone()
+            clear_native_group_overlay(mut state)
+            let title: Option<str> = if title_available && title_text.len() > 0u64 {
+                Option.Some(title_text)
+            } else {
+                Option.None
+            }
+            let color: Option<TabGroupColor> = if color_available && color_index > 0u64 {
+                Option.Some(native_group_color_at(color_index - 1u64))
+            } else {
+                Option.None
+            }
+            let _ = dispatch_create_tab_group(mut state, tab_ids, title, color, .None)
+            sync_native_groups_view_after_state_change(mut state)
+        }
+        .Rename => {
+            let browser_id = state.group_overlay.browser_id.clone()
+            let group_id = state.group_overlay.group_id.clone()
+            let title = state.group_title_input.text().clone()
+            clear_native_group_overlay(mut state)
+            let _ = dispatch_update_tab_group_for_browser(mut state, browser_id, group_id, .Some(title), .None, .None)
+            sync_native_groups_view_after_state_change(mut state)
+        }
+        .Color => {
+            let browser_id = state.group_overlay.browser_id.clone()
+            let group_id = state.group_overlay.group_id.clone()
+            let color = native_group_color_at(state.group_overlay.color_index)
+            clear_native_group_overlay(mut state)
+            let _ = dispatch_update_tab_group_for_browser(mut state, browser_id, group_id, .None, .Some(color), .None)
+            sync_native_groups_view_after_state_change(mut state)
+        }
+        .AddPicker => {
+            let n = state.group_overlay.targets.len()
+            if n == 0u64 || state.group_overlay.picker_index >= n {
+                set_status(mut state, .Error, "No group selected")
+                return true
+            }
+            let idx = state.group_overlay.picker_index
+            let browser_id = state.group_overlay.targets[idx].browser_id.clone()
+            let window_id = state.group_overlay.targets[idx].window_id.clone()
+            let group_id = state.group_overlay.targets[idx].group_id.clone()
+            let disabled = state.group_overlay.targets[idx].disabled
+            let reason = state.group_overlay.targets[idx].disabled_reason.clone()
+            if disabled {
+                set_status(mut state, .Error, "Cannot add tabs to group: ${reason}")
+                return true
+            }
+            let selected = state.group_overlay.tab_ids.clone()
+            let ids_to_add: Vec<str> = Vec.with_capacity<str>(selected.len())
+            for id in selected {
+                match find_tab_index(state, id) {
+                    .Some(tab_index) => if state.tabs[tab_index].group_id != .Some(group_id.clone()) {
+                        ids_to_add.push(tab_selection_ref(state, tab_index))
+                    }
+                    .None => ()
+                }
+            }
+            if ids_to_add.len() == 0u64 {
+                clear_native_group_overlay(mut state)
+                set_status(mut state, .Info, "Selected tabs are already in that group")
+                return true
+            }
+            let _ = window_id
+            clear_native_group_overlay(mut state)
+            let _ = dispatch_add_tabs_to_group_for_browser(mut state, browser_id, group_id, ids_to_add)
+            sync_native_groups_view_after_state_change(mut state)
+        }
+        .RemoveConfirm => {
+            let browser_id = state.group_overlay.browser_id.clone()
+            let group_id = state.group_overlay.group_id.clone()
+            clear_native_group_overlay(mut state)
+            let _ = dispatch_remove_tab_group_for_browser(mut state, browser_id, group_id)
+            sync_native_groups_view_after_state_change(mut state)
+        }
+        .None => ()
+    }
+    true
+}
+
+pub fn native_groups_remove_selected_tabs(mut state: AppState) -> bool {
+    let ids = native_groups_preferred_action_ids(state)
+    let check = ng_validate_selection(state, ids, false, "Remove from group rejected")
+    if !check.ok {
+        set_status(mut state, .Error, check.message)
+        return true
+    }
+    if !browser_is_connected(state, check.browser_id) {
+        set_status(mut state, .Error, "Remove from group failed: browser is disconnected")
+        return true
+    }
+    let caps = match browser_capabilities(state, check.browser_id) {
+        .Some(value) => value
+        .None => {
+            set_status(mut state, .Error, "Browser capabilities are not available")
+            return true
+        }
+    }
+    if !caps.tab_group_remove_tabs {
+        set_status(mut state, .Error, "This browser does not support removing tabs from groups")
+        return true
+    }
+    if !caps.tab_group_membership {
+        set_status(mut state, .Error, "This browser does not report native group membership")
+        return true
+    }
+    let _ = dispatch_remove_tabs_from_group_for_browser(mut state, check.browser_id, ids)
+    sync_native_groups_view_after_state_change(mut state)
+    true
+}
+
+pub fn native_groups_toggle_native_collapsed(mut state: AppState) -> bool {
+    ensure_native_groups_view(mut state)
+    let gi = match ng_selected_group_index_or_error(mut state) {
+        .Some(value) => value
+        .None => return true
+    }
+    let browser_id = state.native_groups_view.groups[gi].browser_id.clone()
+    let group_id = state.native_groups_view.groups[gi].group_id.clone()
+    let metadata_known = state.native_groups_view.groups[gi].metadata_known
+    let ambiguous = state.native_groups_view.groups[gi].ambiguous
+    let collapsed = state.native_groups_view.groups[gi].native_collapsed
+    if !browser_is_connected(state, browser_id) {
+        set_status(mut state, .Error, "Update group failed: browser is disconnected")
+        return true
+    }
+    if ambiguous {
+        set_status(mut state, .Error, "Cannot update group: ambiguous group ID across windows; disable zen.window-sync.enabled to operate safely")
+        return true
+    }
+    if !metadata_known {
+        set_status(mut state, .Error, "Cannot update group: group metadata unavailable")
+        return true
+    }
+    let caps = match browser_capabilities(state, browser_id) {
+        .Some(value) => value
+        .None => {
+            set_status(mut state, .Error, "Browser capabilities are not available")
+            return true
+        }
+    }
+    if !caps.tab_group_metadata {
+        set_status(mut state, .Error, "This browser does not report native group metadata")
+        return true
+    }
+    let target = match collapsed {
+        .Some(true) => {
+            if !caps.tab_group_expand {
+                set_status(mut state, .Error, "This browser does not support expanding tab groups")
+                return true
+            }
+            false
+        }
+        .Some(false) | .None => {
+            if !caps.tab_group_collapse {
+                set_status(mut state, .Error, "This browser does not support collapsing tab groups")
+                return true
+            }
+            true
+        }
+    }
+    let _ = dispatch_update_tab_group_for_browser(mut state, browser_id, group_id, .None, .None, .Some(target))
+    sync_native_groups_view_after_state_change(mut state)
+    true
+}
+
+pub fn native_groups_clear_overlay_for_group(mut state: AppState, browser_id: str, group_id: str) {
+    if !native_group_overlay_active(state) {
+        return
+    }
+    if state.group_overlay.browser_id == browser_id && state.group_overlay.group_id == group_id {
+        clear_native_group_overlay(mut state)
+    }
+}
+
+pub fn native_groups_clear_overlay_for_browser(mut state: AppState, browser_id: str) {
+    if !native_group_overlay_active(state) {
+        return
+    }
+    if state.group_overlay.browser_id == browser_id {
+        clear_native_group_overlay(mut state)
+    }
+}

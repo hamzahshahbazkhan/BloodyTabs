@@ -27,6 +27,8 @@ python3 tests/integration/tui_navigation_mock_pty_smoke.py
 python3 tests/integration/tui_window_sections_mock_pty_smoke.py
 python3 tests/integration/tui_move_picker_mock_pty_smoke.py
 python3 tests/integration/tui_domain_tree_mock_pty_smoke.py
+python3 tests/integration/tui_native_groups_mock_pty_smoke.py
+python3 tests/integration/tui_native_groups_bridge_pty_smoke.py
 ```
 
 CI also runs `scripts/check-version.sh --toolchain "$BLOOD_VERSION"`, both
@@ -56,6 +58,7 @@ Chromium tests remain local/manual checks as described later in this guide.
 | `tests/unit/protocol_lifecycle_optimization_tests.blood` | Snapshot capacity/shrink/clear release, selection storage release and mock wake deadlines |
 | `tests/unit/product_regression_audit_tests.blood` | Deterministic randomized mixed events/search/sort cache and ordering invariants across 400 operations |
 | `tests/unit/domain_tree_tests.blood` | Domain normalization/edge hosts, grouping, navigation/collapse, rendering/empty states, search counts, incremental cache invalidation, group operations, pending-cap skips and randomized tree invariants |
+| `tests/unit/native_groups_view_tests.blood` | Native Groups hierarchy/order/mixed sections, unknown/orphan/ambiguous groups, duplicate browser-scoped IDs, metadata-unavailable membership-only flows, TUI vs native folding, pending state, selection/search/replacement stability, visual/mark actions, capability gating, disconnect/reconnect, empty states, narrow layouts and overlays |
 | `tests/unit/metrics_tests.blood` | CPU deltas, metric freshness/units, `/proc` parsers, mock metrics, dashboard/sorting |
 | `tests/unit/app_tests.blood` | TUI rendering, key handling and layout |
 | `tests/protocol/protocol_tests.blood` | Protocol round-trips, validation, request tracker |
@@ -84,6 +87,7 @@ blood test --release -k "navigation latency" --show-output
 blood test --release -k "domain tree construction updates" --show-output
 blood test --release -k "multi browser snapshot event filter and tree latency" --show-output
 blood test --release -k "native group snapshot update membership and search latency" --show-output
+blood test --release -k "native groups view construction navigation search updates and rendering" --show-output
 ```
 
 Interactive and IPC audit harnesses (measurement-only; built binary required):
@@ -119,6 +123,9 @@ python3 tests/integration/tui_stabilization_chromium_pty_smoke.py
 python3 tests/integration/tui_multitab_chromium_pty_smoke.py
 python3 tests/integration/tui_domain_tree_chromium_pty_smoke.py
 python3 tests/integration/tui_metrics_chromium_pty_smoke.py
+python3 tests/integration/tui_native_groups_chromium_pty_smoke.py
+python3 tests/integration/tui_native_groups_gecko_pty_smoke.py firefox
+python3 tests/integration/tui_native_groups_gecko_pty_smoke.py zen
 ```
 
 If hosted CI cannot reliably provide Chromium, these remain local/manual browser
@@ -174,7 +181,12 @@ simultaneous snapshots, browser filter cycling, targeted command routing and
 independent disconnect status. `multi_chromium_profiles_smoke.py` launches two
 real headless Chromium profiles/extensions/native hosts concurrently, verifies
 `2/2 connected`, distinct snapshots and `[chr1]`/`[chr2]` ownership badges, and
-browser filter cycling in the real TUI.
+browser filter cycling in the real TUI. Native Groups Phase 4 PTY tests cover
+real Chromium with/without `tabGroups`, real Firefox/Zen, permission-less
+membership-only create/add/remove-tabs, metadata/update/remove-group rejection,
+native collapse vs TUI fold, remove-group keeping tabs open, TUI reconnect and
+multi-profile isolation. They use temporary profiles/HOME only and never touch
+personal browser data.
 
 ## Performance baseline
 

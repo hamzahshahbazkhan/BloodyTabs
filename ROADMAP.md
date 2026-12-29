@@ -65,8 +65,8 @@ Confirmed product decisions recorded in this revision:
 - **Domain Tree is a separate view/mode:** the flat tab list remains intact;
   users switch between Flat Mode and Tree Mode. Tree Mode groups by
   registrable domain and adds expand/collapse, group selection and group-level
-  operations. Native browser tab groups are planned separately in Milestone 12
-  and remain distinct from the virtual domain tree.
+  operations. Native browser tab groups are implemented separately in
+  Milestone 12 and remain distinct from the virtual domain tree.
 - **Multi-browser is the long-term direction:** a unified TUI for Chromium,
   Firefox and Zen Browser with capability-aware operations across browsers;
   unsupported operations must be reported accurately. Firefox/Zen adapter
@@ -1740,7 +1740,7 @@ actual browser-specific differences rather than assuming identical APIs.
 
 # Milestone 12 — Native Browser Tab Groups
 
-**Status: IN PROGRESS (Phases 1–3 complete: protocol, core/mock, and real Chromium/Firefox/Zen adapters; Phase 4 Native Groups TUI pending)**
+**Status: COMPLETE (Phases 1–4: protocol, core/mock, real Chromium/Firefox/Zen adapters, Native Groups TUI)**
 
 ### Objective
 
@@ -1767,17 +1767,17 @@ them distinct from BloodyTabs' virtual Domain Tree (Milestone 10).
 - [x] Phase 1 protocol/domain contracts (`NativeTabGroup`, palette, `Tab.group_id`, capability flags, group events/commands/errors, strict Blood + JS validation).
 - [x] Phase 2 core/mock: browser-scoped state and reconciliation, pending group operations, capability gating, deterministic mock Chromium/Gecko behavior, group search filters, tests/benchmarks/docs. (Real adapter implementation completed in Phase 3 below.)
 - [x] Phase 3 real Chromium/Firefox/Zen adapters: `tabGroups` permission + runtime capability detection (permission/no-permission verified), scoped metadata/membership snapshots, event mapping/ordering/intermediate convergence, all five commands with same-window validation/revalidation, structured error mapping and strict validation, real integration/performance harnesses, installation/compatibility docs. Verified on Chromium 159.0.8154.112, Firefox 162.0.2 and Zen 1.28b; Zen workspace mirroring remains experimental/BUG-056.
-- [ ] Phase 4 Native Groups TUI.
+- [x] Phase 4 Native Groups TUI: separate `T` view with hierarchy, TUI-only vs native folding, search/sort/selection integration, capability-gated create/add/remove-tabs/rename/color/collapse/remove-group overlays, metadata-unavailable membership-only flow, ambiguous Zen-group blocking, honest empty/offline states, real Chromium/Firefox/Zen + mock/bridge PTY coverage, unit suite and 1,000/5,000/multi-browser performance measurements.
 
 ### Completion criteria
 
-- [ ] Native group discovery/display implemented for supported browsers.
-- [ ] Create/rename/remove group operations implemented where supported.
-- [ ] Move tabs between groups implemented where supported.
-- [ ] Capability handling and unsupported-browser reporting verified.
-- [ ] Native groups clearly separated from virtual domain tree in UI/docs.
-- [ ] Mock + real browser integration tests pass.
-- [ ] Git commit(s) created.
+- [x] Native group discovery/display implemented for supported browsers.
+- [x] Create/rename/remove group operations implemented where supported.
+- [x] Move tabs between groups implemented where supported.
+- [x] Capability handling and unsupported-browser reporting verified.
+- [x] Native groups clearly separated from virtual domain tree in UI/docs.
+- [x] Mock + real browser integration tests pass.
+- [x] Git commit(s) created.
 
 ---
 
@@ -2163,5 +2163,8 @@ shared verified Firefox/Zen adapter. The subsequent post-M11 reliability audit
 closed confirmed issues BUG-040, BUG-041, BUG-044, BUG-051, BUG-052, BUG-054
 and BUG-055 with regression tests; BUG-056 (Zen window-sync) and BUG-057
 (cross-instance move/reorder skips) remain documented limitations. **Milestone
-12 — Native Browser Tab Groups** is next; do not begin it as part of Milestone
-11 completion.
+12 — Native Browser Tab Groups** is now complete across Phases 1–4 (protocol,
+core/mock, real Chromium/Firefox/Zen adapters and the separate Native Groups
+TUI view; see `docs/NATIVE_GROUPS.md` and `docs/PERFORMANCE.md`). Preserve all
+completed Milestone 1–12 behavior. Milestone 13 (Action History popup) remains
+planned and was not started in this milestone.

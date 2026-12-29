@@ -16,6 +16,7 @@ pub enum SortMode {
 pub enum ViewMode {
     Flat,
     DomainTree,
+    NativeGroups,
 }
 
 @derive(Eq, Show)
@@ -130,6 +131,9 @@ pub struct AppState {
     pub filter_return_id: str,
     pub view_mode: ViewMode,
     pub domain_tree: DomainTreeCache,
+    pub native_groups_view: NativeGroupsCache,
+    pub group_overlay: NativeGroupOverlay,
+    pub group_title_input: tui.TextInputState,
     pub terminal_rows: u16,
     pub g_prefix: bool,
     pub sort: SortMode,
@@ -222,6 +226,9 @@ pub fn AppState.new() -> AppState {
         filter_return_id: ""
         view_mode: .Flat
         domain_tree: DomainTreeCache.empty()
+        native_groups_view: NativeGroupsCache.empty()
+        group_overlay: NativeGroupOverlay.empty()
+        group_title_input: tui.TextInputState.single_line()
         terminal_rows: 24u16
         g_prefix: false
         sort: .Manual
@@ -503,6 +510,7 @@ pub fn compact_tab_vector(move tabs: Vec<Tab>) -> Vec<Tab> {
 
 pub fn refresh_rows(mut state: AppState) {
     mark_domain_tree_dirty(mut state)
+    mark_native_groups_view_dirty(mut state)
     state.title_ranks_valid = false
     state.domain_ranks_valid = false
     let present: Map<str, bool> = Map.new<str, bool>()
@@ -1587,6 +1595,11 @@ pub fn rebuild_visible(mut state: AppState) {
         } else {
             mark_domain_tree_dirty(mut state)
         }
+        if state.view_mode is .NativeGroups {
+            rebuild_native_groups_view(mut state)
+        } else {
+            mark_native_groups_view_dirty(mut state)
+        }
         return
     }
     let mode = state.sort
@@ -1699,6 +1712,11 @@ pub fn rebuild_visible(mut state: AppState) {
         rebuild_domain_tree(mut state)
     } else {
         mark_domain_tree_dirty(mut state)
+    }
+    if state.view_mode is .NativeGroups {
+        rebuild_native_groups_view(mut state)
+    } else {
+        mark_native_groups_view_dirty(mut state)
     }
 }
 

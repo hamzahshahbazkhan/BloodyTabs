@@ -226,6 +226,7 @@ priv fn apply_disconnect_state(
         }
     }
     sync_legacy_browser_mirror(mut state)
+    mark_native_groups_view_dirty(mut state)
 }
 
 priv fn close_interaction_overlays(mut state: AppState) {
@@ -235,6 +236,9 @@ priv fn close_interaction_overlays(mut state: AppState) {
     if state.confirm_open {
         state.confirm_open = false
         state.confirm_ids.clear()
+    }
+    if native_group_overlay_active(state) {
+        clear_native_group_overlay(mut state)
     }
     state.g_prefix = false
     state.suppress_enter_until_event = false
@@ -266,6 +270,7 @@ pub fn mark_adapter_disconnected_for(mut state: AppState, browser_id: str) -> bo
                 set_status(mut state, .Info, "Browser disconnected")
             }
         }
+        mark_native_groups_view_dirty(mut state)
         return true
     }
     let target = if browser_id.len() > 0u64 {
@@ -315,6 +320,7 @@ pub fn mark_adapter_disconnected_for(mut state: AppState, browser_id: str) -> bo
         }
     }
     sync_legacy_browser_mirror(mut state)
+    mark_native_groups_view_dirty(mut state)
     true
 }
 
@@ -352,6 +358,10 @@ priv fn close_overlays_for_browser_if_needed(mut state: AppState, browser_id: st
             state.confirm_ids.clear()
             set_status(mut state, .Warning, "Close cancelled: browser disconnected")
         }
+    }
+    if native_group_overlay_active(state) && state.group_overlay.browser_id == browser_id {
+        clear_native_group_overlay(mut state)
+        set_status(mut state, .Warning, "Group action cancelled: browser disconnected")
     }
 }
 
@@ -395,6 +405,7 @@ priv fn clear_tabs(mut state: AppState) {
     clear_reconciliation_caches(mut state)
     clear_all_native_group_state(mut state)
     reset_domain_tree_cache(mut state)
+    reset_native_groups_view_cache(mut state)
     close_interaction_overlays(mut state)
     if previous_tabs >= 1024u64 {
         let _ = std.mem.trim_heap()
@@ -473,6 +484,7 @@ priv fn remap_tab_references(mut state: AppState, old_tab_id: str, new_tab_id: s
         state.filter_return_id = new_tab_id.clone()
     }
     domain_tree_remap_tab_reference(mut state, old_tab_id, new_tab_id)
+    native_groups_remap_tab_reference(mut state, old_tab_id, new_tab_id)
     for i in 0..state.marked.len() {
         if state.marked[i] == old_tab_id {
             state.marked[i] = new_tab_id.clone()
@@ -919,6 +931,9 @@ pub fn apply_envelope_from(
     if state.view_mode is .DomainTree {
         sync_domain_tree_after_state_change(mut state)
     }
+    if state.view_mode is .NativeGroups {
+        sync_native_groups_view_after_state_change(mut state)
+    }
     changed
 }
 
@@ -1011,6 +1026,7 @@ priv fn apply_envelope_inner(
                     rebuild_visible(mut state)
                 }
             }
+            mark_native_groups_view_dirty(mut state)
             true
         }
         .CapabilitiesReport { capabilities } => {
@@ -1032,6 +1048,7 @@ priv fn apply_envelope_inner(
                 state.capabilities = .Some(capabilities)
             }
             let _ = sync_metrics_subscription(mut state)
+            mark_native_groups_view_dirty(mut state)
             true
         }
         .TabSnapshot { tabs, groups } => {
@@ -1094,6 +1111,7 @@ priv fn apply_envelope_inner(
                 rebuild_visible(mut state)
             } else if groups_changed {
                 refresh_all_row_group_fields(mut state)
+                mark_native_groups_view_dirty(mut state)
                 if query_relevant_for_group_metadata_change(state, true) {
                     rebuild_visible(mut state)
                 }
@@ -1199,18 +1217,25 @@ priv fn apply_envelope_inner(
                     refresh_row_fields(mut state, index, old_tab)
                     adjust_window_pinned_count(mut state, state.tabs[index].browser_id.clone(), new_window.clone(), old_pinned, new_pinned)
                     domain_tree_note_pin(mut state, index, old_pinned, new_pinned)
+                    native_groups_note_pin(mut state, index, NativeGroupsFlagChange { old: old_pinned, new: new_pinned })
                     let old_active = old_tab.active == .Some(true)
                     let now_active = state.tabs[index].active == .Some(true)
                     domain_tree_note_active(mut state, index, old_active, now_active)
+                    native_groups_note_active(mut state, index, NativeGroupsFlagChange { old: old_active, new: now_active })
                     let old_discarded = old_tab.discarded == .Some(true)
                     let now_discarded = state.tabs[index].discarded == .Some(true)
                     domain_tree_note_discarded(mut state, index, old_discarded, now_discarded)
+                    native_groups_note_discarded(mut state, index, NativeGroupsFlagChange { old: old_discarded, new: now_discarded })
                     if active_changed {
                         refresh_active_tab_window_fallback(mut state)
+                        native_groups_refresh_active_windows(mut state)
                     }
                     if needs_visible_rebuild {
                         rebuild_visible(mut state)
                     } else {
+                        if group_membership_changed {
+                            mark_native_groups_view_dirty(mut state)
+                        }
                         if pinned_changed {
                             rebuild_window_view(mut state)
                         }
@@ -1269,6 +1294,7 @@ priv fn apply_envelope_inner(
                         state.tabs[i].active = new_active
                         refresh_row_status(mut state, i)
                         domain_tree_note_active(mut state, i, was_active, now_active)
+                        native_groups_note_active(mut state, i, NativeGroupsFlagChange { old: was_active, new: now_active })
                         active_changed = true
                     }
                 }
@@ -1282,6 +1308,7 @@ priv fn apply_envelope_inner(
             }
             if active_changed {
                 refresh_active_tab_window_fallback(mut state)
+                native_groups_refresh_active_windows(mut state)
             }
             let query_relevant = query_relevant_for_changes(
                 state,
@@ -1393,6 +1420,7 @@ priv fn apply_envelope_inner(
                     refresh_row_pin(mut state, found)
                     adjust_window_pinned_count(mut state, pinned_browser, window_id, old_pinned, new_pinned)
                     domain_tree_note_pin(mut state, found, old_pinned, new_pinned)
+                    native_groups_note_pin(mut state, found, NativeGroupsFlagChange { old: old_pinned, new: new_pinned })
                     let query_relevant = query_relevant_for_changes(
                         state,
                         false,
@@ -1432,6 +1460,7 @@ priv fn apply_envelope_inner(
                 state.tabs[found].discarded = .Some(discarded)
                 refresh_row_status(mut state, found)
                 domain_tree_note_discarded(mut state, found, was_discarded, discarded)
+                native_groups_note_discarded(mut state, found, NativeGroupsFlagChange { old: was_discarded, new: discarded })
                 let query_relevant = query_relevant_for_changes(
                     state,
                     false,
@@ -1467,6 +1496,7 @@ priv fn apply_envelope_inner(
             }
             state.focused_window = .Some(window_id)
             refresh_window_section_activity(mut state)
+            native_groups_refresh_active_windows(mut state)
             refresh_move_targets(mut state)
             true
         }
@@ -1507,6 +1537,7 @@ priv fn apply_envelope_inner(
             let changed = upsert_native_group(mut state, group.clone())
             if changed {
                 let _ = refresh_rows_for_group(mut state, group.browser_id, group.id)
+                mark_native_groups_view_dirty(mut state)
                 if query_relevant_for_group_metadata_change(state, true) {
                     rebuild_visible(mut state)
                 }
@@ -1521,11 +1552,18 @@ priv fn apply_envelope_inner(
             if is_native_group_removed_key(state, group.browser_id, group.id) {
                 return false
             }
+            let old_group = find_native_group(state, group.browser_id, group.id)
             let changed = upsert_native_group(mut state, group.clone())
             if changed {
                 let _ = refresh_rows_for_group(mut state, group.browser_id, group.id)
+                let incremental = native_groups_apply_metadata_update(mut state, old_group, group.clone())
+                if !incremental {
+                    mark_native_groups_view_dirty(mut state)
+                }
                 if query_relevant_for_group_metadata_change(state, true) {
                     rebuild_visible(mut state)
+                } else if !incremental {
+                    sync_native_groups_view_after_state_change(mut state)
                 }
             }
             confirm_events(mut state)
@@ -1551,6 +1589,14 @@ priv fn apply_envelope_inner(
             let _ = remove_native_group_record(mut state, owner, group_id)
             mark_native_group_removed_key(mut state, owner, group_id)
             let _ = refresh_rows_for_group(mut state, owner, group_id)
+            mark_native_groups_view_dirty(mut state)
+            let overlay_targeted = native_group_overlay_active(state)
+                && state.group_overlay.browser_id == owner
+                && state.group_overlay.group_id == group_id
+            native_groups_clear_overlay_for_group(mut state, owner.clone(), group_id.clone())
+            if overlay_targeted {
+                set_status(mut state, .Warning, "Group removed externally")
+            }
             if query_relevant_for_group_metadata_change(state, true) {
                 rebuild_visible(mut state)
             }

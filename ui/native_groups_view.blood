@@ -1,0 +1,490 @@
+namespace bloodytabs
+
+priv fn ng_status_color(status: TabStatus, th: tui.Theme) -> tui.Color {
+    match status {
+        .Active => th.ok.foreground
+        .Idle => th.text.foreground
+        .Sleeping => th.faint.foreground
+        .Audible => th.accent.foreground
+        .Loading => th.warn.foreground
+        .Unknown => th.faint.foreground
+    }
+}
+
+priv fn ng_status_live(status: TabStatus) -> bool {
+    match status {
+        .Active => true
+        .Audible => true
+        .Loading => true
+        .Idle => false
+        .Sleeping => false
+        .Unknown => false
+    }
+}
+
+priv fn ng_indent(depth: u8) -> str {
+    match depth {
+        0u8 => ""
+        1u8 => "  "
+        2u8 => "    "
+        _ => "      "
+    }
+}
+
+priv fn ng_membership_marker(membership: TabGroupMembership) -> str {
+    match membership {
+        .Grouped => "G"
+        .Ungrouped => "U"
+        .Unknown => "?"
+    }
+}
+
+priv fn ng_scroll_start(state: AppState, body_rows: u64) -> u64 {
+    let total = state.native_groups_view.nodes.len()
+    if body_rows == 0u64 || total <= body_rows {
+        return 0u64
+    }
+    let selected = std.num.min<u64>(state.native_groups_view.selected_node, total - 1u64)
+    let half = body_rows / 2u64
+    let desired = if selected > half { selected - half } else { 0u64 }
+    std.num.min<u64>(desired, total - body_rows)
+}
+
+pub fn draw_native_groups_header(mut v: tui.View<Msg>, state: AppState) {
+    let th = v.theme()
+    let width = v.width()
+    v.row_keyed("ng_header", width: .Fill, height: .fixed(1), background: th.raised, padding: .x(1), gap: 1) { mut v =>
+        v.text("NATIVE GROUPS", foreground: th.accent.foreground, bold: true)
+        v.text_untrusted(state.native_groups_view.groups_label, foreground: th.text.foreground)
+        v.spacer(.Fill, .fixed(1))
+        if width >= 74u16 {
+            v.text("browser › window › group › tabs · h/l folds TUI only", foreground: th.faint.foreground, dim: true)
+        }
+    }
+}
+
+priv fn draw_native_groups_empty(mut v: tui.View<Msg>, state: AppState) {
+    let th = v.theme()
+    v.col_keyed("ng_empty", width: .Fill, height: .Fill, padding: .xy(2, 1), gap: 1) { mut v =>
+        if state.search_error.len() > 0u64 {
+            v.row(width: .Fill, height: .fixed(1)) { mut v =>
+                v.rich { mut v =>
+                    v.span("Invalid filter: ", tui.Style { foreground: th.danger.foreground, bold: true })
+                    v.span(safe_text(state.search_error), tui.Style { foreground: th.warn.foreground, bold: true })
+                }
+            }
+            v.text("Supported: is:pinned/active/discarded/audible/loading/grouped/ungrouped, domain:, window:, group:", width: .Fill, height: .fixed(1), cut: .Right, foreground: th.faint.foreground, dim: true)
+        } else if state.query.len() > 0u64 {
+            v.text("No native groups or tabs match the current search", foreground: th.text.foreground, bold: true)
+            v.text("Try group:title, group:untitled, group:purple, is:grouped, or Esc to clear.", width: .Fill, height: .fixed(1), cut: .Right, foreground: th.faint.foreground, dim: true)
+        } else if state.tabs.len() == 0u64 {
+            if !any_browser_connected(state) {
+                v.text("Browser disconnected", foreground: th.text.foreground, bold: true)
+                v.text("Waiting for a browser with the BloodyTabs adapter.", foreground: th.faint.foreground, dim: true)
+            } else if !native_groups_any_membership_supported(state) {
+                v.text("Group support unavailable", foreground: th.text.foreground, bold: true)
+                v.text("The connected browser does not report native tab group membership.", foreground: th.faint.foreground, dim: true)
+            } else {
+                v.text("No tabs exist", foreground: th.text.foreground, bold: true)
+                v.text("The connected browser has no open tabs or native groups.", foreground: th.faint.foreground, dim: true)
+            }
+        } else if !native_groups_any_membership_supported(state) {
+            v.text("Group support unavailable", foreground: th.text.foreground, bold: true)
+            v.text("The connected browser does not report native tab group membership.", foreground: th.faint.foreground, dim: true)
+        } else {
+            v.text("No native groups or tabs available for this browser filter", width: .Fill, height: .fixed(1), cut: .Right, foreground: th.text.foreground, bold: true)
+            v.text("Press b to change the browser filter or Esc to return to the flat list.", foreground: th.faint.foreground, dim: true)
+        }
+        if state.search_error.len() == 0u64 && state.query.len() == 0u64 && state.tabs.len() == 0u64 && !any_browser_connected(state) {
+            v.rich { mut v =>
+                v.span("Esc / q", tui.Style { foreground: th.accent.foreground, bold: true })
+                v.span(" quit", tui.Style { foreground: th.quiet.foreground })
+            }
+        } else {
+            v.rich { mut v =>
+                v.span("Esc", tui.Style { foreground: th.accent.foreground, bold: true })
+                v.span(" back / clear search", tui.Style { foreground: th.quiet.foreground })
+            }
+        }
+    }
+}
+
+pub fn draw_native_groups_body(mut v: tui.View<Msg>, state: AppState, body_rows: u64) {
+    let total = state.native_groups_view.nodes.len()
+    if total == 0u64 {
+        draw_native_groups_empty(mut v, state)
+        return
+    }
+    let th = v.theme()
+    let width = v.width()
+    let start = ng_scroll_start(state, body_rows)
+    let end = std.num.min<u64>(start + body_rows, total)
+    v.col_keyed("ng_body", width: .Fill, height: .Fill, gap: 0) { mut v =>
+        for pos in start..end {
+            let node = state.native_groups_view.nodes[pos]
+            let chosen = pos == state.native_groups_view.selected_node
+            let hover = if chosen { tui.Color.default() } else { th.overlay }
+            match node.kind {
+                .Browser => {
+                    let browser = state.native_groups_view.browsers[node.browser_index]
+                    let collapsed = state.native_groups_view.collapsed.contains(browser.key)
+                    v.indexed(pos) { mut v =>
+                        v.row_keyed("ng_browser", width: .Fill, height: .fixed(1), gap: 1, padding: .x(1), selected: chosen, hover_background: hover) { mut v =>
+                            v.text(if chosen { "▸" } else { " " }, width: .fixed(1), height: .fixed(1), foreground: th.accent.foreground, bold: true)
+                            v.text(if collapsed { "▸" } else { "▾" }, width: .fixed(1), height: .fixed(1), foreground: th.quiet.foreground, bold: true)
+                            v.text_untrusted(browser.label, width: .Fill, height: .fixed(1), cut: .Right, foreground: th.accent.foreground, bold: true)
+                            if width >= 48u16 {
+                                v.text_untrusted(browser.counts_text, width: .fixed(20), height: .fixed(1), cut: .Right, foreground: th.text.foreground, bold: chosen)
+                            }
+                            if width >= 88u16 {
+                                v.text_untrusted(browser.meta_text, width: .fixed(30), height: .fixed(1), cut: .Right, foreground: th.quiet.foreground)
+                            }
+                        }
+                    }
+                }
+                .Window => {
+                    let window = state.native_groups_view.windows[node.window_index]
+                    let collapsed = state.native_groups_view.collapsed.contains(window.key)
+                    v.indexed(pos) { mut v =>
+                        v.row_keyed("ng_window", width: .Fill, height: .fixed(1), gap: 1, padding: .x(1), selected: chosen, hover_background: hover) { mut v =>
+                            v.text(if chosen { "▸" } else { " " }, width: .fixed(1), height: .fixed(1), foreground: th.accent.foreground, bold: true)
+                            v.text(ng_indent(node.depth), width: .fixed(6), height: .fixed(1))
+                            v.text(if collapsed { "▸" } else { "▾" }, width: .fixed(1), height: .fixed(1), foreground: th.quiet.foreground, bold: true)
+                            v.text_untrusted(window.label, width: .Fill, height: .fixed(1), cut: .Right, foreground: th.text.foreground, bold: chosen)
+                            if width >= 52u16 {
+                                v.text_untrusted(window.counts_text, width: .fixed(18), height: .fixed(1), cut: .Right, foreground: th.quiet.foreground)
+                            }
+                            if width >= 88u16 {
+                                v.text_untrusted(window.meta_text, width: .fixed(28), height: .fixed(1), cut: .Right, foreground: th.warn.foreground)
+                            }
+                        }
+                    }
+                }
+                .Group => {
+                    let group = state.native_groups_view.groups[node.group_index]
+                    let collapsed = state.native_groups_view.collapsed.contains(group.key)
+                    v.indexed(pos) { mut v =>
+                        v.row_keyed("ng_group", width: .Fill, height: .fixed(1), gap: 1, padding: .x(1), selected: chosen, hover_background: hover) { mut v =>
+                            v.text(if chosen { "▸" } else { " " }, width: .fixed(1), height: .fixed(1), foreground: th.accent.foreground, bold: true)
+                            v.text(ng_indent(node.depth), width: .fixed(6), height: .fixed(1))
+                            v.text(if collapsed { "▸" } else { "▾" }, width: .fixed(1), height: .fixed(1), foreground: th.quiet.foreground, bold: true)
+                            let label = if state.browsers.len() > 1u64 {
+                                let text = "["
+                                text.push(browser_badge_code(state, group.browser_id))
+                                text.push("] ")
+                                text.push(group.label)
+                                text
+                            } else {
+                                group.label.clone()
+                            }
+                            v.text_untrusted(label, width: .Fill, height: .fixed(1), cut: .Right, foreground: th.text.foreground, bold: chosen)
+                            if width >= 62u16 {
+                                v.text_untrusted(group.counts_text, width: .fixed(12), height: .fixed(1), cut: .Right, foreground: th.accent.foreground, bold: chosen)
+                            }
+                            if width >= 76u16 {
+                                v.text_untrusted(group.meta_text, width: .fixed(38), height: .fixed(1), cut: .Right, foreground: th.warn.foreground)
+                            }
+                        }
+                    }
+                }
+                .Tab => {
+                    let tab_index = node.tab_index
+                    if tab_index >= state.rows.len() || tab_index >= state.tabs.len() {
+                        continue
+                    }
+                    let row = state.rows[tab_index]
+                    let tab_id = tab_selection_ref(state, tab_index)
+                    let marked = state.marked.contains(tab_id)
+                    let visual_marked = is_visual_tab(state, tab_id)
+                    v.indexed(pos) { mut v =>
+                        v.row_keyed("ng_tab", width: .Fill, height: .fixed(1), gap: 1, padding: .x(1), selected: chosen, hover_background: hover) { mut v =>
+                            v.text(if chosen { "▸" } else { " " }, width: .fixed(1), height: .fixed(1), foreground: th.accent.foreground, bold: true)
+                            v.text(ng_indent(node.depth), width: .fixed(6), height: .fixed(1))
+                            v.text(" ", width: .fixed(1), height: .fixed(1))
+                            v.text(if marked || visual_marked { "●" } else { " " }, width: .fixed(1), height: .fixed(1), foreground: if visual_marked { th.danger.foreground } else { th.warn.foreground }, bold: true)
+                            v.text(if row.pinned { "★" } else { " " }, width: .fixed(1), height: .fixed(1), foreground: th.warn.foreground, bold: true)
+                            v.text(ng_membership_marker(row.group_membership), width: .fixed(1), height: .fixed(1), foreground: if row.group_membership is .Unknown { th.danger.foreground } else { th.quiet.foreground }, bold: row.group_membership is .Unknown)
+                            let title = if state.browsers.len() > 1u64 {
+                                let text = "["
+                                text.push(browser_badge_code(state, row.browser_id))
+                                text.push("] ")
+                                text.push(row.title)
+                                text
+                            } else {
+                                row.title.clone()
+                            }
+                            v.text_untrusted(title, width: .Fill, height: .fixed(1), cut: .Right, foreground: th.text.foreground, bold: chosen)
+                            if width >= 92u16 {
+                                v.text_untrusted(row.domain, width: .fixed(22), height: .fixed(1), cut: .Right, foreground: th.quiet.foreground)
+                            }
+                            if width >= 68u16 {
+                                v.text(status_text(row.status), width: .fixed(9), height: .fixed(1), cut: .Right, foreground: ng_status_color(row.status, th), bold: ng_status_live(row.status))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+priv fn ng_overlay_panel(width: u16, desired: u16) -> u16 {
+    if width >= desired + 4u16 {
+        desired
+    } else if width >= 20u16 {
+        width - 4u16
+    } else {
+        width
+    }
+}
+
+priv fn ng_title_placeholder(available: bool) -> str {
+    if available { "(optional title)" } else { "(title unavailable: metadata API/permission missing)" }
+}
+
+priv fn draw_group_title_input(mut v: tui.View<Msg>, state: AppState, available: bool, placeholder: str, th: tui.Theme, width: u16) {
+    v.row(width: .Fill, height: .fixed(1), gap: 1) { mut v =>
+        v.text("TITLE", width: .fixed(6), height: .fixed(1), foreground: th.quiet.foreground, bold: true)
+        if !available {
+            v.text_untrusted(placeholder, width: .Fill, height: .fixed(1), cut: .Right, foreground: th.faint.foreground, dim: true)
+        } else {
+            let text = state.group_title_input.text()
+            v.rich(width: .Fill, height: .fixed(1), cut: .Right) { mut v =>
+                if text.len() == 0u64 {
+                    v.span("▌", tui.Style { foreground: th.accent.foreground, bold: true })
+                    v.span(" ${placeholder}", tui.Style { foreground: th.faint.foreground, dim: true })
+                } else {
+                    let caret = std.num.min<u64>(state.group_title_input.caret(), text.len())
+                    let at = std.text.floor_char_boundary(text, caret)
+                    let before = text[0u64..at].clone()
+                    let after = text[at..text.len()].clone()
+                    if before.len() > 0u64 {
+                        v.span(safe_text(before), tui.Style { foreground: th.text.foreground, bold: true })
+                    }
+                    v.span("▌", tui.Style { foreground: th.accent.foreground, bold: true })
+                    if after.len() > 0u64 {
+                        v.span(safe_text(after), tui.Style { foreground: th.text.foreground, bold: true })
+                    }
+                }
+            }
+            let _ = width
+        }
+    }
+}
+
+priv fn ng_color_name_for_create(index: u64) -> str {
+    if index == 0u64 {
+        "none (default)"
+    } else {
+        group_color_label(native_group_color_at(index - 1u64))
+    }
+}
+
+pub fn draw_native_group_overlay(mut v: tui.View<Msg>, state: AppState) {
+    let overlay = state.group_overlay
+    if overlay.kind is .None {
+        return
+    }
+    let th = v.theme()
+    let width = v.width()
+    let total_rows = v.height()
+    if overlay.kind is .AddPicker {
+        let panel_w = ng_overlay_panel(width, 70u16)
+        let desired = 4u64 + std.num.max<u64>(overlay.targets.len(), 1u64)
+        let max_content = if total_rows > 2u16 { (total_rows - 2u16).to_u64() } else { 0u64 }
+        let content_target = std.num.min<u64>(desired, max_content)
+        let panel_h = if content_target + 2u64 <= total_rows.to_u64() {
+            (content_target + 2u64).to_u16()
+        } else {
+            total_rows
+        }
+        let content_rows = if panel_h > 2u16 { (panel_h - 2u16).to_u64() } else { 0u64 }
+        let list_rows = if content_rows > 4u64 { content_rows - 4u64 } else { 0u64 }
+        v.overlay("ng_add_picker", tui.Overlay {
+            width: .fixed(panel_w)
+            height: .fixed(std.num.max<u16>(panel_h, std.num.min<u16>(4u16, total_rows)))
+            background: th.overlay
+            border: .Rounded
+            border_color: th.border_focus
+            padding: .x(2)
+            anchor: .Center
+            backdrop_alpha: 120u8
+        }) { mut v =>
+            if content_rows >= 1u64 {
+                let heading = "ADD "
+                std.text.push_u64(mut heading, overlay.tab_ids.len())
+                heading.push(if overlay.tab_ids.len() == 1u64 { " TAB TO GROUP" } else { " TABS TO GROUP" })
+                v.text(heading, foreground: th.accent.foreground, bold: true)
+            }
+            if content_rows >= 2u64 {
+                let context = "Same browser and window · tags show metadata/pending state"
+                v.text(context, width: .Fill, height: .fixed(1), cut: .Right, foreground: th.quiet.foreground)
+            }
+            if content_rows >= 3u64 {
+                v.divider(foreground: th.border)
+            }
+            if content_rows >= 4u64 {
+                if overlay.targets.len() == 0u64 {
+                    v.text("No native groups available in this window", foreground: th.text.foreground)
+                } else if list_rows > 0u64 {
+                    let start = scroll_start(overlay.picker_index, overlay.targets.len(), list_rows)
+                    let end = std.num.min<u64>(start + list_rows, overlay.targets.len())
+                    for pos in start..end {
+                        let target = overlay.targets[pos]
+                        let chosen = pos == overlay.picker_index
+                        let fg = if target.disabled { th.faint.foreground } else if chosen { th.text.foreground } else { th.text.foreground }
+                        v.row_keyed("ng_pick_target", width: .Fill, height: .fixed(1), padding: .x(1), gap: 1, background: if chosen { th.selected } else { th.overlay }) { mut v =>
+                            v.text(if chosen { "▸" } else { " " }, width: .fixed(1), height: .fixed(1), foreground: th.accent.foreground, bold: true)
+                            let label = if target.disabled {
+                                let text = target.label.clone()
+                                text.push(if target.disabled_reason.contains("already") { " [already in group]" } else { " [disabled]" })
+                                text
+                            } else {
+                                target.label.clone()
+                            }
+                            v.text_untrusted(label, width: .Fill, height: .fixed(1), cut: .Right, foreground: fg, bold: chosen && !target.disabled)
+                            if width >= 56u16 {
+                                v.text_untrusted(target.meta_text, width: .fixed(30), height: .fixed(1), cut: .Right, foreground: th.quiet.foreground)
+                            }
+                        }
+                    }
+                }
+            }
+            if content_rows >= 4u64 {
+                let footer = "j/k move · Enter add · Esc cancel"
+                if overlay.targets.len() > 0u64 && overlay.picker_index < overlay.targets.len() {
+                    let chosen = overlay.targets[overlay.picker_index]
+                    if chosen.disabled && chosen.disabled_reason.len() > 0u64 {
+                        let disabled_line = "Disabled: "
+                        disabled_line.push(chosen.disabled_reason.clone())
+                        v.text_untrusted(disabled_line, width: .Fill, height: .fixed(1), cut: .Right, foreground: th.warn.foreground)
+                    } else {
+                        v.text(footer, width: .Fill, height: .fixed(1), cut: .Right, foreground: th.quiet.foreground)
+                    }
+                } else {
+                    v.text(footer, width: .Fill, height: .fixed(1), cut: .Right, foreground: th.quiet.foreground)
+                }
+            }
+        }
+        return
+    }
+
+    let (panel_w_const, panel_h_const) = match overlay.kind {
+        .Create => (66u16, 8u16)
+        .Rename => (66u16, 7u16)
+        .Color => (66u16, 9u16)
+        .RemoveConfirm => (66u16, 9u16)
+        .AddPicker => (70u16, 12u16)
+        .None => (60u16, 6u16)
+    }
+    let panel_w = ng_overlay_panel(width, panel_w_const)
+    let panel_h = std.num.min<u16>(panel_h_const, total_rows)
+    let content_rows = if panel_h > 2u16 { (panel_h - 2u16).to_u64() } else { 0u64 }
+    let key = match overlay.kind {
+        .Create => "ng_create"
+        .Rename => "ng_rename"
+        .Color => "ng_color"
+        .RemoveConfirm => "ng_remove_confirm"
+        _ => "ng_overlay"
+    }
+    v.overlay(key, tui.Overlay {
+        width: .fixed(panel_w)
+        height: .fixed(panel_h)
+        background: th.overlay
+        border: .Rounded
+        border_color: if overlay.kind is .RemoveConfirm { th.warn.foreground } else { th.border_focus }
+        padding: .x(2)
+        anchor: .Center
+        backdrop_alpha: 120u8
+    }) { mut v =>
+        match overlay.kind {
+            .Create => {
+                if content_rows >= 1u64 { v.text("NEW NATIVE GROUP", foreground: th.accent.foreground, bold: true) }
+                if content_rows >= 2u64 {
+                    let meta = "Tabs: "
+                    std.text.push_u64(mut meta, overlay.tab_ids.len())
+                    meta.push(if !overlay.metadata_available { " · metadata unavailable (membership-only create)" } else { " · title/color optional" })
+                    v.text(meta, width: .Fill, height: .fixed(1), cut: .Right, foreground: th.quiet.foreground)
+                }
+                if content_rows >= 3u64 { v.divider(foreground: th.border) }
+                if content_rows >= 4u64 {
+                    draw_group_title_input(mut v, state, overlay.title_available, ng_title_placeholder(overlay.title_available), th, width)
+                }
+                if content_rows >= 5u64 {
+                    v.row(width: .Fill, height: .fixed(1), gap: 1) { mut v =>
+                        v.text("COLOR", width: .fixed(6), height: .fixed(1), foreground: th.quiet.foreground, bold: true)
+                        if overlay.color_available {
+                            let line = "‹ "
+                            line.push(ng_color_name_for_create(overlay.color_index))
+                            line.push(" ›  (Tab/↑↓ cycles)")
+                            v.text(line, foreground: th.text.foreground)
+                        } else {
+                            v.text("(color unavailable: metadata API/permission missing)", width: .Fill, height: .fixed(1), cut: .Right, foreground: th.faint.foreground, dim: true)
+                        }
+                    }
+                }
+                if content_rows >= 6u64 {
+                    v.text("Enter create · Tab color · Esc cancel", width: .Fill, height: .fixed(1), cut: .Right, foreground: th.quiet.foreground)
+                }
+            }
+            .Rename => {
+                if content_rows >= 1u64 { v.text("RENAME GROUP", foreground: th.accent.foreground, bold: true) }
+                if content_rows >= 2u64 {
+                    let context = "Group: "
+                    context.push(overlay.group_label.clone())
+                    v.text_untrusted(context, width: .Fill, height: .fixed(1), cut: .Right, foreground: th.quiet.foreground)
+                }
+                if content_rows >= 3u64 { v.divider(foreground: th.border) }
+                if content_rows >= 4u64 {
+                    draw_group_title_input(mut v, state, true, "group title", th, width)
+                }
+                if content_rows >= 5u64 {
+                    v.text("Enter rename · Esc cancel", width: .Fill, height: .fixed(1), cut: .Right, foreground: th.quiet.foreground)
+                }
+            }
+            .Color => {
+                if content_rows >= 1u64 { v.text("CHANGE GROUP COLOR", foreground: th.accent.foreground, bold: true) }
+                if content_rows >= 2u64 {
+                    let context = "Group: "
+                    context.push(overlay.group_label.clone())
+                    v.text_untrusted(context, width: .Fill, height: .fixed(1), cut: .Right, foreground: th.quiet.foreground)
+                }
+                if content_rows >= 3u64 { v.divider(foreground: th.border) }
+                if content_rows >= 4u64 {
+                    let current = group_color_label(native_group_color_at(overlay.color_index))
+                    let line = "‹ ${current} ›"
+                    v.text(line, foreground: th.accent.foreground, bold: true)
+                }
+                if content_rows >= 5u64 {
+                    v.text("grey · blue · red · yellow · green · pink · purple · cyan · orange", width: .Fill, height: .fixed(1), cut: .Right, foreground: th.quiet.foreground)
+                }
+                if content_rows >= 6u64 {
+                    v.text("h/l ←→ or Tab cycle · Enter apply · Esc cancel", width: .Fill, height: .fixed(1), cut: .Right, foreground: th.quiet.foreground)
+                }
+            }
+            .RemoveConfirm => {
+                if content_rows >= 1u64 { v.text("Remove group / ungroup all tabs?", foreground: th.warn.foreground, bold: true) }
+                if content_rows >= 2u64 {
+                    let context = "Group: "
+                    context.push(overlay.group_label.clone())
+                    v.text_untrusted(context, width: .Fill, height: .fixed(1), cut: .Right, foreground: th.text.foreground)
+                }
+                if content_rows >= 3u64 { v.divider(foreground: th.border) }
+                if content_rows >= 4u64 {
+                    let line = "This ungroups "
+                    std.text.push_u64(mut line, overlay.member_count)
+                    line.push(if overlay.member_count == 1u64 { " member tab" } else { " member tabs" })
+                    line.push(" and keeps them open.")
+                    v.text(line, width: .Fill, height: .fixed(1), cut: .Right, foreground: th.text.foreground)
+                }
+                if content_rows >= 5u64 {
+                    v.text("No tabs will be closed.", foreground: th.ok.foreground, bold: true)
+                }
+                if content_rows >= 6u64 {
+                    v.text("Enter ungroup all · Esc cancel", width: .Fill, height: .fixed(1), cut: .Right, foreground: th.quiet.foreground)
+                }
+            }
+            .AddPicker | .None => ()
+        }
+    }
+}

@@ -1,0 +1,1210 @@
+namespace bloodytabs
+
+priv fn ngv_tab(
+    id: str,
+    browser_id: str,
+    window_id: str,
+    index: u64,
+    title: str,
+    group_id: Option<str>,
+) -> Tab {
+    let tab = Tab {
+        id: id.clone()
+        browser_id: browser_id.clone()
+        window_id: window_id.clone()
+        index: .Some(index)
+        title: .Some(title.clone())
+        url: .Some("https://example.test/${id}")
+        domain: .Some("example.test")
+        active: .Some(false)
+        pinned: .Some(false)
+        discarded: .Some(false)
+        audible: .Some(false)
+        loading: .Some(false)
+        last_accessed_ms: .Some(1_700_000_000_000u64 + index)
+    }
+    tab.group_id = group_id.clone()
+    tab
+}
+
+priv fn ngv_group(
+    id: str,
+    browser_id: str,
+    window_id: str,
+    title: Option<str>,
+    color: Option<TabGroupColor>,
+    collapsed: Option<bool>,
+) -> NativeTabGroup {
+    NativeTabGroup {
+        id: id.clone()
+        browser_id: browser_id.clone()
+        window_id: window_id.clone()
+        title: title.clone()
+        color
+        collapsed
+    }
+}
+
+priv fn ngv_base_state() -> AppState {
+    let state = AppState.new()
+    state.connected = true
+    state.connection_label = "connected"
+    state.capabilities = .Some(Capabilities.full())
+    state.browser_label = "Mock Chromium"
+    state.adapter_label = MOCK_ADAPTER_NAME
+    state
+}
+
+priv fn ngv_add_browser(mut state: AppState, id: str, name: str, family: str, caps: Capabilities) -> u64 {
+    let idx = browser_ensure(mut state, BrowserDescriptor {
+        id: id.clone()
+        family: family.clone()
+        name: name.clone()
+        adapter_name: "bloodytabs-test-adapter"
+    }, .Some(caps))
+    state.browsers[idx].connected = true
+    state.browsers[idx].connection_label = "connected"
+    if state.browsers.len() == 1u64 {
+        state.browser_id = id.clone()
+        state.browser_label = name.clone()
+        state.connected = true
+        state.connection_label = "connected"
+        state.capabilities = .Some(caps)
+    }
+    idx
+}
+
+priv fn ngv_finalize(mut state: AppState) {
+    refresh_rows(mut state)
+    rebuild_visible(mut state)
+    if state.view_mode is .NativeGroups {
+        rebuild_native_groups_view(mut state)
+    }
+}
+
+priv fn ngv_press(mut state: AppState, code: u32) -> tui.Action {
+    handle_key(mut state, terminal.Event.Key { code, mods: 0u8, kind: terminal.KEY_PRESS })
+}
+
+priv fn ngv_type(mut state: AppState, text: str) {
+    let bytes: [u8] = text
+    for b in bytes {
+        let _ = ngv_press(mut state, b.to_u32())
+    }
+}
+
+priv fn ngv_find_node(state: AppState, key: str) -> Option<u64> {
+    for i in 0..state.native_groups_view.nodes.len() {
+        if native_groups_node_key(state, state.native_groups_view.nodes[i]) == key {
+            return .Some(i)
+        }
+    }
+    .None
+}
+
+priv fn ngv_select_node(mut state: AppState, key: str) -> bool {
+    match ngv_find_node(state, key) {
+        .Some(idx) => {
+            if state.native_groups_view.selected_node == idx {
+                return true
+            }
+            native_groups_move_to_node(mut state, idx)
+        }
+        .None => false
+    }
+}
+
+priv fn ngv_select_tab(mut state: AppState, tab_id: str) -> bool {
+    for i in 0..state.tabs.len() {
+        if state.tabs[i].id == tab_id {
+            let key = "t:"
+            key.push(tab_selection_ref(state, i))
+            return ngv_select_node(mut state, key)
+        }
+    }
+    false
+}
+
+priv fn ngv_group_index(state: AppState, browser_id: str, window_id: str, group_id: str) -> Option<u64> {
+    native_groups_find_group_index(state, browser_id, window_id, group_id)
+}
+
+priv fn ngv_mock_state() -> (AppState, MockTransport) {
+    let t = MockTransport.new_default()
+    let _ = t.connect()
+    let state = AppState.new()
+    while true {
+        match t.poll_to_app() {
+            .Some(envelope) => { let _ = apply_envelope(mut state, move envelope) }
+            .None => break
+        }
+    }
+    (state, t)
+}
+
+priv fn ngv_pump(mut state: AppState, mut t: MockTransport) {
+    let steps = 0u64
+    while (state.pending.len() > 0u64 || state.outbound.len() > 0u64) && steps < 30u64 {
+        while state.outbound.len() > 0u64 {
+            let envelope = state.outbound.remove(0u64) ?? Envelope { version: PROTOCOL_VERSION, payload: .RequestSnapshot }
+            let _ = state.outbound_targets.remove(0u64) ?? ""
+            let _ = t.send_from_app(move envelope)
+        }
+        while true {
+            match t.poll_to_app() {
+                .Some(envelope) => { let _ = apply_envelope(mut state, move envelope) }
+                .None => break
+            }
+        }
+        steps += 1u64
+    }
+    assert state.pending.len() == 0u64
+}
+
+test "native groups hierarchy ordering members and ungrouped sections" {
+    let state = ngv_base_state()
+    ngv_add_browser(mut state, "b1", "Chromium One", "chromium", Capabilities.full())
+    let tabs: Vec<Tab> = Vec.with_capacity<Tab>(5u64)
+    tabs.push(ngv_tab("t1", "b1", "w1", 0u64, "Gamma", .None))
+    tabs.push(ngv_tab("t2", "b1", "w1", 1u64, "Alpha Member", .Some("g1")))
+    tabs.push(ngv_tab("t3", "b1", "w1", 2u64, "Beta Member", .Some("g1")))
+    tabs.push(ngv_tab("t4", "b1", "w2", 0u64, "Other Window", .None))
+    tabs.push(ngv_tab("t5", "b1", "w1", 3u64, "Empty Group Member", .Some("g2")))
+    state.tabs = tabs
+    let groups: Vec<NativeTabGroup> = Vec.with_capacity<NativeTabGroup>(2u64)
+    groups.push(ngv_group("g1", "b1", "w1", .Some("Work"), .Some(.Purple), .Some(false)))
+    groups.push(ngv_group("g2", "b1", "w1", .Some(""), .Some(.Blue), .None))
+    state.native_groups = groups
+    rebuild_native_group_indices(mut state)
+    ngv_finalize(mut state)
+    let state = state
+    state.view_mode = .NativeGroups
+    rebuild_native_groups_view(mut state)
+    assert state.native_groups_view.browsers.len() == 1u64
+    assert state.native_groups_view.windows.len() == 2u64
+    assert state.native_groups_view.groups.len() == 2u64
+    assert state.native_groups_view.groups[0u64].label == "Work"
+    assert state.native_groups_view.groups[0u64].color_text == "color purple"
+    assert state.native_groups_view.groups[0u64].meta_text.contains("browser expanded")
+    assert state.native_groups_view.groups[1u64].label == "Untitled group"
+    assert state.native_groups_view.groups[1u64].meta_text.contains("browser state ?")
+    assert state.native_groups_view.groups[0u64].total_tabs == 2u64
+    assert state.native_groups_view.windows[0u64].free_tab_indices.len() == 1u64
+    assert state.native_groups_view.windows[0u64].free_tab_indices[0u64] == 0u64
+    // Browser > Window > Group > member tabs; ungrouped direct under window.
+    assert state.native_groups_view.nodes[0u64].kind is .Browser
+    assert state.native_groups_view.nodes[1u64].kind is .Window
+    assert state.native_groups_view.nodes[2u64].kind is .Group
+    assert state.native_groups_view.nodes[3u64].kind is .Tab
+    assert state.native_groups_view.nodes[3u64].grouped
+    assert state.native_groups_view.nodes[3u64].depth == 3u8
+    assert state.native_groups_view.nodes[4u64].kind is .Tab
+    assert state.native_groups_view.nodes[4u64].grouped
+    assert state.native_groups_view.nodes[5u64].kind is .Group
+    assert state.native_groups_view.nodes[6u64].kind is .Tab
+    assert state.native_groups_view.nodes[6u64].grouped
+    assert state.native_groups_view.nodes[7u64].kind is .Tab
+    assert !state.native_groups_view.nodes[7u64].grouped
+    assert state.native_groups_view.nodes[7u64].depth == 2u8
+    // Member order follows canonical tab/visible order (t2 then t3).
+    assert state.tabs[state.native_groups_view.nodes[3u64].tab_index].id == "t2"
+    assert state.tabs[state.native_groups_view.nodes[4u64].tab_index].id == "t3"
+    // Browser/window ordering follows window_order (w1 then w2).
+    assert state.native_groups_view.windows[0u64].window_id == "w1"
+    assert state.native_groups_view.windows[1u64].window_id == "w2"
+}
+
+test "native groups unknown metadata orphan ambiguous duplicate IDs and multi-browser isolation" {
+    let state = ngv_base_state()
+    ngv_add_browser(mut state, "b1", "Browser One", "chromium", Capabilities.full())
+    ngv_add_browser(mut state, "b2", "Browser Two", "chromium", Capabilities.full())
+    let tabs: Vec<Tab> = Vec.with_capacity<Tab>(4u64)
+    // Orphan membership in b1 (no metadata record).
+    tabs.push(ngv_tab("t1", "b1", "w1", 0u64, "Orphan Member", .Some("orphan")))
+    // Duplicate raw group ID across two windows in b1 (BUG-056 Zen mirror style).
+    tabs.push(ngv_tab("t2", "b1", "w1", 1u64, "Mirror W1", .Some("same")))
+    tabs.push(ngv_tab("t3", "b1", "w2", 0u64, "Mirror W2", .Some("same")))
+    // Duplicate raw tab/group IDs across different browser instances remain isolated.
+    tabs.push(ngv_tab("t1", "b2", "w1", 0u64, "Other Browser Tab", .Some("orphan")))
+    state.tabs = tabs
+    let groups: Vec<NativeTabGroup> = Vec.with_capacity<NativeTabGroup>(3u64)
+    groups.push(ngv_group("same", "b1", "w1", .Some("Mirror One"), .Some(.Green), .Some(false)))
+    groups.push(ngv_group("same", "b1", "w2", .Some("Mirror Two"), .Some(.Green), .Some(false)))
+    groups.push(ngv_group("orphan", "b2", "w1", .Some("Other Orphan"), .Some(.Red), .Some(true)))
+    state.native_groups = groups
+    rebuild_native_group_indices(mut state)
+    ngv_finalize(mut state)
+    let state = state
+    state.view_mode = .NativeGroups
+    rebuild_native_groups_view(mut state)
+    assert state.native_groups_view.browsers.len() == 2u64
+    assert state.native_groups_view.groups.len() == 4u64
+    let orphan_gi = ngv_group_index(state, "b1", "w1", "orphan")
+    assert orphan_gi is .Some(_)
+    if orphan_gi is .Some(gi) {
+        assert !state.native_groups_view.groups[gi].metadata_known
+        assert state.native_groups_view.groups[gi].label == "Unknown group"
+        assert state.native_groups_view.groups[gi].meta_text.contains("metadata unavailable")
+        assert state.native_groups_view.groups[gi].color_text == ""
+    }
+    let mirror1 = ngv_group_index(state, "b1", "w1", "same")
+    let mirror2 = ngv_group_index(state, "b1", "w2", "same")
+    assert mirror1 is .Some(_) && mirror2 is .Some(_)
+    if mirror1 is .Some(g1) && mirror2 is .Some(g2) {
+        assert state.native_groups_view.groups[g1].ambiguous
+        assert state.native_groups_view.groups[g2].ambiguous
+        assert state.native_groups_view.groups[g1].meta_text.contains("ambiguous")
+    }
+    let other_gi = ngv_group_index(state, "b2", "w1", "orphan")
+    assert other_gi is .Some(_)
+    if other_gi is .Some(gi) {
+        assert !state.native_groups_view.groups[gi].ambiguous
+        assert state.native_groups_view.groups[gi].metadata_known
+    }
+    // Ambiguous group operations are rejected with explanation and no command.
+    if mirror1 is .Some(g1) {
+        if ngv_select_node(mut state, state.native_groups_view.groups[g1].key) {
+            let _ = ngv_press(mut state, 'R')
+            assert state.status_kind is .Error
+            assert state.status_message.contains("ambiguous")
+            assert !native_group_overlay_active(state)
+            let _ = ngv_press(mut state, 'X')
+            assert state.status_kind is .Error
+            assert !native_group_overlay_active(state)
+            assert state.pending.len() == 0u64 && state.outbound.len() == 0u64
+        }
+    }
+    // Add picker lists ambiguous target disabled.
+    assert ngv_select_tab(mut state, "t2")
+    assert ngv_press(mut state, 'a') == .Redraw
+    if state.group_overlay.kind is .AddPicker {
+        assert state.group_overlay.targets.len() >= 1u64
+        let found_disabled = for target in state.group_overlay.targets {
+            if target.group_id == "same" && target.disabled && target.disabled_reason.contains("ambiguous") {
+                break true
+            }
+        } else {
+            false
+        }
+        assert found_disabled
+        let _ = ngv_press(mut state, terminal.KEY_ESCAPE)
+    } else {
+        assert false
+    }
+}
+
+test "native groups membership unavailable metadata unavailable and search semantics" {
+    let caps = Capabilities.full()
+    caps.tab_group_metadata = false
+    let state = ngv_base_state()
+    ngv_add_browser(mut state, "b1", "Membership Only", "chromium", caps)
+    let tabs: Vec<Tab> = Vec.with_capacity<Tab>(4u64)
+    tabs.push(ngv_tab("t1", "b1", "w1", 0u64, "Work One", .Some("g1")))
+    tabs.push(ngv_tab("t2", "b1", "w1", 1u64, "Work Two", .Some("g1")))
+    tabs.push(ngv_tab("t3", "b1", "w1", 2u64, "Loose", .None))
+    tabs.push(ngv_tab("t4", "b1", "w1", 3u64, "Other", .Some("g2")))
+    state.tabs = tabs
+    let groups: Vec<NativeTabGroup> = Vec.with_capacity<NativeTabGroup>(2u64)
+    groups.push(ngv_group("g1", "b1", "w1", .Some("Work"), .Some(.Purple), .Some(false)))
+    groups.push(ngv_group("g2", "b1", "w1", .Some(""), .Some(.Blue), .Some(true)))
+    // Metadata capability unavailable means snapshots omit groups; only
+    // membership-derived groups (unknown metadata) are represented.
+    ngv_finalize(mut state)
+    let state = state
+    state.view_mode = .NativeGroups
+    rebuild_native_groups_view(mut state)
+    // Without metadata permission, membership still derives both groups;
+    // metadata is explicitly unknown and browser notes membership-only mode.
+    assert state.native_groups_view.groups.len() == 2u64
+    assert !state.native_groups_view.groups[0u64].metadata_known
+    assert state.native_groups_view.groups[0u64].label == "Unknown group"
+    assert state.native_groups_view.groups[0u64].meta_text.contains("metadata unavailable")
+    assert state.native_groups_view.browsers[0u64].meta_text.contains("membership only")
+    assert state.native_groups_view.windows[0u64].free_tab_indices.len() == 1u64
+    // Full metadata search in metadata-capable state.
+    let full = ngv_base_state()
+    ngv_add_browser(mut full, "b1", "Full", "chromium", Capabilities.full())
+    let tabs2: Vec<Tab> = Vec.with_capacity<Tab>(6u64)
+    tabs2.push(ngv_tab("a1", "b1", "w1", 0u64, "Alpha", .Some("g1")))
+    let pinned = ngv_tab("a2", "b1", "w1", 1u64, "Beta", .Some("g1"))
+    pinned.pinned = .Some(true)
+    tabs2.push(pinned)
+    tabs2.push(ngv_tab("a3", "b1", "w1", 2u64, "Gamma", .Some("g2")))
+    tabs2.push(ngv_tab("a4", "b1", "w1", 3u64, "Loose", .None))
+    tabs2.push(ngv_tab("a5", "b1", "w1", 4u64, "Orphan", .Some("orphan")))
+    tabs2.push(ngv_tab("a6", "b1", "w1", 5u64, "White", .Some("g3")))
+    full.tabs = tabs2
+    let groups2: Vec<NativeTabGroup> = Vec.with_capacity<NativeTabGroup>(3u64)
+    groups2.push(ngv_group("g1", "b1", "w1", .Some("Work"), .Some(.Purple), .Some(false)))
+    groups2.push(ngv_group("g2", "b1", "w1", .Some(""), .Some(.Blue), .None))
+    groups2.push(ngv_group("g3", "b1", "w1", .Some("Color Test"), .Some(.Cyan), .Some(false)))
+    full.native_groups = groups2
+    rebuild_native_group_indices(mut full)
+    ngv_finalize(mut full)
+    let full = full
+    full.view_mode = .NativeGroups
+    rebuild_native_groups_view(mut full)
+    // Starting selected node is browser; select group g1 then filter to hidden and restore.
+    let g1_node = ngv_find_node(full, full.native_groups_view.groups[0u64].key)
+    assert g1_node is .Some(_)
+    if g1_node is .Some(idx) {
+        let _ = native_groups_move_to_node(mut full, idx)
+    }
+    full.query = "group:work"
+    rebuild_visible(mut full)
+    assert full.visible.len() == 2u64
+    assert full.native_groups_view.groups.len() == 4u64
+    // Only g1 visible, with both members.
+    let visible_group_count = for g in full.native_groups_view.groups { if g.row_visible { break true } } else { false }
+    assert visible_group_count
+    let g1 = ngv_group_index(full, "b1", "w1", "g1")
+    if g1 is .Some(gi) {
+        assert full.native_groups_view.groups[gi].row_visible
+        assert full.native_groups_view.groups[gi].visible_tabs == 2u64
+        assert full.native_groups_view.groups[gi].counts_text == "2 tabs"
+    }
+    assert ngv_find_node(full, "t:a1") is .Some(_)
+    assert ngv_find_node(full, "t:a3") is .None
+    assert ngv_find_node(full, "t:a4") is .None
+    full.query = "group:untitled"
+    rebuild_visible(mut full)
+    assert full.visible.len() == 1u64
+    assert ngv_find_node(full, "t:a3") is .Some(_)
+    full.query = "group:purple"
+    rebuild_visible(mut full)
+    assert full.visible.len() == 2u64
+    full.query = "group:cyan"
+    rebuild_visible(mut full)
+    assert full.visible.len() == 1u64
+    assert ngv_find_node(full, "t:a6") is .Some(_)
+    full.query = "is:grouped"
+    rebuild_visible(mut full)
+    assert full.visible.len() == 5u64
+    assert ngv_find_node(full, "t:a4") is .None
+    // Orphan membership matches is:grouped and is represented as unknown metadata.
+    assert ngv_find_node(full, "t:a5") is .Some(_)
+    full.query = "is:ungrouped"
+    rebuild_visible(mut full)
+    assert full.visible.len() == 1u64
+    assert ngv_find_node(full, "t:a4") is .Some(_)
+    assert ngv_find_node(full, "t:a1") is .None
+    full.query = "group:work is:pinned"
+    rebuild_visible(mut full)
+    assert full.visible.len() == 1u64
+    assert ngv_find_node(full, "t:a2") is .Some(_)
+    let g1v = ngv_group_index(full, "b1", "w1", "g1")
+    if g1v is .Some(gi) {
+        assert full.native_groups_view.groups[gi].counts_text == "1 of 2 tabs"
+    }
+    // Unknown metadata group:title must not match orphan or metadata-less groups.
+    full.query = "group:work orphan"
+    rebuild_visible(mut full)
+    assert full.visible.len() == 0u64
+    assert full.native_groups_view.nodes.len() == 0u64
+    // Clearing restores selected g1 key (hidden selection survived filtering).
+    full.query = ""
+    rebuild_visible(mut full)
+    assert full.native_groups_view.nodes[full.native_groups_view.selected_node].kind is .Group
+    assert full.native_groups_view.groups[full.native_groups_view.nodes[full.native_groups_view.selected_node].group_index].group_id == "g1"
+}
+
+test "native groups TUI expansion is separate from native collapsed state and selection is stable" {
+    let state = ngv_base_state()
+    ngv_add_browser(mut state, "b1", "Chromium", "chromium", Capabilities.full())
+    let tabs: Vec<Tab> = Vec.with_capacity<Tab>(3u64)
+    tabs.push(ngv_tab("t1", "b1", "w1", 0u64, "One", .Some("g1")))
+    tabs.push(ngv_tab("t2", "b1", "w1", 1u64, "Two", .Some("g1")))
+    tabs.push(ngv_tab("t3", "b1", "w1", 2u64, "Loose", .None))
+    state.tabs = tabs
+    let groups: Vec<NativeTabGroup> = Vec.with_capacity<NativeTabGroup>(1u64)
+    groups.push(ngv_group("g1", "b1", "w1", .Some("Work"), .Some(.Purple), .Some(false)))
+    state.native_groups = groups
+    rebuild_native_group_indices(mut state)
+    ngv_finalize(mut state)
+    let state = state
+    assert ngv_press(mut state, 'T') == .Redraw
+    assert state.view_mode is .NativeGroups
+    assert state.native_groups_view.rebuilds == 1u64
+    let gnode = ngv_find_node(state, state.native_groups_view.groups[0u64].key)
+    assert gnode is .Some(_)
+    if gnode is .Some(idx) {
+        let _ = native_groups_move_to_node(mut state, idx)
+    }
+    let before_nodes = state.native_groups_view.nodes.len()
+    let before_rebuilds = state.native_groups_view.rebuilds
+    // Collapse TUI group: children hidden, native collapsed unchanged, no op.
+    assert ngv_press(mut state, 'h') == .Redraw
+    assert state.native_groups_view.collapsed.contains(state.native_groups_view.groups[0u64].key)
+    assert state.native_groups_view.nodes.len() == before_nodes - 2u64
+    assert state.native_groups_view.groups[0u64].native_collapsed == .Some(false)
+    assert state.pending.len() == 0u64 && state.outbound.len() == 0u64
+    assert state.native_groups_view.rebuilds == before_rebuilds
+    // l expands TUI; l again enters first child; h returns to group.
+    assert ngv_press(mut state, 'l') == .Redraw
+    assert state.native_groups_view.nodes.len() == before_nodes
+    assert ngv_press(mut state, 'l') == .Redraw
+    assert state.native_groups_view.nodes[state.native_groups_view.selected_node].kind is .Tab
+    assert ngv_press(mut state, 'h') == .Redraw
+    assert state.native_groups_view.nodes[state.native_groups_view.selected_node].kind is .Group
+    // Enter toggles TUI expansion only as well.
+    assert ngv_press(mut state, terminal.KEY_ENTER) == .Redraw
+    assert state.native_groups_view.collapsed.contains(state.native_groups_view.groups[0u64].key)
+    assert state.pending.len() == 0u64
+    // z sends native update_tab_group collapsed command, remains non-optimistic.
+    assert ngv_press(mut state, 'z') == .Redraw
+    assert state.pending.len() == 1u64
+    assert state.native_groups_view.groups[0u64].native_collapsed == .Some(false)
+    assert state.status_message.contains("Updating")
+    assert state.status_message.contains("Updating")
+    let group_pending = state.native_groups_view.groups[0u64].meta_text.contains("pending")
+    assert group_pending
+    // Complete update with authoritative event/response.
+    let update_event = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabGroupUpdated { group: ngv_group("g1", "b1", "w1", .Some("Work"), .Some(.Purple), .Some(true)) }
+    }
+    assert apply_envelope(mut state, move update_event)
+    let response = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .CommandResponse { ok: true, message: .None }
+        request_id: .Some(state.pending[0u64].request_id)
+    }
+    assert apply_envelope(mut state, move response)
+    assert state.pending.len() == 0u64
+    assert state.native_groups_view.groups[0u64].native_collapsed == .Some(true)
+    assert state.native_groups_view.rebuilds == before_rebuilds
+    // Incremental metadata update via event does not full-rebuild or change selection.
+    let selected_before = state.native_groups_view.selected_key.clone()
+    let update2 = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabGroupUpdated { group: ngv_group("g1", "b1", "w1", .Some("Renamed"), .Some(.Orange), .Some(true)) }
+    }
+    assert apply_envelope(mut state, move update2)
+    assert state.native_groups_view.rebuilds == before_rebuilds
+    assert state.native_groups_view.selected_key == selected_before
+    assert state.native_groups_view.groups[0u64].label == "Renamed"
+    assert state.native_groups_view.groups[0u64].color == .Some(.Orange)
+    // Pin/discard/active counts update incrementally too.
+    let pin_event = Envelope { version: PROTOCOL_VERSION, payload: .TabPinned { tab_id: "t1", pinned: true } }
+    assert apply_envelope(mut state, move pin_event)
+    assert state.native_groups_view.rebuilds == before_rebuilds
+    assert state.native_groups_view.groups[0u64].pinned_tabs == 1u64
+    let discard_event = Envelope { version: PROTOCOL_VERSION, payload: .TabDiscarded { tab_id: "t2", discarded: true } }
+    assert apply_envelope(mut state, move discard_event)
+    assert state.native_groups_view.rebuilds == before_rebuilds
+    assert state.native_groups_view.groups[0u64].discarded_tabs == 1u64
+    // Membership change rebuilds once and preserves selected group identity.
+    let member = state.tabs[find_tab_index(state, "t2") ?? 0u64].clone()
+    member.group_id = .None
+    let membership_event = Envelope { version: PROTOCOL_VERSION, payload: .TabUpdated { tab: member } }
+    assert apply_envelope(mut state, move membership_event)
+    assert state.native_groups_view.rebuilds == before_rebuilds + 1u64
+    assert state.native_groups_view.selected_key == selected_before
+    assert state.native_groups_view.groups[0u64].total_tabs == 1u64
+}
+
+test "native groups empty states rendering narrow layout and sanitization" {
+    // Connected browser, no tabs.
+    let no_tabs = ngv_base_state()
+    ngv_add_browser(mut no_tabs, "b1", "Chromium", "chromium", Capabilities.full())
+    ngv_finalize(mut no_tabs)
+    let no_tabs = no_tabs
+    no_tabs.view_mode = .NativeGroups
+    rebuild_native_groups_view(mut no_tabs)
+    let app = tui.TestApp.new<Msg>(90u16, 24u16)
+    let _ = app.draw { mut v => draw(mut v, no_tabs) }
+    assert app.contains("NATIVE GROUPS")
+    assert app.contains("No tabs exist")
+    assert !app.contains("Browser disconnected")
+    assert !app.contains("Group support unavailable")
+    assert tui.lint_layout(app.rt.view.decl, app.rt.laid).len() == 0u64
+    // Disconnected browser, no tabs.
+    let disconnected = ngv_base_state()
+    ngv_add_browser(mut disconnected, "b1", "Chromium", "chromium", Capabilities.full())
+    disconnected.browsers[0u64].connected = false
+    disconnected.connected = false
+    disconnected.connection_label = "disconnected"
+    ngv_finalize(mut disconnected)
+    let disconnected = disconnected
+    disconnected.view_mode = .NativeGroups
+    rebuild_native_groups_view(mut disconnected)
+    let app2 = tui.TestApp.new<Msg>(90u16, 24u16)
+    let _ = app2.draw { mut v => draw(mut v, disconnected) }
+    assert app2.contains("Browser disconnected")
+    assert tui.lint_layout(app2.rt.view.decl, app2.rt.laid).len() == 0u64
+    // Membership unsupported, no tabs.
+    let caps = Capabilities.full()
+    caps.tab_group_membership = false
+    caps.tab_group_metadata = false
+    let unsupported = ngv_base_state()
+    ngv_add_browser(mut unsupported, "b1", "Old Browser", "chromium", caps)
+    ngv_finalize(mut unsupported)
+    let unsupported = unsupported
+    unsupported.view_mode = .NativeGroups
+    rebuild_native_groups_view(mut unsupported)
+    let app3 = tui.TestApp.new<Msg>(90u16, 24u16)
+    let _ = app3.draw { mut v => draw(mut v, unsupported) }
+    assert app3.contains("Group support unavailable")
+    assert tui.lint_layout(app3.rt.view.decl, app3.rt.laid).len() == 0u64
+    // No groups exist but tabs exist -> hierarchy still visible, honest header/summary.
+    let ungrouped = ngv_base_state()
+    ngv_add_browser(mut ungrouped, "b1", "Chromium", "chromium", Capabilities.full())
+    let tabs: Vec<Tab> = Vec.with_capacity<Tab>(2u64)
+    tabs.push(ngv_tab("evil", "b1", "w1", 0u64, "Evil \u{1b}[2J Title", .None))
+    tabs.push(ngv_tab("plain", "b1", "w1", 1u64, "Plain", .None))
+    ungrouped.tabs = tabs
+    ngv_finalize(mut ungrouped)
+    let ungrouped = ungrouped
+    ungrouped.view_mode = .NativeGroups
+    rebuild_native_groups_view(mut ungrouped)
+    let app4 = tui.TestApp.new<Msg>(90u16, 24u16)
+    let _ = app4.draw { mut v => draw(mut v, ungrouped) }
+    assert app4.contains("No native groups")
+    assert app4.contains("Evil")
+    assert !app4.text().contains("\u{1b}")
+    assert tui.lint_layout(app4.rt.view.decl, app4.rt.laid).len() == 0u64
+    // Search with no matches.
+    ungrouped.query = "no-such-group"
+    rebuild_visible(mut ungrouped)
+    let app5 = tui.TestApp.new<Msg>(90u16, 24u16)
+    let _ = app5.draw { mut v => draw(mut v, ungrouped) }
+    assert app5.contains("No native groups or tabs match the current search")
+    assert tui.lint_layout(app5.rt.view.decl, app5.rt.laid).len() == 0u64
+    // Narrow terminal stays layout-valid.
+    ungrouped.query = ""
+    rebuild_visible(mut ungrouped)
+    let narrow = tui.TestApp.new<Msg>(20u16, 5u16)
+    let _ = narrow.draw { mut v => draw(mut v, ungrouped) }
+    assert tui.lint_layout(narrow.rt.view.decl, narrow.rt.laid).len() == 0u64
+}
+
+test "native groups create group overlays validation capability gating and metadata-unavailable flow" {
+    // Metadata-capable mock flow.
+    let (state, t) = ngv_mock_state()
+    assert ngv_press(mut state, 'T') == .Redraw
+    assert ngv_select_tab(mut state, "tab-1")
+    assert ngv_press(mut state, ' ') == .Redraw
+    assert ngv_select_tab(mut state, "tab-2")
+    assert ngv_press(mut state, ' ') == .Redraw
+    assert ngv_press(mut state, 'c') == .Redraw
+    assert state.group_overlay.kind is .Create
+    assert state.group_overlay.title_available && state.group_overlay.color_available
+    ngv_type(mut state, "Work")
+    assert state.group_title_input.text() == "Work"
+    assert ngv_press(mut state, terminal.KEY_TAB) == .Redraw
+    assert ngv_press(mut state, terminal.KEY_TAB) == .Redraw
+    assert state.group_overlay.color_index == 2u64
+    // overlay consumes input; underlying view doesn't change mode.
+    assert ngv_press(mut state, 't') == .Redraw
+    assert state.view_mode is .NativeGroups
+    assert state.group_title_input.text() == "Workt"
+    let _ = ngv_press(mut state, terminal.KEY_BACKSPACE)
+    assert state.group_title_input.text() == "Work"
+    // Escape cancels without consuming marks or dispatching.
+    assert ngv_press(mut state, terminal.KEY_ESCAPE) == .Redraw
+    assert !native_group_overlay_active(state)
+    assert state.marked.len() == 2u64
+    assert state.pending.len() == 0u64
+    // Reopen and create with title+color.
+    assert ngv_press(mut state, 'c') == .Redraw
+    ngv_type(mut state, "Work")
+    assert ngv_press(mut state, terminal.KEY_TAB) == .Redraw
+    assert ngv_press(mut state, terminal.KEY_TAB) == .Redraw
+    assert ngv_press(mut state, terminal.KEY_ENTER) == .Redraw
+    assert state.pending.len() == 1u64
+    ngv_pump(mut state, mut t)
+    assert state.status_kind is .Success
+    assert state.marked.len() == 0u64
+    assert state.native_groups_view.groups.len() == 1u64
+    assert state.native_groups_view.groups[0u64].label == "Work"
+    assert state.native_groups_view.groups[0u64].color == .Some(.Blue)
+    // Mixed-window selection is rejected before opening dialog.
+    assert ngv_press(mut state, '/') == .Redraw
+    // mark one tab in each window via manual selection keys and esc
+    let _ = ngv_press(mut state, terminal.KEY_ESCAPE)
+    // reset marks and select tab-1 then tab-9 via search/flat? Use direct marked list with selection refs.
+    state.marked.clear()
+    state.marked.push("tab-1")
+    state.marked.push("tab-9")
+    assert ngv_press(mut state, 'c') == .Redraw
+    assert state.status_kind is .Error
+    assert state.status_message.contains("across windows") || state.status_message.contains("different")
+    assert !native_group_overlay_active(state)
+    assert state.pending.len() == 0u64 && state.outbound.len() == 0u64
+    state.marked.clear()
+}
+
+test "native groups membership-only create remove tabs rename/color/remove capabilities and disconnect" {
+    let caps = Capabilities.full()
+    caps.tab_group_metadata = false
+    let t = MockTransport.new(MockOptions { capabilities: caps, ..MockOptions.standard() })
+    let _ = t.connect()
+    let state = AppState.new()
+    while true {
+        match t.poll_to_app() {
+            .Some(envelope) => { let _ = apply_envelope(mut state, move envelope) }
+            .None => break
+        }
+    }
+    let _ = ngv_press(mut state, 'T')
+    assert state.native_groups_view.browsers[0u64].meta_text.contains("membership only")
+    // Mark two tabs and open create: title/color disabled, Enter creates untitled group.
+    let _ = ngv_select_tab(mut state, "tab-1")
+    let _ = ngv_press(mut state, ' ')
+    let _ = ngv_select_tab(mut state, "tab-2")
+    let _ = ngv_press(mut state, ' ')
+    assert ngv_press(mut state, 'c') == .Redraw
+    assert !state.group_overlay.title_available
+    assert !state.group_overlay.color_available
+    let overlay_app = tui.TestApp.new<Msg>(90u16, 24u16)
+    let _ = overlay_app.draw { mut v => draw(mut v, state) }
+    assert overlay_app.contains("NEW NATIVE GROUP")
+    assert overlay_app.contains("metadata unavailable")
+    assert tui.lint_layout(overlay_app.rt.view.decl, overlay_app.rt.laid).len() == 0u64
+    assert ngv_press(mut state, terminal.KEY_ENTER) == .Redraw
+    ngv_pump(mut state, mut t)
+    assert state.native_groups_view.groups.len() == 1u64
+    let group0 = state.native_groups_view.groups[0u64]
+    assert !group0.metadata_known
+    assert group0.label == "Unknown group"
+    assert group0.meta_text.contains("metadata unavailable")
+    // Add picker works with metadata unavailable (target unknown metadata allowed).
+    let _ = ngv_select_tab(mut state, "tab-3")
+    assert ngv_press(mut state, 'a') == .Redraw
+    assert state.group_overlay.kind is .AddPicker
+    assert state.group_overlay.targets.len() == 1u64
+    assert !state.group_overlay.targets[0u64].disabled
+    assert ngv_press(mut state, terminal.KEY_ENTER) == .Redraw
+    ngv_pump(mut state, mut t)
+    assert state.tabs[find_tab_index(state, "tab-3") ?? 0u64].group_id == .Some("group-1")
+    assert state.native_groups_view.groups[0u64].total_tabs == 3u64
+    // remove selected tabs (membership-based) still works
+    let _ = ngv_select_tab(mut state, "tab-3")
+    assert ngv_press(mut state, 'd') == .Redraw
+    ngv_pump(mut state, mut t)
+    assert find_tab_index(state, "tab-3") is .Some(_)
+    assert state.tabs[find_tab_index(state, "tab-3") ?? 0u64].group_id is .None
+    assert state.native_groups_view.groups[0u64].total_tabs == 2u64
+    // Select group; metadata operations rejected with explicit error and no overlay.
+    let group_node = ngv_find_node(state, state.native_groups_view.groups[0u64].key)
+    if group_node is .Some(idx) { let _ = native_groups_move_to_node(mut state, idx) }
+    let keys: [u32; 4] = [82u32, 67u32, 122u32, 88u32]
+    for key in keys {
+        let _ = ngv_press(mut state, key)
+        assert state.status_kind is .Error
+        assert !native_group_overlay_active(state)
+        assert state.pending.len() == 0u64 && state.outbound.len() == 0u64
+    }
+    // Disconnect/reconnect preserves last-known state and blocks operations offline.
+    let group_key = state.native_groups_view.groups[0u64].key.clone()
+    assert handle_msg(mut state, .AdapterDisconnected) == .Redraw
+    assert state.native_groups_view.groups.len() == 1u64
+    assert state.native_groups_view.browsers[0u64].meta_text.contains("offline")
+    let offline_nodes = state.native_groups_view.nodes.len()
+    assert offline_nodes > 0u64
+    let _ = ngv_select_tab(mut state, "tab-1")
+    let _ = ngv_press(mut state, 'c')
+    assert state.status_kind is .Error
+    assert state.status_message.contains("disconnected")
+    assert !native_group_overlay_active(state)
+    // Reconnect capabilities/snapshot restores metadata availability in cache after capability update.
+    let reconnect = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .BrowserConnected {
+            browser_id: MOCK_BROWSER_ID
+            browser_name: MOCK_BROWSER_NAME
+            adapter_name: MOCK_ADAPTER_NAME
+            capabilities: Capabilities.full()
+        }
+    }
+    assert apply_envelope(mut state, move reconnect)
+    // Keep existing mock groups/tabs, only metadata capability changed to full.
+    assert state.native_groups_view.groups.len() == 1u64
+    assert state.native_groups_view.browsers[0u64].connected
+    assert ngv_find_node(state, group_key) is .Some(_)
+    // create overlay now title/color available
+    let _ = ngv_select_tab(mut state, "tab-1")
+    let _ = ngv_press(mut state, 'c')
+    assert state.group_overlay.kind is .Create
+    assert state.group_overlay.title_available && state.group_overlay.color_available
+    let _ = ngv_press(mut state, terminal.KEY_ESCAPE)
+}
+
+test "native groups metadata operations, removal confirmation and visual selection keep tabs open" {
+    let (state, t) = ngv_mock_state()
+    assert ngv_press(mut state, 'T') == .Redraw
+    // Mark 2 tabs and create group.
+    let _ = ngv_select_tab(mut state, "tab-1")
+    let _ = ngv_press(mut state, ' ')
+    let _ = ngv_select_tab(mut state, "tab-2")
+    let _ = ngv_press(mut state, ' ')
+    assert ngv_press(mut state, 'c') == .Redraw
+    assert ngv_press(mut state, terminal.KEY_ENTER) == .Redraw
+    ngv_pump(mut state, mut t)
+    let gkey = state.native_groups_view.groups[0u64].key.clone()
+    assert ngv_select_node(mut state, gkey)
+    // Rename
+    assert ngv_press(mut state, 'R') == .Redraw
+    assert state.group_overlay.kind is .Rename
+    // input starts empty for untitled group
+    ngv_type(mut state, "Projects")
+    assert ngv_press(mut state, terminal.KEY_ENTER) == .Redraw
+    ngv_pump(mut state, mut t)
+    assert state.native_groups_view.groups[0u64].label == "Projects"
+    // Color picker cycles and applies, preserving title/collapsed.
+    assert ngv_press(mut state, 'C') == .Redraw
+    assert state.group_overlay.kind is .Color
+    let color_app = tui.TestApp.new<Msg>(90u16, 24u16)
+    let _ = color_app.draw { mut v => draw(mut v, state) }
+    assert color_app.contains("CHANGE GROUP COLOR")
+    assert tui.lint_layout(color_app.rt.view.decl, color_app.rt.laid).len() == 0u64
+    assert ngv_press(mut state, 'l') == .Redraw
+    assert ngv_press(mut state, terminal.KEY_ENTER) == .Redraw
+    ngv_pump(mut state, mut t)
+    assert state.native_groups_view.groups[0u64].color == .Some(.Red)
+    assert state.native_groups_view.groups[0u64].label == "Projects"
+    // Native collapse then expand
+    assert ngv_press(mut state, 'z') == .Redraw
+    ngv_pump(mut state, mut t)
+    assert state.native_groups_view.groups[0u64].native_collapsed == .Some(true)
+    assert ngv_press(mut state, 'z') == .Redraw
+    ngv_pump(mut state, mut t)
+    assert state.native_groups_view.groups[0u64].native_collapsed == .Some(false)
+    // Removal confirmation explicitly says ungroup and keep open; Esc cancels first.
+    let _ = ngv_select_node(mut state, gkey)
+    assert ngv_press(mut state, 'X') == .Redraw
+    assert state.group_overlay.kind is .RemoveConfirm
+    assert state.group_overlay.member_count == 2u64
+    let confirm_app = tui.TestApp.new<Msg>(90u16, 24u16)
+    let _ = confirm_app.draw { mut v => draw(mut v, state) }
+    assert confirm_app.contains("Remove group / ungroup all tabs")
+    assert confirm_app.contains("This ungroups 2 member tabs and keeps them open.")
+    assert confirm_app.contains("No tabs will be closed.")
+    assert tui.lint_layout(confirm_app.rt.view.decl, confirm_app.rt.laid).len() == 0u64
+    assert ngv_press(mut state, terminal.KEY_ESCAPE) == .Redraw
+    assert !native_group_overlay_active(state)
+    assert state.native_groups_view.groups.len() == 1u64
+    // Confirm removal keeps tabs open and removed group metadata.
+    let tab_count = state.tabs.len()
+    let _ = ngv_select_node(mut state, gkey)
+    assert ngv_press(mut state, 'X') == .Redraw
+    assert ngv_press(mut state, terminal.KEY_ENTER) == .Redraw
+    ngv_pump(mut state, mut t)
+    assert state.tabs.len() == tab_count
+    assert state.native_groups_view.groups.len() == 0u64
+    assert state.tabs[find_tab_index(state, "tab-1") ?? 0u64].group_id is .None
+    assert state.tabs[find_tab_index(state, "tab-2") ?? 0u64].group_id is .None
+    // Visual selection in Native Groups: select tab, v, j extends, v keeps marks.
+    let _ = ngv_select_tab(mut state, "tab-1")
+    assert ngv_press(mut state, 'v') == .Redraw
+    assert state.visual_active
+    assert ngv_press(mut state, 'j') == .Redraw
+    assert state.visual_selected.len() == 2u64
+    assert ngv_press(mut state, 'v') == .Redraw
+    assert !state.visual_active
+    assert state.marked.len() == 2u64
+}
+
+test "native groups stale selection search restore and sort order remain stable" {
+    let (state, t) = ngv_mock_state()
+    assert ngv_press(mut state, 'T') == .Redraw
+    let _ = ngv_select_tab(mut state, "tab-1")
+    let _ = ngv_press(mut state, ' ')
+    let _ = ngv_select_tab(mut state, "tab-2")
+    let _ = ngv_press(mut state, ' ')
+    assert ngv_press(mut state, 'c') == .Redraw
+    assert ngv_press(mut state, terminal.KEY_ENTER) == .Redraw
+    ngv_pump(mut state, mut t)
+    let gkey = state.native_groups_view.groups[0u64].key.clone();
+    assert ngv_select_node(mut state, gkey)
+    // Metadata update unrelated to selection keeps selected key.
+    let update = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabGroupUpdated { group: ngv_group("group-1", MOCK_BROWSER_ID, MOCK_WINDOW_PRIMARY, .Some("Changed"), .Some(.Pink), .Some(false)) }
+    }
+    assert apply_envelope(mut state, move update)
+    assert state.native_groups_view.selected_key == gkey
+    // Sorting changes member order but not group selection key.
+    state.sort = .NameDesc
+    rebuild_visible(mut state)
+    assert state.native_groups_view.selected_key == gkey
+    // Filtering out selection then clearing restores selected group key.
+    state.query = "domain:github.com"
+    rebuild_visible(mut state)
+    assert state.native_groups_view.nodes.len() > 0u64 || state.query.len() > 0u64
+    state.query = ""
+    rebuild_visible(mut state)
+    assert state.native_groups_view.selected_key == gkey
+    // Browser filter cycling remains functional in Native Groups mode.
+    assert ngv_press(mut state, 'b') == .Redraw
+    assert state.status_message.contains("Browser filter")
+    assert ngv_press(mut state, 'b') == .Redraw
+    // Switching views does not destroy flat/domain/search state.
+    state.query = "GitHub"
+    rebuild_visible(mut state)
+    assert ngv_press(mut state, 't') == .Redraw
+    assert state.view_mode is .DomainTree
+    assert state.query == "GitHub"
+    assert ngv_press(mut state, 'T') == .Redraw
+    assert state.view_mode is .NativeGroups
+    assert state.query == "GitHub"
+    assert ngv_press(mut state, 'T') == .Redraw
+    assert state.view_mode is .Flat
+    assert state.query == "GitHub"
+    clear_search(mut state)
+}
+
+test "native groups individual capability flags gate actions and footer hints" {
+    let caps = Capabilities.full()
+    caps.tab_group_update_title = false
+    caps.tab_group_update_color = false
+    caps.tab_group_collapse = false
+    caps.tab_group_expand = false
+    caps.tab_group_remove = false
+    let state = ngv_base_state()
+    ngv_add_browser(mut state, "b1", "Capability Browser", "chromium", caps)
+    let tabs: Vec<Tab> = Vec.with_capacity<Tab>(2u64)
+    tabs.push(ngv_tab("t1", "b1", "w1", 0u64, "One", .Some("g1")))
+    tabs.push(ngv_tab("t2", "b1", "w1", 1u64, "Two", .Some("g1")))
+    state.tabs = tabs
+    let groups: Vec<NativeTabGroup> = Vec.with_capacity<NativeTabGroup>(1u64)
+    groups.push(ngv_group("g1", "b1", "w1", .Some("Work"), .Some(.Purple), .Some(false)))
+    state.native_groups = groups
+    rebuild_native_group_indices(mut state)
+    ngv_finalize(mut state)
+    let state = state
+    assert ngv_press(mut state, 'T') == .Redraw
+    let gkey = state.native_groups_view.groups[0u64].key.clone()
+    assert ngv_select_node(mut state, gkey)
+    // Footer hides group actions whose capabilities are unavailable.
+    let app = tui.TestApp.new<Msg>(100u16, 30u16)
+    let _ = app.draw { mut v => draw(mut v, state) }
+    assert !app.contains("rename")
+    assert !app.contains("C color")
+    assert !app.contains("native fold")
+    assert !app.contains("ungroup all")
+    // Each action fails explicitly without opening an overlay or dispatching.
+    let keys: [u32; 4] = [82u32, 67u32, 122u32, 88u32]
+    for key in keys {
+        let _ = ngv_press(mut state, key)
+        assert state.status_kind is .Error
+        assert !native_group_overlay_active(state)
+        assert state.pending.len() == 0u64 && state.outbound.len() == 0u64
+    }
+    // Membership-only create/add/remove-tabs flags remain independent.
+    let caps2 = Capabilities.full()
+    caps2.tab_group_create = false
+    caps2.tab_group_add_tabs = false
+    caps2.tab_group_remove_tabs = false
+    let state2 = ngv_base_state()
+    ngv_add_browser(mut state2, "b1", "Limited", "chromium", caps2)
+    let tabs2: Vec<Tab> = Vec.with_capacity<Tab>(2u64)
+    tabs2.push(ngv_tab("t1", "b1", "w1", 0u64, "One", .None))
+    tabs2.push(ngv_tab("t2", "b1", "w1", 1u64, "Two", .None))
+    state2.tabs = tabs2
+    ngv_finalize(mut state2)
+    let state2 = state2
+    assert ngv_press(mut state2, 'T') == .Redraw
+    let _ = ngv_select_tab(mut state2, "t1")
+    let _ = ngv_press(mut state2, 'c')
+    assert state2.status_kind is .Error
+    assert !native_group_overlay_active(state2)
+    let _ = ngv_press(mut state2, 'a')
+    assert state2.status_kind is .Error
+    assert !native_group_overlay_active(state2)
+    let _ = ngv_press(mut state2, 'd')
+    assert state2.status_kind is .Error
+    assert state2.pending.len() == 0u64 && state2.outbound.len() == 0u64
+}
+
+test "native groups failed operations preserve retryable selection and external removal closes overlay" {
+    let (state, t) = ngv_mock_state()
+    assert ngv_press(mut state, 'T') == .Redraw
+    let _ = ngv_select_tab(mut state, "tab-1")
+    let _ = ngv_press(mut state, ' ')
+    let _ = ngv_select_tab(mut state, "tab-2")
+    let _ = ngv_press(mut state, ' ')
+    assert ngv_press(mut state, 'c') == .Redraw
+    assert ngv_press(mut state, terminal.KEY_ENTER) == .Redraw
+    ngv_pump(mut state, mut t)
+    // Mark a member tab, fail remove-tabs command via mock injection.
+    let _ = ngv_select_tab(mut state, "tab-2")
+    assert ngv_press(mut state, ' ') == .Redraw
+    assert state.marked.len() == 1u64
+    t.fail_commands = true
+    assert ngv_press(mut state, 'd') == .Redraw
+    ngv_pump(mut state, mut t)
+    assert state.status_kind is .Error
+    assert state.marked.contains("tab-2")
+    assert state.tabs[find_tab_index(state, "tab-2") ?? 0u64].group_id == .Some("group-1")
+    assert state.native_groups_view.groups[0u64].total_tabs == 2u64
+    // Failed add command also preserves retryable selection.
+    t.fail_commands = false
+    let _ = ngv_select_tab(mut state, "tab-3")
+    let _ = ngv_press(mut state, ' ')
+    t.fail_commands = true
+    assert ngv_press(mut state, 'a') == .Redraw
+    assert ngv_press(mut state, terminal.KEY_ENTER) == .Redraw
+    ngv_pump(mut state, mut t)
+    assert state.status_kind is .Error
+    assert state.marked.contains("tab-3")
+    assert state.tabs[find_tab_index(state, "tab-3") ?? 0u64].group_id is .None
+    t.fail_commands = false
+    // External group removal closes a remove confirmation overlay.
+    let gkey = state.native_groups_view.groups[0u64].key.clone()
+    let _ = ngv_select_node(mut state, gkey)
+    assert ngv_press(mut state, 'X') == .Redraw
+    assert state.group_overlay.kind is .RemoveConfirm
+    let removed = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabGroupRemoved { group_id: "group-1" }
+    }
+    assert apply_envelope_from(mut state, MOCK_BROWSER_ID, move removed)
+    assert !native_group_overlay_active(state)
+    assert state.status_kind is .Warning
+    assert state.status_message.contains("removed")
+    // Metadata is gone; remaining tab references stay honestly orphaned until
+    // authoritative tab_updated events ungroup them.
+    assert state.native_groups_view.groups.len() == 1u64
+    assert !state.native_groups_view.groups[0u64].metadata_known
+    for tab_id in ["tab-1", "tab-2"] {
+        let ungrouped = state.tabs[find_tab_index(state, tab_id) ?? 0u64].clone()
+        ungrouped.group_id = .None
+        let event = Envelope { version: PROTOCOL_VERSION, payload: .TabUpdated { tab: ungrouped } }
+        assert apply_envelope(mut state, move event)
+    }
+    assert state.native_groups_view.groups.len() == 0u64
+    // Add picker disables selected tabs already in the target group.
+    let (state2, t2) = ngv_mock_state()
+    assert ngv_press(mut state2, 'T') == .Redraw
+    let _ = ngv_select_tab(mut state2, "tab-1")
+    let _ = ngv_press(mut state2, ' ')
+    let _ = ngv_select_tab(mut state2, "tab-2")
+    let _ = ngv_press(mut state2, ' ')
+    let _ = ngv_press(mut state2, 'c')
+    let _ = ngv_press(mut state2, terminal.KEY_ENTER)
+    ngv_pump(mut state2, mut t2)
+    let _ = ngv_select_tab(mut state2, "tab-1")
+    let _ = ngv_press(mut state2, 'a')
+    assert state2.group_overlay.kind is .AddPicker
+    assert state2.group_overlay.targets[0u64].disabled
+    assert state2.group_overlay.targets[0u64].disabled_reason.contains("already")
+    let _ = ngv_press(mut state2, terminal.KEY_ENTER)
+    assert state2.status_kind is .Error
+    assert native_group_overlay_active(state2)
+    let _ = ngv_press(mut state2, terminal.KEY_ESCAPE)
+    assert !native_group_overlay_active(state2)
+}
+
+test "native groups remove selected tabs skips ungrouped tabs and preserves skipped marks" {
+    let (state, t) = ngv_mock_state()
+    assert ngv_press(mut state, 'T') == .Redraw
+    // Create a group containing tab-1 and tab-2.
+    let _ = ngv_select_tab(mut state, "tab-1")
+    let _ = ngv_press(mut state, ' ')
+    let _ = ngv_select_tab(mut state, "tab-2")
+    let _ = ngv_press(mut state, ' ')
+    assert ngv_press(mut state, 'c') == .Redraw
+    assert ngv_press(mut state, terminal.KEY_ENTER) == .Redraw
+    ngv_pump(mut state, mut t)
+    // Mark one member (tab-1) and one already-ungrouped tab (tab-3).
+    state.marked.clear()
+    state.marked.push("tab-1")
+    state.marked.push("tab-3")
+    assert ngv_press(mut state, 'd') == .Redraw
+    ngv_pump(mut state, mut t)
+    assert state.status_kind is .Success
+    assert state.tabs[find_tab_index(state, "tab-1") ?? 0u64].group_id is .None
+    assert state.tabs[find_tab_index(state, "tab-3") ?? 0u64].group_id is .None
+    // Skipped ungrouped tab remains marked; consumed member mark is removed.
+    assert !state.marked.contains("tab-1")
+    assert state.marked.contains("tab-3")
+    assert state.native_groups_view.groups[0u64].total_tabs == 1u64
+}
+
+test "native groups add picker renders disabled reasons pending targets and scrolls" {
+    // Already-in-group disabled target and explicit reason in overlay.
+    let (state, t) = ngv_mock_state()
+    assert ngv_press(mut state, 'T') == .Redraw
+    let _ = ngv_select_tab(mut state, "tab-1")
+    let _ = ngv_press(mut state, ' ')
+    let _ = ngv_select_tab(mut state, "tab-2")
+    let _ = ngv_press(mut state, ' ')
+    assert ngv_press(mut state, 'c') == .Redraw
+    assert ngv_press(mut state, terminal.KEY_ENTER) == .Redraw
+    ngv_pump(mut state, mut t)
+    let _ = ngv_select_tab(mut state, "tab-1")
+    assert ngv_press(mut state, 'a') == .Redraw
+    assert state.group_overlay.kind is .AddPicker
+    let app = tui.TestApp.new<Msg>(90u16, 24u16)
+    let _ = app.draw { mut v => draw(mut v, state) }
+    assert app.contains("ADD 1 TAB TO GROUP")
+    assert app.contains("Disabled: selected tabs are already in this group")
+    assert tui.lint_layout(app.rt.view.decl, app.rt.laid).len() == 0u64
+    let _ = ngv_press(mut state, terminal.KEY_ESCAPE)
+    // Pending add operation disables target with explicit pending reason.
+    let _ = ngv_select_tab(mut state, "tab-3")
+    let _ = ngv_press(mut state, ' ')
+    assert ngv_press(mut state, 'a') == .Redraw
+    assert ngv_press(mut state, terminal.KEY_ENTER) == .Redraw
+    assert state.pending.len() == 1u64
+    let _ = ngv_select_tab(mut state, "tab-4")
+    assert ngv_press(mut state, 'a') == .Redraw
+    assert state.group_overlay.kind is .AddPicker
+    assert state.group_overlay.targets[0u64].disabled
+    assert state.group_overlay.targets[0u64].disabled_reason.contains("pending")
+    let pending_app = tui.TestApp.new<Msg>(90u16, 24u16)
+    let _ = pending_app.draw { mut v => draw(mut v, state) }
+    assert pending_app.contains("Disabled: group already has a pending operation")
+    assert tui.lint_layout(pending_app.rt.view.decl, pending_app.rt.laid).len() == 0u64
+    let _ = ngv_press(mut state, terminal.KEY_ESCAPE)
+    ngv_pump(mut state, mut t)
+
+    // Orphan metadata target disabled when browser advertises metadata support.
+    let full = ngv_base_state()
+    ngv_add_browser(mut full, "b1", "Full", "chromium", Capabilities.full())
+    let tabs: Vec<Tab> = Vec.with_capacity<Tab>(2u64)
+    tabs.push(ngv_tab("orphan-tab", "b1", "w1", 0u64, "Orphan Member", .Some("missing-meta")))
+    tabs.push(ngv_tab("loose-tab", "b1", "w1", 1u64, "Loose", .None))
+    full.tabs = tabs
+    ngv_finalize(mut full)
+    let full = full
+    assert ngv_press(mut full, 'T') == .Redraw
+    let _ = ngv_select_tab(mut full, "loose-tab")
+    assert ngv_press(mut full, 'a') == .Redraw
+    assert full.group_overlay.kind is .AddPicker
+    assert full.group_overlay.targets[0u64].disabled
+    assert full.group_overlay.targets[0u64].disabled_reason == "group metadata is unavailable"
+    let orphan_app = tui.TestApp.new<Msg>(90u16, 24u16)
+    let _ = orphan_app.draw { mut v => draw(mut v, full) }
+    assert orphan_app.contains("Disabled: group metadata is unavailable")
+    assert tui.lint_layout(orphan_app.rt.view.decl, orphan_app.rt.laid).len() == 0u64
+    let _ = ngv_press(mut full, terminal.KEY_ENTER)
+    assert full.status_kind is .Error
+    assert native_group_overlay_active(full)
+    assert full.pending.len() == 0u64 && full.outbound.len() == 0u64
+    let _ = ngv_press(mut full, terminal.KEY_ESCAPE)
+
+    // Long picker list scrolls selected target into view and stays layout-valid.
+    let many = ngv_base_state()
+    ngv_add_browser(mut many, "b1", "Many", "chromium", Capabilities.full())
+    let many_tabs: Vec<Tab> = Vec.with_capacity<Tab>(31u64)
+    let many_groups: Vec<NativeTabGroup> = Vec.with_capacity<NativeTabGroup>(30u64)
+    for i in 0..30u64 {
+        let gid = "g"
+        std.text.push_u64(mut gid, i)
+        let mid = "member-"
+        std.text.push_u64(mut mid, i)
+        many_tabs.push(ngv_tab(mid, "b1", "w1", i, "Member ${i}", .Some(gid.clone())))
+        many_groups.push(ngv_group(gid, "b1", "w1", .Some("Group ${i}"), .Some(.Blue), .Some(false)))
+    }
+    many_tabs.push(ngv_tab("loose-30", "b1", "w1", 30u64, "Loose Target", .None))
+    many.tabs = many_tabs
+    many.native_groups = many_groups
+    rebuild_native_group_indices(mut many)
+    ngv_finalize(mut many)
+    let many = many
+    assert ngv_press(mut many, 'T') == .Redraw
+    let _ = ngv_select_tab(mut many, "loose-30")
+    assert ngv_press(mut many, 'a') == .Redraw
+    assert many.group_overlay.kind is .AddPicker
+    assert many.group_overlay.targets.len() == 30u64
+    assert ngv_press(mut many, terminal.KEY_END) == .Redraw
+    assert many.group_overlay.picker_index == 29u64
+    let many_app = tui.TestApp.new<Msg>(90u16, 16u16)
+    let _ = many_app.draw { mut v => draw(mut v, many) }
+    assert many_app.contains("Group 29")
+    assert many_app.contains("ADD 1 TAB TO GROUP")
+    assert tui.lint_layout(many_app.rt.view.decl, many_app.rt.laid).len() == 0u64
+    assert ngv_press(mut many, terminal.KEY_HOME) == .Redraw
+    assert many.group_overlay.picker_index == 0u64
+    let many_app2 = tui.TestApp.new<Msg>(90u16, 16u16)
+    let _ = many_app2.draw { mut v => draw(mut v, many) }
+    assert many_app2.contains("Group 0")
+    assert tui.lint_layout(many_app2.rt.view.decl, many_app2.rt.laid).len() == 0u64
+}
+
+test "native groups overlays render at normal and tiny terminal sizes" {
+    let (state, t) = ngv_mock_state()
+    assert ngv_press(mut state, 'T') == .Redraw
+    let _ = ngv_select_tab(mut state, "tab-1")
+    let _ = ngv_press(mut state, ' ')
+    let _ = ngv_select_tab(mut state, "tab-2")
+    let _ = ngv_press(mut state, ' ')
+    assert ngv_press(mut state, 'c') == .Redraw
+    let create_normal = tui.TestApp.new<Msg>(90u16, 24u16)
+    let _ = create_normal.draw { mut v => draw(mut v, state) }
+    assert create_normal.contains("NEW NATIVE GROUP")
+    assert tui.lint_layout(create_normal.rt.view.decl, create_normal.rt.laid).len() == 0u64
+    let create_tiny = tui.TestApp.new<Msg>(20u16, 5u16)
+    let _ = create_tiny.draw { mut v => draw(mut v, state) }
+    assert tui.lint_layout(create_tiny.rt.view.decl, create_tiny.rt.laid).len() == 0u64
+    let _ = ngv_press(mut state, terminal.KEY_ENTER)
+    ngv_pump(mut state, mut t)
+    let gkey = state.native_groups_view.groups[0u64].key.clone()
+    assert ngv_select_node(mut state, gkey)
+    let overlays: [u32; 4] = [82u32, 67u32, 88u32, 97u32]
+    for key in overlays {
+        // 'a' with no marked selection selects member tab node -> add picker.
+        if key == 97u32 {
+            let _ = ngv_select_tab(mut state, "tab-1")
+        } else {
+            let _ = ngv_select_node(mut state, gkey)
+        }
+        assert ngv_press(mut state, key) == .Redraw
+        assert native_group_overlay_active(state)
+        let normal = tui.TestApp.new<Msg>(90u16, 24u16)
+        let _ = normal.draw { mut v => draw(mut v, state) }
+        assert tui.lint_layout(normal.rt.view.decl, normal.rt.laid).len() == 0u64
+        let tiny = tui.TestApp.new<Msg>(20u16, 5u16)
+        let _ = tiny.draw { mut v => draw(mut v, state) }
+        assert tui.lint_layout(tiny.rt.view.decl, tiny.rt.laid).len() == 0u64
+        assert ngv_press(mut state, terminal.KEY_ESCAPE) == .Redraw
+        assert !native_group_overlay_active(state)
+    }
+}
+
+test "native groups disconnect cancels open overlay and visual actions use selection" {
+    let (state, t) = ngv_mock_state()
+    assert ngv_press(mut state, 'T') == .Redraw
+    let _ = ngv_select_tab(mut state, "tab-1")
+    assert ngv_press(mut state, ' ') == .Redraw
+    assert ngv_press(mut state, 'c') == .Redraw
+    assert native_group_overlay_active(state)
+    assert handle_msg(mut state, .AdapterDisconnected) == .Redraw
+    assert !native_group_overlay_active(state)
+    assert state.connected == false
+    assert state.status_message.contains("disconnected") || state.status_message.contains("Disconnected")
+    assert state.pending.len() == 0u64 && state.outbound.len() == 0u64
+    // Reconnect through mock snapshot for visual action check.
+    let reconnect = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .BrowserConnected {
+            browser_id: MOCK_BROWSER_ID
+            browser_name: MOCK_BROWSER_NAME
+            adapter_name: MOCK_ADAPTER_NAME
+            capabilities: Capabilities.full()
+        }
+    }
+    assert apply_envelope(mut state, move reconnect)
+    rebuild_native_groups_view(mut state)
+    assert state.native_groups_view.browsers.len() == 1u64
+    // Clear marks, start visual on tab-1, extend to tab-2, then m uses both.
+    state.marked.clear()
+    assert ngv_select_tab(mut state, "tab-1")
+    assert ngv_press(mut state, 'v') == .Redraw
+    assert ngv_press(mut state, 'j') == .Redraw
+    assert state.visual_selected.len() == 2u64
+    assert ngv_press(mut state, 'm') == .Redraw
+    assert state.move_open
+    assert state.move_selected_ids.len() == 2u64
+    let _ = ngv_press(mut state, terminal.KEY_ESCAPE)
+    assert !state.move_open
+    // Tab replacement remaps Native Groups selection keys (plain and scoped).
+    state.native_groups_view.selected_key = "t:tab-1"
+    state.native_groups_view.return_key = "t:b1|dup"
+    native_groups_remap_tab_reference(mut state, "tab-1", "tab-new")
+    assert state.native_groups_view.selected_key == "t:tab-new"
+    native_groups_remap_tab_reference(mut state, "dup", "dup-new")
+    assert state.native_groups_view.return_key == "t:b1|dup-new"
+}

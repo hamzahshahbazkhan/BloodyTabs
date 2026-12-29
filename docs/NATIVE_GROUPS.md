@@ -1,9 +1,10 @@
-# Native Browser Tab Groups — Milestone 12 (Phases 1–3)
+# Native Browser Tab Groups — Milestone 12 (Phases 1–4)
 
-Native browser groups are implemented for the browser-neutral core/mock
-(Phase 2) and for real Chromium, Firefox and Zen adapters (Phase 3). The
-Native Groups TUI (group browsing, keybindings, overlays) belongs to Phase 4
-and is not implemented yet.
+Native browser groups are implemented end-to-end: protocol contracts
+(Phase 1), browser-neutral core/mock state and operations (Phase 2), real
+Chromium/Firefox/Zen adapter integration (Phase 3), and the separate Native
+Groups TUI view (Phase 4). Flat and Domain Tree views remain unchanged and
+available; none of these layers fabricate group metadata or capabilities.
 
 ## Scope implemented
 
@@ -426,3 +427,189 @@ Known browser-version limitations:
 - No polling is used for group state: browser events and explicit
   snapshot/capability requests only; reconnect timer/alarm remain
   disconnect-only fallbacks.
+
+## Native Groups TUI (Phase 4 implemented)
+
+`T` opens the separate **Native Groups** view from Flat or Domain Tree mode.
+`T` again returns to Flat, while `t` switches between Native Groups and Domain
+Tree as before. The view is derived from the existing authoritative tab
+membership and group metadata; it is not a second mutable group model and it
+does not replace Flat or Domain Tree views.
+
+### Hierarchy and stable selection
+
+The flattened visible tree is:
+
+```text
+Browser instance
+  Window
+    Native group (metadata when available, or membership-derived)
+      Member tabs
+    Ungrouped tabs
+```
+
+- Member order follows the existing flat filtered/sorted tab order; browsers
+  and windows follow stable browser/window order.
+- Multi-browser badges (`[chr1]`, `[ffx2]`, ...) appear on browser rows and
+  group/member labels where needed; duplicate raw tab/group IDs across browser
+  instances stay isolated by browser-scoped keys.
+- Stable node keys (`b:`, `w:`, `g:` with `browser|window|group`, and `t:` with
+  the tab selection ref) preserve selection across sorting, filtering, group
+  metadata updates, membership events and snapshots where the node still
+  exists. Filtering remembers a hidden selection and restores it when cleared
+  unless the user explicitly moves/commits while filtered.
+- Tabs referencing a group with no metadata are shown as an `Unknown group` with
+  `metadata unavailable`; missing metadata is never filled with invented titles
+  or colors. A membership-unsupported browser shows `group information
+  unavailable` and `?` membership markers rather than pretending tabs are
+  ungrouped.
+- `NativeGroupsCache` mirrors the Domain Tree design: browsers/windows/groups,
+  member indices and flattened nodes are cached lazily while the view is active;
+  `Tab.group_id` remains the sole membership authority, and derived indices are
+  never a second mutable member list.
+- If the same raw group ID appears under the same browser instance in more than
+  one group entry/window (observed with Zen default window-sync, BUG-056), every
+  involved cache row is marked `ambiguous ID across windows`; rename, color,
+  native collapse/expand, remove-group and add-to-target operations are blocked
+  with an explicit status instead of guessing which window/group command should
+  target. The real browser state is still displayed honestly.
+
+### TUI expansion is separate from browser native collapsed state
+
+- `h`/Left, `l`/Right, arrow keys and `Enter` on browser/window/group rows
+  only expand/collapse the **TUI tree**. They never call a browser API and never
+  change `NativeTabGroup.collapsed`. TUI collapsed keys are stored separately in
+  the Native Groups cache.
+- `z` sends `update_tab_group` for the selected group's browser-native
+  `collapsed` state and remains non-optimistic: the UI waits for authoritative
+  events/response confirmation and displays pending state (`pending: ...`) in
+  the group row/meta until confirmed.
+- `h` on a member tab moves to its parent group; `l` on an expanded group moves
+  to its first child. `Enter` on a member tab activates the tab; `Enter` on a
+  group/window/browser toggles only the TUI fold.
+
+### Keyboard model
+
+| Key | Behavior in Native Groups view |
+| --- | --- |
+| `j`/`k` or Down/Up | Move between visible hierarchy rows |
+| `h`/Left, `l`/Right | TUI collapse/parent or TUI expand/first child (no browser call) |
+| `Enter` | Toggle TUI fold on non-tab rows, or activate selected member tab |
+| `gg` / `G`, Home / End | First/last visible hierarchy node |
+| `PageUp` / `PageDown` | Move one viewport with overlap |
+| `/` | Existing search/filter editor over the same search/sort caches; filters groups/tabs together |
+| `n` | Cycle existing sort mode for member/ungrouped tabs |
+| `b` | Cycle browser-instance filter (all / each instance) |
+| `Space` | Toggle marks for selected node's tabs/group members or selected member tab |
+| `v` | Start/end visual selection over visible member/ungrouped tab nodes |
+| `c` | Create a native group from selected/marked tabs (same browser/window required) |
+| `a` | Open add-to-group picker for selected/marked tabs and an existing same-window group |
+| `d` | Remove selected/marked tabs from their native groups (ungroup only; tabs stay open) |
+| `R` | Rename selected group (metadata + title capability required) |
+| `C` | Change selected group color (metadata + color capability required) |
+| `z` | Toggle browser-native collapsed state via `update_tab_group` (collapse/expand flags required) |
+| `X` | Remove group / ungroup all member tabs after explicit confirmation (never closes tabs) |
+| `x` `p` `s` `m` | Existing close/pin/discard/move actions for effective selection, falling back to selected node tabs |
+| `w` | Wake selected discarded member tab |
+| `Esc` | Cancel visual, clear search, or return to Flat mode in that order |
+| `?` | Native Groups-specific help overlay |
+| `q` | Quit |
+
+Existing overlays (`move`, close confirmation) and global search/sort/selection
+behavior continue to work; overlay keys are modal and never leak to the
+underlying tree. No configurable keybinding system or generic command palette
+was added in this milestone.
+
+### Overlays and capability gating
+
+- **Create group (`c`)** requires selected/marked tabs from one browser and one
+  window. The dialog edits an optional title with a separate title input and
+  cycles the optional color palette with `Tab`/Up/Down. When metadata update
+  capabilities are unavailable, the dialog explicitly shows
+  `metadata unavailable (membership-only create)` and disables title/color
+  input; confirming creates an untitled/no-color group using membership-only
+  `create_tab_group`.
+- **Add to group (`a`)** lists native groups in the same browser/window and
+  disables unsafe targets with a visible reason shown in the picker footer:
+  ambiguous group ID across windows, missing metadata when the browser reports
+  metadata support, selected tabs already in that group, or a pending operation
+  on that group. Already-in-target tabs are filtered out before dispatch, and
+  failed operations retain retryable selection.
+- **Remove tabs (`d`)** ungroups selected/marked tabs; already-ungrouped tabs are
+  skipped, successful member marks are consumed, and skipped tabs keep their
+  marks. No tab is closed.
+- **Rename (`R`)** and **color (`C`)** prefill the current title/color, show
+  explicit capability/metadata/ambiguous/offline errors without opening an
+  overlay or sending a command, and dispatch only when the browser supports the
+  required metadata/field flags.
+- **Remove group (`X`)** requires metadata/remove/membership capabilities and
+  shows a confirmation stating that all member tabs are ungrouped and kept open
+  (`This ungroups N member tabs and keeps them open. No tabs will be closed.`).
+  Cancellation consumes nothing; confirmation sends `remove_tab_group`, never a
+  close command.
+- Failed/declined operations never optimistically mutate metadata or membership.
+  External group removal closes an affected overlay with a warning; browser
+  disconnect cancels the affected overlay and rejects subsequent actions cleanly;
+  reconnect preserves last-known state and reconciles with the fresh snapshot.
+
+### Empty, pending and offline states
+
+Native Groups distinguishes honest states instead of showing a fabricated empty
+hierarchy:
+
+- no tabs (`No tabs exist`), browser disconnected (`Browser disconnected`),
+  membership unsupported (`Group support unavailable`), no native groups with
+  tabs present (`No native groups` / hierarchy still shown), no matches for the
+  active filter/search (`No native groups or tabs match the current search`),
+  and no visible rows for the current browser filter.
+- Groups display visible/total counts, color/native collapsed/pending/offline
+  metadata where known; metadata-unavailable groups show only their membership
+  and `metadata unavailable`; ambiguous groups show their warning; membership
+  unknown windows show `group membership unknown`.
+- Browser footer action hints are dynamically capability-gated; unsupported
+  actions are not advertised as enabled. Search `is:grouped`, `is:ungrouped`
+  and `group:<text>` operators apply to the Native Groups view through the same
+  flat caches, with unknown metadata intentionally not matching `group:`.
+
+### Testing and performance (Phase 4)
+
+- Blood unit tests: `tests/unit/native_groups_view_tests.blood` cover hierarchy
+  ordering, mixed grouped/ungrouped sections, unknown/orphan/ambiguous groups,
+  duplicate raw IDs across browsers, metadata-unavailable membership-only
+  flows, TUI vs native fold separation, pending display, stable selection
+  through sorting/filtering/search/events/replacement, visual/mark removal
+  skips, capability gating, external removal, disconnect/reconnect, empty states,
+  narrow layout and overlay rendering/scrolling.
+- Deterministic PTY smoke: `tests/integration/tui_native_groups_mock_pty_smoke.py`
+  (real uppercase `T`, all overlays/operations, TUI vs native fold, removal
+  keeping tabs open, narrow terminal, clean terminal restore) and
+  `tests/integration/tui_native_groups_bridge_pty_smoke.py` (failed commands
+  preserving retryable selection, permission-less membership-only bridge,
+  multi-browser filter, offline/reconnect, larger hierarchy).
+- Real browser PTY smoke:
+  `tests/integration/tui_native_groups_chromium_pty_smoke.py` (full permission,
+  permission-less membership-only, remove group keeping tabs open, real TUI
+  reconnect, two-profile isolation) and
+  `tests/integration/tui_native_groups_gecko_pty_smoke.py firefox|zen`
+  (full/permission-less flows, native collapse, reconnect, removal keeping tabs
+  open).
+- Release benchmark: `tests/bench/native_groups_view_bench_tests.blood` measures
+  mixed 1,000-tab/50-group, 5,000-tab/500-group and two-browser 5,000-tab/
+  500-group shapes (cold build, cache rebuild, metadata-only incremental update,
+  membership update, search/filter, navigation, fold and viewport render).
+  Actual results and Phase 2 comparisons are in `docs/PERFORMANCE.md`.
+
+### Known limitations
+
+- TUI fold state and selection are in-memory only; there is no persistence across
+  process restarts.
+- Native Groups TUI follows the existing non-optimistic operation model, so
+  browser-event latency is visible as pending state rather than an optimistic
+  local change.
+- Zen default window-sync can still mirror the same raw group ID across windows;
+  the TUI marks and blocks unsafe operations but cannot distinguish mirrored
+  groups because protocol v1 group identity is browser-instance-scoped
+  (BUG-056). Cross-browser move/reorder remains rejected/skipped as before
+  (BUG-057); group create/add also reject cross-browser/cross-window selections.
+- No drag-and-drop, mouse group editing, configurable keybindings or generic
+  command palette.

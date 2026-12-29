@@ -1,0 +1,296 @@
+namespace bloodytabs
+
+priv fn ngv_bench_push(mut output: str, label: str, value: u64) {
+    output.push(" ")
+    output.push(label)
+    output.push("=")
+    std.text.push_u64(mut output, value)
+}
+
+priv fn ngv_bench_now() -> u64 needs { std.sys.Clock } {
+    std.sys.Clock.now()
+}
+
+priv fn ngv_bench_add_browser(
+    mut state: AppState,
+    id: str,
+    name: str,
+    family: str,
+) -> u64 {
+    let caps = Capabilities.full()
+    let idx = browser_ensure(mut state, BrowserDescriptor {
+        id: id.clone()
+        family: family.clone()
+        name: name.clone()
+        adapter_name: "bloodytabs-native-view-bench"
+    }, .Some(caps))
+    state.browsers[idx].connected = true
+    state.browsers[idx].connection_label = "connected"
+    if state.browsers.len() == 1u64 {
+        state.browser_id = id.clone()
+        state.browser_label = name.clone()
+        state.connected = true
+        state.connection_label = "connected"
+        state.capabilities = .Some(caps)
+    }
+    idx
+}
+
+priv fn ngv_bench_tab(
+    browser_id: str,
+    window_id: str,
+    index: u64,
+    group_id: Option<str>,
+) -> Tab {
+    let id = browser_id.clone()
+    id.push("-tab-")
+    std.text.push_u64(mut id, index)
+    let title = "Native Groups View Bench "
+    title.push(browser_id)
+    title.push(" ")
+    std.text.push_u64(mut title, index)
+    let url = "https://native-groups-view.example/${browser_id}/${index}"
+    Tab {
+        id
+        browser_id: browser_id.clone()
+        window_id: window_id.clone()
+        index: .Some(index)
+        title: .Some(title)
+        url: .Some(url)
+        domain: .Some("native-groups-view.example")
+        active: .Some(index == 0u64)
+        pinned: .Some(index % 17u64 == 0u64)
+        discarded: .Some(index % 23u64 == 0u64)
+        audible: .Some(false)
+        loading: .Some(false)
+        last_accessed_ms: .Some(1_700_000_000_000u64 + index)
+        group_id: group_id.clone()
+    }
+}
+
+priv fn ngv_bench_group(
+    browser_id: str,
+    window_id: str,
+    group_index: u64,
+) -> NativeTabGroup {
+    let id = "grp-"
+    std.text.push_u64(mut id, group_index)
+    let title = "Group "
+    std.text.push_u64(mut title, group_index)
+    NativeTabGroup {
+        id
+        browser_id: browser_id.clone()
+        window_id: window_id.clone()
+        title: .Some(title)
+        color: .Some(.Blue)
+        collapsed: .Some(false)
+    }
+}
+
+priv fn ngv_bench_state(
+    tabs_count: u64,
+    groups_count: u64,
+    browser_count: u64,
+) -> AppState {
+    let state = AppState.new()
+    let browser_ids: [str] = ["chr-a", "ffx-b"]
+    let browser_names: [str] = ["Chromium A", "Firefox B"]
+    let browser_families: [str] = ["chromium", "firefox"]
+    for b in 0..browser_count {
+        let _ = ngv_bench_add_browser(
+            mut state,
+            browser_ids[b].clone(),
+            browser_names[b].clone(),
+            browser_families[b].clone(),
+        )
+    }
+    let tabs: Vec<Tab> = Vec.with_capacity<Tab>(tabs_count)
+    let groups: Vec<NativeTabGroup> = Vec.with_capacity<NativeTabGroup>(groups_count)
+    let per_browser = tabs_count / browser_count
+    let groups_per_browser = groups_count / browser_count
+    let grouped_per_browser = per_browser / 2u64
+    let members_per_group = grouped_per_browser / groups_per_browser
+    for b in 0..browser_count {
+        let browser_id = browser_ids[b].clone()
+        let window_id = "w1"
+        for gi in 0..groups_per_browser {
+            groups.push(ngv_bench_group(browser_id, window_id, gi))
+        }
+        for i in 0..per_browser {
+            let group_id: Option<str> = if i < members_per_group * groups_per_browser {
+                let local_group = i / members_per_group
+                let gid = "grp-"
+                std.text.push_u64(mut gid, local_group)
+                .Some(gid)
+            } else {
+                .None
+            }
+            tabs.push(ngv_bench_tab(browser_id, window_id, i, group_id))
+        }
+    }
+    state.tabs = tabs
+    state.native_groups = groups
+    rebuild_native_group_indices(mut state)
+    refresh_rows(mut state)
+    rebuild_visible(mut state)
+    state
+}
+
+@tag("bench")
+test "native groups view construction navigation search updates and rendering" {
+    provide { std.sys.Clock.Live, std.sys.SystemStdio } {
+        let shapes: [(u64, u64, u64)] = [
+            (1000u64, 50u64, 1u64),
+            (5000u64, 500u64, 1u64),
+            (5000u64, 500u64, 2u64),
+        ]
+        for shape in shapes {
+            let n = shape.0
+            let gcount = shape.1
+            let bcount = shape.2
+            let state = ngv_bench_state(n, gcount, bcount)
+            // Cold entry into Native Groups view builds the hierarchy/cache.
+            let cold0 = ngv_bench_now()
+            let _ = set_view_mode(mut state, .NativeGroups)
+            let cold_us = (ngv_bench_now() - cold0) / 1000u64
+            assert state.native_groups_view.groups.len() == gcount
+            assert state.native_groups_view.browsers.len() == bcount
+            assert state.native_groups_view.nodes.len() == n + gcount + bcount * 2u64
+
+            let rebuild_iters = 5u64
+            let r0 = ngv_bench_now()
+            for _ in 0..rebuild_iters {
+                rebuild_native_groups_view(mut state)
+            }
+            let rebuild_us = (ngv_bench_now() - r0) / (rebuild_iters * 1000u64)
+
+            // Incremental metadata-only updates refresh affected group text
+            // without rebuilding the hierarchy/cache.
+            let updates_before = state.native_groups_view.rebuilds
+            let node_before = state.native_groups_view.node_rebuilds
+            let metadata_iters = 50u64
+            let u0 = ngv_bench_now()
+            for i in 0..metadata_iters {
+                let updated = NativeTabGroup {
+                    id: "grp-0"
+                    browser_id: "chr-a"
+                    window_id: "w1"
+                    title: .Some("Updated ${i}")
+                    color: .Some(.Purple)
+                    collapsed: .Some(true)
+                }
+                let _ = apply_envelope_from(mut state, "chr-a", Envelope {
+                    version: PROTOCOL_VERSION
+                    payload: .TabGroupUpdated { group: updated }
+                })
+            }
+            let metadata_update_us = (ngv_bench_now() - u0) / (metadata_iters * 1000u64)
+            assert state.native_groups_view.rebuilds == updates_before
+            assert state.native_groups_view.node_rebuilds == node_before
+            assert state.native_groups_view.groups[0u64].label == "Updated 49"
+
+            // Membership update rebuilds the cache once and preserves selection.
+            let selected_key = state.native_groups_view.selected_key.clone()
+            let before_membership = state.native_groups_view.rebuilds
+            let member_iters = 20u64
+            let m0 = ngv_bench_now()
+            let last_tab_id = state.tabs[state.tabs.len() - 1u64].id.clone()
+            let last_browser = state.tabs[state.tabs.len() - 1u64].browser_id.clone()
+            let mut_grouped = false
+            for _ in 0..member_iters {
+                let index = find_tab_index(state, last_tab_id) ?? 0u64
+                let updated = state.tabs[index].clone()
+                updated.group_id = if mut_grouped { .None } else { .Some("grp-0") }
+                mut_grouped = !mut_grouped
+                let _ = apply_envelope_from(mut state, last_browser, Envelope {
+                    version: PROTOCOL_VERSION
+                    payload: .TabUpdated { tab: updated }
+                })
+            }
+            let membership_update_us = (ngv_bench_now() - m0) / (member_iters * 1000u64)
+            assert state.native_groups_view.rebuilds == before_membership + member_iters
+            assert state.native_groups_view.selected_key == selected_key
+
+            // Search rebuilds visible tree membership/counts through the cache.
+            state.query = "is:grouped"
+            rebuild_visible(mut state)
+            assert state.visible.len() == n / 2u64
+            let search_iters = 5u64
+            let s0 = ngv_bench_now()
+            for _ in 0..search_iters {
+                state.query = "is:grouped"
+                rebuild_visible(mut state)
+            }
+            let search_us = (ngv_bench_now() - s0) / (search_iters * 1000u64)
+            state.query = ""
+            rebuild_visible(mut state)
+
+            // Browser filter cycles through the same native-cache/view rebuild path.
+            let filter_iters = 20u64
+            let f0 = ngv_bench_now()
+            for _ in 0..filter_iters {
+                let _ = cycle_browser_filter(mut state)
+            }
+            let filter_us = (ngv_bench_now() - f0) / (filter_iters * 1000u64)
+            while state.browser_filter_id.len() > 0u64 {
+                let _ = cycle_browser_filter(mut state)
+            }
+
+            // Navigation moves within cached nodes without rebuilding.
+            let _ = native_groups_move_first(mut state)
+            let nav_iters = 2000u64
+            let n0 = ngv_bench_now()
+            for _ in 0..nav_iters {
+                let _ = native_groups_move(mut state, 1i64)
+                let _ = native_groups_move(mut state, -1i64)
+            }
+            let nav_ns = (ngv_bench_now() - n0) / (nav_iters * 2u64)
+
+            // Folding a group splices only flattened nodes.
+            let group_node = 0u64
+            let found_group = false
+            for i in 0..state.native_groups_view.nodes.len() {
+                if state.native_groups_view.nodes[i].kind is .Group {
+                    group_node = i
+                    found_group = true
+                    break
+                }
+            }
+            assert found_group
+            let _ = native_groups_move_to_node(mut state, group_node)
+            let fold_iters = 100u64
+            let g0 = ngv_bench_now()
+            for _ in 0..fold_iters {
+                let _ = native_groups_toggle_selected_node(mut state)
+                let _ = native_groups_toggle_selected_node(mut state)
+            }
+            let fold_ns = (ngv_bench_now() - g0) / (fold_iters * 2u64)
+            assert state.native_groups_view.nodes.len() == n + gcount + bcount * 2u64
+
+            // Viewport rendering walks only visible rows.
+            let _ = native_groups_move_page(mut state, 1i64);
+            let app = tui.TestApp.new<Msg>(140u16, 40u16)
+            let _ = app.draw { mut v => draw(mut v, state) }
+            let render_iters = 30u64
+            let d0 = ngv_bench_now()
+            for _ in 0..render_iters {
+                let _ = app.draw { mut v => draw(mut v, state) }
+            }
+            let render_us = (ngv_bench_now() - d0) / (render_iters * 1000u64)
+
+            let line = "BENCH native_groups_view tabs=${n} groups=${gcount} browsers=${bcount}"
+            ngv_bench_push(mut line, "mixed_grouped", n / 2u64)
+            ngv_bench_push(mut line, "mixed_ungrouped", n - n / 2u64)
+            ngv_bench_push(mut line, "cold_build_us", cold_us)
+            ngv_bench_push(mut line, "rebuild_us", rebuild_us)
+            ngv_bench_push(mut line, "metadata_update_us", metadata_update_us)
+            ngv_bench_push(mut line, "membership_update_us", membership_update_us)
+            ngv_bench_push(mut line, "search_us", search_us)
+            ngv_bench_push(mut line, "filter_us", filter_us)
+            ngv_bench_push(mut line, "nav_ns", nav_ns)
+            ngv_bench_push(mut line, "fold_ns", fold_ns)
+            ngv_bench_push(mut line, "render_us", render_us)
+            std.sys.Stdio.eprintln(line)
+        }
+    }
+}

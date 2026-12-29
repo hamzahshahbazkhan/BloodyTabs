@@ -86,6 +86,13 @@ priv fn draw_header(mut v: tui.View<Msg>, state: AppState) {
                 bold: true
             })
         }
+        if state.view_mode is .NativeGroups && !state.resource_view {
+            v.badge("GROUPS", tui.Style {
+                foreground: th.base
+                background: th.accent.foreground
+                bold: true
+            })
+        }
         if state.browsers.len() > 1u64 {
             let connected = browser_connected_count(state)
             let total = state.browsers.len()
@@ -501,6 +508,35 @@ priv fn draw_footer(mut v: tui.View<Msg>, state: AppState) {
             key_hint(mut v, "Enter", "confirm close", th)
             key_hint(mut v, "Esc", "cancel", th)
             key_hint(mut v, "q", "quit", th)
+        } else if native_group_overlay_active(state) {
+            match state.group_overlay.kind {
+                .Create => {
+                    key_hint(mut v, "type", "optional title", th)
+                    key_hint(mut v, "Tab", "color", th)
+                    key_hint(mut v, "Enter", "create", th)
+                    key_hint(mut v, "Esc", "cancel", th)
+                }
+                .Rename => {
+                    key_hint(mut v, "type", "title", th)
+                    key_hint(mut v, "Enter", "rename", th)
+                    key_hint(mut v, "Esc", "cancel", th)
+                }
+                .Color => {
+                    key_hint(mut v, "h/l ←→", "color", th)
+                    key_hint(mut v, "Enter", "apply", th)
+                    key_hint(mut v, "Esc", "cancel", th)
+                }
+                .AddPicker => {
+                    key_hint(mut v, "j/k", "choose group", th)
+                    key_hint(mut v, "Enter", "add", th)
+                    key_hint(mut v, "Esc", "cancel", th)
+                }
+                .RemoveConfirm => {
+                    key_hint(mut v, "Enter", "ungroup all", th)
+                    key_hint(mut v, "Esc", "cancel", th)
+                }
+                .None => ()
+            }
         } else if state.resource_view {
             key_hint(mut v, "r/Esc", "tabs", th)
             key_hint(mut v, "j/k", "select", th)
@@ -519,6 +555,44 @@ priv fn draw_footer(mut v: tui.View<Msg>, state: AppState) {
                 key_hint(mut v, "Esc", "clear", th)
             } else {
                 key_hint(mut v, "Esc/t", "tabs", th)
+            }
+            key_hint(mut v, "T", "groups", th)
+            key_hint(mut v, "?", "help", th)
+            key_hint(mut v, "q", "quit", th)
+        } else if state.view_mode is .NativeGroups {
+            key_hint(mut v, "j/k", "move", th)
+            key_hint(mut v, "h/l", "fold", th)
+            key_hint(mut v, "Space", "select", th)
+            let browser_id = native_groups_selected_browser_id(state)
+            let caps = browser_capabilities(state, browser_id)
+            let membership = match caps { .Some(value) => value.tab_group_membership, .None => false }
+            let connected = browser_id.len() > 0u64 && browser_is_connected(state, browser_id)
+            if connected && membership {
+                match caps {
+                    .Some(value) => {
+                        if value.tab_group_create { key_hint(mut v, "c", "create", th) }
+                        if value.tab_group_add_tabs { key_hint(mut v, "a", "add", th) }
+                        if value.tab_group_remove_tabs { key_hint(mut v, "d", "ungroup tab", th) }
+                        match native_groups_selected_group_index(state) {
+                            .Some(gi) => if gi < state.native_groups_view.groups.len() {
+                                let group = state.native_groups_view.groups[gi]
+                                if group.metadata_known && !group.ambiguous && value.tab_group_metadata {
+                                    if value.tab_group_update_title { key_hint(mut v, "R", "rename", th) }
+                                    if value.tab_group_update_color { key_hint(mut v, "C", "color", th) }
+                                    if value.tab_group_collapse || value.tab_group_expand { key_hint(mut v, "z", "native fold", th) }
+                                    if value.tab_group_remove && value.tab_group_membership { key_hint(mut v, "X", "ungroup all", th) }
+                                }
+                            }
+                            .None => ()
+                        }
+                    }
+                    .None => ()
+                }
+            }
+            if state.query.len() > 0u64 {
+                key_hint(mut v, "Esc", "clear", th)
+            } else {
+                key_hint(mut v, "Esc/T", "tabs", th)
             }
             key_hint(mut v, "?", "help", th)
             key_hint(mut v, "q", "quit", th)
@@ -553,7 +627,7 @@ priv fn draw_footer(mut v: tui.View<Msg>, state: AppState) {
             key_hint(mut v, "w", "wake", th)
             key_hint(mut v, "Space", "mark", th)
             key_hint(mut v, "n", "sort", th)
-            key_hint(mut v, "r/t", "res/tree", th)
+            key_hint(mut v, "r/t/T", "views", th)
             key_hint(mut v, "?", "help", th)
             key_hint(mut v, "q", "quit", th)
         }
@@ -603,6 +677,12 @@ priv fn draw_help(mut v: tui.View<Msg>, state: AppState) {
     if state.view_mode is .DomainTree && !state.resource_view {
         panel_h = std.num.min<u16>(30u16, total_rows)
         content_rows = if panel_h > 2u16 { (panel_h - 2u16).to_u64() } else { 0u64 }
+    } else if state.view_mode is .NativeGroups && !state.resource_view {
+        panel_h = std.num.min<u16>(38u16, total_rows)
+        content_rows = if panel_h > 2u16 { (panel_h - 2u16).to_u64() } else { 0u64 }
+    } else {
+        panel_h = std.num.min<u16>(40u16, total_rows)
+        content_rows = if panel_h > 2u16 { (panel_h - 2u16).to_u64() } else { 0u64 }
     }
     v.overlay("help", tui.Overlay {
         width: .fixed(panel_w)
@@ -614,7 +694,38 @@ priv fn draw_help(mut v: tui.View<Msg>, state: AppState) {
         anchor: .Center
         backdrop_alpha: 120u8
     }) { mut v =>
-        if state.view_mode is .DomainTree && !state.resource_view {
+        if state.view_mode is .NativeGroups && !state.resource_view {
+            if content_rows >= 1u64 { v.text("Native Groups shortcuts", foreground: th.accent.foreground, bold: true) }
+            if content_rows >= 2u64 { v.divider(foreground: th.border) }
+            if content_rows >= 3u64 { draw_help_line(mut v, "j / ↓", "Move down one hierarchy node", th) }
+            if content_rows >= 4u64 { draw_help_line(mut v, "k / ↑", "Move up one hierarchy node", th) }
+            if content_rows >= 5u64 { draw_help_line(mut v, "h / ←", "Collapse TUI branch or move member to parent", th) }
+            if content_rows >= 6u64 { draw_help_line(mut v, "l / →", "Expand TUI branch or move to first child", th) }
+            if content_rows >= 7u64 { draw_help_line(mut v, "Enter", "Toggle TUI branch or activate member tab", th) }
+            if content_rows >= 8u64 { draw_help_line(mut v, "gg / G", "First / last visible native group node", th) }
+            if content_rows >= 9u64 { draw_help_line(mut v, "PgUp/PgDn", "Move one viewport with overlap", th) }
+            if content_rows >= 10u64 { draw_help_line(mut v, "c", "Create group from selected/marked tabs", th) }
+            if content_rows >= 11u64 { draw_help_line(mut v, "a", "Add selected/marked tabs to existing group", th) }
+            if content_rows >= 12u64 { draw_help_line(mut v, "d", "Remove selected tabs from group (tabs stay open)", th) }
+            if content_rows >= 13u64 { draw_help_line(mut v, "R / C", "Rename group / change group color", th) }
+            if content_rows >= 14u64 { draw_help_line(mut v, "z", "Toggle NATIVE browser collapsed state (capability gated)", th) }
+            if content_rows >= 15u64 { draw_help_line(mut v, "X", "Remove group / ungroup all tabs (never closes tabs)", th) }
+            if content_rows >= 16u64 { draw_help_line(mut v, "Space", "Mark node tabs / toggle member mark", th) }
+            if content_rows >= 17u64 { draw_help_line(mut v, "v", "Visual selection over visible member tabs", th) }
+            if content_rows >= 18u64 { draw_help_line(mut v, "x p s m w", "Close/pin/discard/move/wake selected node tabs", th) }
+            if content_rows >= 19u64 { draw_help_line(mut v, "n / b", "Cycle sort / cycle browser-instance filter", th) }
+            if content_rows >= 20u64 { draw_help_line(mut v, "t / T", "Switch to Domain Tree / return to flat tabs", th) }
+            if content_rows >= 21u64 { draw_help_line(mut v, "/", "Search tabs/groups (is:grouped, group:title etc.)", th) }
+            if content_rows >= 22u64 { draw_help_line(mut v, "Esc", "Cancel overlay / clear filter / return to flat", th) }
+            if content_rows >= 23u64 { draw_help_line(mut v, "?", "Close this help", th) }
+            if content_rows >= 24u64 { draw_help_line(mut v, "q", "Quit BloodyTabs", th) }
+            if content_rows >= 26u64 { v.text("Expansion vs native state", foreground: th.accent.foreground, bold: true) }
+            if content_rows >= 27u64 { draw_help_line(mut v, "h/l/Enter", "Only BloodyTabs TUI expansion; browser unchanged", th) }
+            if content_rows >= 28u64 { draw_help_line(mut v, "z", "Uses update_tab_group for native browser collapsed state", th) }
+            if content_rows >= 30u64 { v.text("Group search filters", foreground: th.accent.foreground, bold: true) }
+            if content_rows >= 31u64 { draw_help_line(mut v, "group:", "group:title · group:untitled · group:purple", th) }
+            if content_rows >= 32u64 { draw_help_line(mut v, "is:", "is:grouped · is:ungrouped (AND with other filters)", th) }
+        } else if state.view_mode is .DomainTree && !state.resource_view {
             if content_rows >= 1u64 {
                 v.text("Domain Tree shortcuts", foreground: th.accent.foreground, bold: true)
             }
@@ -740,6 +851,15 @@ priv fn draw_help(mut v: tui.View<Msg>, state: AppState) {
         }
         if content_rows >= 32u64 {
             draw_help_line(mut v, "Space", "Tree group: mark all domain tabs / leaf mark", th)
+        }
+        if content_rows >= 33u64 {
+            draw_help_line(mut v, "T", "Toggle Native Groups view (separate from Domain Tree)", th)
+        }
+        if content_rows >= 34u64 {
+            draw_help_line(mut v, "group:", "group:title · group:untitled · group:purple", th)
+        }
+        if content_rows >= 35u64 {
+            draw_help_line(mut v, "is:", "is:grouped · is:ungrouped native group filters", th)
         }
         }
     }
@@ -912,6 +1032,51 @@ pub fn draw(mut v: tui.View<Msg>, state: AppState) {
             if show_footer {
                 draw_footer(mut v, state)
             }
+        }
+        if state.help_visible && total_rows >= 5u16 {
+            draw_help(mut v, state)
+        }
+        return
+    }
+    if state.view_mode is .NativeGroups {
+        let show_header = total_rows >= 3u16
+        let show_search = total_rows >= 4u16
+        let show_summary = total_rows >= 11u16
+        let show_table_header = total_rows >= 5u16
+        let show_footer = total_rows >= 6u16
+        let show_status = state.status_message.len() > 0u64 && total_rows >= 8u16
+        let body_rows = tab_list_body_rows(total_rows.to_u64(), state.status_message.len() > 0u64)
+        v.col_keyed("root", width: .Fill, height: .Fill, background: th.base, padding: .x(1), gap: 0) { mut v =>
+            if show_header {
+                draw_header(mut v, state)
+            }
+            if show_search {
+                draw_search(mut v, state)
+            }
+            if show_summary {
+                draw_summary(mut v, state)
+            }
+            if show_table_header {
+                draw_native_groups_header(mut v, state)
+            }
+            if body_rows > 0u64 {
+                draw_native_groups_body(mut v, state, body_rows)
+            }
+            if show_status {
+                draw_status(mut v, state)
+            }
+            if show_footer {
+                draw_footer(mut v, state)
+            }
+        }
+        if state.move_open && total_rows >= 5u16 {
+            draw_move_overlay(mut v, state)
+        }
+        if state.confirm_open && total_rows >= 5u16 {
+            draw_confirm_overlay(mut v, state)
+        }
+        if native_group_overlay_active(state) && total_rows >= 5u16 {
+            draw_native_group_overlay(mut v, state)
         }
         if state.help_visible && total_rows >= 5u16 {
             draw_help(mut v, state)

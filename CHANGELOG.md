@@ -11,6 +11,30 @@ No tagged releases have been published yet. The application package is currently
 
 ### Added
 
+- Milestone 12 Phase 4 Native Groups TUI: separate Native Groups view (`T`)
+  preserving Flat/Domain Tree behavior and shared search/sort/query state,
+  Browser → Window → Native group → member tabs plus ungrouped-tab hierarchy,
+  multi-browser ownership badges, stable selected/return keys across
+  filtering/sorting/snapshots/membership changes, duplicate raw ID isolation,
+  unknown/orphan membership/metadata states and ambiguous duplicate-group-ID
+  detection (Zen window-sync) that blocks unsafe operations explicitly.
+  Added derived `NativeGroupsCache`/flattened nodes, TUI-only `h/l/Enter/arrow`
+  fold state stored separately from browser-native collapsed state, `z` via
+  `update_tab_group` with non-optimistic pending confirmation, capability-gated
+  create/rename/color/add-picker/remove-tabs/remove-group actions and overlays,
+  membership-only create/add/remove-tabs without metadata, explicit add-target
+  disabled reasons/pending checks, removal confirmation stating all member tabs
+  stay open, honest empty/disconnected/unsupported/no-match/narrow layouts and
+  external-removal/disconnect/reconnect handling. Added Blood unit suite
+  `native_groups_view_tests.blood`, deterministic mock and bridge PTY suites
+  (`tui_native_groups_mock_pty_smoke.py`,
+  `tui_native_groups_bridge_pty_smoke.py`), real Chromium/Firefox/Zen PTY suites
+  (`tui_native_groups_chromium_pty_smoke.py`,
+  `tui_native_groups_gecko_pty_smoke.py firefox|zen`) with permission-less,
+  remove-keeps-tabs-open, reconnect and multi-profile coverage, and release
+  `native_groups_view_bench_tests.blood` measurements (1,000/50, 5,000/500
+  mixed and two-browser shapes) recorded in `docs/PERFORMANCE.md`. Updated
+  lifecycle/event/state/move integration and Phase 4 docs/README/roadmap/bugs.
 - Milestone 12 Phase 3 real browser native tab groups: Chromium `0.5.0` and
   shared Firefox/Zen `0.2.0` manifests request the minimal `tabGroups`
   permission (with existing permissions preserved); runtime per-instance

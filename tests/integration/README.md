@@ -10,6 +10,8 @@ profile and unpacked extension; never use a personal profile.
 - `transport_resilience_smoke.py` — socket path safety and worker reconnect after malformed frame
 - `tui_mock_pty_smoke.py` — mock TUI operations through a real PTY
 - `tui_domain_tree_mock_pty_smoke.py` — Domain Tree mode navigation/collapse/filter/group ops PTY
+- `tui_native_groups_mock_pty_smoke.py` — Native Groups mode view switching/navigation/folds/search/overlays/group actions/narrow PTY
+- `tui_native_groups_bridge_pty_smoke.py` — Native Groups bridge PTY: failure retry selection, permission-less membership-only, multi-browser filter, offline/reconnect, large hierarchy
 - `tui_navigation_mock_pty_smoke.py` — G/gg, Home/End, PageUp/PageDown and filter cursor PTY
 - `tui_window_sections_mock_pty_smoke.py` — window headers/counts/active/continued and move/filter PTY
 - `tui_move_picker_mock_pty_smoke.py` — move picker rows/navigation/cancel/single+bulk moves/narrow layout PTY
@@ -69,6 +71,8 @@ real `bloodytabs-host`; no `geckodriver`/`web-ext` dependency. See
 - `tui_multitab_chromium_pty_smoke.py` — visual bulk operations PTY
 - `tui_domain_tree_chromium_pty_smoke.py` — Domain Tree grouping/group ops PTY
 - `tui_metrics_chromium_pty_smoke.py` — resource dashboard PTY
+- `tui_native_groups_chromium_pty_smoke.py` — real Chromium Native Groups TUI: full permission, permission-less membership-only, remove group keeping tabs open, reconnect, multi-profile isolation
+- `tui_native_groups_gecko_pty_smoke.py firefox|zen` — real Firefox/Zen Native Groups TUI: full permission, permission-less membership-only, native collapse, reconnect, remove group keeping tabs open
 
 ## Measurement-only baseline
 

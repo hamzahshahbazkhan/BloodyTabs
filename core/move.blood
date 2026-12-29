@@ -981,7 +981,7 @@ pub fn open_move_overlay_for_ids(mut state: AppState, raw_ids: Vec<str>) -> bool
             return true
         }
     }
-    let source_id = if state.view_mode is .DomainTree {
+    let source_id = if state.view_mode is .DomainTree || state.view_mode is .NativeGroups {
         ids[0u64].clone()
     } else {
         match selected_tab_id(state) {

@@ -341,3 +341,18 @@ blood test --release -k "search and sorting latency" --show-output
 blood test --release -k "chronological sorting latency" --show-output
 blood test --release -k "move picker opening" --show-output
 ```
+
+## Native Groups view integration
+
+Native Groups Mode (`T`) reuses the same search plan, `TabRow` group membership/
+metadata caches, visible tab ordering and sort modes as the flat list. The
+derived hierarchy displays only tabs matched by the active query/filter and the
+current browser filter; group/member counts show `visible of total` while
+filtered, and hidden selections are restored when the filter clears unless the
+user explicitly moves/commits while filtered. `is:grouped`, `is:ungrouped` and
+`group:<text>` apply without change; metadata-unavailable groups intentionally do
+not match `group:` because no title/color metadata exists to match. Pressing
+Enter in Native Groups search commits the filtered selection and activates the
+selected tab (or toggles a non-tab row). Group operations, marks (`Space`),
+visual selection (`v`), `x/p/s/m/w` and pending/selection lifecycle remain bound
+to stable tab/group keys across search, sort and event updates.

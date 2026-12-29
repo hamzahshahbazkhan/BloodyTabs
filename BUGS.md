@@ -1485,8 +1485,16 @@ general bug-fixing pass.
   or duplicate creation within a single window, and invalid Zen `tab:-1`
   updates are now ignored. Keep BUG-056 open/experimental; recommend
   `zen.window-sync.enabled=false` for deterministic group/window behavior.
+- **Revalidated (Milestone 12 Phase 4 Native Groups TUI):** the view detects
+  the same browser-scoped raw group ID appearing across multiple group
+  entries/windows and marks every involved row `ambiguous ID across windows`;
+  rename/color/native collapse/expand/remove-group actions are rejected locally
+  with an explicit error and add-picker targets are shown disabled with the
+  reason. It does not guess a target window or fabricate distinct IDs. Real
+  Firefox/Zen PTY tests cover single-window full and permission-less flows;
+  Zen default workspace mirroring remains experimental.
 - **Status:** open — documented compatibility limitation (Milestone 11,
-  revalidated Milestone 12 Phase 3)
+  revalidated Milestone 12 Phases 3–4)
 
 ### BUG-057 — Cross-instance move/reorder targets skip tabs in other browsers
 
@@ -1503,6 +1511,10 @@ general bug-fixing pass.
 - **Revalidated (Milestone 12 Phase 3):** native group commands remain
   browser-instance and same-window scoped; mixed browser/window selections are
   rejected in core and adapters without migrating tabs across instances/windows.
+- **Revalidated (Milestone 12 Phase 4):** Native Groups TUI validates selection
+  before create/add/remove and rejects mixed-browser or cross-window create/add
+  selections locally; skipped leading tabs stay marked/retryable and no
+  cross-browser migration is attempted.
 - **Status:** by design / documented limitation (Milestone 11)
 
 ## Known limitations observed in code and tests
@@ -1521,13 +1533,16 @@ for follow-up planning.
   plus shared Firefox/Zen `~/.mozilla` manifest); macOS/Windows installers are
   not implemented.
 - Milestone 12 native groups implement protocol contracts (Phase 1),
-  core/mock behavior (Phase 2), and real Chromium/Firefox/Zen adapter
+  core/mock behavior (Phase 2), real Chromium/Firefox/Zen adapter
   permissions/runtime capability detection/snapshots/events/commands (Phase 3,
-  verified on Chromium 159, Firefox 162 and Zen 1.28b). The Native Groups TUI
-  (Phase 4) is not implemented yet. Zen default window-sync workspace mirroring
-  can expose mirrored group/tab state with the same raw group ID in multiple
-  windows, which the browser-scoped v1 group identity cannot represent
-  distinctly; BUG-056 remains open/experimental.
+  verified on Chromium 159, Firefox 162 and Zen 1.28b), and the separate Native
+  Groups TUI view (Phase 4, verified with unit/mock/bridge and real browser PTY
+  tests). Zen default window-sync workspace mirroring can expose mirrored
+  group/tab state with the same raw group ID in multiple windows, which the
+  browser-scoped v1 group identity cannot represent distinctly; the TUI marks
+  and blocks unsafe operations explicitly, and BUG-056 remains open/experimental.
+  Native Groups UI state/folds/selection are not persisted across restarts, and
+  no configurable keybindings or generic command palette are implemented.
 - Zen Browser 1.28b basic adapter path is verified, but default window-sync/
   workspace behavior is experimental (BUG-056); Firefox/Zen permanent unsigned
   installation is not supported in release Firefox.

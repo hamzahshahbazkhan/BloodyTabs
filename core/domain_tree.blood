@@ -903,14 +903,29 @@ pub fn set_view_mode(mut state: AppState, mode: ViewMode) -> bool {
     if state.view_mode == mode {
         return false
     }
-    if mode is .DomainTree {
+    if !(mode is .Flat) && state.visual_active {
+        set_status(mut state, .Warning, "Exit visual selection first")
+        return false
+    }
+    if mode is .DomainTree || mode is .NativeGroups {
         if state.resource_view {
             let _ = set_resource_view(mut state, false)
         }
+    }
+    if mode is .DomainTree {
         state.view_mode = .DomainTree
+        if native_group_overlay_active(state) {
+            clear_native_group_overlay(mut state)
+        }
         ensure_domain_tree(mut state)
+    } else if mode is .NativeGroups {
+        state.view_mode = .NativeGroups
+        ensure_native_groups_view(mut state)
     } else {
         state.view_mode = .Flat
+        if native_group_overlay_active(state) {
+            clear_native_group_overlay(mut state)
+        }
     }
     true
 }

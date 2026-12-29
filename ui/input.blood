@@ -33,7 +33,7 @@ priv fn symbol_key_is(ev: terminal.Event, wanted: u32) -> bool {
     false
 }
 
-pub fn handle_msg(mut state: AppState, msg: Msg) -> tui.Action {
+priv fn handle_msg_inner(mut state: AppState, msg: Msg) -> tui.Action {
     match msg {
         .SelectRow(tab_index) => {
             state.g_prefix = false
@@ -171,6 +171,24 @@ priv fn list_navigation_action(mut state: AppState, ev: terminal.Event) -> Optio
 }
 
 priv fn search_navigation_action(mut state: AppState, ev: terminal.Event) -> Option<tui.Action> {
+    if state.view_mode is .NativeGroups {
+        if key_is(ev, terminal.KEY_UP) { return .Some(move_action(native_groups_move(mut state, -1i64))) }
+        if key_is(ev, terminal.KEY_DOWN) { return .Some(move_action(native_groups_move(mut state, 1i64))) }
+        if key_is(ev, terminal.KEY_PAGE_UP) { return .Some(move_action(native_groups_move_page(mut state, -1i64))) }
+        if key_is(ev, terminal.KEY_PAGE_DOWN) { return .Some(move_action(native_groups_move_page(mut state, 1i64))) }
+        if key_is(ev, terminal.KEY_HOME) { return .Some(move_action(native_groups_move_first(mut state))) }
+        if key_is(ev, terminal.KEY_END) { return .Some(move_action(native_groups_move_last(mut state))) }
+        return .None
+    }
+    if state.view_mode is .DomainTree {
+        if key_is(ev, terminal.KEY_UP) { return .Some(move_action(domain_tree_move(mut state, -1i64))) }
+        if key_is(ev, terminal.KEY_DOWN) { return .Some(move_action(domain_tree_move(mut state, 1i64))) }
+        if key_is(ev, terminal.KEY_PAGE_UP) { return .Some(move_action(domain_tree_move_page(mut state, -1i64))) }
+        if key_is(ev, terminal.KEY_PAGE_DOWN) { return .Some(move_action(domain_tree_move_page(mut state, 1i64))) }
+        if key_is(ev, terminal.KEY_HOME) { return .Some(move_action(domain_tree_move_first(mut state))) }
+        if key_is(ev, terminal.KEY_END) { return .Some(move_action(domain_tree_move_last(mut state))) }
+        return .None
+    }
     if key_is(ev, terminal.KEY_UP) {
         return .Some(move_action(move_selection(mut state, -1i64)))
     }
@@ -192,7 +210,7 @@ priv fn search_navigation_action(mut state: AppState, ev: terminal.Event) -> Opt
     .None
 }
 
-pub fn handle_key(mut state: AppState, ev: terminal.Event) -> tui.Action {
+priv fn handle_key_inner(mut state: AppState, ev: terminal.Event) -> tui.Action {
     if ev is terminal.Event.Key { kind, .. } {
         if kind == terminal.KEY_RELEASE {
             return .None
@@ -225,6 +243,9 @@ pub fn handle_key(mut state: AppState, ev: terminal.Event) -> tui.Action {
             }
             if state.view_mode is .DomainTree && !state.help_visible && !state.searching && !state.confirm_open && !state.resource_view {
                 return move_action(domain_tree_move_first(mut state))
+            }
+            if state.view_mode is .NativeGroups && !state.help_visible && !state.searching && !state.confirm_open && !state.resource_view && !native_group_overlay_active(state) {
+                return move_action(native_groups_move_first(mut state))
             }
             if state.visual_active || (!state.help_visible && !state.searching && !state.confirm_open && !state.resource_view) {
                 return move_action(move_selection_first(mut state))
@@ -267,6 +288,9 @@ pub fn handle_key(mut state: AppState, ev: terminal.Event) -> tui.Action {
                     if state.view_mode is .DomainTree {
                         domain_tree_commit_filter_selection(mut state)
                         let _ = tree_activate_selected(mut state)
+                    } else if state.view_mode is .NativeGroups {
+                        native_groups_commit_filter_selection(mut state)
+                        let _ = native_groups_activate_selected(mut state)
                     } else if !state.visual_active {
                         if state.visible.len() > 0u64 {
                             commit_filter_selection(mut state)
@@ -328,6 +352,78 @@ pub fn handle_key(mut state: AppState, ev: terminal.Event) -> tui.Action {
         } else {
             .None
         }
+    } else if native_group_overlay_active(state) {
+        if key_is(ev, terminal.KEY_ESCAPE) {
+            let _ = cancel_native_group_overlay(mut state)
+            .Redraw
+        } else if state.group_overlay.kind is .Create || state.group_overlay.kind is .Rename {
+            if key_is(ev, terminal.KEY_ENTER) {
+                let _ = confirm_native_group_overlay(mut state)
+                .Redraw
+            } else if state.group_overlay.kind is .Create && key_is(ev, terminal.KEY_TAB) {
+                if native_group_overlay_cycle_color(mut state, 1i64) { .Redraw } else { .None }
+            } else if state.group_overlay.kind is .Create && (key_is(ev, terminal.KEY_DOWN) || key_is(ev, terminal.KEY_UP)) {
+                let delta = if key_is(ev, terminal.KEY_DOWN) { 1i64 } else { -1i64 }
+                if native_group_overlay_cycle_color(mut state, delta) { .Redraw } else { .None }
+            } else if state.group_overlay.title_available {
+                if ev is terminal.Event.Key { code, mods, kind, .. } {
+                    let key_event = tui.KeyEvent { code, mods, kind }
+                    let action = state.group_title_input.handle_key(key_event)
+                    match action {
+                        .Changed => .Redraw
+                        .Submit => {
+                            let _ = confirm_native_group_overlay(mut state)
+                            .Redraw
+                        }
+                        .Cancel => {
+                            let _ = cancel_native_group_overlay(mut state)
+                            .Redraw
+                        }
+                        .None => .None
+                    }
+                } else {
+                    .None
+                }
+            } else {
+                .None
+            }
+        } else if state.group_overlay.kind is .Color {
+            if key_is(ev, terminal.KEY_ENTER) {
+                let _ = confirm_native_group_overlay(mut state)
+                .Redraw
+            } else if key_is(ev, 'h') || key_is(ev, terminal.KEY_LEFT) || key_is(ev, 'k') || key_is(ev, terminal.KEY_UP) {
+                if native_group_overlay_cycle_color(mut state, -1i64) { .Redraw } else { .None }
+            } else if key_is(ev, 'l') || key_is(ev, terminal.KEY_RIGHT) || key_is(ev, 'j') || key_is(ev, terminal.KEY_DOWN) || key_is(ev, terminal.KEY_TAB) {
+                if native_group_overlay_cycle_color(mut state, 1i64) { .Redraw } else { .None }
+            } else {
+                .None
+            }
+        } else if state.group_overlay.kind is .AddPicker {
+            if key_is(ev, terminal.KEY_ENTER) {
+                let _ = confirm_native_group_overlay(mut state)
+                .Redraw
+            } else if key_is(ev, 'j') || key_is(ev, terminal.KEY_DOWN) {
+                if native_group_overlay_picker_move(mut state, 1i64) { .Redraw } else { .None }
+            } else if key_is(ev, 'k') || key_is(ev, terminal.KEY_UP) {
+                if native_group_overlay_picker_move(mut state, -1i64) { .Redraw } else { .None }
+            } else if key_is(ev, terminal.KEY_HOME) {
+                if native_group_overlay_picker_to(mut state, 0u64) { .Redraw } else { .None }
+            } else if key_is(ev, terminal.KEY_END) {
+                let n = state.group_overlay.targets.len()
+                if n > 0u64 && native_group_overlay_picker_to(mut state, n - 1u64) { .Redraw } else { .None }
+            } else {
+                .None
+            }
+        } else if state.group_overlay.kind is .RemoveConfirm {
+            if key_is(ev, terminal.KEY_ENTER) {
+                let _ = confirm_native_group_overlay(mut state)
+                .Redraw
+            } else {
+                .None
+            }
+        } else {
+            .None
+        }
     } else if state.resource_view {
         if key_is(ev, 'b') {
             let _ = cycle_browser_filter(mut state)
@@ -365,6 +461,9 @@ pub fn handle_key(mut state: AppState, ev: terminal.Event) -> tui.Action {
             .Redraw
         } else if key_is(ev, 't') {
             let _ = set_view_mode(mut state, .Flat)
+            .Redraw
+        } else if key_is(ev, 'T') {
+            let _ = set_view_mode(mut state, .NativeGroups)
             .Redraw
         } else if key_is(ev, terminal.KEY_ESCAPE) {
             if state.query.len() > 0u64 {
@@ -423,6 +522,107 @@ pub fn handle_key(mut state: AppState, ev: terminal.Event) -> tui.Action {
                 .Some(tab_id) => { let _ = dispatch_activate_tab(mut state, tab_id, true); }
                 .None => ()
             }
+            .Redraw
+        } else if key_is(ev, 'n') {
+            cycle_sort(mut state)
+            .Redraw
+        } else {
+            .None
+        }
+    } else if state.view_mode is .NativeGroups {
+        if key_is(ev, terminal.KEY_ESCAPE) {
+            if state.visual_active {
+                let _ = cancel_visual_selection(mut state)
+                .Redraw
+            } else if state.query.len() > 0u64 {
+                clear_search(mut state)
+                .Redraw
+            } else {
+                let _ = set_view_mode(mut state, .Flat)
+                .Redraw
+            }
+        } else if key_is(ev, 'q') {
+            .Quit
+        } else if key_is(ev, 'b') {
+            let _ = cycle_browser_filter(mut state)
+            .Redraw
+        } else if key_is(ev, 't') {
+            let _ = set_view_mode(mut state, .DomainTree)
+            .Redraw
+        } else if key_is(ev, 'T') {
+            let _ = set_view_mode(mut state, .Flat)
+            .Redraw
+        } else if key_is(ev, 'j') || key_is(ev, terminal.KEY_DOWN) {
+            move_action(native_groups_move(mut state, 1i64))
+        } else if key_is(ev, 'k') || key_is(ev, terminal.KEY_UP) {
+            move_action(native_groups_move(mut state, -1i64))
+        } else if key_is(ev, terminal.KEY_PAGE_DOWN) {
+            move_action(native_groups_move_page(mut state, 1i64))
+        } else if key_is(ev, terminal.KEY_PAGE_UP) {
+            move_action(native_groups_move_page(mut state, -1i64))
+        } else if key_is(ev, terminal.KEY_HOME) {
+            move_action(native_groups_move_first(mut state))
+        } else if key_is(ev, terminal.KEY_END) {
+            move_action(native_groups_move_last(mut state))
+        } else if key_is(ev, 'G') {
+            move_action(native_groups_move_last(mut state))
+        } else if key_is(ev, 'g') {
+            state.g_prefix = true
+            .None
+        } else if key_is(ev, 'h') || key_is(ev, terminal.KEY_LEFT) {
+            move_action(native_groups_collapse_or_parent(mut state))
+        } else if key_is(ev, 'l') || key_is(ev, terminal.KEY_RIGHT) {
+            move_action(native_groups_expand_or_child(mut state))
+        } else if key_is(ev, terminal.KEY_ENTER) {
+            if native_groups_activate_selected(mut state) { .Redraw } else { .None }
+        } else if key_is(ev, 'v') {
+            let _ = native_groups_start_visual(mut state)
+            .Redraw
+        } else if key_is(ev, 'c') {
+            let _ = open_native_group_create_overlay(mut state)
+            .Redraw
+        } else if key_is(ev, 'a') {
+            let _ = open_native_group_add_overlay(mut state)
+            .Redraw
+        } else if key_is(ev, 'd') {
+            let _ = native_groups_remove_selected_tabs(mut state)
+            .Redraw
+        } else if key_is(ev, 'R') {
+            let _ = open_native_group_rename_overlay(mut state)
+            .Redraw
+        } else if key_is(ev, 'C') {
+            let _ = open_native_group_color_overlay(mut state)
+            .Redraw
+        } else if key_is(ev, 'z') {
+            let _ = native_groups_toggle_native_collapsed(mut state)
+            .Redraw
+        } else if key_is(ev, 'X') {
+            let _ = open_native_group_remove_overlay(mut state)
+            .Redraw
+        } else if key_is(ev, ' ') {
+            let _ = native_groups_toggle_mark(mut state)
+            .Redraw
+        } else if key_is(ev, 'w') {
+            match native_groups_selected_tab_id(state) {
+                .Some(tab_id) => { let _ = dispatch_activate_tab(mut state, tab_id, true); }
+                .None => set_status(mut state, .Error, "Select a tab row to wake")
+            }
+            .Redraw
+        } else if key_is(ev, 'x') {
+            let ids = native_groups_preferred_action_ids(state)
+            trigger_close_ids(mut state, ids)
+            .Redraw
+        } else if key_is(ev, 'p') {
+            let ids = native_groups_preferred_action_ids(state)
+            trigger_pin_ids(mut state, ids)
+            .Redraw
+        } else if key_is(ev, 's') {
+            let ids = native_groups_preferred_action_ids(state)
+            let _ = dispatch_discard_tabs(mut state, ids)
+            .Redraw
+        } else if key_is(ev, 'm') {
+            let ids = native_groups_preferred_action_ids(state)
+            let _ = open_move_overlay_for_ids(mut state, ids)
             .Redraw
         } else if key_is(ev, 'n') {
             cycle_sort(mut state)
@@ -499,6 +699,9 @@ pub fn handle_key(mut state: AppState, ev: terminal.Event) -> tui.Action {
     } else if key_is(ev, 't') {
         let _ = set_view_mode(mut state, .DomainTree)
         .Redraw
+    } else if key_is(ev, 'T') {
+        let _ = set_view_mode(mut state, .NativeGroups)
+        .Redraw
     } else if key_is(ev, 'u') {
         dispatch_restore_closed(mut state)
         .Redraw
@@ -542,4 +745,16 @@ pub fn handle_key(mut state: AppState, ev: terminal.Event) -> tui.Action {
     } else {
         .None
     }
+}
+
+pub fn handle_msg(mut state: AppState, msg: Msg) -> tui.Action {
+    let action = handle_msg_inner(mut state, msg)
+    sync_native_groups_view_after_state_change(mut state)
+    action
+}
+
+pub fn handle_key(mut state: AppState, ev: terminal.Event) -> tui.Action {
+    let action = handle_key_inner(mut state, ev)
+    sync_native_groups_view_after_state_change(mut state)
+    action
 }

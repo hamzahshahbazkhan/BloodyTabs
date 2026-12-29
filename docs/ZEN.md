@@ -63,8 +63,11 @@ window-sync/workspace model:
   and does not fabricate dedupe/window-scoped IDs or silently move tabs.
   Cross-window group commands are rejected before browser APIs (same as
   Firefox). Zen group metadata removal can also lag tab ungrouping slightly;
-  the adapter relies on authoritative events/snapshots. This remains an
-  explicit unsupported/experimental workspace behavior under BUG-056; use
+  the adapter relies on authoritative events/snapshots. The Native Groups TUI
+  detects these duplicate raw group IDs across windows, labels them
+  `ambiguous ID across windows`, and blocks unsafe update/remove/add operations
+  with explicit errors rather than guessing. This remains an explicit
+  unsupported/experimental workspace behavior under BUG-056; use
   `zen.window-sync.enabled=false` when deterministic per-window/group behavior
   is required. Do not interpret Firefox tests as proof of Zen workspace parity.
 - `runtime.getBrowserInfo()` reports `name: "Firefox"` and normal Gecko version

@@ -163,7 +163,8 @@ Milestone 12 Phase 3 (extension versions Chromium `0.5.0`, Firefox/Zen `0.2.0`)
 implements them in the real adapters with runtime-detected capabilities,
 manifest `tabGroups` permissions, snapshots/events, and all five commands;
 older adapters omit the capability flags (decoded as `false`) and remain
-compatible. The Native Groups TUI is Phase 4.
+compatible. The separate Native Groups TUI view (`T`) is implemented in Phase 4
+without changing this protocol contract.
 
 ### Native tab group adapter implementation notes (Milestone 12 Phase 3)
 

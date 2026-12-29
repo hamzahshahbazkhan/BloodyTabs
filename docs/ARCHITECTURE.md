@@ -99,6 +99,9 @@ core/
   search.blood         # Fuzzy parsing/matching/ranking
   metrics.blood        # Metric model helpers, freshness, formatting, process view logic
   domain_tree.blood    # Derived Domain Tree cache, navigation, group action IDs, incremental invalidation
+  native_groups.blood  # Native group identity, metadata/membership helpers, row/search caches
+  native_groups_view.blood # Native Groups TUI cache/hierarchy/navigation/incremental updates
+  native_groups_overlay.blood # Native Groups modal dialogs/pickers/confirmations/actions
 domain/
   tab.blood            # Tabs, metrics model, capabilities
   domain.blood         # URL/host normalization, registrable-domain heuristic and special-host classification
@@ -122,6 +125,7 @@ ui/
   app.blood            # Retained TUI draw composition, base panels and overlays
   input.blood          # Message/key dispatch and TUI actions
   domain_tree_view.blood # Domain Tree Mode hierarchy/count rendering and empty states
+  native_groups_view.blood # Native Groups Mode hierarchy/overlays and empty states
   resource_view.blood  # Resource dashboard draw/format helpers
 main.blood             # TUI entrypoint
 host_main.blood        # Native host entrypoint
@@ -340,7 +344,7 @@ specifics stay in adapters.
   another instance rather than pretending a window destination is shared.
 
 
-## Milestone 12 Native Tab Groups (Phases 1–3 implemented; Phase 4 TUI pending)
+## Milestone 12 Native Tab Groups (Phases 1–4 implemented)
 
 `domain/tab.blood` adds `NativeTabGroup`, `TabGroupColor`, and optional
 `Tab.group_id`; `protocol/protocol.blood` carries group metadata in snapshots,
@@ -401,7 +405,46 @@ the shared `adapters/firefox/background.js`:
 - Zen's default window-sync workspace mirroring (same raw group ID/tabs in
   multiple windows) remains unsupported/experimental and documented under
   BUG-056; single-window group commands and cross-window rejection are verified.
-  Phase 4 implements the Native Groups TUI.
+
+Phase 4 adds the separate Native Groups TUI view (`T`) without changing Flat or
+Domain Tree behavior:
+
+- `core/native_groups_view.blood` defines `NativeGroupsCache` and derives the
+  Browser → Window → Native group → member tabs plus ungrouped-tab hierarchy from
+  authoritative `Tab.group_id` membership and group metadata. It stores stable
+  selected/return keys, TUI-only collapsed keys, member/visible indices, cached
+  counts/meta text, pending-group text, ambiguous duplicate-ID detection and
+  incremental metadata/pin/discard/active refresh. Membership changes rebuild
+  lazily; metadata-only updates refresh group presentation in place without a
+  full node rebuild where possible. No second mutable member list is stored.
+- `core/native_groups_overlay.blood` implements modal create/rename/color/
+  add-picker/remove-confirm state and action dispatch with capability, offline,
+  ambiguous, metadata, cross-window and stale-selection checks. Create/add/
+  remove-tabs use membership operations where metadata is unavailable;
+  metadata/update/remove-group operations remain gated by the existing
+  capability flags and never fabricate metadata. TUI `h/l/Enter` folding never
+  calls browser APIs; native collapse/expand uses `update_tab_group`.
+- `ui/native_groups_view.blood` renders only the viewport slice, responsive
+  group/member metadata, pending/offline/ambiguous/membership-unknown markers,
+  honest empty states and capability-aware overlays; `ui/input.blood` isolates
+  Native Groups key handling (`j/k`, `h/l`, `Enter`, `gg/G`, PgUp/PgDn,
+  `/`, `n`, `b`, `Space`, `v`, `c`, `a`, `d`, `R`, `C`, `z`, `X`, `x/p/s/m/w`,
+  `Esc`, `?`, `q`) and modal overlays, while `ui/app.blood` adds the `GROUPS`
+  badge, view branch, footer hints/help. The mode switch preserves Flat/Domain
+  Tree search/sort/selection state.
+- `core/state.blood`, `core/events.blood`, `core/operations.blood`,
+  `core/domain_tree.blood` and `core/move.blood` integrate cache invalidation,
+  incremental metadata/pin/discard/active notes, pending-group confirmation,
+  tab-replacement key remapping, disconnect/reconnect and active-window refresh;
+  existing authoritative snapshot/event/pending/selection lifecycles remain the
+  single source of truth.
+- Real-browser PTY suites (`tests/integration/tui_native_groups_chromium_pty_smoke.py`,
+  `tui_native_groups_gecko_pty_smoke.py firefox|zen`), deterministic mock/
+  bridge PTY suites, unit coverage (`tests/unit/native_groups_view_tests.blood`)
+  and the release `native_groups_view_bench_tests.blood` benchmark cover
+  capability/permission-less behavior, remove-group-keeps-tabs-open, reconnect,
+  multi-profile isolation, ambiguous Zen groups, empty states and 1,000/5,000
+  tab mixed/multi-browser performance.
 
 See `docs/NATIVE_GROUPS.md`, `docs/SEARCH.md`, `docs/PROTOCOL.md`,
 `docs/TESTING.md`, and `docs/PERFORMANCE.md`.

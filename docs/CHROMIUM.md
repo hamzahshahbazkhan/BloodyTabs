@@ -282,8 +282,8 @@ and awaits correlated responses plus authoritative events or snapshots:
   `unsupported_capability`. `tab_group_remove` is always false when
   `tab_group_metadata` is false (both detection and emitted capability
   payloads enforce the conjunction). See `docs/NATIVE_GROUPS.md` for the
-  verified Chromium 159 matrix/ordering and reload requirements. The Native Groups TUI
-  remains Phase 4 (no group keybindings/overlays yet).
+  verified Chromium 159 matrix/ordering and reload requirements. Native Groups
+  TUI keybindings/overlays are implemented in Phase 4 (see `docs/NATIVE_GROUPS.md`).
 - The extension identifies itself as
   `bloodytabs-chromium-extension/0.5.0`; unknown payload types return a
   structured `unknown_message_type` error naming the offending type instead of
