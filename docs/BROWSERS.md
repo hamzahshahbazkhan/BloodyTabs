@@ -1,0 +1,47 @@
+# Browser Support and Adapter Matrix
+
+BloodyTabs uses one browser-neutral core/protocol and thin per-browser adapters.
+All adapters connect to the same per-user Unix socket, and the TUI worker
+multiplexes concurrent native-host connections with independent source identity.
+
+| Browser family | Adapter/package | Verified status | Notes |
+| --- | --- | --- | --- |
+| Chromium | `adapters/chromium/` (MV3 service worker) | Verified real headless Chromium 159.0.8154.112 | Multiple profiles can connect concurrently; each profile has its own `chromium-*` instance/protocol IDs. |
+| Firefox | `adapters/firefox/` (MV3 event-page `background.scripts`) | Verified real Firefox 162.0.2 | Shared Gecko adapter with runtime family detection. |
+| Zen Browser | `adapters/firefox/` shared package | Basic path verified with real Zen 1.28b; **experimental** for default window-sync/workspace moves | See `docs/ZEN.md`. |
+| Mock | `adapters/mock/` (Blood) | Deterministic test/development fixture | Same v1 JSON protocol and state machine. |
+
+## Native host registration
+
+- Chromium: `${XDG_CONFIG_HOME:-$HOME/.config}/chromium/NativeMessagingHosts/com.bloodytabs.host.json`
+  via `scripts/install-chromium-host.sh`
+- Firefox and Zen: `$HOME/.mozilla/native-messaging-hosts/com.bloodytabs.host.json`
+  via `scripts/install-firefox-host.sh` or `scripts/install-zen-host.sh`
+
+The host executable is `bloodytabs-host` for all browsers. The Chromium
+manifest uses `allowed_origins`; the Gecko manifest uses
+`allowed_extensions: ["bloodytabs@bloodytabs.dev"]`.
+
+## Launching and multi-instance operation
+
+```sh
+./bloodytabs --multi                      # Chromium + Firefox + Zen bridges
+./bloodytabs --chromium                   # legacy alias for --multi
+./bloodytabs --multi --socket /tmp/bt.sock
+```
+
+Start each browser with the same `BLOODYTABS_SOCKET` when overriding the
+default socket. Each browser profile/process connects independently; browser
+identity is never inferred from raw tab/window IDs alone. The TUI header shows
+the connected-instance count, the summary line shows `LINK n/m connected`, rows
+and Domain Tree groups show browser badges when multiple instances are present,
+and `b` cycles the browser-instance filter (all → each instance). Mixed
+capability-aware operations execute supported tabs and report skipped
+unsupported/disconnected tabs explicitly.
+
+## Compatibility docs
+
+- `docs/CHROMIUM.md` — Chromium extension, extension ID, host registration and verification
+- `docs/FIREFOX.md` — shared Gecko adapter behavior, installation and verification
+- `docs/ZEN.md` — Zen detection, verified path and experimental gaps
+- `docs/PROTOCOL.md` — v1 wire protocol, optional `browser_family`, source semantics

@@ -40,8 +40,8 @@ The application must manage real browser tabs, not just display information.
 | 8         | Reliability, navigation and UX refinement        | COMPLETE |
 | 9         | Performance engineering                          | COMPLETE |
 | 10        | Domain tree and group operations                 | COMPLETE |
-| 11        | Multi-browser architecture                       | NEXT     |
-| 12        | Native browser tab groups                        | PLANNED  |
+| 11        | Multi-browser architecture                       | COMPLETE |
+| 12        | Native browser tab groups                        | NEXT     |
 | 13        | Action history and undo                          | PLANNED  |
 | 14        | Platform support and distribution                | PLANNED  |
 
@@ -1591,7 +1591,7 @@ Flat Mode.
 
 # Milestone 11 — Multi-Browser Architecture
 
-**Status: PLANNED**
+**Status: COMPLETE**
 
 ### Objective
 
@@ -1653,17 +1653,84 @@ actual browser-specific differences rather than assuming identical APIs.
 
 ### Completion criteria
 
-- [ ] Browser-neutral core and adapter boundaries documented/implemented.
-- [ ] Browser-instance identity and multiple concurrent instance connections work.
-- [ ] Firefox adapter implemented and verified with real Firefox tabs.
-- [ ] Zen Browser adapter-sharing investigation documented and integration
+- [x] Browser-neutral core and adapter boundaries documented/implemented.
+- [x] Browser-instance identity and multiple concurrent instance connections work.
+- [x] Firefox adapter implemented and verified with real Firefox tabs.
+- [x] Zen Browser adapter-sharing investigation documented and integration
       implemented where feasible.
-- [ ] Unified search/management works across connected browsers.
-- [ ] Capability-aware cross-browser operations report unsupported actions
+- [x] Unified search/management works across connected browsers.
+- [x] Capability-aware cross-browser operations report unsupported actions
       accurately.
-- [ ] Independent per-browser connection/failure handling tested.
-- [ ] Chromium remains functional and all prior tests pass.
-- [ ] Git commit(s) created.
+- [x] Independent per-browser connection/failure handling tested.
+- [x] Chromium remains functional and all prior tests pass.
+- [x] Git commit(s) created.
+
+### Implemented
+
+- **Core identity/state:** added `core/browsers.blood` (`BrowserInstance`),
+  per-instance capabilities/connection/focus/error/metrics/sampling state and
+  browser-scoped tabs/windows/indices. Legacy single-browser mirror fields are
+  preserved and synchronized for existing callers/tests. `browser_filter_id`
+  supports per-instance UI filtering; tab/window IDs from different instances
+  cannot corrupt each other even when raw IDs collide.
+- **Source-aware events and snapshots:** `apply_envelope_from` /
+  `apply_adapter_frame_from` attribute snapshots, capabilities, tab events,
+  focus, metrics, errors and disconnects to their owning instance. Targeted
+  snapshots replace only that instance's tabs; legacy untargeted snapshots still
+  replace all tabs. A new browser ID while another instance remains connected is
+  an additional instance; disconnect followed by restart replaces the old
+  single instance compatibly.
+- **Per-instance operations/metrics:** pending operations, move sequences and
+  outbound targets own their browser ID; disconnect cancels/fails only that
+  instance. Capability checks are per owning tab/browser. Mixed-browser bulk
+  operations execute supported tabs and explicitly report skipped/unsupported/
+  disconnected tabs while retaining selection. Metrics storage/sampling and
+  dashboard mirror are per instance; sampling subscriptions are sent per
+  supported connected browser.
+- **Concurrent transport:** `transport/chromium_client.blood` now multiplexes
+  multiple native-host Unix connections in one poller with independent
+  input/output buffers and partial-write handling, learns `browser_id` from
+  `browser_connected`, sends source-attributed UI messages and routes targeted
+  TUI outbound commands per instance. Internal routing prefix never changes the
+  v1 wire protocol. `main.blood` accepts `--multi` (legacy `--chromium` alias).
+- **Protocol compatibility:** added optional omitted-when-unset
+  `browser_connected.browser_family` field; all v1 payloads/errors/framing are
+  compatible. `browser_family` fallback derives family from browser/adapter
+  metadata for older adapters. Chromium also declares `chromium`; Firefox/Zen
+  declare `firefox`/`zen`.
+- **UI:** multi-instance count badge, `LINK n/m connected`, browser filter
+  indicator and `b` cycling in flat/tree/visual/resource views, `[chr1]`/
+  `[ffx2]` ownership badges on rows and Domain Tree groups so identical domains
+  across instances are distinguishable; resource dashboard names current
+  instance.
+- **Firefox/Zen adapter:** shared `adapters/firefox/` Gecko MV3 extension
+  (`background.scripts`, stable Gecko ID, permissions tabs/sessions/storage/
+  alarms/nativeMessaging) with runtime `getBrowserInfo().zen` family detection,
+  profile-scoped storage.local identity, Gecko pin/discard/restore behavior,
+  reconnect/disconnect handling and no reliance on `tabs.onReplaced`. Setup:
+  `docs/FIREFOX.md`, `docs/ZEN.md`, `scripts/install-firefox-host.sh`,
+  `scripts/install-zen-host.sh`.
+- **Real-browser verification:** `tests/integration/gecko_adapter_smoke.py`
+  passed against real Firefox 162.0.2 and real Zen 1.28b (temporary extension
+  via Marionette, real native host, BrowserConnected family/ID/capabilities,
+  snapshot, tab creation/update, correlated snapshot request, pin command and
+  event). `tests/integration/multi_browser_worker_smoke.py` passed with two
+  concurrent bridge connections through the real TUI (simultaneous snapshots,
+  filter cycling, targeted command routing, independent disconnect).
+- **Coverage/docs:** `tests/unit/multi_browser_tests.blood` covers identity,
+  snapshots, duplicate IDs, source events, focus, disconnect isolation,
+  per-instance capabilities/mixed skip reporting, filter/metrics isolation,
+  per-tab search, Domain Tree badges and protocol `browser_family`/fallback.
+  Updated `README.md`, `BUGS.md`, `CHANGELOG.md`, `docs/ARCHITECTURE.md`,
+  `docs/PROTOCOL.md`, `docs/TESTING.md`, `docs/PERFORMANCE.md`,
+  `docs/BROWSERS.md`, `docs/FIREFOX.md`, `docs/ZEN.md`, `docs/CHROMIUM.md`,
+  `tests/integration/README.md` and version-check/protocol-compat scripts.
+- **Compatibility gaps:** Zen default window-sync/workspace behavior
+  (mirrored tabs, cross-window move ID changes, noisy events) is documented as
+  experimental in `docs/ZEN.md` and BUGS.md; mixed cross-browser move/reorder
+  skips tabs owned by another browser instance rather than pretending a window
+  destination is shared. Per-instance resource metrics are shown for the
+  selected/current instance, not as a combined cross-browser total.
 
 ---
 
@@ -2078,5 +2145,8 @@ and recorded performance measurements (see `docs/DOMAIN_TREE.md` and
 including stabilized mock/Chromium operations, visual/multi-tab actions, move
 picker, search/sorting, navigation, window sections, performance/memory
 behavior, honest resource monitoring and the flat list's default behavior.
-Next is **Milestone 11 — Multi-Browser Architecture**; do not begin it as part
-of Milestone 10 completion.
+Milestone 11 is complete as well: BloodyTabs now supports multiple concurrent
+Chromium/Firefox/Zen instances through browser-neutral core contracts, source-
+aware concurrent bridge transport, capability-aware mixed operations and a
+shared verified Firefox/Zen adapter. **Milestone 12 — Native Browser Tab Groups**
+is next; do not begin it as part of Milestone 11 completion.

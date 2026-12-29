@@ -133,13 +133,21 @@ cd /home/friday/Projects/BloodyTabs
 # or: blood run -- --mock
 ```
 
-Chromium mode:
+Multi-browser bridge mode (`--chromium` remains a legacy alias; the same
+socket also accepts Firefox/Zen native hosts):
 
 ```sh
 cd /home/friday/Projects/BloodyTabs
+./bloodytabs --multi
+# legacy alias:
 ./bloodytabs --chromium
-# or: BLOODYTABS_ADAPTER=chromium ./bloodytabs
+# or: BLOODYTABS_ADAPTER=multi ./bloodytabs
 ```
+
+Multiple Chromium profiles can run simultaneously with the same native-host
+manifest: each profile gets its own `chrome.storage.session` browser ID and its
+own native-host connection, and the TUI shows both instances/filter badges.
+See `docs/BROWSERS.md` for the cross-browser matrix.
 
 Optional socket override (must match between TUI and native host):
 

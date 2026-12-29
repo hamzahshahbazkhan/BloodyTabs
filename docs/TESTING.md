@@ -20,6 +20,7 @@ blood build bloodytabs.host.main -o bloodytabs-host
 python3 tests/integration/protocol_compat_smoke.py
 python3 tests/integration/native_host_pipe_smoke.py ./bloodytabs-host
 python3 tests/integration/transport_resilience_smoke.py
+python3 tests/integration/multi_browser_worker_smoke.py
 python3 tests/integration/tui_mock_pty_smoke.py
 python3 tests/integration/tui_navigation_mock_pty_smoke.py
 python3 tests/integration/tui_window_sections_mock_pty_smoke.py
@@ -36,6 +37,7 @@ Chromium tests remain local/manual checks as described later in this guide.
 | Location | Responsibility |
 | --- | --- |
 | `tests/unit/model_tests.blood` | Tab model, selection, sorting, snapshot state |
+| `tests/unit/multi_browser_tests.blood` | Multi-instance identity/snapshots, duplicate scoped IDs, source events/focus, disconnect isolation, per-browser capabilities and mixed skip reporting, filter/metrics/search isolation, Domain Tree badges, `browser_family` compatibility |
 | `tests/unit/search_tests.blood` | Fuzzy matching, filters, sorting, navigation |
 | `tests/unit/navigation_tests.blood` | First/last, page, visual, filtered, window/event and overlay navigation regressions |
 | `tests/unit/sort_tests.blood` | Chronological directions, timestamps, ties/missing values, pinned boundaries, event updates and 5000-tab sorting |
@@ -76,6 +78,7 @@ blood test --release -k "performance audit reconnect recovery" --show-output
 blood test --release -k "snapshot and event" --show-output
 blood test --release -k "navigation latency" --show-output
 blood test --release -k "domain tree construction updates" --show-output
+blood test --release -k "multi browser snapshot event filter and tree latency" --show-output
 ```
 
 Interactive and IPC audit harnesses (measurement-only; built binary required):
@@ -112,6 +115,31 @@ python3 tests/integration/tui_metrics_chromium_pty_smoke.py
 
 If hosted CI cannot reliably provide Chromium, these remain local/manual browser
 integration checks and CI runs the deterministic/CI-safe suite above.
+
+## Local real-Firefox/Zen integration tests (Linux)
+
+These require installed `firefox` and/or `zen-browser` binaries (override with
+`FIREFOX_BIN`/`ZEN_BIN`) plus built `bloodytabs` and `bloodytabs-host`. They
+create temporary profiles and temporary `HOME` directories, install the
+unpacked `adapters/firefox` extension temporarily through Marionette (no
+`geckodriver` or `web-ext` required), register the native host at
+`$HOME/.mozilla/native-messaging-hosts`, and use only Python's standard library.
+They never touch personal browser profiles or `~/.mozilla`.
+
+```sh
+python3 tests/integration/gecko_adapter_smoke.py firefox
+python3 tests/integration/gecko_adapter_smoke.py zen
+python3 tests/integration/multi_browser_worker_smoke.py
+```
+
+`gecko_adapter_smoke.py` verifies real `browser_connected` family/ID/
+capabilities, initial and correlated snapshots, real tab creation/update,
+`set_pinned` command/response and `tab_pinned` event. Zen's verified path and
+experimental window-sync caveats are documented in `docs/ZEN.md` and BUGS.md
+(BUG-056). `multi_browser_worker_smoke.py` drives the real TUI in `--multi`
+mode with two concurrent fake native-host bridge connections and verifies
+simultaneous snapshots, browser filter cycling, targeted command routing and
+independent disconnect status.
 
 ## Performance baseline
 

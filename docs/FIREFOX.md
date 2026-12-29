@@ -1,0 +1,154 @@
+# Firefox and Zen Browser Integration
+
+Firefox and Zen Browser share the same Gecko WebExtension engine and the same
+BloodyTabs native-messaging host. They use one thin adapter in
+`adapters/firefox/` with runtime capability/identity detection rather than
+separate protocol or extension implementations.
+
+## Verified versions and status
+
+| Browser | Verified version | Status |
+| --- | --- | --- |
+| Mozilla Firefox | 162.0.2 (Gecko 162.0.2, Linux x86-64) | Supported; verified with real headless Firefox |
+| Mozilla Zen Browser | 1.28b (Gecko 162.0.2, Linux x86-64) | Verified basic adapter path; **experimental** for default window-sync/workspace behavior — see `docs/ZEN.md` |
+
+Real verification is performed by `tests/integration/gecko_adapter_smoke.py`
+using a temporary profile and temporary `HOME`, installing the unpacked
+extension through Marionette (no `geckodriver`, `web-ext`, or external Python
+packages required), and connecting the real `bloodytabs-host` binary to a fake
+TUI Unix socket.
+
+## Why one shared adapter
+
+Gecko 162 APIs are effectively identical between Firefox and Zen for the
+BloodyTabs protocol: tabs, windows, sessions, storage, nativeMessaging, and
+their event shapes match. Zen patches a small set of extension files and wraps
+Gecko; the reliable extension-side discriminator is
+`browser.runtime.getBrowserInfo()` returning an object with a `zen` property.
+Zen reports `name: "Firefox"` and the same core version as Firefox, so browser
+name/version/User-Agent detection is intentionally not used.
+
+The adapter reports:
+
+- `browser_family`: `firefox` or `zen`
+- `browser_name`: `Firefox` or `Zen Browser`
+- `browser_id`: `<family>-<profile-scoped UUID>`
+- `adapter_name`: `bloodytabs-firefox-adapter/0.1.0`
+
+The profile-scoped UUID is persisted in `browser.storage.local`, and tab/window
+IDs are prefixed with the browser-instance ID (`<browser_id>:tab:<id>`,
+`<browser_id>:win:<id>`), matching the browser-independent protocol conventions.
+
+## Manifest and loading
+
+`adapters/firefox/manifest.json` is a Manifest V3 Gecko manifest:
+
+- `background.scripts` is used instead of `background.service_worker` because
+  verified Firefox 162 and Zen 1.28b builds reject the service-worker key.
+- `browser_specific_settings.gecko.id` is fixed to
+  `bloodytabs@bloodytabs.dev`, required for native-messaging allow-list matching
+  and stable storage identity.
+- Permissions: `tabs`, `nativeMessaging`, `storage`, `alarms`, `sessions`.
+- No content scripts or host permissions are required; no page content is read
+  or injected.
+
+Firefox release builds require a signed XPI for permanent installation. For
+development, load `adapters/firefox` temporarily via `about:debugging#/runtime/this-firefox`
+or install it through Marionette/BiDi as the smoke test does. Zen can install
+an unsigned XPI when `xpinstall.signatures.required=false`, but signed XPI is
+still the default-safe distribution path.
+
+## Native Messaging host
+
+Both Firefox and Zen resolve user manifests from:
+
+```text
+$HOME/.mozilla/native-messaging-hosts/com.bloodytabs.host.json
+```
+
+The system-wide location is `/usr/lib/mozilla/native-messaging-hosts/` on this
+Linux setup. The manifest schema uses `allowed_extensions`:
+
+```sh
+./scripts/install-firefox-host.sh
+# or, equivalently for Zen:
+./scripts/install-zen-host.sh
+# custom HOME/profile identity/testing environment:
+BLOODYTABS_FIREFOX_HOME=/path/to/home ./scripts/install-firefox-host.sh ./bloodytabs-host
+```
+
+Generated manifest:
+
+```json
+{
+  "name": "com.bloodytabs.host",
+  "description": "BloodyTabs Native Messaging Host (Firefox/Zen)",
+  "path": "/absolute/path/to/bloodytabs-host",
+  "type": "stdio",
+  "allowed_extensions": ["bloodytabs@bloodytabs.dev"]
+}
+```
+
+The same native host binary and manifest serve all Gecko profiles under that
+`HOME`. Each browser profile gets its own extension instance identity from
+`storage.local`; the native host inherits `BLOODYTABS_SOCKET` and connects to
+the shared TUI bridge socket. Multiple Firefox/Zen instances can therefore
+connect concurrently alongside Chromium profiles.
+
+## Adapter behavior on Gecko
+
+- Snapshots use `browser.tabs.query({})`; hidden/invalid IDs (`<= 0`, missing
+  window ID) are omitted. Zen may legitimately return zero tabs initially.
+- Lifecycle events use `tabs.onCreated/onUpdated/onRemoved/onActivated/onMoved/onAttached`
+  and `windows.onFocusChanged`. `tab_updated` is emitted for title, URL, favicon,
+  status, audible, active, and lastAccessed changes; pin/discard changes are
+  also emitted as dedicated protocol events.
+- Pin/unpin uses `tabs.update({pinned})` because Gecko does not provide
+  `tabs.pin`/`tabs.unpin`.
+- Discard uses `tabs.discard()` and verifies that `discarded` actually became
+  true. Active/audible/loading tabs are rejected before dispatch, and an active
+  tab that silently ignores discard is reported as a clear failure rather than
+  false success. Wake uses activation/focus and reloads if the tab remains
+  discarded.
+- Activation uses `tabs.update({active:true})`, focuses the window, and reloads
+  a still-discarded tab. Deactivation of the active tab is never relied upon.
+- `restore_closed_tab` uses `sessions.getRecentlyClosed`/`sessions.restore` with
+  the captured `sessionId` and returns restore metadata (`tab`/`window` and
+  restored IDs) where Gecko exposes it.
+- `tabs.onReplaced` is registered defensively but is a no-op in verified Gecko
+  builds; the adapter does not depend on it.
+- Resource metrics: Gecko extension APIs do not provide reliable per-tab/per-
+  process attribution, so the extension reports `resource_metrics: false`; on
+  Linux the native host injects `host_metrics: true` and collects `/proc`
+  process-tree metrics for its parent browser process.
+- `browser.runtime.Port` on Gecko has `onDisconnect` but no `onError`; the
+  adapter treats disconnect as failure and reconnects via timer/alarm.
+
+## Known limitations
+
+- Firefox release requires signed XPI for permanent extension installation;
+  temporary installation is for development/testing.
+- Verified builds reject `background.service_worker`; the adapter keeps
+  `background.scripts`.
+- Firefox `sessions` entries can be tab- or window-shaped; no separate reliable
+  closed-tab-group shape is claimed.
+- Headless Gecko focus flags are not fully trustworthy for testing window focus;
+  the protocol path is implemented and the adapter calls `windows.update({focused:true})`.
+- Zen default window-sync/workspace behavior introduces additional differences;
+  see `docs/ZEN.md`.
+
+## Verification commands
+
+```sh
+blood check
+blood test
+blood build
+blood build bloodytabs.host.main -o bloodytabs-host
+python3 tests/integration/protocol_compat_smoke.py
+python3 tests/integration/gecko_adapter_smoke.py firefox
+python3 tests/integration/gecko_adapter_smoke.py zen
+python3 tests/integration/multi_browser_worker_smoke.py
+```
+
+Set `FIREFOX_BIN=/path/to/firefox` or `ZEN_BIN=/path/to/zen-browser` when the
+browsers are not on `PATH`.

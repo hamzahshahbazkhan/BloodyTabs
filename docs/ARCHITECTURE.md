@@ -242,3 +242,93 @@ existing batch/pending/move-sequence infrastructure and selection lifecycle.
 - **User-owned files:** never stage or modify `.gitattributes` or lowercase
   `bugs.md`; the MIT `LICENSE` uses an explicit placeholder until the maintainer
   confirms the copyright holder.
+
+## Milestone 11 Multi-Browser Architecture (implemented)
+
+BloodyTabs now distinguishes **browser family** (`chromium`, `firefox`, `zen`,
+`mock`, `unknown`) from **browser instance identity** (`BrowserInstance.id`).
+The browser-neutral core remains the authority; Chromium and Firefox/Zen
+specifics stay in adapters.
+
+### Core model
+
+- `core/browsers.blood` defines `BrowserInstance` records held in
+  `AppState.browsers`: stable instance ID, family, display name, adapter name,
+  per-instance capabilities, connection state/label, focused window, last error,
+  metrics and sampling state. Legacy mirror fields on `AppState` remain for
+  compatibility with single-browser tests/callers and are synchronized by
+  `sync_legacy_browser_mirror`.
+- `AppState` stores per-instance tabs in the existing unified tab vector plus a
+  browser-scoped tab index and browser-scoped window order keys when multiple
+  instances are present. `browser_filter_id` supports per-instance UI filtering;
+  duplicate raw tab/window IDs across instances do not corrupt ownership,
+  window sections or source-attributed events.
+- `core/events.blood` accepts source attribution (`apply_adapter_frame_from`,
+  `apply_envelope_from`) while retaining the legacy untargeted APIs. Snapshots,
+  capability reports, metrics, focus/tab events, errors and disconnects update
+  only the owning instance. A new `browser_id` while another instance remains
+  connected is an additional instance; restart replacement applies when the
+  previous single instance disconnected first.
+- `core/operations.blood` records `PendingOp.browser_id`, tracks per-browser
+  outbound routing targets, evaluates readiness/capabilities per owning browser,
+  and supports mixed-browser bulk operations: supported tabs dispatch, while
+  unsupported/disconnected tabs are counted as skipped with explicit
+  `unsupported`/`disconnected` breakdown in final batch status. Move/reorder
+  filters cross-browser tabs as skipped because one destination window belongs
+  to a single browser instance. Disconnect cancels/fails only that instance's
+  pending operations and move sequences and removes only its outbound queue.
+- `core/metrics.blood` stores resource snapshots/metrics sampling per instance.
+  The resource dashboard displays the active/selected browser instance's
+  metrics; sampling subscription is sent per supported connected instance.
+- `core/state.blood` and `core/search.blood` cache browser ownership/search
+  metadata per row, keeping single-browser search on its existing prepared
+  scoring path while supporting per-instance browser-name matching. Browser
+  filters apply before visible construction and Domain Tree rebuilds.
+
+### Transport
+
+- `transport/chromium_client.blood` is a concurrent bridge worker: one poller
+  watches the Unix listener, wake fd and all accepted native-host connections.
+  Each connection has independent incoming/outgoing buffers, partial-write
+  offset, browser ID learned from `browser_connected`, and disconnect cleanup.
+- TUI commands carry internal target metadata over `out_ch` (target + JSON)
+  parsed only by the local worker; the wire protocol v1 envelope is unchanged.
+  The worker emits source-attributed `Msg` variants to the UI, preserving
+  legacy mock/single-browser Msg variants.
+- `transport/native_host.blood` remains one per browser native-messaging
+  session and forwards frames over the shared socket. Upstream/downstream frame
+  limits, validation, metrics interception and metrics injection are unchanged.
+- `main.blood` accepts `--multi` (and legacy `--chromium`) for bridge mode and
+  routes outbound envelopes to the local worker; mock mode remains `--mock`.
+
+### UI
+
+- Header shows connected/total instance count when multiple browsers exist;
+  summary shows `LINK n/m connected`, a `BROWSER` filter indicator, and rows /
+  Domain Tree group labels include per-instance badges (`[chr1]`, `[ffx2]`,
+  etc.) when multiple instances are present so identical domains are
+  distinguishable.
+- `b` cycles browser filter (all instances → each instance), in flat, Domain
+  Tree, visual and resource views; filtering hides other instances and the
+  resource view follows the selected instance's metrics. Disconnected instances
+  remain visible as offline entries/last-known snapshots until replaced.
+
+### Adapters
+
+- `adapters/chromium/` remains the MV3 service-worker adapter and now sends
+  `browser_family: "chromium"`; each profile has its own instance ID.
+- `adapters/firefox/` is a shared Gecko MV3 event-page adapter for Firefox and
+  Zen. Runtime `getBrowserInfo().zen` determines `firefox` vs `zen`, while
+  operations/capabilities follow verified Gecko API behavior (pin via
+  `tabs.update`, verified discard, sessions restore, no reliance on `onReplaced`).
+- `adapters/mock/` remains the deterministic protocol fixture; its custom
+  browser IDs/names infer families through the same fallback rules.
+
+### Compatibility and limitations
+
+- Protocol v1 remains wire-compatible; `browser_connected.browser_family` is
+  optional and omitted when unset. Legacy untargeted test/mock APIs continue to
+  work, and all prior single-Chromium tests pass.
+- Zen default window-sync/workspace behavior is explicitly experimental and
+  documented in `docs/ZEN.md`; mixed cross-browser move/reorder skips tabs from
+  another instance rather than pretending a window destination is shared.

@@ -1653,3 +1653,59 @@ python3 tests/integration/tui_domain_tree_chromium_pty_smoke.py
   multi-browser scale are not inferred from these synthetic measurements.
 - Future Milestone 9 changes should report before/after numbers using these same
   commands and environment notes.
+
+## Milestone 11 multi-browser measurements
+
+Measured on the same Arch Linux x86-64 / Blood 0.0.23 host in shared-host
+conditions. Values are measurements rather than hard thresholds; run the
+commands below sequentially for comparable local numbers.
+
+### Single-browser baseline sanity
+
+After the multi-browser core/transport changes, the existing mock baseline and
+release search/sort benchmark remained within the recorded M9/M10 variance:
+
+| Measurement | Result |
+| --- | ---: |
+| Mock baseline startup / idle CPU / idle RSS | 12.4 ms / 0.00% / 4.64 MB |
+| Mock input-to-render avg / p95 | 2.14 / 3.32 ms |
+| 5,000-tab fuzzy search / filter / average sort | 810 µs / 68 µs / 2,883 µs |
+
+(The 5,000-tab values fluctuate with shared-host load; baseline was 1,162–1,247
+µs search, 562–610 µs filter, 1,662–1,720 µs sort across M9/M10. Multi-browser
+state adds per-row browser ownership caching but keeps the single-browser
+prepared search-scoring path, so no structural regression was introduced.)
+
+### Multi-instance benchmark
+
+`tests/bench/multi_browser_bench_tests.blood` measures a two-instance state
+(Chromium + Firefox, half the tabs in each) with source-attributed snapshots,
+non-structural `tab_updated` events, repeated browser-filter cycles, per-tab
+browser-text search (`"firefox b"` matching one instance), and Domain Tree
+rebuild over duplicate domains across both instances.
+
+| Total tabs (2 instances) | Source snapshot (µs) | TabUpdated event (µs) | Cycle browser filter (µs) | Multi-browser search (µs) | Domain Tree build (µs) |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 100 | 75 | 9 | 11 | 23 | 60 |
+| 1,000 | 785 | 21 | 105 | 201 | 447 |
+| 5,000 | 4,914 | 92 | 778 | 1,216 | 2,770 |
+
+Observations:
+
+- Source-targeted snapshot replacement preserves the other instance and rebuilds
+  shared row/window caches in linear time; no extra full-tab clone is performed
+  unless multiple instances are present.
+- Non-structural updates touch only the owning scoped tab and row/browser caches;
+  browser filter cycling rebuilds only the visible list.
+- Browser-scoped search keeps per-browser metadata cached on rows and builds a
+  token × instance score matrix only when multiple browsers are connected.
+- Domain Tree groups duplicate domains separately per browser instance with no
+  protocol round-trip. Multi-instance growth remains proportional to total
+  tabs; single-browser paths retain their existing fast paths.
+
+Reproduce with:
+
+```sh
+blood test --release -k "multi browser snapshot event filter and tree latency" --show-output
+python3 tests/integration/performance_baseline.py
+```

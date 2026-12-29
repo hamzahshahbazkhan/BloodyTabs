@@ -51,7 +51,7 @@ Message types are snake_case values in `payload.type`.
 | Type | Direction | Payload fields | Purpose |
 | --- | --- | --- | --- |
 | `client_hello` | App -> adapter | `client_name`, `client_version` | Initial application identification. |
-| `browser_connected` | Adapter -> app | `browser_id`, `browser_name`, `adapter_name`, `capabilities` | Initial browser connection and capability report. |
+| `browser_connected` | Adapter -> app | `browser_id`, `browser_name`, `adapter_name`, `capabilities`, optional `browser_family` | Initial browser connection and capability report. `browser_family` (`chromium`, `firefox`, `zen`, ...) is optional and omitted when unset; older adapters remain compatible and the core derives a deterministic fallback from browser/adapter metadata. |
 | `request_capabilities` | App -> adapter (request) | none | Ask for current capabilities. |
 | `capabilities_report` | Adapter -> app | `capabilities` | Capability discovery response. |
 | `disconnected` | Adapter -> app | `reason`, optional `detail` | Connection closed; reasons are `browser_closed`, `transport_closed`, `app_shutdown`, `protocol_error`. |
@@ -247,6 +247,37 @@ measurements.
 - Process rows are always `shared: true` (a process may serve multiple tabs);
   no tab or window metric is inferred from them.
 
+### Multi-instance identity and compatibility (Milestone 11)
+
+`browser_id` is the stable identity of one browser instance/profile; it is
+deliberately separate from `browser_family`. Multiple instances (different
+Chromium profiles, Chromium + Firefox, multiple Firefox profiles, etc.) may be
+connected at the same time and may share the same family.
+
+- Each instance owns independent connection state, capabilities, last errors,
+  focused window, resource metrics, sampling state, snapshots/events and pending
+  operation ownership. One instance disconnecting fails/cancels only its own
+  work and leaves other instances and their tabs responsive.
+- The core keeps per-instance snapshots and also preserves the legacy single-
+  browser mirror fields for backward-compatible callers/tests. `tab_snapshot`
+  from a source connection replaces only that source instance's tabs when
+  multiple instances exist; untargeted legacy snapshots still replace all tabs.
+- Wire tab/window IDs are expected to be browser-instance-scoped by adapters,
+  but the core also tracks ownership by `(browser_id, tab_id)` and scopes
+  window ordering/sections by browser instance so duplicate raw IDs across
+  instances cannot corrupt another instance's state.
+- `tab_created`/`tab_updated` from a wrong source are rejected; source-aware
+  events validate ownership before mutating tabs. Per-instance metrics snapshots
+  update only that instance, and the resource dashboard shows the selected/
+  current instance rather than attributing one browser's totals to another.
+- Capability-aware mixed operations evaluate eligibility per tab: supported
+  tabs execute with commands routed to their owning instance, unsupported or
+  disconnected tabs are skipped and explicitly counted separately (`skipped`,
+  `unsupported`, `disconnected`) while their selection remains retryable.
+- Compatibility: `browser_family` is an optional v1 field. Existing v1
+  envelopes without it continue to validate/decode; all message types, error
+  codes, framing limits and existing field semantics remain unchanged.
+
 ## 4. Capabilities
 
 `Capabilities` is required on `browser_connected` and `capabilities_report`:
@@ -402,9 +433,22 @@ carries framed protocol JSON exclusively.
 The local socket is created with mode `0600` at
 `$XDG_RUNTIME_DIR/bloodytabs/chromium.sock` when `XDG_RUNTIME_DIR` is set, or
 `/tmp/bloodytabs-<uid>/chromium.sock` otherwise (or at `--socket PATH` /
-`BLOODYTABS_SOCKET`). The TUI checks peer effective UID and
-the host refuses malformed frames or disconnects cleanly. This local socket is
-not a network listener.
+`BLOODYTABS_SOCKET`). The historical filename is retained for compatibility;
+the socket is now the shared bridge for Chromium, Firefox and Zen native hosts.
+The TUI checks peer effective UID and the host refuses malformed frames or
+disconnects cleanly. This local socket is not a network listener.
+
+The worker multiplexes multiple concurrent native-host connections with one
+readiness poller. Each connection has independent input/output byte buffers and
+partial-write offsets, detects its `browser_id` from `browser_connected`, and
+emits source-attributed UI messages (`AdapterFrameFrom`, `AdapterDisconnectedFor`,
+`AdapterErrorFor`) while preserving the legacy single-source message variants
+for mock/tests. Outbound TUI commands carry an internal target prefix only
+between the TUI process and its local worker; the prefix is stripped before
+normal v1 framing and never appears on the browser wire protocol. Unsolicited
+`set_metrics_sampling` is broadcast per connected supported instance. Closing
+one host connection cleans up only that connection and routes subsequent
+commands to remaining instances.
 
 Chromium adapters form browser-instance-scoped identifiers:
 
@@ -414,6 +458,13 @@ Chromium adapters form browser-instance-scoped identifiers:
 The browser instance is stored in `chrome.storage.session`, so it survives
 service-worker restarts but changes on browser restart. Old tab/window IDs are
 rejected as `stale_tab_id` and stale browser IDs are ignored by the core model.
+Multiple Chromium profiles simultaneously use distinct instance IDs.
+
+Firefox/Zen adapters form matching scoped IDs
+(`<family>-<profile-token>:tab:<local>`, `<family>-<profile-token>:win:<local>`)
+with the token persisted in `browser.storage.local`; `browser_family` is
+`firefox` or `zen` based on `runtime.getBrowserInfo().zen`. See
+`docs/FIREFOX.md` and `docs/ZEN.md`.
 
 
 ## 8. Chromium adapter compatibility matrix (Milestone 6.1)
@@ -467,3 +518,26 @@ appeared to make discard/pin, undo, and New Window fail and emitted
 capabilities, and restore metadata; it must be reloaded in
 `chrome://extensions` after extension changes. See `docs/CHROMIUM.md` for the
 reload and verification procedure.
+
+
+## 9. Firefox and Zen adapter compatibility (Milestone 11)
+
+`adapters/firefox/` implements the same v1 envelope, payload types,
+capabilities and framing as Chromium, using Manifest V3 Gecko
+`background.scripts` and a stable Gecko extension ID. Both adapters are checked
+against `protocol/protocol.blood` by `tests/integration/protocol_compat_smoke.py`;
+real-browser behavior is exercised by `tests/integration/gecko_adapter_smoke.py`
+for Firefox and Zen.
+
+| Area | Chromium adapter | Firefox/Zen adapter |
+| --- | --- | --- |
+| Wire protocol | v1, all payload types | Same v1 payloads; no protocol fork |
+| `browser_family` | `chromium` | `firefox` or `zen` |
+| Instance ID storage | `chrome.storage.session` | `browser.storage.local` |
+| Background | MV3 `service_worker` | MV3 `background.scripts` (Gecko rejects service_worker) |
+| Native manifest | `allowed_origins` | `allowed_extensions: ["bloodytabs@bloodytabs.dev"]` |
+| Pin | `tabs.update({pinned})` | `tabs.update({pinned})` (`tabs.pin` absent) |
+| Discard | verifies result/ID replacement | verifies `discarded:true`; no-op active discard fails clearly |
+| Restore | `sessions` | `sessions`; tab/window metadata where Gecko exposes it |
+| Per-tab metrics | `resource_metrics: false` | `resource_metrics: false`; Linux host `host_metrics: true` |
+| Known family caveat | discard can replace local tab ID | Zen default window-sync mirrors windows/tabs; documented experimental gap |

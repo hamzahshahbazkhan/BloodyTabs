@@ -1405,6 +1405,40 @@ general bug-fixing pass.
   permissiveness) and extend `protocol_compat_smoke.py` static checks.
 - **Status:** open — post-M9 product audit finding (first pass audit-only)
 
+### BUG-056 — Zen default window-sync conflicts with normal per-window move semantics
+
+- **Severity:** P2 — Browser compatibility (Zen Browser experimental)
+- **Affected component:** `adapters/firefox/background.js` shared Gecko adapter;
+  Zen Browser 1.28b default profile (`zen.window-sync.enabled=true`)
+- **Description:** Verified on real Zen 1.28b: default Zen window sync can
+  mirror workspace tabs into new windows, `tabs.move` across windows can return
+  a different mirrored tab ID, `onDetached`/`onAttached` may be absent, and
+  `onRemoved` can fire for counterpart tabs. Zen also legitimately starts with
+  `tabs.query({}) == []` (hidden empty tab), offsets indices by the hidden slot,
+  and emits `onUpdated` for `tabId:-1`.
+- **User-visible impact:** Tab counts can include mirrored tabs and
+  cross-window move/new-window operations may not follow Firefox's single-window
+  behavior while Zen window sync is enabled. Basic BrowserConnected/snapshot/
+  event/pin flow is verified; Zen support is marked experimental rather than
+  claiming full parity.
+- **Mitigation/documentation:** Adapter ignores invalid IDs and tolerates empty
+  snapshots; docs/ZEN.md documents the verified path and gaps and recommends
+  `zen.window-sync.enabled=false` for predictable cross-window moves. No
+  fabricated dedupe/logical-tab model is used.
+- **Status:** open — documented compatibility limitation (Milestone 11)
+
+### BUG-057 — Cross-instance move/reorder targets skip tabs in other browsers
+
+- **Severity:** P3 — Intended capability limitation
+- **Affected component:** `core/move.blood` mixed-browser move sequences
+- **Description:** A destination window belongs to one browser instance. Mixed
+  move/reorder selections containing tabs from another instance skip those tabs
+  with explicit skipped counts rather than attempting to migrate tabs between
+  browsers or silently dropping selection.
+- **User-visible impact:** None beyond explicit skipped reporting; cross-browser
+  tab migration is not a v1 protocol capability.
+- **Status:** by design / documented limitation (Milestone 11)
+
 ## Known limitations observed in code and tests
 
 These are not confirmed defects; they are honest current limitations recorded
@@ -1417,7 +1451,15 @@ for follow-up planning.
   through the extension APIs; those tab columns remain unavailable (`—`) rather
   than estimated. Milestone 7 adds real browser/process-tree metrics on Linux
   through the native host resource dashboard (`r`).
-- Native host installation automation targets Linux/Chromium.
+- Native host installation automation targets Linux (Chromium profile manifest
+  plus shared Firefox/Zen `~/.mozilla` manifest); macOS/Windows installers are
+  not implemented.
+- Zen Browser 1.28b basic adapter path is verified, but default window-sync/
+  workspace behavior is experimental (BUG-056); Firefox/Zen permanent unsigned
+  installation is not supported in release Firefox.
+- Resource metrics are collected per browser instance (native host parent
+  process tree) and the dashboard displays the selected/current instance rather
+  than a combined all-browser total. No cross-browser aggregate is inferred.
 - Domain Tree registrable-domain grouping uses a curated built-in multi-label
   public/private suffix table rather than a full Public Suffix List dependency;
   uncommon multi-label suffixes may use deterministic last-two-label fallback,

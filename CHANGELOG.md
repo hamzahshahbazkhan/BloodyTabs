@@ -11,6 +11,29 @@ No tagged releases have been published yet. The application package is currently
 
 ### Added
 
+- Milestone 11 Multi-Browser Architecture: `BrowserInstance` state and helpers
+  separating browser family from stable instance identity; multiple concurrent
+  Chromium/Firefox/Zen instances with independent snapshots, events, ownership,
+  pending operations/move sequences, capabilities, connection status, errors,
+  reconnects, focused windows, metrics and sampling. Source-attributed core
+  entrypoints and concurrent Unix-socket bridge worker (one poller, independent
+  connection buffers/partial writes, internal targeted outbound routing) preserve
+  protocol v1 compatibility; optional `browser_connected.browser_family` is
+  omitted when unset with deterministic metadata fallback. Mixed-browser bulk
+  operations execute supported tabs and report explicit skipped/unsupported/
+  disconnected counts while retaining selection. UI adds multi-instance
+  connected/total badges, `LINK n/m connected`, `b` browser filter cycling in
+  flat/tree/visual/resource views, `[chr1]`/`[ffx2]` row and Domain Tree group
+  ownership tags, and per-instance resource dashboard identity. Added shared
+  Gecko Firefox/Zen MV3 adapter (`adapters/firefox/`, runtime Zen detection via
+  `getBrowserInfo().zen`, storage.local profile identity, `tabs.update` pin,
+  verified discard/wake and sessions restore), Firefox/Zen host install scripts,
+  `--multi` mode alias, real Firefox 162.0.2 and Zen 1.28b Marionette/native-host
+  smoke verification, two-connection TUI worker smoke verification, multi-browser
+  unit coverage, and browser compatibility documentation (`docs/BROWSERS.md`,
+  `docs/FIREFOX.md`, `docs/ZEN.md`). Zen default window-sync/workspace behavior
+  remains explicitly experimental (BUG-056); cross-instance move/reorder skips
+  other-instance tabs (BUG-057).
 - Milestone 10 Domain Tree Mode: separate file-explorer-style view (`t`)
   grouping tabs by browser-scoped registrable domain with `std.url` host/IDNA
   normalization, curated multi-label public/private suffix heuristic, explicit
@@ -120,6 +143,15 @@ No tagged releases have been published yet. The application package is currently
 
 ### Fixed
 
+- Milestone 11: browser metadata changes refresh per-tab cached search text;
+  targeted snapshot replacement preserves other instances; source-attributed
+  events reject wrong-owner mutations; duplicate raw tab/window IDs across
+  instances are isolated; per-instance disconnect no longer fails unrelated
+  pending operations; outbound commands route to their owning browser instance;
+  Chrome/Firefox/Zen extension version and protocol compatibility checks now
+  cover both adapters. Updated legacy single-browser restart tests to signal
+  disconnect before a new browser ID (new IDs while another instance stays
+  connected are additional instances by design).
 - Milestone 10 prerequisites: `BrowserConnected` metadata changes rebuild
   active browser-text search results, and structural `tab_updated` events with
   optional/missing indices reconcile peer indices consistently (BUG-038,
