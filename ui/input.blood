@@ -34,7 +34,10 @@ priv fn symbol_key_is(ev: terminal.Event, wanted: u32) -> bool {
 
 pub fn handle_msg(mut state: AppState, msg: Msg) -> tui.Action {
     match msg {
-        .SelectRow(tab_index) => if select_row(mut state, tab_index) { .Redraw } else { .None }
+        .SelectRow(tab_index) => {
+            state.g_prefix = false
+            if select_row(mut state, tab_index) { .Redraw } else { .None }
+        }
         .AdapterFrame(body) => if apply_adapter_frame(mut state, body) { .Redraw } else { .None }
         .AdapterDisconnected => if mark_adapter_disconnected(mut state) { .Redraw } else { .None }
         .AdapterError(detail) => {
@@ -85,9 +88,71 @@ priv fn trigger_pin(mut state: AppState) {
     }
 }
 
+priv fn move_action(changed: bool) -> tui.Action {
+    if changed { .Redraw } else { .None }
+}
+
+priv fn list_navigation_action(mut state: AppState, ev: terminal.Event) -> Option<tui.Action> {
+    if key_is(ev, 'j') || key_is(ev, terminal.KEY_DOWN) {
+        return .Some(move_action(move_selection(mut state, 1i64)))
+    }
+    if key_is(ev, 'k') || key_is(ev, terminal.KEY_UP) {
+        return .Some(move_action(move_selection(mut state, -1i64)))
+    }
+    if key_is(ev, terminal.KEY_PAGE_DOWN) {
+        return .Some(move_action(move_selection_page(mut state, 1i64)))
+    }
+    if key_is(ev, terminal.KEY_PAGE_UP) {
+        return .Some(move_action(move_selection_page(mut state, -1i64)))
+    }
+    if key_is(ev, terminal.KEY_HOME) {
+        return .Some(move_action(move_selection_first(mut state)))
+    }
+    if key_is(ev, terminal.KEY_END) {
+        return .Some(move_action(move_selection_last(mut state)))
+    }
+    if key_is(ev, 'G') {
+        return .Some(move_action(move_selection_last(mut state)))
+    }
+    if key_is(ev, 'g') {
+        state.g_prefix = true
+        return .Some(.None)
+    }
+    .None
+}
+
+priv fn search_navigation_action(mut state: AppState, ev: terminal.Event) -> Option<tui.Action> {
+    if key_is(ev, terminal.KEY_UP) {
+        return .Some(move_action(move_selection(mut state, -1i64)))
+    }
+    if key_is(ev, terminal.KEY_DOWN) {
+        return .Some(move_action(move_selection(mut state, 1i64)))
+    }
+    if key_is(ev, terminal.KEY_PAGE_UP) {
+        return .Some(move_action(move_selection_page(mut state, -1i64)))
+    }
+    if key_is(ev, terminal.KEY_PAGE_DOWN) {
+        return .Some(move_action(move_selection_page(mut state, 1i64)))
+    }
+    if key_is(ev, terminal.KEY_HOME) {
+        return .Some(move_action(move_selection_first(mut state)))
+    }
+    if key_is(ev, terminal.KEY_END) {
+        return .Some(move_action(move_selection_last(mut state)))
+    }
+    .None
+}
+
 pub fn handle_key(mut state: AppState, ev: terminal.Event) -> tui.Action {
     if is_ctrl_c(ev) {
         return .Quit
+    }
+    if ev is terminal.Event.Resize { rows, .. } {
+        if rows > 0u32 {
+            set_terminal_rows(mut state, std.num.min<u32>(rows, 65535u32).to_u16())
+        }
+        state.g_prefix = false
+        return .Redraw
     }
     if state.suppress_enter_until_event {
         if state.pending.len() == 0u64 && state.batches.len() == 0u64 && state.move_sequences.len() == 0u64 {
@@ -96,6 +161,19 @@ pub fn handle_key(mut state: AppState, ev: terminal.Event) -> tui.Action {
             return .None
         } else {
             state.suppress_enter_until_event = false
+        }
+    }
+    if state.g_prefix {
+        if key_is(ev, 'g') {
+            state.g_prefix = false
+            if state.visual_active || (!state.help_visible && !state.searching && !state.move_open && !state.confirm_open && !state.resource_view) {
+                return move_action(move_selection_first(mut state))
+            }
+        } else {
+            state.g_prefix = false
+            if key_is(ev, terminal.KEY_ESCAPE) {
+                return .None
+            }
         }
     }
     if state.help_visible {
@@ -113,11 +191,8 @@ pub fn handle_key(mut state: AppState, ev: terminal.Event) -> tui.Action {
             clear_search(mut state)
             return .Redraw
         }
-        if key_is(ev, terminal.KEY_UP) {
-            return if move_selection(mut state, -1i64) { .Redraw } else { .None }
-        }
-        if key_is(ev, terminal.KEY_DOWN) {
-            return if move_selection(mut state, 1i64) { .Redraw } else { .None }
+        if search_navigation_action(mut state, ev) is .Some(action) {
+            return action
         }
         if ev is terminal.Event.Key { code, mods, kind, .. } {
             let key_event = tui.KeyEvent { code, mods, kind }
@@ -130,6 +205,9 @@ pub fn handle_key(mut state: AppState, ev: terminal.Event) -> tui.Action {
                 .Submit => {
                     state.searching = false
                     if !state.visual_active {
+                        if state.visible.len() > 0u64 {
+                            commit_filter_selection(mut state)
+                        }
                         let _ = dispatch_activate(mut state, false)
                     }
                     .Redraw
@@ -152,6 +230,15 @@ pub fn handle_key(mut state: AppState, ev: terminal.Event) -> tui.Action {
             if move_overlay_move(mut state, 1i64) { .Redraw } else { .None }
         } else if key_is(ev, 'k') || key_is(ev, terminal.KEY_UP) {
             if move_overlay_move(mut state, -1i64) { .Redraw } else { .None }
+        } else if key_is(ev, terminal.KEY_PAGE_DOWN) {
+            if move_overlay_page(mut state, 1i64) { .Redraw } else { .None }
+        } else if key_is(ev, terminal.KEY_PAGE_UP) {
+            if move_overlay_page(mut state, -1i64) { .Redraw } else { .None }
+        } else if key_is(ev, terminal.KEY_HOME) {
+            if move_overlay_to(mut state, 0u64) { .Redraw } else { .None }
+        } else if key_is(ev, terminal.KEY_END) {
+            let n = state.move_targets.len()
+            if n > 0u64 && move_overlay_to(mut state, n - 1u64) { .Redraw } else { .None }
         } else if key_is(ev, terminal.KEY_ENTER) {
             confirm_move_overlay(mut state)
             .Redraw
@@ -207,10 +294,8 @@ pub fn handle_key(mut state: AppState, ev: terminal.Event) -> tui.Action {
         } else if key_is(ev, 'v') {
             let _ = start_or_exit_visual(mut state)
             .Redraw
-        } else if key_is(ev, 'j') || key_is(ev, terminal.KEY_DOWN) {
-            if move_selection(mut state, 1i64) { .Redraw } else { .None }
-        } else if key_is(ev, 'k') || key_is(ev, terminal.KEY_UP) {
-            if move_selection(mut state, -1i64) { .Redraw } else { .None }
+        } else if list_navigation_action(mut state, ev) is .Some(action) {
+            action
         } else if key_is(ev, 'x') {
             trigger_close(mut state)
             .Redraw
@@ -257,6 +342,8 @@ pub fn handle_key(mut state: AppState, ev: terminal.Event) -> tui.Action {
         }
     } else if key_is(ev, 'q') {
         .Quit
+    } else if list_navigation_action(mut state, ev) is .Some(action) {
+        action
     } else if key_is(ev, 'v') {
         let _ = start_or_exit_visual(mut state)
         .Redraw
@@ -275,11 +362,10 @@ pub fn handle_key(mut state: AppState, ev: terminal.Event) -> tui.Action {
     } else if key_is(ev, 'n') {
         cycle_sort(mut state)
         .Redraw
-    } else if key_is(ev, 'j') || key_is(ev, terminal.KEY_DOWN) {
-        if move_selection(mut state, 1i64) { .Redraw } else { .None }
-    } else if key_is(ev, 'k') || key_is(ev, terminal.KEY_UP) {
-        if move_selection(mut state, -1i64) { .Redraw } else { .None }
     } else if key_is(ev, terminal.KEY_ENTER) {
+        if state.query.len() > 0u64 && state.visible.len() > 0u64 {
+            commit_filter_selection(mut state)
+        }
         dispatch_activate(mut state, false)
         .Redraw
     } else if key_is(ev, 'x') {

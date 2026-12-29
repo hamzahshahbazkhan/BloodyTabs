@@ -755,6 +755,74 @@ general bug-fixing pass.
   `Enter` and action keys is suppressed.
 - **Status:** fixed (Milestone 8.3)
 
+### BUG-032 — Large-list navigation lacked first/last/page jumps and lost cursor after clearing search
+
+- **Severity:** P2 — UX/navigation consistency (user note: "navigation could
+  still be better")
+- **Description:** Only `j`/`k` and arrow keys moved the tab cursor. There were
+  no `gg`/`G`, Home/End or PageUp/PageDown bindings, page movement had no
+  viewport-derived step, and clearing a search filter left the cursor on the
+  first auto-selected result instead of restoring the pre-filter tab when it
+  still existed.
+- **Expected behavior:** Line movement clamps within filtered/sorted results;
+  `gg`/Home and `G`/End jump to first/last visible results; PageUp/PageDown move
+  by approximately one derived viewport with overlap; visual navigation extends
+  the stable-ID range without exiting visual mode; Space marks stay independent;
+  filtering hides selected tabs without deleting marks, and clearing the query
+  restores the pre-filter cursor target if it still exists. Overlay keys remain
+  isolated and `g` prefix cancels cleanly.
+- **Reproduced/regression coverage:** Deterministic tests in
+  `tests/unit/navigation_tests.blood` cover first/last, Home/End, `gg`/`G`,
+  prefix cancellation, boundaries, derived viewport/small/large heights/resize,
+  empty/single-tab lists, filtered/sorted navigation, cursor restoration,
+  replacement/closure of remembered IDs, visual range extension through all
+  navigation keys, independent Space marks, cross-window tabs/external
+  move/replace/closure/cross-window operations, search-mode navigation, overlay
+  isolation, move-picker page jumps, and 5000-tab lists. Real PTY coverage in
+  `tests/integration/tui_navigation_mock_pty_smoke.py` verifies actual terminal
+  key sequences for G/gg, Home/End, PageUp/PageDown, visual page navigation and
+  filter-clear cursor restoration.
+- **Fix:** Added `gg`/`G`, Home/End and page navigation helpers with
+  `tab_list_body_rows`/`navigation_page_step` shared with the draw layout;
+  tracked `filter_return_id` for hidden filtered cursors with restoration on
+  clear and remap/closure handling; exposed terminal resize events and recorded
+  the rendered viewport height; added move-picker page/Home/End movement and
+  documented keys in help/README.
+- **Remaining limitation:** Search mode keeps `j`/`k`/`g`/`G` as query text;
+  Up/Down/PageUp/PageDown/Home/End navigate results while typing. `Esc` keeps
+  its existing layered cancel order (overlay/visual/filter/marks/quit).
+- **Status:** fixed (Milestone 8.4)
+
+### BUG-033 — Visual-mode navigation rescanned all tabs per cursor move
+
+- **Severity:** P2 — Performance/scalability of frequent navigation
+- **Description:** `visual_cursor_moved` recomputed status selection count via
+  `effective_selection_ids`, which called `find_tab_index` for every marked and
+  visual selected ID on every `j`/`k` move and also allocated a selection array
+  per render. Large visual ranges degraded navigation to roughly
+  O(selection × tabs) per move.
+- **Expected behavior:** Ordinary and visual range navigation should depend on
+  selection size (or stay constant for the common visual-only/mark-only cases)
+  without rescanning all tabs or rebuilding selection arrays per key/render.
+- **Evidence:** Release `navigation latency` benchmark (same host; temporary
+  pre-optimization selection implementation vs optimized implementation):
+  average visual-range move at 100/500/1000/5000 tabs was
+  ~19,745 / 102,214 / 147,382 / 146,675 ns before versus
+  ~297 / 518 / 525 / 505 ns after (single release run each, noisy shared
+  machine; regression direction is structural). Line/page/filtered navigation
+  stayed at single-digit to low-teen nanoseconds per move.
+- **Fix:** Kept selection lists pruned/remapped against live stable IDs and
+  made `effective_selection_ids`/`effective_selection_count` linear in
+  selection size for common single-mode cases, with allocation-free union
+  counting for small overlap and a map fallback for large dual selections.
+  `move_selection_to_slot` centralizes line/page/jump updates; no sorting,
+  filtering or tab rescanning occurs on ordinary navigation.
+- **Regression coverage:** Navigation unit/PTY tests above plus
+  `tests/bench/navigation_bench_tests.blood` measuring repeated movement, page
+  movement, filtered navigation, visual range growth, search filtering and
+  keypress-to-render latency at 100/500/1000/5000 tabs.
+- **Status:** fixed (Milestone 8.4)
+
 ## Known limitations observed in code and tests
 
 These are not confirmed defects; they are honest current limitations recorded

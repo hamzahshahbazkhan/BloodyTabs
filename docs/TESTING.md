@@ -20,6 +20,7 @@ blood build bloodytabs.host.main -o bloodytabs-host
 python3 tests/integration/protocol_compat_smoke.py
 python3 tests/integration/native_host_pipe_smoke.py ./bloodytabs-host
 python3 tests/integration/tui_mock_pty_smoke.py
+python3 tests/integration/tui_navigation_mock_pty_smoke.py
 ```
 
 CI also runs `scripts/check-version.sh --toolchain "$BLOOD_VERSION"`, both
@@ -32,6 +33,7 @@ Chromium tests remain local/manual checks as described later in this guide.
 | --- | --- |
 | `tests/unit/model_tests.blood` | Tab model, selection, sorting, snapshot state |
 | `tests/unit/search_tests.blood` | Fuzzy matching, filters, sorting, navigation |
+| `tests/unit/navigation_tests.blood` | First/last, page, visual, filtered, window/event and overlay navigation regressions |
 | `tests/unit/operations_tests.blood` | Async commands, bulk operations, overlays, protocol confirmations |
 | `tests/unit/move_operations_tests.blood` | Bulk move/reorder, visual actions, move sequences |
 | `tests/unit/stabilization_tests.blood` | Visual mode, discard/wake, layout and lifecycle regressions |
@@ -47,6 +49,7 @@ Benchmarks live in `tests/bench/`:
 ```sh
 blood test --release -k "search and sorting latency" --show-output
 blood test --release -k "snapshot and event" --show-output
+blood test --release -k "navigation latency" --show-output
 ```
 
 ## Local real-Chromium integration tests (Linux)

@@ -167,6 +167,8 @@ and awaits correlated responses plus authoritative events or snapshots:
 | `m` | Open destination-window picker (`move_tab` / `move_tab_to_new_window`) |
 | `s` | Discard selected or marked eligible tabs (`set_discarded: true`) |
 | `w` | Wake a discarded selected tab via activation (`activate_tab`) |
+| `gg` / `G` | Jump to first/last visible tab result (`Home`/`End` equivalent) |
+| `PageUp` / `PageDown` | Move one derived list viewport with overlap; extend visual range |
 | `Space` | Toggle independent stable-ID multi-selection |
 | `v` | Enter/exit Vim-style visual selection range (red dots) |
 | `Esc` | Cancel visual session, overlay/search, or clear selection |
@@ -177,6 +179,9 @@ and awaits correlated responses plus authoritative events or snapshots:
 
 - Multi-selection stores protocol tab IDs, so sorting and filtering cannot
   select the wrong row; closed tabs and replaced IDs are pruned/remapped.
+  Navigation follows filtered/sorted result slots; clearing a filter restores
+  the pre-filter cursor tab if it still exists, and page movement derives its
+  step from the actual rendered list viewport rather than a fixed row count.
 - Bulk close asks for confirmation when more than one tab is marked. Bulk
   pin/unpin and discard report aggregate success/failure/skipped counts.
 - Discard guards prevent active, audible, loading, and already-discarded tabs

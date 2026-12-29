@@ -21,6 +21,7 @@ priv fn close_interaction_overlays(mut state: AppState) {
         state.confirm_open = false
         state.confirm_ids.clear()
     }
+    state.g_prefix = false
     state.suppress_enter_until_event = false
 }
 
@@ -56,6 +57,8 @@ priv fn clear_tabs(mut state: AppState) {
     state.search_error = ""
     state.search_hits.clear()
     state.marked.clear()
+    state.filter_return_id = ""
+    state.g_prefix = false
     if state.visual_active {
         state.visual_session += 1u64
     }
@@ -138,6 +141,9 @@ priv fn resolve_tab_alias(state: AppState, tab_id: str) -> str {
 priv fn remap_tab_references(mut state: AppState, old_tab_id: str, new_tab_id: str) {
     if state.selected_id == old_tab_id {
         state.selected_id = new_tab_id.clone()
+    }
+    if state.filter_return_id == old_tab_id {
+        state.filter_return_id = new_tab_id.clone()
     }
     for i in 0..state.marked.len() {
         if state.marked[i] == old_tab_id {
@@ -294,6 +300,9 @@ priv fn store_deferred_closure(mut state: AppState, tab_id: str) {
 priv fn apply_tab_closed_at(mut state: AppState, index: u64, event_tab_id: str) {
     let removed = state.tabs.remove(index) ?? Tab { id: "", browser_id: "", window_id: "" }
     let removed_id = removed.id.clone()
+    if state.filter_return_id == removed_id || state.filter_return_id == event_tab_id {
+        state.filter_return_id = ""
+    }
     remove_deferred_discard(mut state, removed_id)
     remove_deferred_discard(mut state, event_tab_id)
     remove_deferred_closure(mut state, removed_id)

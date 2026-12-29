@@ -127,7 +127,10 @@ fn run_app() -> u8 needs {
                     config,
                     wake,
                     inbox,
-                    { mut s, mut v => draw(mut v, s) },
+                    { mut s, mut v => {
+                        set_terminal_rows(mut s, v.height())
+                        draw(mut v, s)
+                    } },
                     { mut s, move msg => {
                         let action = handle_msg(mut s, msg)
                         let _ = flush_outbound_plain(mut s, out_sink_msg)
@@ -185,7 +188,10 @@ fn run_app() -> u8 needs {
                     config,
                     wake,
                     inbox,
-                    { mut s, mut v => draw(mut v, s) },
+                    { mut s, mut v => {
+                        set_terminal_rows(mut s, v.height())
+                        draw(mut v, s)
+                    } },
                     { mut s, move msg => {
                         let action = handle_msg(mut s, msg)
                         if flush_outbound_plain(mut s, out_sink_msg) {

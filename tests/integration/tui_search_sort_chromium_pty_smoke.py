@@ -249,7 +249,12 @@ def main():
         # Select YouTube Music through search without activating it, then pin it.
         send(b"/")
         send(b"youtube music")
+        wait_for("1 of 5 tabs")
+        wait_for("YouTube Music")
+        # Explicit navigation commits the filtered result before clearing.
+        send(b"\x1b[A")
         send(b"\x1b")
+        wait_for("5 tabs")
         assert "YouTube Music" in selected_line()
         send(b"p")
         wait_for("Pinned YouTube Music")

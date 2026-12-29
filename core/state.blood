@@ -77,6 +77,9 @@ pub struct AppState {
     pub selected: u64,
     pub selected_id: str,
     pub selected_slot: u64,
+    pub filter_return_id: str,
+    pub terminal_rows: u16,
+    pub g_prefix: bool,
     pub sort: SortMode,
     pub searching: bool,
     pub query: str,
@@ -144,6 +147,9 @@ pub fn AppState.new() -> AppState {
         selected: 0u64
         selected_id: ""
         selected_slot: 0u64
+        filter_return_id: ""
+        terminal_rows: 24u16
+        g_prefix: false
         sort: .Manual
         searching: false
         query: ""
@@ -555,14 +561,47 @@ priv fn update_tabs_label(mut state: AppState) {
     state.tabs_label = label
 }
 
+/// Usable tab-list height for the current terminal layout. Shared by the draw
+/// path and page navigation so page movement matches what is on screen.
+pub fn tab_list_body_rows(total_rows: u64, has_status: bool) -> u64 {
+    let show_header = total_rows >= 3u64
+    let show_search = total_rows >= 4u64
+    let show_summary = total_rows >= 11u64
+    let show_table_header = total_rows >= 5u64
+    let show_footer = total_rows >= 6u64
+    let show_status = has_status && total_rows >= 8u64
+    let fixed: u64 = (if show_header { 1u64 } else { 0u64 })
+        + (if show_search { 1u64 } else { 0u64 })
+        + (if show_summary { 1u64 } else { 0u64 })
+        + (if show_table_header { 1u64 } else { 0u64 })
+        + (if show_status { 1u64 } else { 0u64 })
+        + (if show_footer { 1u64 } else { 0u64 })
+    if total_rows > fixed { total_rows - fixed } else { 0u64 }
+}
+
+pub fn tab_list_viewport_rows(state: AppState) -> u64 {
+    let rows = if state.terminal_rows > 0u16 { state.terminal_rows.to_u64() } else { 24u64 }
+    tab_list_body_rows(rows, state.status_message.len() > 0u64)
+}
+
+pub fn navigation_page_step(state: AppState) -> u64 {
+    let viewport = tab_list_viewport_rows(state)
+    if viewport > 1u64 { viewport - 1u64 } else { 1u64 }
+}
+
 pub fn sync_selection(mut state: AppState) {
     if state.tabs.len() == 0 {
         state.selected = 0u64
         state.selected_id = ""
         state.selected_slot = 0u64
+        state.filter_return_id = ""
         return
     }
     if state.visible.len() == 0 {
+        if state.query.len() > 0u64 && state.filter_return_id.len() == 0u64
+            && find_tab_by_id(state.tabs, state.selected_id) is .Some(_) {
+            state.filter_return_id = state.selected_id.clone()
+        }
         state.selected_slot = 0
         return
     }
@@ -574,8 +613,12 @@ pub fn sync_selection(mut state: AppState) {
                 return
             }
             .None => {
-                // The selected tab still exists but is filtered out: focus the
-                // first ranked result rather than a stale arbitrary slot.
+                // The selected tab still exists but is filtered out: remember
+                // it so clearing the filter can restore the cursor, and focus
+                // the first ranked result meanwhile.
+                if state.query.len() > 0u64 && state.filter_return_id.len() == 0u64 {
+                    state.filter_return_id = state.selected_id.clone()
+                }
                 state.selected_slot = 0u64
                 state.selected = state.visible[0u64]
                 state.selected_id = state.tabs[state.selected].id.clone()
@@ -589,6 +632,25 @@ pub fn sync_selection(mut state: AppState) {
     state.selected_slot = std.num.min<u64>(state.selected_slot, max_slot)
     state.selected = state.visible[state.selected_slot]
     state.selected_id = state.tabs[state.selected].id.clone()
+}
+
+priv fn restore_filter_cursor(mut state: AppState) {
+    if state.query.len() > 0u64 || state.filter_return_id.len() == 0u64 {
+        return
+    }
+    let returning = state.filter_return_id.clone()
+    state.filter_return_id = ""
+    match find_tab_by_id(state.tabs, returning) {
+        .Some(index) => match find_slot(state.visible, index) {
+            .Some(slot) => {
+                state.selected = index
+                state.selected_slot = slot
+                state.selected_id = state.tabs[index].id.clone()
+            }
+            .None => ()
+        }
+        .None => ()
+    }
 }
 
 pub fn rebuild_visible(mut state: AppState) {
@@ -645,23 +707,24 @@ pub fn rebuild_visible(mut state: AppState) {
             compare_sort_indices(rows, tabs, mode, a, b)
         }
     }
+    restore_filter_cursor(mut state)
     sync_selection(mut state)
     sync_visual_after_rebuild(mut state)
     update_tabs_label(mut state)
 }
 
-pub fn move_selection(mut state: AppState, delta: i64) -> bool {
+pub fn move_selection_to_slot(mut state: AppState, slot: u64) -> bool {
     let n = state.visible.len()
-    if n == 0 {
+    if n == 0u64 {
         return false
     }
-    let pos = std.num.min<u64>(state.selected_slot, n - 1)
-    let target = if delta > 0 {
-        if pos + 1 < n { pos + 1 } else { pos }
-    } else if delta < 0 {
-        if pos > 0 { pos - 1 } else { pos }
-    } else {
-        pos
+    let pos = std.num.min<u64>(state.selected_slot, n - 1u64)
+    let target = std.num.min<u64>(slot, n - 1u64)
+    // Explicit list navigation (including a clamped boundary press) while
+    // filtered commits the visible result instead of later restoring the
+    // pre-filter cursor when the query is cleared.
+    if state.query.len() > 0u64 {
+        state.filter_return_id = ""
     }
     if target == pos && state.selected == state.visible[pos] {
         return false
@@ -675,9 +738,69 @@ pub fn move_selection(mut state: AppState, delta: i64) -> bool {
     true
 }
 
+pub fn move_selection(mut state: AppState, delta: i64) -> bool {
+    let n = state.visible.len()
+    if n == 0u64 {
+        return false
+    }
+    let pos = std.num.min<u64>(state.selected_slot, n - 1u64)
+    let target_i = pos.to_i64() + delta
+    let target = if target_i < 0i64 {
+        0u64
+    } else if target_i >= n.to_i64() {
+        n - 1u64
+    } else {
+        target_i.to_u64()
+    }
+    move_selection_to_slot(mut state, target)
+}
+
+pub fn move_selection_first(mut state: AppState) -> bool {
+    if state.visible.len() == 0u64 {
+        return false
+    }
+    move_selection_to_slot(mut state, 0u64)
+}
+
+pub fn move_selection_last(mut state: AppState) -> bool {
+    if state.visible.len() == 0u64 {
+        return false
+    }
+    move_selection_to_slot(mut state, state.visible.len() - 1u64)
+}
+
+pub fn move_selection_page(mut state: AppState, direction: i64) -> bool {
+    let n = state.visible.len()
+    if n == 0u64 || direction == 0i64 {
+        return false
+    }
+    let step = navigation_page_step(state)
+    let pos = std.num.min<u64>(state.selected_slot, n - 1u64)
+    let target = if direction > 0i64 {
+        let wanted = pos + step
+        if wanted >= n { n - 1u64 } else { wanted }
+    } else {
+        if pos <= step { 0u64 } else { pos - step }
+    }
+    move_selection_to_slot(mut state, target)
+}
+
+pub fn commit_filter_selection(mut state: AppState) {
+    state.filter_return_id = ""
+}
+
+pub fn set_terminal_rows(mut state: AppState, rows: u16) {
+    if rows > 0u16 {
+        state.terminal_rows = rows
+    }
+}
+
 pub fn select_row(mut state: AppState, tab_index: u64) -> bool {
     match find_slot(state.visible, tab_index) {
         .Some(slot) => {
+            if state.query.len() > 0u64 {
+                state.filter_return_id = ""
+            }
             if state.selected == tab_index && state.selected_slot == slot {
                 return false
             }

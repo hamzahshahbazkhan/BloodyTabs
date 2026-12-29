@@ -956,6 +956,34 @@ pub fn move_overlay_move(mut state: AppState, delta: i64) -> bool {
     true
 }
 
+pub fn move_overlay_to(mut state: AppState, slot: u64) -> bool {
+    if !state.move_open || state.move_targets.len() == 0u64 {
+        return false
+    }
+    let target = std.num.min<u64>(slot, state.move_targets.len() - 1u64)
+    if target == state.move_selected {
+        return false
+    }
+    state.move_selected = target
+    true
+}
+
+pub fn move_overlay_page(mut state: AppState, direction: i64) -> bool {
+    if !state.move_open || state.move_targets.len() == 0u64 || direction == 0i64 {
+        return false
+    }
+    let n = state.move_targets.len()
+    let step = navigation_page_step(state)
+    let pos = std.num.min<u64>(state.move_selected, n - 1u64)
+    let target = if direction > 0i64 {
+        let wanted = pos + step
+        if wanted >= n { n - 1u64 } else { wanted }
+    } else {
+        if pos <= step { 0u64 } else { pos - step }
+    }
+    move_overlay_to(mut state, target)
+}
+
 pub fn refresh_move_targets(mut state: AppState) {
     if !state.move_open {
         return

@@ -117,7 +117,11 @@ def main():
         def search_select(text):
             send(b"/")
             send(text.encode("utf-8"))
-            send(b"\x1b")  # leave search; clear query but keep highlighted record selected
+            # Explicit navigation commits the highlighted result before Esc
+            # clears the filter (which otherwise restores the pre-filter tab).
+            send(b"\x1b[A")
+            wait_for(text)
+            send(b"\x1b")
 
         for _ in range(100):
             if os.path.exists(sock_path):

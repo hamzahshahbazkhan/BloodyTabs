@@ -24,6 +24,7 @@ blood build bloodytabs.host.main -o bloodytabs-host
 python3 tests/integration/performance_baseline.py
 blood test --release -k "search and sorting latency" --show-output
 blood test --release -k "snapshot and event" --show-output
+blood test --release -k "navigation latency" --show-output
 METRICS_TEST_INTERVAL_MS=2000 python3 tests/integration/chromium_metrics_smoke.py
 ```
 
@@ -122,6 +123,36 @@ shared-machine outlier, then settled into the prior range); release benchmark
 runs remain noisy across sessions. No performance improvement is claimed for
 this correctness milestone; these are sanity checks against the existing
 baseline.
+
+## Milestone 8.4 navigation benchmark
+
+`tests/bench/navigation_bench_tests.blood` (release) measures repeated `j`/`k`
+movement, page movement, navigation under an active `domain:github.com` filter,
+growing visual-range extension, fixed-query search filtering and keypress +
+full `TestApp` draw (120×40 terminal) at 100–5000 synthetic tabs. Values are one
+release run on the same host; sub-microsecond timings are noisy but show the
+structural shape:
+
+| Tabs | Line move (ns) | Page move (ns) | Filtered nav (ns) | Visual range move (ns) | Search filter (µs) | Keypress+render (µs) |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 100 | 9 | 12 | 8 | 297 | 34 | 232 |
+| 500 | 9 | 12 | 8 | 518 | 260 | 221 |
+| 1000 | 8 | 11 | 7 | 525 | 348 | 219 |
+| 5000 | 7 | 10 | 6 | 505 | 2062 | 207 |
+
+Line/page/filtered navigation is independent of tab count. Visual-range
+navigation previously called the old full-selection rescan path; a temporary
+same-host release run with that pre-M8.4 selection implementation measured
+~19,745 / 102,214 / 147,382 / 146,675 ns per growing-range move at
+100/500/1000/5000 tabs, versus ~297 / 518 / 525 / 505 ns after the union-count
+optimization. This is a real structural improvement, though single runs on a
+shared machine remain noisy. Latest same-host release sanity runs recorded
+5000-tab fuzzy search ~1302 µs, average sort mode ~1710 µs, 1000-tab snapshot
+~3665 µs and single tab event ~537 µs, overlapping the existing baseline
+ranges. Interactive mock baseline runs recorded startup 12.5–12.9 ms, idle RSS
+4.18–4.23 MB, 0.00% idle CPU and input-to-render avg 2.13–2.82 ms / p95
+2.78–3.21 ms (three runs; shared-machine variance overlaps the earlier
+observed range, no improvement claimed).
 
 ## Scope notes
 

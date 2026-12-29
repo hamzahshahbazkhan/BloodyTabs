@@ -11,6 +11,11 @@ No tagged releases have been published yet. The application package is currently
 
 ### Added
 
+- Navigation polish: `gg`/`G` and Home/End first/last visible jumps,
+  viewport-derived overlapping PageUp/PageDown movement (including visual
+  ranges and move-picker navigation), terminal resize-aware layout height,
+  pre-filter cursor restoration when clearing search, and a repeatable
+  navigation benchmark across 100–5000 tabs.
 - Real resource monitoring dashboard (`r`) with Linux native-host `/proc`
   browser/process-tree CPU, memory, process count and process sorting, plus
   deterministic mock metrics and real Chromium integration coverage.
@@ -37,6 +42,10 @@ No tagged releases have been published yet. The application package is currently
 
 ### Fixed
 
+- Navigation clears and restores cursor identity predictably across
+  filtering/sorting/events: original tabs are restored when a filter is
+  cleared, page steps match the rendered viewport, and visual-mode navigation
+  no longer rescans all tabs/builds full selection arrays per cursor move.
 - Selection lifecycle now consumes only successfully acted tab IDs: bulk and
   move/reorder operations preserve failed/skipped selections on partial or
   total failure, full success exits visual mode to base, restore preserves

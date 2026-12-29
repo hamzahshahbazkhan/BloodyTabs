@@ -107,14 +107,33 @@ order and the selected sort mode breaks equal-score ties.
 
 ## Navigation and presentation
 
+- `j`/Down and `k`/Up move exactly one visible row in the current filtered
+  and sorted result set; boundaries clamp without moving onto hidden or
+  nonexistent rows. `gg`/Home jump to the first visible result and `G`/End to
+  the last; a pending `g` prefix is cancelled by Esc or any other key.
+- PageUp/PageDown move approximately one viewport with overlap. The list
+  viewport is derived from the current terminal layout (including hidden
+  header/summary/status/footer rows), so page movement tracks variable terminal
+  heights and small layouts. Page navigation extends/shrinks visual ranges like
+  line movement and never leaves the visible result set.
+- Navigation performs no sorting or fuzzy filtering and uses cached visible
+  indices/stable tab IDs; ordinary cursor movement is O(1) and visual range
+  updates/counts avoid rescanning every tab or rebuilding selection structures
+  per render.
 - When the selected tab is filtered out, selection moves to the top-ranked
-  result rather than an arbitrary stale slot.
+  result rather than an arbitrary stale slot, while remembering the pre-filter
+  tab ID. Clearing the query (Esc or editing back to empty) restores that tab
+  as the cursor target if it still exists. Explicit result movement, activation
+  or clicking commits the chosen result; replacement/closure remaps or clears
+  the remembered ID safely.
 - When the selected tab disappears (for example closed during search), the
-  selection moves to the neighboring result at the same slot.
+  selection moves to the neighboring result at the same slot. Sorting while
+  filtered keeps the selected tab ID stable and never changes browser order.
 - `Esc` clears an active filter first, then multi-selection, and quits only
   when there is nothing left to cancel. Overlays (help, move picker, bulk close
   confirmation, search editing) consume their own keys before normal tab
-  actions.
+  actions; the move picker supports PageUp/PageDown/Home/End without touching
+  the list cursor.
 - The summary shows `TABS N of M tabs`, the active `SORT` mode, window count,
   selection count, source, and link state.
 - Rows show cursor (`▸`), marker, pinned `★`, index, title, domain (wide),
@@ -125,10 +144,12 @@ order and the selected sort mode breaks equal-score ties.
 ## Visual range, marks and multi-tab actions
 
 - `v` enters visual mode at the current tab and shows `VISUAL` in the header.
-  `j`/`k`/arrows extend or shrink the range from the stable-ID anchor; `v`
-  exits while retaining the selected IDs as marks, and `Esc` cancels the visual
-  session while preserving pre-existing Space marks. `vv` with no movement
-  keeps only the current tab plus prior Space marks.
+  `j`/`k`/arrows extend or shrink the range from the stable-ID anchor;
+  `gg`/`G`/Home/End/PageUp/PageDown extend the range predictably without
+  exiting visual mode; `v` exits while retaining the selected IDs as marks,
+  and `Esc` cancels the visual session while preserving pre-existing Space
+  marks. `vv` with no movement keeps only the current tab plus prior Space
+  marks.
 - Visual selection is stored by stable tab ID, not visible row slot. Sorting,
   filtering, tab replacement and browser index updates never silently drop or
   retarget selected IDs, including IDs temporarily hidden by the current

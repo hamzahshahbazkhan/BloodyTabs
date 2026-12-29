@@ -1,0 +1,589 @@
+namespace bloodytabs
+
+priv fn nav_tab(id: str, window_id: str, index: u64, title: str) -> Tab {
+    Tab {
+        id: id.clone()
+        browser_id: MOCK_BROWSER_ID
+        window_id: window_id.clone()
+        index: .Some(index)
+        title: .Some(title.clone())
+        url: .Some("https://example.test/${index}")
+        domain: .Some("example.test")
+        active: .Some(index == 0u64)
+        pinned: .Some(false)
+        discarded: .Some(false)
+        audible: .Some(false)
+        loading: .Some(false)
+        last_accessed_ms: .Some(1_700_000_000_000u64 + index)
+    }
+}
+
+priv fn nav_state_from_tabs(move tabs: Vec<Tab>) -> AppState {
+    let state = AppState.new()
+    state.connected = true
+    state.connection_label = "connected"
+    state.browser_id = MOCK_BROWSER_ID
+    state.browser_label = MOCK_BROWSER_NAME
+    state.adapter_label = MOCK_ADAPTER_NAME
+    state.capabilities = .Some(Capabilities.full())
+    state.tabs = tabs
+    refresh_rows(mut state)
+    rebuild_visible(mut state)
+    state
+}
+
+priv fn nav_mock_state() -> AppState {
+    let t = MockTransport.new_default()
+    let _ = t.connect()
+    ops_standard_state(mut t)
+}
+
+priv fn nav_press(mut state: AppState, code: u32) -> tui.Action {
+    let ev = terminal.Event.Key { code, mods: 0u8, kind: terminal.KEY_PRESS }
+    handle_key(mut state, ev)
+}
+
+priv fn nav_press_shift(mut state: AppState, code: u32) -> tui.Action {
+    let ev = terminal.Event.Key { code, mods: terminal.MOD_SHIFT, kind: terminal.KEY_PRESS }
+    handle_key(mut state, ev)
+}
+
+priv fn nav_type(mut state: AppState, text: str) {
+    let bytes: [u8] = text
+    for b in bytes {
+        let _ = nav_press(mut state, b.to_u32())
+    }
+}
+
+priv fn nav_large_tabs(count: u64) -> Vec<Tab> {
+    let tabs: Vec<Tab> = Vec.with_capacity<Tab>(count)
+    for i in 0..count {
+        let id = "large-tab-"
+        std.text.push_u64(mut id, i)
+        let title = "Large Tab "
+        std.text.push_u64(mut title, i)
+        let window = "window-"
+        std.text.push_u64(mut window, (i % 4u64) + 1u64)
+        let tab = Tab {
+            id
+            browser_id: MOCK_BROWSER_ID
+            window_id: window
+            index: .Some(i / 4u64)
+            title: .Some(title)
+            url: .Some("https://large.example/${i}")
+            domain: .Some(if i % 2u64 == 0u64 { "github.com" } else { "docs.rust-lang.org" })
+            active: .Some(i == 0u64)
+            pinned: .Some(false)
+            discarded: .Some(false)
+            audible: .Some(false)
+            loading: .Some(false)
+            last_accessed_ms: .Some(1_700_000_000_000u64 + i)
+        }
+        tabs.push(tab)
+    }
+    tabs
+}
+
+test "first last Home End and gg G navigation with boundary and prefix cancel" {
+    let state = nav_mock_state()
+    assert nav_press(mut state, 'G') == .Redraw
+    assert state.selected_id == "tab-12"
+    assert state.selected_slot == 11u64
+    assert nav_press(mut state, 'G') == .None
+    assert state.selected_id == "tab-12"
+
+    assert nav_press(mut state, 'g') == .None
+    assert state.g_prefix
+    assert nav_press(mut state, 'g') == .Redraw
+    assert !state.g_prefix
+    assert state.selected_id == "tab-1"
+    assert state.selected_slot == 0u64
+    assert nav_press(mut state, 'g') == .None
+    assert nav_press(mut state, 'g') == .None
+    assert state.selected_id == "tab-1"
+
+    assert nav_press(mut state, terminal.KEY_END) == .Redraw
+    assert state.selected_id == "tab-12"
+    assert nav_press(mut state, terminal.KEY_END) == .None
+    assert nav_press(mut state, terminal.KEY_HOME) == .Redraw
+    assert state.selected_id == "tab-1"
+    assert nav_press(mut state, terminal.KEY_HOME) == .None
+
+    // A pending g prefix cancels on Esc without quitting or mutating selection.
+    assert nav_press(mut state, 'g') == .None
+    assert state.g_prefix
+    assert nav_press(mut state, terminal.KEY_ESCAPE) == .None
+    assert !state.g_prefix
+    assert state.selected_id == "tab-1"
+    // A different key clears the prefix and acts normally.
+    assert nav_press(mut state, 'g') == .None
+    assert nav_press(mut state, 'j') == .Redraw
+    assert !state.g_prefix
+    assert state.selected_id == "tab-2"
+    // Shift-G uppercase works like End.
+    state.selected_id = "tab-1"
+    state.selected_slot = 0u64
+    assert nav_press_shift(mut state, 'G') == .Redraw
+    assert state.selected_id == "tab-12"
+}
+
+test "page navigation derives viewport from current layout and clamps" {
+    let state = nav_mock_state()
+    set_terminal_rows(mut state, 14u16)
+    // 14 rows, no status: header/search/summary/table/footer = 5 -> body 9.
+    assert tab_list_viewport_rows(state) == 9u64
+    assert navigation_page_step(state) == 8u64
+    assert nav_press(mut state, terminal.KEY_PAGE_DOWN) == .Redraw
+    assert state.selected_slot == 8u64
+    assert state.selected_id == "tab-9"
+    assert nav_press(mut state, terminal.KEY_PAGE_DOWN) == .Redraw
+    assert state.selected_slot == 11u64
+    assert state.selected_id == "tab-12"
+    assert nav_press(mut state, terminal.KEY_PAGE_DOWN) == .None
+    assert nav_press(mut state, terminal.KEY_PAGE_UP) == .Redraw
+    assert state.selected_slot == 3u64
+    assert state.selected_id == "tab-4"
+    assert nav_press(mut state, terminal.KEY_PAGE_UP) == .Redraw
+    assert state.selected_slot == 0u64
+    assert state.selected_id == "tab-1"
+    assert nav_press(mut state, terminal.KEY_PAGE_UP) == .None
+
+    // A visible status line reduces the usable list height by one.
+    state.status_message = "note"
+    assert tab_list_viewport_rows(state) == 8u64
+    assert navigation_page_step(state) == 7u64
+    assert nav_press(mut state, terminal.KEY_PAGE_DOWN) == .Redraw
+    assert state.selected_slot == 7u64
+    assert state.selected_id == "tab-8"
+
+    // Small and large terminal heights use the real layout thresholds.
+    set_terminal_rows(mut state, 8u16)
+    state.status_message = ""
+    assert tab_list_body_rows(8u64, false) == 4u64
+    assert navigation_page_step(state) == 3u64
+    set_terminal_rows(mut state, 40u16)
+    assert tab_list_body_rows(40u64, false) == 35u64
+    assert navigation_page_step(state) == 34u64
+    assert nav_press(mut state, terminal.KEY_HOME) == .Redraw
+    assert nav_press(mut state, terminal.KEY_PAGE_DOWN) == .Redraw
+    assert state.selected_slot == 11u64
+
+    // Terminal resize events update the viewport used by page navigation.
+    let ev = terminal.Event.Resize {
+        cols: 100u32
+        rows: 10u32
+        width: 800u32
+        height: 400u32
+        inband: false
+    }
+    assert handle_key(mut state, ev) == .Redraw
+    assert state.terminal_rows == 10u16
+    assert tab_list_body_rows(10u64, false) == 6u64
+    assert navigation_page_step(state) == 5u64
+}
+
+test "empty and single-tab lists handle all navigation safely" {
+    let empty = AppState.new()
+    assert !move_selection(mut empty, 1i64)
+    assert !move_selection(mut empty, -1i64)
+    assert !move_selection_first(mut empty)
+    assert !move_selection_last(mut empty)
+    assert !move_selection_page(mut empty, 1i64)
+    assert nav_press(mut empty, 'j') == .None
+    assert nav_press(mut empty, 'k') == .None
+    assert nav_press(mut empty, 'G') == .None
+    assert nav_press(mut empty, 'g') == .None
+    assert nav_press(mut empty, 'g') == .None
+    assert nav_press(mut empty, terminal.KEY_PAGE_DOWN) == .None
+    assert nav_press(mut empty, terminal.KEY_HOME) == .None
+    assert empty.selected_id == ""
+    assert empty.visible.len() == 0u64
+
+    let tabs: Vec<Tab> = Vec.with_capacity<Tab>(1u64)
+    tabs.push(nav_tab("only", "window-1", 0u64, "Only Tab"))
+    let one = nav_state_from_tabs(move tabs)
+    assert !move_selection(mut one, 1i64)
+    assert !move_selection(mut one, -1i64)
+    assert !move_selection_first(mut one)
+    assert !move_selection_last(mut one)
+    assert !move_selection_page(mut one, 1i64)
+    assert nav_press(mut one, 'G') == .None
+    assert nav_press(mut one, 'g') == .None
+    assert nav_press(mut one, 'g') == .None
+    assert nav_press(mut one, terminal.KEY_PAGE_DOWN) == .None
+    assert nav_press(mut one, terminal.KEY_PAGE_UP) == .None
+    assert one.selected_id == "only"
+    assert one.selected_slot == 0u64
+}
+
+test "navigation respects filtered results and restores cursor after clearing search" {
+    let state = nav_mock_state()
+    assert select_row(mut state, 4u64) // tab-5
+    assert nav_press(mut state, ' ') == .Redraw
+    assert state.marked == ["tab-5"]
+    assert nav_press(mut state, '/') == .Redraw
+    nav_type(mut state, "github")
+    assert state.visible.len() == 1u64
+    assert state.selected_id == "tab-2"
+    assert state.filter_return_id == "tab-5"
+    assert state.marked == ["tab-5"]
+    // Clearing the search restores the original tab as cursor target and
+    // leaves the independent mark untouched.
+    assert nav_press(mut state, terminal.KEY_ESCAPE) == .Redraw
+    assert state.query == ""
+    assert state.selected_id == "tab-5"
+    assert state.selected_slot == 4u64
+    assert state.marked == ["tab-5"]
+    assert state.filter_return_id == ""
+
+    // Clearing via editing the query back to empty also restores the cursor.
+    assert nav_press(mut state, '/') == .Redraw
+    nav_type(mut state, "github")
+    assert state.selected_id == "tab-2"
+    for _ in 0..6u64 {
+        let _ = nav_press(mut state, terminal.KEY_BACKSPACE)
+    }
+    assert state.query == ""
+    assert state.selected_id == "tab-5"
+    let _ = nav_press(mut state, terminal.KEY_ESCAPE)
+    assert !state.searching
+
+    // Explicit result navigation commits the chosen result on clear.
+    let explicit = nav_mock_state()
+    assert select_row(mut explicit, 4u64)
+    assert nav_press(mut explicit, '/') == .Redraw
+    nav_type(mut explicit, "a")
+    assert explicit.visible.len() > 1u64
+    let first = explicit.selected_id.clone()
+    assert nav_press(mut explicit, terminal.KEY_DOWN) == .Redraw
+    assert explicit.selected_id != first
+    let chosen = explicit.selected_id.clone()
+    assert nav_press(mut explicit, terminal.KEY_ESCAPE) == .Redraw
+    assert explicit.query == ""
+    assert explicit.selected_id == chosen
+
+    // Single filtered result clamps navigation and behaves sensibly on clear.
+    let single = nav_mock_state()
+    assert select_row(mut single, 4u64)
+    single.query = "github"
+    rebuild_visible(mut single)
+    assert single.visible.len() == 1u64
+    assert single.selected_id == "tab-2"
+    assert nav_press(mut single, terminal.KEY_PAGE_DOWN) == .None
+    assert nav_press(mut single, terminal.KEY_PAGE_UP) == .None
+    assert single.selected_id == "tab-2"
+    assert single.filter_return_id == ""
+    clear_search(mut single)
+    assert single.selected_id == "tab-2"
+}
+
+test "filter cursor memory handles replacement closure and explicit mouse selection" {
+    let state = nav_mock_state()
+    assert select_row(mut state, 4u64) // tab-5
+    state.query = "github"
+    rebuild_visible(mut state)
+    assert state.selected_id == "tab-2"
+    assert state.filter_return_id == "tab-5"
+    let replaced = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabReplaced { old_tab_id: "tab-5", new_tab_id: "tab-5-new" }
+    }
+    assert apply_envelope(mut state, move replaced)
+    assert state.filter_return_id == "tab-5-new"
+    clear_search(mut state)
+    assert state.selected_id == "tab-5-new"
+    assert find_tab_index(state, "tab-5-new") is .Some(_)
+
+    // External closure of the remembered original simply clears the memory and
+    // keeps a sensible surviving visible result.
+    let closed = nav_mock_state()
+    assert select_row(mut closed, 4u64)
+    closed.query = "github"
+    rebuild_visible(mut closed)
+    assert closed.filter_return_id == "tab-5"
+    let close = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabClosed { tab_id: "tab-5" }
+    }
+    assert apply_envelope(mut closed, move close)
+    assert closed.filter_return_id == ""
+    clear_search(mut closed)
+    assert find_tab_index(closed, closed.selected_id) is .Some(_)
+
+    // Clicking/selecting a visible filtered row commits it.
+    let tabs: Vec<Tab> = Vec.with_capacity<Tab>(4u64)
+    tabs.push(nav_tab("a", "window-1", 0u64, "Alpha"))
+    tabs.push(nav_tab("b", "window-1", 1u64, "Beta"))
+    tabs.push(nav_tab("c", "window-1", 2u64, "Gamma"))
+    tabs.push(nav_tab("d", "window-1", 3u64, "Delta"))
+    let clicked = nav_state_from_tabs(move tabs)
+    assert select_row(mut clicked, 2u64) // c
+    clicked.query = "ta"
+    rebuild_visible(mut clicked)
+    assert clicked.selected_id == "b"
+    assert clicked.filter_return_id == "c"
+    assert select_row(mut clicked, 3u64) // click/select d
+    assert clicked.filter_return_id == ""
+    clear_search(mut clicked)
+    assert clicked.selected_id == "d"
+}
+
+test "sorting while filtered preserves cursor identity and restoration memory" {
+    let state = nav_mock_state()
+    assert select_row(mut state, 4u64) // tab-5
+    assert nav_press(mut state, '/') == .Redraw
+    nav_type(mut state, "github")
+    assert state.selected_id == "tab-2"
+    assert state.filter_return_id == "tab-5"
+    assert nav_press(mut state, terminal.KEY_ESCAPE) == .Redraw
+    assert state.selected_id == "tab-5"
+    assert state.query == ""
+
+    // Filter hides tab-5, sort the filtered result, and clear.
+    let sorted = nav_mock_state()
+    assert select_row(mut sorted, 4u64)
+    sorted.query = "domain:github.com"
+    rebuild_visible(mut sorted)
+    assert sorted.selected_id == "tab-2"
+    assert sorted.filter_return_id == "tab-5"
+    cycle_sort(mut sorted) // name A-Z
+    assert sorted.selected_id == "tab-2"
+    assert sorted.filter_return_id == "tab-5"
+    clear_search(mut sorted)
+    assert sorted.sort == .NameAsc
+    assert sorted.selected_id == "tab-5"
+}
+
+test "visual navigation extends and shrinks through line page Home End and G" {
+    let fresh = nav_mock_state()
+    assert fresh.selected_id == "tab-1"
+    assert nav_press(mut fresh, ' ') == .Redraw // independent mark tab-1
+    assert select_row(mut fresh, 4u64) // tab-5
+    assert nav_press(mut fresh, 'v') == .Redraw
+    assert fresh.visual_selected == ["tab-5"]
+    assert nav_press(mut fresh, 'j') == .Redraw
+    assert fresh.visual_selected == ["tab-5", "tab-6"]
+    assert nav_press(mut fresh, 'k') == .Redraw
+    assert fresh.visual_selected == ["tab-5"]
+    assert nav_press(mut fresh, 'G') == .Redraw
+    assert fresh.visual_active
+    assert fresh.visual_selected[0u64] == "tab-5"
+    assert fresh.visual_selected[fresh.visual_selected.len() - 1u64] == "tab-12"
+    assert fresh.marked == ["tab-1"]
+    assert nav_press(mut fresh, terminal.KEY_HOME) == .Redraw
+    assert fresh.visual_active
+    assert fresh.visual_selected[0u64] == "tab-1"
+    assert fresh.visual_selected[fresh.visual_selected.len() - 1u64] == "tab-5"
+    assert fresh.marked == ["tab-1"]
+    assert nav_press(mut fresh, 'G') == .Redraw
+    assert fresh.visual_selected[0u64] == "tab-5"
+    assert fresh.visual_selected[fresh.visual_selected.len() - 1u64] == "tab-12"
+    assert nav_press(mut fresh, 'g') == .None
+    assert nav_press(mut fresh, 'g') == .Redraw
+    assert fresh.visual_active
+    assert fresh.visual_selected[0u64] == "tab-1"
+    assert fresh.visual_selected[fresh.visual_selected.len() - 1u64] == "tab-5"
+    assert fresh.marked == ["tab-1"]
+
+    // Page navigation extends the range by the list page step.
+    let paged = nav_mock_state()
+    set_terminal_rows(mut paged, 10u16)
+    assert paged.selected_id == "tab-1"
+    assert nav_press(mut paged, 'v') == .Redraw
+    // 10 rows + visual status line => body 5, page step 4.
+    assert navigation_page_step(paged) == 4u64
+    assert nav_press(mut paged, terminal.KEY_PAGE_DOWN) == .Redraw
+    assert paged.visual_selected == ["tab-1", "tab-2", "tab-3", "tab-4", "tab-5"]
+    assert nav_press(mut paged, terminal.KEY_PAGE_DOWN) == .Redraw
+    assert paged.visual_selected.len() == 9u64
+    assert nav_press(mut paged, terminal.KEY_PAGE_UP) == .Redraw
+    assert paged.visual_selected.len() == 5u64
+    assert nav_press(mut paged, terminal.KEY_ESCAPE) == .Redraw
+    assert !paged.visual_active
+    assert paged.visual_selected.len() == 0u64
+}
+
+test "navigation crosses browser windows and survives external events and moves" {
+    let tabs: Vec<Tab> = Vec.with_capacity<Tab>(4u64)
+    tabs.push(nav_tab("a", "window-1", 0u64, "Alpha"))
+    tabs.push(nav_tab("b", "window-1", 1u64, "Beta"))
+    tabs.push(nav_tab("c", "window-2", 0u64, "Gamma"))
+    tabs.push(nav_tab("d", "window-2", 1u64, "Delta"))
+    let state = nav_state_from_tabs(move tabs)
+    assert state.visible == [0u64, 1u64, 2u64, 3u64]
+    assert state.rows[0u64].window_label == "1"
+    assert state.rows[2u64].window_label == "2"
+    assert nav_press(mut state, 'j') == .Redraw
+    assert state.selected_id == "b"
+    assert nav_press(mut state, 'j') == .Redraw
+    assert state.selected_id == "c"
+    assert state.tabs[state.selected].window_id == "window-2"
+    assert nav_press(mut state, 'k') == .Redraw
+    assert state.selected_id == "b"
+
+    // External move of another window tab keeps selected identity.
+    assert select_row(mut state, 2u64) // c
+    let moved = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabMoved { tab_id: "b", window_id: "window-2", index: 0u64 }
+    }
+    assert apply_envelope(mut state, move moved)
+    assert state.selected_id == "c"
+    assert state.visible[state.selected_slot] == state.selected
+    // Replacement remaps the selected ID without moving the cursor off target.
+    let replaced = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabReplaced { old_tab_id: "c", new_tab_id: "c-new" }
+    }
+    assert apply_envelope(mut state, move replaced)
+    assert state.selected_id == "c-new"
+    assert state.visible[state.selected_slot] == state.selected
+    // External closure of selected tab leaves a valid neighbor, no stale ID.
+    let closed = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabClosed { tab_id: "c-new" }
+    }
+    assert apply_envelope(mut state, move closed)
+    assert find_tab_index(state, state.selected_id) is .Some(_)
+    assert state.visible[state.selected_slot] == state.selected
+
+    // Cross-window move through the real operation path preserves cursor.
+    let t = ops_connected_transport()
+    let moving = ops_standard_state(mut t)
+    assert select_row(mut moving, 2u64) // tab-3
+    assert dispatch_move(mut moving, "tab-3", MOCK_WINDOW_SECONDARY, 4u64)
+    ops_run_until_idle(mut moving, mut t)
+    assert moving.selected_id == "tab-3"
+    assert moving.tabs[moving.selected].window_id == MOCK_WINDOW_SECONDARY
+    assert moving.visible[moving.selected_slot] == moving.selected
+}
+
+test "search mode navigation keys move results without altering query" {
+    let state = nav_mock_state()
+    assert nav_press(mut state, '/') == .Redraw
+    nav_type(mut state, "a")
+    assert state.searching
+    let query = state.query.clone()
+    assert state.visible.len() > 1u64
+    assert nav_press(mut state, terminal.KEY_PAGE_DOWN) == .Redraw
+    assert state.searching
+    assert state.query == query
+    assert state.selected_slot > 0u64
+    assert nav_press(mut state, terminal.KEY_HOME) == .Redraw
+    assert state.selected_slot == 0u64
+    assert nav_press(mut state, terminal.KEY_END) == .Redraw
+    assert state.selected_slot == state.visible.len() - 1u64
+    assert nav_press(mut state, terminal.KEY_HOME) == .Redraw
+    assert state.selected_slot == 0u64
+    assert nav_press(mut state, terminal.KEY_UP) == .None
+    // j/k remain query text while actively typing in search mode.
+    assert nav_press(mut state, 'j') == .Redraw
+    assert state.query.ends_with("j")
+    assert state.searching
+}
+
+test "overlays isolate navigation keys and move picker supports page jumps" {
+    let state = nav_mock_state()
+    assert select_row(mut state, 4u64) // tab-5
+    state.marked.push("tab-5")
+    // Help overlay blocks all navigation keys.
+    assert nav_press(mut state, '?') == .Redraw
+    assert state.help_visible
+    assert nav_press(mut state, 'j') == .None
+    assert nav_press(mut state, 'G') == .None
+    assert nav_press(mut state, 'g') == .None
+    assert nav_press(mut state, terminal.KEY_PAGE_DOWN) == .None
+    assert nav_press(mut state, terminal.KEY_HOME) == .None
+    assert state.selected_id == "tab-5"
+    assert nav_press(mut state, terminal.KEY_ESCAPE) == .Redraw
+    assert !state.help_visible
+
+    // Confirmation overlay blocks navigation.
+    assert nav_press(mut state, terminal.KEY_ESCAPE) == .Redraw // clear mark
+    state.marked.push("tab-3")
+    state.marked.push("tab-4")
+    assert nav_press(mut state, 'x') == .Redraw
+    assert state.confirm_open
+    assert nav_press(mut state, terminal.KEY_PAGE_DOWN) == .None
+    assert nav_press(mut state, 'G') == .None
+    assert state.selected_id == "tab-5"
+    assert nav_press(mut state, terminal.KEY_ESCAPE) == .Redraw
+    assert !state.confirm_open
+    state.marked.clear()
+
+    // Move picker page/Home/End keys move the picker target, not the list cursor.
+    let tabs: Vec<Tab> = Vec.with_capacity<Tab>(4u64)
+    tabs.push(nav_tab("a", "window-1", 0u64, "Alpha"))
+    tabs.push(nav_tab("b", "window-2", 0u64, "Beta"))
+    tabs.push(nav_tab("c", "window-3", 0u64, "Gamma"))
+    tabs.push(nav_tab("d", "window-4", 0u64, "Delta"))
+    let moving = nav_state_from_tabs(move tabs)
+    set_terminal_rows(mut moving, 10u16)
+    assert moving.selected_id == "a"
+    assert nav_press(mut moving, 'm') == .Redraw
+    assert moving.move_open
+    assert moving.move_targets.len() == 4u64
+    assert moving.move_selected == 0u64
+    assert nav_press(mut moving, terminal.KEY_PAGE_DOWN) == .Redraw
+    assert moving.move_selected == moving.move_targets.len() - 1u64
+    assert moving.selected_id == "a"
+    assert nav_press(mut moving, terminal.KEY_END) == .None
+    assert nav_press(mut moving, terminal.KEY_HOME) == .Redraw
+    assert moving.move_selected == 0u64
+    assert nav_press(mut moving, terminal.KEY_PAGE_UP) == .None
+    assert nav_press(mut moving, terminal.KEY_END) == .Redraw
+    assert moving.move_selected == moving.move_targets.len() - 1u64
+    assert nav_press(mut moving, terminal.KEY_PAGE_DOWN) == .None
+    assert nav_press(mut moving, 'G') == .None
+    assert moving.selected_id == "a"
+    assert nav_press(mut moving, terminal.KEY_ESCAPE) == .Redraw
+    assert !moving.move_open
+}
+
+test "large 5000-tab list navigation keeps stable identity and clamps" {
+    let tabs = nav_large_tabs(5000u64)
+    let state = nav_state_from_tabs(move tabs)
+    assert state.visible.len() == 5000u64
+    assert nav_press(mut state, 'G') == .Redraw
+    assert state.selected_slot == 4999u64
+    assert state.selected_id == "large-tab-4999"
+    assert nav_press(mut state, 'g') == .None
+    assert nav_press(mut state, 'g') == .Redraw
+    assert state.selected_slot == 0u64
+    assert state.selected_id == "large-tab-0"
+    set_terminal_rows(mut state, 24u16)
+    // 24 rows, no status: body 19, page step 18.
+    assert navigation_page_step(state) == 18u64
+    assert nav_press(mut state, terminal.KEY_PAGE_DOWN) == .Redraw
+    assert state.selected_slot == 18u64
+    assert nav_press(mut state, terminal.KEY_PAGE_DOWN) == .Redraw
+    assert state.selected_slot == 36u64
+    assert nav_press(mut state, terminal.KEY_END) == .Redraw
+    assert state.selected_id == "large-tab-4999"
+    // Filtered large navigation stays inside the filtered result set.
+    state.query = "domain:github.com"
+    rebuild_visible(mut state)
+    assert state.visible.len() == 2500u64
+    assert filtered_first_id(state) == "large-tab-0"
+    assert nav_press(mut state, 'G') == .Redraw
+    assert state.selected_slot == 2499u64
+    assert state.selected_id == filtered_last_id(state)
+    assert nav_press(mut state, terminal.KEY_PAGE_DOWN) == .None
+    assert nav_press(mut state, terminal.KEY_HOME) == .Redraw
+    assert state.selected_id == "large-tab-0"
+}
+
+priv fn filtered_first_id(state: AppState) -> str {
+    if state.visible.len() == 0u64 {
+        return ""
+    }
+    state.tabs[state.visible[0u64]].id.clone()
+}
+
+priv fn filtered_last_id(state: AppState) -> str {
+    if state.visible.len() == 0u64 {
+        return ""
+    }
+    let slot = state.visible.len() - 1u64
+    state.tabs[state.visible[slot]].id.clone()
+}

@@ -1,0 +1,151 @@
+namespace bloodytabs
+
+priv fn nav_bench_tab(index: u64) -> Tab {
+    let id = "nav-bench-"
+    std.text.push_u64(mut id, index)
+    let title = "Navigation Bench Tab "
+    std.text.push_u64(mut title, index)
+    let window = "window-"
+    std.text.push_u64(mut window, (index % 4u64) + 1u64)
+    let domain = if index % 2u64 == 0u64 { "github.com" } else { "docs.rust-lang.org" }
+    Tab {
+        id
+        browser_id: MOCK_BROWSER_ID
+        window_id: window
+        index: .Some(index / 4u64)
+        title: .Some(title)
+        url: .Some("https://bench.example/${index}")
+        domain: .Some(domain)
+        active: .Some(index == 0u64)
+        pinned: .Some(index % 11u64 == 0u64)
+        discarded: .Some(index % 13u64 == 0u64)
+        audible: .Some(false)
+        loading: .Some(false)
+        last_accessed_ms: .Some(1_700_000_000_000u64 + index)
+    }
+}
+
+priv fn nav_bench_state(count: u64) -> AppState {
+    let tabs: Vec<Tab> = Vec.with_capacity<Tab>(count)
+    for i in 0..count {
+        tabs.push(nav_bench_tab(i))
+    }
+    let state = AppState.new()
+    state.connected = true
+    state.connection_label = "connected"
+    state.browser_id = MOCK_BROWSER_ID
+    state.browser_label = MOCK_BROWSER_NAME
+    state.adapter_label = MOCK_ADAPTER_NAME
+    state.capabilities = .Some(Capabilities.full())
+    state.tabs = tabs
+    refresh_rows(mut state)
+    rebuild_visible(mut state)
+    state
+}
+
+priv fn nav_bench_now() -> u64 needs { std.sys.Clock } {
+    std.sys.Clock.now()
+}
+
+priv fn nav_bench_push(mut output: str, label: str, us: u64) {
+    output.push(" ")
+    output.push(label)
+    output.push("=")
+    std.text.push_u64(mut output, us)
+}
+
+@tag("bench")
+test "navigation latency across synthetic tab collections" {
+    provide { std.sys.Clock.Live, std.sys.SystemStdio } {
+        let sizes = [100u64, 500u64, 1000u64, 5000u64]
+        for n in sizes {
+            let state = nav_bench_state(n)
+            set_terminal_rows(mut state, 40u16)
+            let ITER = 2000u64
+
+            // Repeated j/k line movement.
+            let m0 = nav_bench_now()
+            for _ in 0..ITER {
+                let _ = move_selection(mut state, 1i64)
+                let _ = move_selection(mut state, -1i64)
+            }
+            let move_ns = (nav_bench_now() - m0) / (ITER * 2u64)
+
+            // Page movement down and back up.
+            let p0 = nav_bench_now()
+            for _ in 0..ITER {
+                let _ = move_selection_page(mut state, 1i64)
+                let _ = move_selection_page(mut state, -1i64)
+            }
+            let page_ns = (nav_bench_now() - p0) / (ITER * 2u64)
+
+            // Navigation under active filtering.
+            state.query = "domain:github.com"
+            rebuild_visible(mut state)
+            let f0 = nav_bench_now()
+            for _ in 0..ITER {
+                let _ = move_selection(mut state, 1i64)
+                let _ = move_selection(mut state, -1i64)
+            }
+            let filtered_ns = (nav_bench_now() - f0) / (ITER * 2u64)
+
+            // Visual range extension through growing selections.
+            state.query = ""
+            rebuild_visible(mut state)
+            let visual_steps = std.num.min<u64>(n, 200u64) - 1u64
+            let visual_cycles = 20u64
+            let visual_total_ns = 0u64
+            for _ in 0..visual_cycles {
+                let _ = move_selection_first(mut state)
+                let _ = start_or_exit_visual(mut state)
+                let v0 = nav_bench_now()
+                for _ in 0..visual_steps {
+                    let _ = move_selection(mut state, 1i64)
+                }
+                visual_total_ns += nav_bench_now() - v0
+                let _ = cancel_visual_selection(mut state)
+            }
+            let visual_ns = visual_total_ns / (visual_cycles * visual_steps)
+
+            // Fuzzy/filter recomputation for a fixed query.
+            state.query = "gh"
+            rebuild_visible(mut state)
+            let s_iter = 5u64
+            let s0 = nav_bench_now()
+            for _ in 0..s_iter {
+                state.query = "gh"
+                rebuild_visible(mut state)
+            }
+            let search_ns = (nav_bench_now() - s0) / s_iter
+
+            // Keypress-to-render: handle_key plus a full table draw.
+            state.query = ""
+            rebuild_visible(mut state)
+            state.status_message = ""
+            let _ = move_selection_first(mut state)
+            let app = tui.TestApp.new<Msg>(120u16, 40u16)
+            let r_iter = 30u64
+            let ev_j = terminal.Event.Key { code: 106u32, mods: 0u8, kind: terminal.KEY_PRESS }
+            let ev_k = terminal.Event.Key { code: 107u32, mods: 0u8, kind: terminal.KEY_PRESS }
+            let r0 = nav_bench_now()
+            for _ in 0..r_iter {
+                let _ = handle_key(mut state, ev_j)
+                let _ = app.draw { mut v => draw(mut v, state) }
+                let _ = handle_key(mut state, ev_k)
+                let _ = app.draw { mut v => draw(mut v, state) }
+            }
+            let render_ns = (nav_bench_now() - r0) / (r_iter * 2u64)
+
+            let line = "BENCH nav_tabs=${n}"
+            nav_bench_push(mut line, "move_ns", move_ns)
+            nav_bench_push(mut line, "page_ns", page_ns)
+            nav_bench_push(mut line, "filtered_nav_ns", filtered_ns)
+            nav_bench_push(mut line, "visual_nav_ns", visual_ns)
+            nav_bench_push(mut line, "search_us", search_ns / 1000u64)
+            nav_bench_push(mut line, "keypress_render_us", render_ns / 1000u64)
+            std.sys.Stdio.eprintln(line)
+            assert state.tabs.len() == n
+            assert state.visible.len() > 0u64
+        }
+    }
+}

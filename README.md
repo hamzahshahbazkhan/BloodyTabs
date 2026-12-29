@@ -110,7 +110,9 @@ connects when the extension/native host connects.
 | Key | Action |
 | --- | --- |
 | `j`/`k` or arrows | Move selection down/up; in visual mode extend/shrink range |
-| `/` | Search/filter; Enter applies/activates, Esc clears |
+| `gg` / `G` | Jump to first/last visible result (Home/End also work) |
+| `PageUp` / `PageDown` | Move one list viewport with overlap; extends visual range |
+| `/` | Search/filter; Enter applies/activates, Esc clears and restores cursor |
 | `Enter` | Activate selected tab and focus its browser window |
 | `x` | Close selected tab(s); confirms multi-selection close |
 | `p` | Pin/unpin selected tab(s) |

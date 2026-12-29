@@ -127,24 +127,81 @@ pub fn keep_visual_as_marks_and_exit(mut state: AppState) {
 }
 
 pub fn effective_selection_ids(state: AppState) -> Vec<str> {
-    let ids: Vec<str> = Vec.with_capacity<str>(8u64)
+    // Selection lists are pruned/remapped against live tab IDs by event
+    // reconciliation, so this stays linear in the selection size instead of
+    // rescanning every tab for each selected ID on every action.
+    let total = state.marked.len() + if state.visual_active { state.visual_selected.len() } else { 0u64 }
+    let ids: Vec<str> = Vec.with_capacity<str>(total)
+    if state.marked.len() == 0u64 && !state.visual_active {
+        return ids
+    }
+    if state.marked.len() == 0u64 {
+        for id in state.visual_selected {
+            ids.push(id.clone())
+        }
+        return ids
+    }
+    if !state.visual_active {
+        for id in state.marked {
+            if !ids.contains(id) {
+                ids.push(id.clone())
+            }
+        }
+        return ids
+    }
+    let seen: Map<str, bool> = Map.new<str, bool>()
     for id in state.marked {
-        if find_tab_index(state, id).is_some() && !ids.contains(id) {
+        if !seen.contains(id) {
+            seen.insert(id.clone(), true)
             ids.push(id.clone())
         }
     }
-    if state.visual_active {
-        for id in state.visual_selected {
-            if find_tab_index(state, id).is_some() && !ids.contains(id) {
-                ids.push(id.clone())
-            }
+    for id in state.visual_selected {
+        if !seen.contains(id) {
+            seen.insert(id.clone(), true)
+            ids.push(id.clone())
         }
     }
     ids
 }
 
 pub fn effective_selection_count(state: AppState) -> u64 {
-    effective_selection_ids(state).len()
+    if state.marked.len() == 0u64 && !state.visual_active {
+        return 0u64
+    }
+    if state.marked.len() == 0u64 {
+        return state.visual_selected.len()
+    }
+    if !state.visual_active {
+        // Marked selection is maintained unique by toggle/remap paths.
+        return state.marked.len()
+    }
+    // Count the union without allocating a map for ordinary-sized selections.
+    if std.num.min<u64>(state.marked.len(), state.visual_selected.len()) > 64u64 {
+        let seen: Map<str, bool> = Map.new<str, bool>()
+        for id in state.marked {
+            seen.insert(id.clone(), true)
+        }
+        for id in state.visual_selected {
+            seen.insert(id.clone(), true)
+        }
+        return seen.len()
+    }
+    let overlap = 0u64
+    if state.marked.len() <= state.visual_selected.len() {
+        for id in state.marked {
+            if state.visual_selected.contains(id) {
+                overlap += 1u64
+            }
+        }
+    } else {
+        for id in state.visual_selected {
+            if state.marked.contains(id) {
+                overlap += 1u64
+            }
+        }
+    }
+    state.marked.len() + state.visual_selected.len() - overlap
 }
 
 pub fn prune_marked(mut state: AppState) {

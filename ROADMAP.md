@@ -1047,6 +1047,8 @@ records an honest performance baseline for Milestone 9.
 
 #### Milestone 8.4 — Navigation improvements
 
+**Status: COMPLETE**
+
 - Improve large-list keyboard navigation and scroll predictability while
   preserving existing `j`/`k`, arrow, search and overlay behavior.
 - Define and document deliberate movement/jump keys where useful (for example
@@ -1054,6 +1056,21 @@ records an honest performance baseline for Milestone 9.
   conflicts with tab actions.
 - Keep selection visible and stable across filtering, sorting, window
   boundaries, visual extension and terminal resizing.
+- **Completed:** Audited existing `j`/`k`/arrows/search/overlay navigation and
+  added non-conflicting `gg`/`G` + Home/End first/last jumps plus viewport-
+  derived overlapping PageUp/PageDown movement shared with the real draw layout
+  (including status-line and terminal resize changes). Visual navigation
+  extends/shrinks stable-ID ranges through line/page/jump keys without exiting
+  visual mode; Space marks remain independent. Filtering remembers the
+  pre-filter cursor tab and restores it when search is cleared/edited empty,
+  with explicit navigation/activation/click committing the chosen result and
+  replacement/closure remapping or clearing safely. Search-mode and move-picker
+  navigation are consistent and overlay keys stay isolated. Optimized selection
+  union counting/IDs to avoid full-tab scans during visual navigation, added
+  focused deterministic tests (`tests/unit/navigation_tests.blood`), a real PTY
+  navigation smoke (`tests/integration/tui_navigation_mock_pty_smoke.py`), and
+  repeatable 100–5000-tab navigation benchmarks (`tests/bench/navigation_bench_tests.blood`).
+  See `BUGS.md` BUG-032/BUG-033 and `docs/SEARCH.md`.
 
 #### Milestone 8.5 — Chronological sorting in both directions
 
@@ -1112,6 +1129,11 @@ records an honest performance baseline for Milestone 9.
   lifecycle regressions), `blood lint`, builds, protocol/native/mock
   integration tests, real Chromium stabilization PTY coverage and repeatable
   performance baseline comparison.
+- Milestone 8.4 navigation improvements verified with `blood check`,
+  `blood test` (including `navigation_tests.blood` and release navigation
+  benchmark), `blood lint`, builds, mock and navigation-key PTY tests,
+  protocol/native integration, real Chromium PTY regression suites and
+  before/after performance comparisons recorded in `docs/PERFORMANCE.md`.
 - Licensing: MIT selected by maintainer, `LICENSE` added with exact
   copyright-holder placeholder, dependency/source/binary notice policy audited
   and documented; copyright-holder legal name confirmation still pending.
@@ -1130,7 +1152,7 @@ records an honest performance baseline for Milestone 9.
       implemented; MIT license file added with copyright-holder placeholder
       pending maintainer confirmation (8.2).
 - [x] Selection lifecycle correctness audited and covered (8.3).
-- [ ] Navigation improvements implemented and tested (8.4).
+- [x] Navigation improvements implemented and tested (8.4).
 - [ ] Chronological sorting both directions implemented (8.5).
 - [ ] Window separators implemented without breaking selectable rows (8.6).
 - [ ] Move window picker consistent and covered (8.7).
@@ -1139,7 +1161,7 @@ records an honest performance baseline for Milestone 9.
 - [ ] Existing tab/multi-tab/visual/search/sort/metrics behavior preserved
       through remaining Milestone 8 changes.
 - [x] `blood check`, `blood test`, `blood lint`, builds and integration tests
-      pass for completed 8.1/8.2/8.3 work.
+      pass for completed 8.1/8.2/8.3/8.4 work.
 - [x] Git commit(s) created for completed work.
 
 ---
@@ -1732,14 +1754,15 @@ Verify the actual interface and keyboard interactions, not just compilation.
 
 Milestone 8.1 (external discard/wake reliability), Milestone 8.2
 implementation (project foundations, modularization, open-source documentation,
-CI, versioning policy and licensing audit), and Milestone 8.3 (selection
-lifecycle correctness) are complete. The MIT `LICENSE` still contains the
-explicit placeholder `[COPYRIGHT HOLDER — MAINTAINER CONFIRMATION REQUIRED]`
-awaiting maintainer confirmation before the license is finalized.
+CI, versioning policy and licensing audit), Milestone 8.3 (selection lifecycle
+correctness) and Milestone 8.4 (navigation improvements) are complete. The MIT
+`LICENSE` still contains the explicit placeholder
+`[COPYRIGHT HOLDER — MAINTAINER CONFIRMATION REQUIRED]` awaiting maintainer
+confirmation before the license is finalized.
 
-Next implement **Milestone 8.4 — Navigation improvements**, then chronological
-sorting, window separators, move-picker consistency and remaining
-performance-baseline/refactor observations in Milestone 8.5–8.8. Preserve all
+Next implement **Milestone 8.5 — Chronological sorting in both directions**,
+then window separators, move-picker consistency and remaining
+performance-baseline/refactor observations in Milestone 8.6–8.8. Preserve all
 completed Milestone 1–7 behavior, including stabilized mock/Chromium
-operations, visual/multi-tab actions, search/sorting and honest resource
-monitoring.
+operations, visual/multi-tab actions, search/sorting, navigation and honest
+resource monitoring.

@@ -430,73 +430,73 @@ priv fn draw_help(mut v: tui.View<Msg>) {
             draw_help_line(mut v, "j / ↓", "Move selection down / extend visual range", th)
         }
         if content_rows >= 4u64 {
-            draw_help_line(mut v, "k / ↑", "Move selection up", th)
+            draw_help_line(mut v, "k / ↑", "Move selection up / shrink visual range", th)
         }
         if content_rows >= 5u64 {
-            draw_help_line(mut v, "Enter", "Activate selected tab", th)
+            draw_help_line(mut v, "gg / G", "First / last visible tab (Home/End)", th)
         }
         if content_rows >= 6u64 {
-            draw_help_line(mut v, "x", "Close selected tab or marked tabs / visual", th)
+            draw_help_line(mut v, "PgUp/PgDn", "Page up / page down (extend visual)", th)
         }
         if content_rows >= 7u64 {
-            draw_help_line(mut v, "p", "Pin or unpin selected tab / marked", th)
+            draw_help_line(mut v, "Enter", "Activate selected tab", th)
         }
         if content_rows >= 8u64 {
-            draw_help_line(mut v, "m", "Move tab to another window (or selected tabs)", th)
+            draw_help_line(mut v, "x", "Close selected tab or marked tabs / visual", th)
         }
         if content_rows >= 9u64 {
-            draw_help_line(mut v, "J / K", "Move tab/selection down/up in browser order", th)
+            draw_help_line(mut v, "p", "Pin or unpin selected tab / marked", th)
         }
         if content_rows >= 10u64 {
-            draw_help_line(mut v, "s", "Discard eligible selected tab", th)
+            draw_help_line(mut v, "m", "Move tab to another window (or selected tabs)", th)
         }
         if content_rows >= 11u64 {
-            draw_help_line(mut v, "w", "Wake discarded selected tab", th)
+            draw_help_line(mut v, "J / K", "Move tab/selection down/up in browser order", th)
         }
         if content_rows >= 12u64 {
-            draw_help_line(mut v, "Space", "Toggle multi-selection mark", th)
+            draw_help_line(mut v, "s", "Discard eligible selected tab", th)
         }
         if content_rows >= 13u64 {
-            draw_help_line(mut v, "v", "Visual selection mode (red dots); x p s m u J/K", th)
+            draw_help_line(mut v, "w", "Wake discarded selected tab", th)
         }
         if content_rows >= 14u64 {
-            draw_help_line(mut v, "Esc", "Cancel interaction or clear selection", th)
+            draw_help_line(mut v, "Space", "Toggle multi-selection mark", th)
         }
         if content_rows >= 15u64 {
-            draw_help_line(mut v, "/", "Search title, domain, or status", th)
+            draw_help_line(mut v, "v", "Visual selection mode (red dots); x p s m u J/K", th)
         }
         if content_rows >= 16u64 {
-            draw_help_line(mut v, "n", "Sort: manual/name/domain/recent/pinned/active", th)
+            draw_help_line(mut v, "Esc", "Cancel interaction or clear selection", th)
         }
         if content_rows >= 17u64 {
-            draw_help_line(mut v, "u", "Undo last closed tab/window", th)
+            draw_help_line(mut v, "/", "Search title, domain, or status", th)
         }
         if content_rows >= 18u64 {
-            draw_help_line(mut v, "?", "Toggle this help", th)
+            draw_help_line(mut v, "n", "Sort: manual/name/domain/recent/pinned/active", th)
         }
         if content_rows >= 19u64 {
-            draw_help_line(mut v, "q", "Quit BloodyTabs", th)
+            draw_help_line(mut v, "u", "Undo last closed tab/window", th)
         }
         if content_rows >= 20u64 {
-            v.divider(foreground: th.border)
+            draw_help_line(mut v, "?", "Toggle this help", th)
         }
         if content_rows >= 21u64 {
-            v.text("Search filters", foreground: th.accent.foreground, bold: true)
+            draw_help_line(mut v, "q", "Quit BloodyTabs", th)
         }
         if content_rows >= 22u64 {
-            draw_help_line(mut v, "text", "Fuzzy title, URL, domain, browser, window, status", th)
+            v.text("Search filters", foreground: th.accent.foreground, bold: true)
         }
         if content_rows >= 23u64 {
-            draw_help_line(mut v, "is:", "is:pinned · active · discarded · audible · loading", th)
+            draw_help_line(mut v, "text", "Fuzzy title, URL, domain, browser, window, status", th)
         }
         if content_rows >= 24u64 {
-            draw_help_line(mut v, "domain:", "domain:github.com matches domain text", th)
+            draw_help_line(mut v, "is:", "is:pinned · active · discarded · audible · loading", th)
         }
         if content_rows >= 25u64 {
-            draw_help_line(mut v, "window:", "window:2 matches short or full window id", th)
+            draw_help_line(mut v, "domain:", "domain:github.com matches domain text", th)
         }
         if content_rows >= 26u64 {
-            v.divider(foreground: th.border)
+            draw_help_line(mut v, "window:", "window:2 matches short or full window id", th)
         }
         if content_rows >= 27u64 {
             draw_help_line(mut v, "r", "Resource monitor: browser and process metrics", th)
@@ -669,13 +669,7 @@ pub fn draw(mut v: tui.View<Msg>, state: AppState) {
     let show_table_header = total_rows >= 5u16
     let show_footer = total_rows >= 6u16
     let show_status = state.status_message.len() > 0u64 && total_rows >= 8u16
-    let fixed: u16 = (if show_header { 1u16 } else { 0u16 })
-        + (if show_search { 1u16 } else { 0u16 })
-        + (if show_summary { 1u16 } else { 0u16 })
-        + (if show_table_header { 1u16 } else { 0u16 })
-        + (if show_status { 1u16 } else { 0u16 })
-        + (if show_footer { 1u16 } else { 0u16 })
-    let body_rows = if total_rows > fixed { (total_rows - fixed).to_u64() } else { 0u64 }
+    let body_rows = tab_list_body_rows(total_rows.to_u64(), state.status_message.len() > 0u64)
     let cols = columns_for(width)
 
     v.col_keyed("root", width: .Fill, height: .Fill, background: th.base, padding: .x(1), gap: 0) { mut v =>
