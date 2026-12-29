@@ -376,14 +376,79 @@ const APP_MESSAGE_TYPES = new Set([
   'error',
 ]);
 
+const ERROR_CODES = new Set([
+  'invalid_message',
+  'invalid_json',
+  'unsupported_protocol_version',
+  'missing_field',
+  'unknown_message_type',
+  'disconnected',
+  'request_timeout',
+  'command_failed',
+  'stale_tab_id',
+  'unsupported_capability',
+  'internal_error',
+]);
+
+const ENVELOPE_FIELDS = new Set(['version', 'payload', 'request_id', 'sequence', 'error']);
+const ERROR_FIELDS = new Set(['code', 'message', 'tab_id', 'field']);
+const ALLOWED_PAYLOAD_FIELDS = new Map([
+  ['client_hello', new Set(['type', 'client_name', 'client_version'])],
+  ['request_capabilities', new Set(['type'])],
+  ['request_snapshot', new Set(['type'])],
+  ['activate_tab', new Set(['type', 'tab_id'])],
+  ['close_tab', new Set(['type', 'tab_id'])],
+  ['move_tab', new Set(['type', 'tab_id', 'window_id', 'index'])],
+  ['move_tab_to_new_window', new Set(['type', 'tab_id'])],
+  ['restore_closed_tab', new Set(['type'])],
+  ['set_pinned', new Set(['type', 'tab_id', 'pinned'])],
+  ['set_discarded', new Set(['type', 'tab_id', 'discarded'])],
+  ['focus_window', new Set(['type', 'window_id'])],
+  ['set_metrics_sampling', new Set(['type', 'enabled'])],
+  ['error', new Set(['type', 'error'])],
+]);
+
 function invalid(code, message, field = null) {
   return { ok: false, code, message, field };
+}
+
+function rejectUnknownFields(value, allowed, prefix) {
+  for (const key of Object.keys(value)) {
+    if (!allowed.has(key)) {
+      const field = prefix ? `${prefix}.${key}` : key;
+      return invalid('invalid_message', `unknown field '${key}'`, field);
+    }
+  }
+  return null;
+}
+
+function validateProtocolError(error, prefix) {
+  if (!isPlainObject(error)) {
+    return invalid('invalid_message', 'invalid error payload', prefix);
+  }
+  const unknown = rejectUnknownFields(error, ERROR_FIELDS, prefix);
+  if (unknown) return unknown;
+  if (typeof error.code !== 'string' || !ERROR_CODES.has(error.code)) {
+    return invalid('invalid_message', 'invalid error code', `${prefix}.code`);
+  }
+  if (typeof error.message !== 'string') {
+    return invalid('invalid_message', 'invalid error payload', `${prefix}.message`);
+  }
+  if (error.tab_id !== undefined && error.tab_id !== null && typeof error.tab_id !== 'string') {
+    return invalid('invalid_message', 'invalid error tab_id', `${prefix}.tab_id`);
+  }
+  if (error.field !== undefined && error.field !== null && typeof error.field !== 'string') {
+    return invalid('invalid_message', 'invalid error field', `${prefix}.field`);
+  }
+  return null;
 }
 
 function validateIncoming(message) {
   if (!isPlainObject(message)) {
     return invalid('invalid_message', 'message must be a JSON object');
   }
+  const unknownEnvelope = rejectUnknownFields(message, ENVELOPE_FIELDS, '');
+  if (unknownEnvelope) return unknownEnvelope;
   if (message.version === undefined) {
     return invalid('missing_field', 'required field is missing', 'version');
   }
@@ -392,6 +457,13 @@ function validateIncoming(message) {
   }
   if (message.request_id !== undefined && !isNonNegativeInt(message.request_id)) {
     return invalid('invalid_message', 'request_id must be a non-negative integer', 'request_id');
+  }
+  if (message.sequence !== undefined && message.sequence !== null && !isNonNegativeInt(message.sequence)) {
+    return invalid('invalid_message', 'sequence must be a non-negative integer', 'sequence');
+  }
+  if (message.error !== undefined && message.error !== null) {
+    const errorIssue = validateProtocolError(message.error, 'error');
+    if (errorIssue) return errorIssue;
   }
   if (!isPlainObject(message.payload)) {
     return invalid('missing_field', 'required field is missing', 'payload');
@@ -405,10 +477,11 @@ function validateIncoming(message) {
     const shown = type.length > 80 ? `${type.slice(0, 80)}…` : type;
     return invalid('unknown_message_type', `unknown payload type '${shown}'`, 'payload.type');
   }
+  const unknownPayload = rejectUnknownFields(payload, ALLOWED_PAYLOAD_FIELDS.get(type), 'payload');
+  if (unknownPayload) return unknownPayload;
   if (type === 'error') {
-    if (!isPlainObject(payload.error) || typeof payload.error.code !== 'string' || typeof payload.error.message !== 'string') {
-      return invalid('invalid_message', 'invalid error payload', 'payload.error');
-    }
+    const errorIssue = validateProtocolError(payload.error, 'payload.error');
+    if (errorIssue) return errorIssue;
     return { ok: true, type };
   }
   if (type === 'client_hello') {

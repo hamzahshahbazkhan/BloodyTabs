@@ -9,6 +9,8 @@ covered by chromium_adapter_smoke.py and stabilization_chromium_smoke.py.
 import json
 import os
 import re
+import shutil
+import subprocess
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -85,7 +87,59 @@ def main():
     assert "const ADAPTER_NAME = `bloodytabs-firefox-adapter/${EXTENSION_VERSION}`;" in geo_background
     assert "browser_family: family" in geo_background
 
-    print(f"protocol compatibility smoke test: ok ({len(protocol_types)} payload types, {len(cap_fields)} capabilities, Chromium + Firefox/Zen)")
+    # Both extension validators must reject the same envelope/payload/protocol
+    # error shapes that the Blood decoder rejects (BUG-055).
+    error_body = re.search(r"pub enum ErrorCode \{(.*?)\n\}", protocol, re.S).group(1)
+    error_codes = {
+        camel_to_snake(match.group(1))
+        for match in re.finditer(r"^\s{4}([A-Z][A-Za-z0-9]+)", error_body, re.M)
+    }
+    node = shutil.which("node")
+    node_script = r"""
+const fs = require('fs');
+const path = process.argv[1];
+const src = fs.readFileSync(path, 'utf8');
+const prefix = src.slice(0, src.indexOf('function chromeErrorMessage'));
+const validateIncoming = new Function(prefix + '\nreturn validateIncoming;')();
+const valid = [
+  {version: 1, request_id: 1, payload: {type: 'request_snapshot'}},
+  {version: 1, payload: {type: 'client_hello', client_name: 'tui', client_version: '0.1'}},
+  {version: 1, sequence: 2, payload: {type: 'error', error: {code: 'stale_tab_id', message: 'gone', tab_id: 't'}}},
+  {version: 1, payload: {type: 'error', error: {code: 'command_failed', message: 'fail', field: 'x'}}},
+];
+const invalid = [
+  {version: 1, extra: true, request_id: 1, payload: {type: 'request_snapshot'}},
+  {version: 1, request_id: 1, payload: {type: 'request_snapshot', extra: true}},
+  {version: 1, request_id: 1, payload: {type: 'close_tab', tab_id: 't', extra: true}},
+  {version: 1, payload: {type: 'error', error: {code: 'made_up', message: 'x'}}},
+  {version: 1, payload: {type: 'error', error: {code: 'command_failed', message: 'x', extra: 1}}},
+  {version: 1, request_id: 1, sequence: -1, payload: {type: 'request_snapshot'}},
+  {version: 1, request_id: 1, error: {code: 'made_up', message: 'x'}, payload: {type: 'request_snapshot'}},
+];
+for (const message of valid) {
+  const result = validateIncoming(message);
+  if (!result.ok) throw new Error(path + ' rejected valid ' + JSON.stringify(message) + ': ' + JSON.stringify(result));
+}
+for (const message of invalid) {
+  const result = validateIncoming(message);
+  if (result.ok) throw new Error(path + ' accepted invalid ' + JSON.stringify(message));
+}
+"""
+    for label, path, source in (
+        ("Chromium", background_path, background),
+        ("Firefox/Zen", os.path.join(REPO, "adapters", "firefox", "background.js"), geo_background),
+    ):
+        codes_match = re.search(r"const ERROR_CODES = new Set\(\[(.*?)\]\);", source, re.S)
+        assert codes_match, label
+        adapter_error_codes = set(re.findall(r"'([a-z_]+)'", codes_match.group(1)))
+        assert adapter_error_codes == error_codes, (label, sorted(error_codes - adapter_error_codes), sorted(adapter_error_codes - error_codes))
+        assert "ALLOWED_PAYLOAD_FIELDS = new Map" in source, label
+        assert "rejectUnknownFields(message, ENVELOPE_FIELDS" in source, label
+        assert "rejectUnknownFields(payload, ALLOWED_PAYLOAD_FIELDS.get(type)" in source, label
+        if node:
+            subprocess.run([node, "-e", node_script, path], check=True)
+
+    print(f"protocol compatibility smoke test: ok ({len(protocol_types)} payload types, {len(cap_fields)} capabilities, Chromium + Firefox/Zen, strict validators)")
 
 
 if __name__ == "__main__":
