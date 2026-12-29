@@ -29,8 +29,9 @@ No tagged releases have been published yet. The application package is currently
   `getBrowserInfo().zen`, storage.local profile identity, `tabs.update` pin,
   verified discard/wake and sessions restore), Firefox/Zen host install scripts,
   `--multi` mode alias, real Firefox 162.0.2 and Zen 1.28b Marionette/native-host
-  smoke verification, two-connection TUI worker smoke verification, multi-browser
-  unit coverage, and browser compatibility documentation (`docs/BROWSERS.md`,
+  smoke verification, two-connection TUI worker smoke verification, real
+  two-Chromium-profile concurrent TUI verification, multi-browser unit coverage,
+  and browser compatibility documentation (`docs/BROWSERS.md`,
   `docs/FIREFOX.md`, `docs/ZEN.md`). Zen default window-sync/workspace behavior
   remains explicitly experimental (BUG-056); cross-instance move/reorder skips
   other-instance tabs (BUG-057).

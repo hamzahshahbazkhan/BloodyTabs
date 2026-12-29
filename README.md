@@ -222,8 +222,9 @@ python3 tests/integration/tui_move_picker_mock_pty_smoke.py
 ```
 
 Real Chromium/Firefox/Zen tests use temporary profiles and headless browsers;
-they never touch a personal browser profile. See [docs/BROWSERS.md](docs/BROWSERS.md)
-and [docs/TESTING.md](docs/TESTING.md).
+they never touch a personal browser profile. `multi_chromium_profiles_smoke.py`
+verifies two real Chromium profiles connected simultaneously. See
+[docs/BROWSERS.md](docs/BROWSERS.md) and [docs/TESTING.md](docs/TESTING.md).
 
 ## Roadmap and bugs
 

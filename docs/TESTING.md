@@ -100,6 +100,7 @@ personal browser profile.
 
 ```sh
 python3 tests/integration/chromium_adapter_smoke.py ./bloodytabs-host
+python3 tests/integration/multi_chromium_profiles_smoke.py
 python3 tests/integration/stabilization_chromium_smoke.py ./bloodytabs-host
 python3 tests/integration/external_discard_wake_chromium_smoke.py ./bloodytabs-host
 python3 tests/integration/sort_timestamps_chromium_smoke.py ./bloodytabs-host
@@ -139,7 +140,10 @@ experimental window-sync caveats are documented in `docs/ZEN.md` and BUGS.md
 (BUG-056). `multi_browser_worker_smoke.py` drives the real TUI in `--multi`
 mode with two concurrent fake native-host bridge connections and verifies
 simultaneous snapshots, browser filter cycling, targeted command routing and
-independent disconnect status.
+independent disconnect status. `multi_chromium_profiles_smoke.py` launches two
+real headless Chromium profiles/extensions/native hosts concurrently, verifies
+`2/2 connected`, distinct snapshots and `[chr1]`/`[chr2]` ownership badges, and
+browser filter cycling in the real TUI.
 
 ## Performance baseline
 

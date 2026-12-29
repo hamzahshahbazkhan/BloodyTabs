@@ -1717,6 +1717,10 @@ actual browser-specific differences rather than assuming identical APIs.
   event). `tests/integration/multi_browser_worker_smoke.py` passed with two
   concurrent bridge connections through the real TUI (simultaneous snapshots,
   filter cycling, targeted command routing, independent disconnect).
+  `tests/integration/multi_chromium_profiles_smoke.py` verified two real
+  headless Chromium profiles/extensions/native hosts connected simultaneously
+  with distinct snapshots, `[chr1]`/`[chr2]` ownership badges and browser filter
+  cycling.
 - **Coverage/docs:** `tests/unit/multi_browser_tests.blood` covers identity,
   snapshots, duplicate IDs, source events, focus, disconnect isolation,
   per-instance capabilities/mixed skip reporting, filter/metrics isolation,

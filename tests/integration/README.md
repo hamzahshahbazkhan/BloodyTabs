@@ -20,6 +20,15 @@ profile and unpacked extension; never use a personal profile.
 python3 tests/integration/multi_browser_worker_smoke.py
 ```
 
+## Local Linux + multi-Chromium profiles
+
+```sh
+python3 tests/integration/multi_chromium_profiles_smoke.py
+```
+
+Launches two real headless Chromium profiles with the unpacked extension and
+native host against one `bloodytabs --multi` PTY session.
+
 ## Local Linux + Firefox / Zen Browser
 
 ```sh
