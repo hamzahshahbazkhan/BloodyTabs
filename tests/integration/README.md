@@ -46,6 +46,8 @@ native host against one `bloodytabs --multi` PTY session.
 ```sh
 python3 tests/integration/gecko_adapter_smoke.py firefox
 python3 tests/integration/gecko_adapter_smoke.py zen
+python3 tests/integration/native_group_gecko_smoke.py firefox
+python3 tests/integration/native_group_gecko_smoke.py zen
 ```
 
 Uses temporary profiles/HOME, Marionette temporary extension install and the
@@ -55,6 +57,7 @@ real `bloodytabs-host`; no `geckodriver`/`web-ext` dependency. See
 ## Local Linux + Chromium (requires `chromium` or `CHROMIUM_BIN`)
 
 - `chromium_adapter_smoke.py` — adapter commands/events/reconnect
+- `native_group_chromium_smoke.py` — real native groups: permission/no-permission capabilities, snapshots, event order, all five commands, cross-window/stale/closure/reconnect, multi-profile isolation
 - `stabilization_chromium_smoke.py` — discard/replacement/reorder/undo
 - `external_discard_wake_chromium_smoke.py` — external active/background discard wake
 - `sort_timestamps_chromium_smoke.py` — real `lastAccessed` snapshot/event/restore timestamps
@@ -76,5 +79,8 @@ real `bloodytabs-host`; no `geckodriver`/`web-ext` dependency. See
 - `performance_ipc_audit.py` — M9.1 fake-bridge Chromium-mode snapshot/event/
   response/delayed-response/reconnect IPC audit against the real TUI
   (measurement-only; synthetic protocol data, not real Chromium)
+- `native_group_performance_smoke.py` — real Chromium native group startup,
+  snapshot, command/event latency, idle protocol/host CPU, reconnect
+  measurement audit (measurement-only; 100-tab/10-group workload)
 
 See `docs/TESTING.md` and `docs/CHROMIUM.md` for commands and setup.

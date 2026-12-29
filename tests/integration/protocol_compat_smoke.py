@@ -43,9 +43,6 @@ def main():
         "disconnected",
         "metrics_updated",
         "metrics_snapshot",
-        "tab_group_created",
-        "tab_group_updated",
-        "tab_group_removed",
     }, sorted(unused)
 
     cap_body = re.search(r"pub struct Capabilities \{(.*?)\n\}", tab, re.S).group(1)
@@ -63,6 +60,7 @@ def main():
     version = re.search(r"const EXTENSION_VERSION = '([^']+)';", background).group(1)
     assert manifest["version"] == version, (manifest["version"], version)
     assert "sessions" in manifest["permissions"], manifest["permissions"]
+    assert "tabGroups" in manifest["permissions"], manifest["permissions"]
     assert "const ADAPTER_NAME = `bloodytabs-chromium-extension/${EXTENSION_VERSION}`;" in background
     assert "browser_family: 'chromium'" in background
 
@@ -91,6 +89,7 @@ def main():
     assert gecko.get("id") == "bloodytabs@bloodytabs.dev", gecko
     assert "nativeMessaging" in geo_manifest.get("permissions", []), geo_manifest
     assert "sessions" in geo_manifest.get("permissions", []), geo_manifest
+    assert "tabGroups" in geo_manifest.get("permissions", []), geo_manifest
     assert "const ADAPTER_NAME = `bloodytabs-firefox-adapter/${EXTENSION_VERSION}`;" in geo_background
     assert "browser_family: family" in geo_background
 
@@ -156,6 +155,9 @@ const invalid = [
   {version: 1, request_id: 2, payload: {type: 'create_tab_group', tab_ids: ['t1'], color: 'magenta'}},
   {version: 1, request_id: 2, payload: {type: 'create_tab_group', tab_ids: ['t1'], collapsed: 'no'}},
   {version: 1, request_id: 2, payload: {type: 'create_tab_group', tab_ids: ['t1'], extra: true}},
+  {version: 1, request_id: 2, payload: {type: 'create_tab_group', tab_ids: [1]}},
+  {version: 1, request_id: 2, payload: {type: 'create_tab_group', tab_ids: ['t1'], title: 2}},
+  {version: 1, request_id: 2, payload: {type: 'create_tab_group', tab_ids: ['t1'], title: {nested: true}}},
   {version: 1, request_id: 3, payload: {type: 'update_tab_group', title: 'x'}},
   {version: 1, request_id: 3, payload: {type: 'update_tab_group', group_id: ''}},
   {version: 1, request_id: 3, payload: {type: 'update_tab_group', group_id: 'g1'}},
@@ -163,13 +165,19 @@ const invalid = [
   {version: 1, request_id: 3, payload: {type: 'update_tab_group', group_id: 'g1', title: 5}},
   {version: 1, request_id: 3, payload: {type: 'update_tab_group', group_id: 'g1', color: 'magenta'}},
   {version: 1, request_id: 3, payload: {type: 'update_tab_group', group_id: 'g1', title: 'x', extra: true}},
+  {version: 1, request_id: 3, payload: {type: 'update_tab_group', group_id: 5, title: 'x'}},
+  {version: 1, request_id: 3, payload: {type: 'update_tab_group', group_id: 'g1', collapsed: 'true'}},
   {version: 1, request_id: 4, payload: {type: 'remove_tab_group', group_id: ''}},
   {version: 1, request_id: 4, payload: {type: 'remove_tab_group'}},
+  {version: 1, request_id: 4, payload: {type: 'remove_tab_group', group_id: 'g1', extra: true}},
   {version: 1, request_id: 5, payload: {type: 'add_tabs_to_group', group_id: 'g1', tab_ids: []}},
   {version: 1, request_id: 5, payload: {type: 'add_tabs_to_group', group_id: '', tab_ids: ['t1']}},
   {version: 1, request_id: 5, payload: {type: 'add_tabs_to_group', group_id: 'g1'}},
+  {version: 1, request_id: 5, payload: {type: 'add_tabs_to_group', group_id: 'g1', tab_ids: [null]}},
+  {version: 1, request_id: 5, payload: {type: 'add_tabs_to_group', group_id: 'g1', tab_ids: ['t1'], extra: 1}},
   {version: 1, request_id: 6, payload: {type: 'remove_tabs_from_group', tab_ids: []}},
   {version: 1, request_id: 6, payload: {type: 'remove_tabs_from_group', tab_ids: ['']}},
+  {version: 1, request_id: 6, payload: {type: 'remove_tabs_from_group', tab_ids: ['t1'], extra: true}},
 ];
 for (const message of valid) {
   const result = validateIncoming(message);
@@ -202,7 +210,10 @@ for (const message of invalid) {
             "tab_group_update_title", "tab_group_update_color", "tab_group_collapse",
             "tab_group_expand",
         ):
-            assert f"{cap}: false" in source, (label, cap)
+            assert f"{cap}: groupCapabilities." in source, (label, cap)
+            assert f"{cap}: false" not in source.split("function capabilities()", 1)[1].split("}", 1)[0], (label, cap)
+        for required in ("detectGroupCapabilities", "permissions.contains", "tabGroups", "tabs.group", "tabs.ungroup"):
+            assert required in source, (label, required)
         if node:
             subprocess.run([node, "-e", node_script, path], check=True)
 

@@ -376,8 +376,8 @@ def instrument_extension(src_dir, dest_dir):
         "function connectNative() {\n  if (activeConnection) return;\n  console.log('BT_TRACE connect_native_call');\n  let port;",
     )
     replace_once(
-        "  const conn = { port, sequence: 0 };\n  activeConnection = conn;",
-        "  const conn = { port, sequence: 0 };\n  activeConnection = conn;\n  console.log('BT_TRACE native_port_created');",
+        "  const conn = { port, sequence: 0, lastGroups: new Map(), removedGroups: new Set() };\n  activeConnection = conn;",
+        "  const conn = { port, sequence: 0, lastGroups: new Map(), removedGroups: new Set() };\n  activeConnection = conn;\n  console.log('BT_TRACE native_port_created');",
     )
     replace_once(
         "  port.onMessage.addListener((message) => {\n    enqueue(() => handleNativeMessage(conn, message));",
@@ -388,24 +388,24 @@ def instrument_extension(src_dir, dest_dir):
         "  port.onDisconnect.addListener(() => {\n    console.log('BT_TRACE native_port_disconnect');\n    void chrome.runtime.lastError;",
     )
     replace_once(
-        "async function sendConnected(conn) {\n  const browserId = await getBrowserId();",
-        "async function sendConnected(conn) {\n  console.log('BT_TRACE send_connected_start');\n  const browserId = await getBrowserId();\n  console.log('BT_TRACE browser_id_ready');",
+        "async function sendConnected(conn) {\n  await refreshGroupCapabilities();\n  const browserId = await getBrowserId();",
+        "async function sendConnected(conn) {\n  console.log('BT_TRACE send_connected_start');\n  await refreshGroupCapabilities();\n  const browserId = await getBrowserId();\n  console.log('BT_TRACE browser_id_ready');",
     )
     replace_once(
         "    capabilities: capabilities(),\n  });\n}",
         "    capabilities: capabilities(),\n  });\n  console.log('BT_TRACE browser_connected_posted');\n}",
     )
     replace_once(
-        "async function sendSnapshot(conn, requestId = undefined) {\n  const browserId = await getBrowserId();",
-        "async function sendSnapshot(conn, requestId = undefined) {\n  console.log('BT_TRACE send_snapshot_start');\n  const browserId = await getBrowserId();",
+        "async function sendSnapshot(conn, requestId = undefined) {\n  await ensureGroupCapabilities();\n  const browserId = await getBrowserId();",
+        "async function sendSnapshot(conn, requestId = undefined) {\n  console.log('BT_TRACE send_snapshot_start');\n  await ensureGroupCapabilities();\n  const browserId = await getBrowserId();",
     )
     replace_once(
         "    tabs = await chrome.tabs.query({});",
         "    console.log('BT_TRACE tabs_query_start');\n    tabs = await chrome.tabs.query({});\n    console.log('BT_TRACE tabs_query_done');",
     )
     replace_once(
-        "  postEnvelope(conn, { type: 'tab_snapshot', tabs: mapped }, requestId);",
-        "  postEnvelope(conn, { type: 'tab_snapshot', tabs: mapped }, requestId);\n  console.log('BT_TRACE tab_snapshot_posted');",
+        "  postEnvelope(conn, payload, requestId);",
+        "  postEnvelope(conn, payload, requestId);\n  console.log('BT_TRACE tab_snapshot_posted');",
     )
     replace_once(
         "  if (type === 'client_hello') {\n    await sendSnapshot(conn);",

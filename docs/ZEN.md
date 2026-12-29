@@ -1,7 +1,8 @@
 # Zen Browser Compatibility
 
 Zen Browser 1.28b (based on Gecko 162.0.2) is supported by the same thin
-`adapters/firefox/` extension and `bloodytabs-host` native host as Firefox. The
+`adapters/firefox/` extension (version `0.2.0`) and `bloodytabs-host` native
+host as Firefox. The
 adapter detects Zen through `runtime.getBrowserInfo().zen`, reports
 `browser_family: "zen"` and `browser_name: "Zen Browser"`, and keeps the
 browser-neutral protocol unchanged.
@@ -9,7 +10,8 @@ browser-neutral protocol unchanged.
 ## Verified locally
 
 Verified with real headless Zen 1.28b using
-`python3 tests/integration/gecko_adapter_smoke.py zen`:
+`python3 tests/integration/gecko_adapter_smoke.py zen` and
+`python3 tests/integration/native_group_gecko_smoke.py zen`:
 
 - temporary unpacked extension installation through Marionette;
 - native messaging host resolution through `$HOME/.mozilla/native-messaging-hosts`
@@ -19,7 +21,16 @@ Verified with real headless Zen 1.28b using
 - initial/empty snapshot handling and subsequent tab snapshots;
 - real tab creation/update events and `tab_created`/`tab_updated` delivery;
 - correlated `request_snapshot`;
-- `set_pinned` command/response plus `tab_pinned` event.
+- `set_pinned` command/response plus `tab_pinned` event;
+- with the `tabGroups` manifest permission: all ten native group capabilities
+  true and real same-window group create/update(title/color/collapse/expand)/
+  add-tabs/remove-tabs/remove-group, authoritative snapshots, Gecko ordering
+  (`tab_group_created` before membership, intermediate metadata updates
+  converging), stale group/tab errors, cross-window create/add rejection,
+  member closure, disconnect/reconnect, and duplicate/same-value handling;
+- without `tabGroups`: membership/create/add-tabs/remove-tabs remain true and
+  metadata/remove/update flags false, with snapshots omitting `groups` and
+  metadata commands rejected explicitly.
 
 ## Experimental differences and gaps
 
@@ -38,12 +49,29 @@ window-sync/workspace model:
   `zen-empty-tab` exists, and exposed tab indices can start at 1 due to that
   hidden slot. The adapter handles zero/empty snapshots and preserves reported
   indices rather than assuming index 0 exists.
-- Zen can emit `onUpdated` for `tabId: -1`; invalid IDs are ignored.
+- Zen can emit `onUpdated` for `tabId: -1`; invalid/negative tab IDs are now
+  ignored by the shared adapter (verified by `native_group_gecko_smoke.py zen`).
+- Native group workspace behavior (Milestone 12 Phase 3 investigation): in a
+  single window, grouping itself did not cause unexpected tab movement or
+  duplicate creation, and all five group commands work. However, opening an
+  additional Zen window while a workspace has an active group mirrors grouped
+  tabs and group metadata into the new window, exposing the **same raw group ID
+  in multiple windows**. Because the v1 protocol/group command identity is
+  browser-instance-scoped (not window-scoped), this mirrored duplicate cannot
+  be represented distinctly; the adapter passes actual browser state through
+  and does not fabricate dedupe/window-scoped IDs or silently move tabs.
+  Cross-window group commands are rejected before browser APIs (same as
+  Firefox). Zen group metadata removal can also lag tab ungrouping slightly;
+  the adapter relies on authoritative events/snapshots. This remains an
+  explicit unsupported/experimental workspace behavior under BUG-056; use
+  `zen.window-sync.enabled=false` when deterministic per-window/group behavior
+  is required. Do not interpret Firefox tests as proof of Zen workspace parity.
 - `runtime.getBrowserInfo()` reports `name: "Firefox"` and normal Gecko version
   values; only the `zen` property identifies Zen, so the adapter never guesses
   from UA or name.
-- Workspace/container interactions beyond the basic verified path above were
-  not exhaustively verified in this environment. They remain an explicit
+- Workspace/container interactions beyond the verified same-window native
+  group path and the reproduced window-sync mirroring behavior above were not
+  exhaustively verified in this environment. They remain an explicit
   compatibility gap rather than claimed support.
 
 ## Installation
@@ -60,4 +88,8 @@ For Firefox release builds, extension installation requires a signed XPI.
 Zen accepts unsigned permanent XPI only when `xpinstall.signatures.required` is
 set to `false`; the default remains `true`, so a signed XPI is the safe
 distribution path. Development smoke tests install the unpacked extension
-temporarily through Marionette.
+temporarily through Marionette. The shared manifest (version `0.2.0`) requests
+`tabGroups`; after updating an existing Firefox/Zen extension, reinstall/reload
+the extension so the new permission/API is visible—updating only the native
+host does not reload the extension. Without `tabGroups`, membership-based group
+commands still work while metadata/update/remove are reported unsupported.

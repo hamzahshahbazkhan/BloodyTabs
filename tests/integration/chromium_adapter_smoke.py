@@ -367,10 +367,14 @@ def main():
             lambda msgs, _: any(m.get("payload", {}).get("type") == "browser_connected" for m in msgs),
             label="browser_connected",
         )
-        tui.wait_for(
-            lambda msgs, _: any(m.get("payload", {}).get("type") == "tab_snapshot" for m in msgs),
+        initial_snapshot_message = tui.wait_for(
+            lambda msgs, _: next(
+                (m for m in msgs if m.get("payload", {}).get("type") == "tab_snapshot"),
+                None,
+            ),
             label="initial tab_snapshot",
         )
+        assert initial_snapshot_message["payload"].get("groups") == [], initial_snapshot_message
         print("chromium: browser_connected and initial snapshot received")
 
         for _ in range(80):
@@ -429,6 +433,13 @@ def main():
         assert caps["payload"]["capabilities"]["tab_events"] is True
         assert caps["payload"]["capabilities"]["resource_metrics"] is False
         assert caps["payload"]["capabilities"]["host_metrics"] is True
+        for flag in (
+            "tab_group_membership", "tab_group_metadata", "tab_group_create",
+            "tab_group_remove", "tab_group_add_tabs", "tab_group_remove_tabs",
+            "tab_group_update_title", "tab_group_update_color", "tab_group_collapse",
+            "tab_group_expand",
+        ):
+            assert caps["payload"]["capabilities"].get(flag) is True, (flag, caps)
 
         tui.send({
             "version": 1,

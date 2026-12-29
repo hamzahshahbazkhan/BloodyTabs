@@ -9,12 +9,12 @@ separate protocol or extension implementations.
 
 | Browser | Verified version | Status |
 | --- | --- | --- |
-| Mozilla Firefox | 162.0.2 (Gecko 162.0.2, Linux x86-64) | Supported; verified with real headless Firefox |
-| Mozilla Zen Browser | 1.28b (Gecko 162.0.2, Linux x86-64) | Verified basic adapter path; **experimental** for default window-sync/workspace behavior — see `docs/ZEN.md` |
+| Mozilla Firefox | 162.0.2 (Gecko 162.0.2, Linux x86-64) | Supported; verified with real headless Firefox including native tab groups |
+| Mozilla Zen Browser | 1.28b (Gecko 162.0.2, Linux x86-64) | Verified basic + single-window native group path; **experimental** for default window-sync/workspace mirroring — see `docs/ZEN.md` |
 
 Real verification is performed by `tests/integration/gecko_adapter_smoke.py`
-using a temporary profile and temporary `HOME`, installing the unpacked
-extension through Marionette (no `geckodriver`, `web-ext`, or external Python
+and `tests/integration/native_group_gecko_smoke.py` using a temporary profile
+and temporary `HOME`, installing the unpacked extension through Marionette (no `geckodriver`, `web-ext`, or external Python
 packages required), and connecting the real `bloodytabs-host` binary to a fake
 TUI Unix socket.
 
@@ -33,7 +33,7 @@ The adapter reports:
 - `browser_family`: `firefox` or `zen`
 - `browser_name`: `Firefox` or `Zen Browser`
 - `browser_id`: `<family>-<profile-scoped UUID>`
-- `adapter_name`: `bloodytabs-firefox-adapter/0.1.0`
+- `adapter_name`: `bloodytabs-firefox-adapter/0.2.0`
 
 The profile-scoped UUID is persisted in `browser.storage.local`, and tab/window
 IDs are prefixed with the browser-instance ID (`<browser_id>:tab:<id>`,
@@ -48,7 +48,9 @@ IDs are prefixed with the browser-instance ID (`<browser_id>:tab:<id>`,
 - `browser_specific_settings.gecko.id` is fixed to
   `bloodytabs@bloodytabs.dev`, required for native-messaging allow-list matching
   and stable storage identity.
-- Permissions: `tabs`, `nativeMessaging`, `storage`, `alarms`, `sessions`.
+- Permissions: `tabs`, `tabGroups`, `nativeMessaging`, `storage`, `alarms`,
+  `sessions`. `tabGroups` is required for native group metadata/updates/events;
+  existing permissions and background.scripts remain unchanged.
 - No content scripts or host permissions are required; no page content is read
   or injected.
 
@@ -123,6 +125,24 @@ connect concurrently alongside Chromium profiles.
   process-tree metrics for its parent browser process.
 - `browser.runtime.Port` on Gecko has `onDisconnect` but no `onError`; the
   adapter treats disconnect as failure and reconnects via timer/alarm.
+- Native tab groups (Milestone 12 Phase 3): snapshots include scoped
+  `Tab.group_id` membership and `groups` only when metadata capability is
+  available (`groups: []` for authoritative empty; omitted when metadata is
+  unavailable/query fails). `tabGroups.onCreated/onUpdated/onRemoved` and
+  `tabs.onUpdated` `groupId` changes map to group/membership protocol events;
+  Gecko emits `tab_group_created` before membership updates and multiple
+  intermediate metadata states, all forwarded in order and converged by core.
+  All five commands validate same-window requests, create groups with explicit
+  validated `windowId`, update only requested fields, and remove groups by
+  ungrouping current members while keeping tabs open (no `tabGroups.remove`).
+  Group removal metadata can lag tab ungroup events, especially on Zen; the
+  adapter relies on authoritative events rather than fabricating membership.
+  `onRemoved` callback argument shape is accepted as either numeric ID or group
+  object (verified Gecko 162/Zen pass an object). Without `tabGroups`,
+  membership/create/add/remove-tabs remain available and metadata/update/remove
+  report `unsupported_capability`. Verified capability matrix and event/command
+  details are in `docs/NATIVE_GROUPS.md`; `native_group_gecko_smoke.py` covers
+  Firefox and Zen separately (Zen workspace mirroring remains BUG-056).
 
 ## Known limitations
 
@@ -147,6 +167,8 @@ blood build bloodytabs.host.main -o bloodytabs-host
 python3 tests/integration/protocol_compat_smoke.py
 python3 tests/integration/gecko_adapter_smoke.py firefox
 python3 tests/integration/gecko_adapter_smoke.py zen
+python3 tests/integration/native_group_gecko_smoke.py firefox
+python3 tests/integration/native_group_gecko_smoke.py zen
 python3 tests/integration/multi_browser_worker_smoke.py
 ```
 

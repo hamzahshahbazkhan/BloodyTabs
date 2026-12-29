@@ -94,6 +94,7 @@ python3 tests/integration/performance_audit.py
 python3 tests/integration/performance_ipc_audit.py
 python3 tests/integration/performance_memory_audit.py
 python3 tests/integration/performance_host_audit.py ./bloodytabs-host
+python3 tests/integration/native_group_performance_smoke.py
 ```
 
 ## Local real-Chromium integration tests (Linux)
@@ -105,6 +106,7 @@ personal browser profile.
 
 ```sh
 python3 tests/integration/chromium_adapter_smoke.py ./bloodytabs-host
+python3 tests/integration/native_group_chromium_smoke.py ./bloodytabs-host
 python3 tests/integration/multi_chromium_profiles_smoke.py
 python3 tests/integration/stabilization_chromium_smoke.py ./bloodytabs-host
 python3 tests/integration/external_discard_wake_chromium_smoke.py ./bloodytabs-host
@@ -152,12 +154,19 @@ They never touch personal browser profiles or `~/.mozilla`.
 ```sh
 python3 tests/integration/gecko_adapter_smoke.py firefox
 python3 tests/integration/gecko_adapter_smoke.py zen
+python3 tests/integration/native_group_gecko_smoke.py firefox
+python3 tests/integration/native_group_gecko_smoke.py zen
 python3 tests/integration/multi_browser_worker_smoke.py
 ```
 
 `gecko_adapter_smoke.py` verifies real `browser_connected` family/ID/
 capabilities, initial and correlated snapshots, real tab creation/update,
-`set_pinned` command/response and `tab_pinned` event. Zen's verified path and
+`set_pinned` command/response and `tab_pinned` event. `native_group_gecko_smoke.py`
+verifies real native group capability detection (with and without `tabGroups`),
+snapshots, event ordering/intermediate updates, all five group commands,
+cross-window rejection, stale IDs, closures, reconnect, and Zen workspace
+mirroring observations; `native_group_chromium_smoke.py` covers the equivalent
+Chromium behavior plus multi-profile isolation. Zen's verified path and
 experimental window-sync caveats are documented in `docs/ZEN.md` and BUGS.md
 (BUG-056). `multi_browser_worker_smoke.py` drives the real TUI in `--multi`
 mode with two concurrent fake native-host bridge connections and verifies
@@ -177,6 +186,7 @@ environment in `docs/PERFORMANCE.md`; do not invent measurements.
 ```sh
 python3 tests/integration/performance_baseline.py
 METRICS_TEST_INTERVAL_MS=2000 python3 tests/integration/chromium_metrics_smoke.py
+python3 tests/integration/native_group_performance_smoke.py
 ```
 
 ## Manual PTY / application checks

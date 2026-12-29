@@ -170,7 +170,7 @@ def main():
         caps = connected["payload"]["capabilities"]
         assert caps["resource_metrics"] is False, caps
         assert caps["host_metrics"] is True, caps
-        assert connected["payload"]["adapter_name"] == "bloodytabs-chromium-extension/0.4.1", connected
+        assert connected["payload"]["adapter_name"] == "bloodytabs-chromium-extension/0.5.0", connected
         tui.wait_for(
             lambda msgs, _: any(m.get("payload", {}).get("type") == "tab_snapshot" for m in msgs),
             label="initial tab snapshot",

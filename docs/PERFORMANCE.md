@@ -1963,3 +1963,112 @@ construction; metadata updates do not rebuild tab rows/visible state and remain
 tens of microseconds even at 5,000 tabs/500 groups. Group-filter search
 operates on cached row membership/search text without group-title rescans, and
 unchanged flat-mode paths retain existing behavior.
+
+## Milestone 12 Phase 3 real native group adapter measurements
+
+Measured on 2026-12-30 on the same Arch Linux test host (Chromium
+159.0.8154.112, Firefox/Zen adapter unchanged for this audit) with the release
+Blood core benchmarks and the measurement-only harness:
+
+```sh
+python3 tests/integration/native_group_performance_smoke.py
+blood test --release -k "native group snapshot update membership and search latency" --show-output
+blood test --release -k "snapshot and event reconciliation latency for large tab collections" --show-output
+blood test --release -k "multi browser snapshot event filter and tree latency" --show-output
+```
+
+The real-browser harness launches fresh temporary Chromium profiles, registers
+the unpacked extension/native host against a fake TUI socket with receipt
+timestamps, and measures actual browser+host protocol round trips. It asserts
+functional correctness only; values below are representative measurements, not
+thresholds. No polling loop was added: event listeners drive group updates and
+snapshot requests are explicit. The adapter has no periodic group timers; only
+the existing disconnect fallback timer/alarm remains.
+
+### Real Chromium startup with/without `tabGroups` permission
+
+| Startup measurement (median of 3 fresh profiles) | With `tabGroups` + group listeners | Without `tabGroups` |
+| --- | ---: | ---: |
+| Chromium launch → `browser_connected` | 350.5 ms | 335.4 ms |
+| Chromium launch → initial `tab_snapshot` | 351.8 ms | 336.2 ms |
+
+The added permission/listeners are within normal Chromium launch variance
+(~15 ms median difference on this run; individual runs 346–370 ms with and
+331–357 ms without). Cold launch remains dominated by Chromium process/extension
+startup, consistent with the M9.5 cold launch ~420 ms baseline; no startup
+regression is claimed or observed in the measured range. Re-running the existing
+`startup_latency_audit.py --suite real --real-tabs 0 --repeats 2` with the new
+manifest/extension measured cold TUI-first first-populated frame 378.1 ms
+(extension script start 360.4 ms; native host 370.9 ms) and warm browser-first/
+repeated frames ~22.2–22.7 ms, within normal variance of the M9.5 recorded
+444.9 ms cold / ~20–32 ms warm after-optimization ranges.
+
+### Real Chromium 100-tab / 10-group workload
+
+Workload: 100 loaded real tabs in one Chromium window, grouped into 10 native
+groups of 10 tabs with titles/colors; all timings are client-send to message
+receipt including native host and extension processing. Percentiles are from
+20 snapshot samples / 10 update samples / 5 authoritative membership cycles.
+
+| Measurement | Median | p95 | Max |
+| --- | ---: | ---: | ---: |
+| Empty snapshot round trip (0 tabs, 0 groups) | 1.50 ms | 3.30 ms | 6.82 ms |
+| Snapshot round trip (100 tabs, 10 groups) | 7.74 ms | 10.19 ms | 11.44 ms |
+| `create_tab_group` command response (10 groups) | 24.22 ms | 37.58 ms | 37.58 ms |
+| `update_tab_group` command response | 2.53 ms | 8.04 ms | 8.04 ms |
+| `update_tab_group` authoritative metadata event | 2.64 ms | 8.16 ms | 8.16 ms |
+| `add_tabs_to_group` command response | 12.38 ms | 12.72 ms | 12.72 ms |
+| `add_tabs_to_group` authoritative membership event | 12.42 ms | 12.87 ms | 12.87 ms |
+| `remove_tabs_from_group` command response | 3.35 ms | 3.61 ms | 3.61 ms |
+| `remove_tabs_from_group` authoritative membership event | 3.47 ms | 3.65 ms | 3.65 ms |
+| `remove_tab_group` command response (10-tab 9-member group) | 26.09 ms | — | — |
+| `remove_tab_group` authoritative removal event | 26.75 ms | — | — |
+
+Create/remove group include Chromium grouping/ungrouping multiple tabs and
+metadata/event work; update and single-tab membership operations are a few to
+~12 ms including browser IPC. Snapshot latency with 100 tabs/10 groups includes
+`tabs.query` + `tabGroups.query` + protocol encode/decode and remains far below
+event-loop budgets. The 1,000-tab/50-group and 5,000-tab/500-group real-browser
+page workloads were not created in headless Chromium on this 7.5 GiB host;
+those shapes are covered by the Phase 2 release core benchmark below.
+
+### Idle CPU, protocol wakeups and reconnect
+
+| Measurement | Empty browser (1 initial tab) | 100-tab/10-group browser |
+| --- | ---: | ---: |
+| Protocol messages on idle TUI connection (2–3 s sample) | 0 | 0 |
+| Native host CPU | 0.00% (0 ticks) | 0.00% (0 ticks) |
+| Whole Chromium process-tree CPU | 7.50% of one core | 24.33% of one core |
+
+The whole-Chromium-tree figure includes headless renderer/compositor/background
+processes for open pages, not extension protocol work; the native host
+observed zero idle ticks and no protocol messages/polling in both runs. No
+per-tab CPU/memory metric was added or fabricated.
+
+| Reconnect measurement (with 10 active groups, 100 grouped tabs) | Result |
+| --- | ---: |
+| Host/TUI socket reconnect detected | 0.4–0.5 ms |
+| Fresh authoritative snapshot with all groups after reconnect | 8.5–9.8 ms |
+
+Reconnect snapshots restore group metadata/membership through the normal
+scoped snapshot path; browser-extension reconnect fallback timers remain
+disconnect-only.
+
+### Comparison with Phase 2 and M9 baselines
+
+Fresh release core benchmarks on the same session:
+
+- `BENCH native_groups tabs=1000 groups=50 initial_snapshot_us=4188 unchanged_snapshot_us=894 metadata_update_us=37 membership_update_us=4 group_search_us=92 flat_search_us=714`
+- `BENCH native_groups tabs=5000 groups=500 initial_snapshot_us=19301 unchanged_snapshot_us=3416 metadata_update_us=59 membership_update_us=6 group_search_us=286 flat_search_us=1272`
+- `BENCH snapshot_tabs=1000 snapshot_us=203 tab_event_us=1`
+- `BENCH multi_tabs=100/1000/5000 snapshot_us=60/512/3358 event_us=3/17/76`
+
+Phase 2 had recorded `native_groups` 1,000-tab initial 1.80 ms / unchanged
+0.42 ms / metadata update 13 µs / membership update 2 µs / group search 38 µs
+and 5,000-tab 9.80 ms / 3.10 ms / 35 µs / 5 µs / 0.18 ms; the fresh rerun
+varies upward roughly 1.8–2.3× on this shared host while the flat path measured
+203 µs snapshot / 1 µs tab event (vs recorded 227 µs / 1 µs). Phase 3 changed
+only the adapters, not the core hot paths; the structural guarantees remain:
+unchanged snapshots/metadata updates do not rebuild unrelated tab rows, group
+searches use cached row metadata, and real extension snapshot latency remains
+governed by browser API/IPC rather than core row rebuilds.

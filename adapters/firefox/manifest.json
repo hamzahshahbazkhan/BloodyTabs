@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "BloodyTabs Firefox/Zen Adapter",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Thin Firefox and Zen Browser tab adapter for BloodyTabs.",
   "browser_specific_settings": {
     "gecko": {
@@ -11,6 +11,7 @@
   },
   "permissions": [
     "tabs",
+    "tabGroups",
     "nativeMessaging",
     "storage",
     "alarms",

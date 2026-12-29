@@ -263,7 +263,7 @@ test "protocol browser_family round trips and legacy fallback infers families" {
         payload: .BrowserConnected {
             browser_id: "ff-1"
             browser_name: "Firefox"
-            adapter_name: "bloodytabs-firefox-adapter/0.1.0"
+            adapter_name: "bloodytabs-firefox-adapter/0.2.0"
             browser_family: .Some("firefox")
             capabilities: Capabilities.full()
         }

@@ -167,7 +167,7 @@ def main():
             ),
             label="browser_connected",
         )
-        assert connected["payload"]["adapter_name"] == "bloodytabs-chromium-extension/0.4.1", connected
+        assert connected["payload"]["adapter_name"] == "bloodytabs-chromium-extension/0.5.0", connected
 
         # --- Active/focused tab externally discarded (the failing wake case) --------
         local_id = sw_eval(

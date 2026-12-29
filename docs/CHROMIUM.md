@@ -1,4 +1,4 @@
-# BloodyTabs Chromium Integration (Milestones 3–7)
+# BloodyTabs Chromium Integration (Milestones 3–7, 12)
 
 Chromium support is a thin Manifest V3 extension plus the Blood native-messaging
 host. The Blood TUI remains the primary application; the extension only maps
@@ -23,6 +23,8 @@ Run integration harnesses:
 python3 tests/integration/native_host_pipe_smoke.py ./bloodytabs-host
 python3 tests/integration/protocol_compat_smoke.py
 python3 tests/integration/chromium_adapter_smoke.py ./bloodytabs-host
+python3 tests/integration/native_group_chromium_smoke.py ./bloodytabs-host
+python3 tests/integration/native_group_performance_smoke.py
 python3 tests/integration/external_discard_wake_chromium_smoke.py ./bloodytabs-host
 python3 tests/integration/sort_timestamps_chromium_smoke.py ./bloodytabs-host
 python3 tests/integration/chromium_metrics_smoke.py ./bloodytabs-host
@@ -102,10 +104,11 @@ chmod 0644 "${XDG_CONFIG_HOME:-$HOME/.config}/chromium/NativeMessagingHosts/com.
 6. Restart Chromium if the native host manifest was installed after Chromium
    started, or simply let the adapter reconnect.
 
-Verify the loaded extension card shows version **0.4.1** and its details list
-the permissions `tabs`, `nativeMessaging`, `storage`, `alarms`, and `sessions`
-(for undo/restore of closed tabs). It injects no content scripts and defines no
-browser UI.
+Verify the loaded extension card shows version **0.5.0** and its details list
+the permissions `tabs`, `tabGroups`, `nativeMessaging`, `storage`, `alarms`,
+and `sessions` (for undo/restore of closed tabs). `tabGroups` is required for
+native group metadata/updates/events; no unrelated permissions, host
+permissions, content scripts or browser UI are added.
 
 > **Important: reload unpacked extensions after every extension change.**
 > Chromium caches an unpacked extension's service-worker script and manifest
@@ -114,8 +117,11 @@ browser UI.
 > `adapters/chromium`. After editing `background.js`, `manifest.json`, or
 > pulling a new revision, open `chrome://extensions`, find **BloodyTabs
 > Chromium Adapter**, click **Reload**, and confirm the version/status. If the
-> version still shows an older value or `sessions` is missing from permissions,
-> remove the unpacked extension and load it again.
+> version still shows an older value, `sessions` is missing, or `tabGroups` is
+> missing from permissions, remove the unpacked extension and load it again (or
+> restart Chromium/profile after reload). `tabGroups` is a required permission,
+> so an already-loaded older extension without it will report metadata/update/
+> removal group capabilities false and omit `groups` until reloaded.
 >
 > `./scripts/install-chromium-host.sh` updates only the native-host manifest;
 > it does not reload the extension. The native host executable is launched per
@@ -261,12 +267,23 @@ and awaits correlated responses plus authoritative events or snapshots:
   discard ID replacement is remapped through `tab_replaced`, and pin/unpin works
   on the replacement ID.
 - Undo and New Window are capability-gated (`restore_closed`,
-  `move_tab_to_new_window`). Extension 0.4.1 checks the live `chrome.sessions`
-  and `chrome.windows.create` APIs before advertising them, so an outdated
-  manifest fails honestly rather than claiming support. The move picker hides
-  `New Window` when the connected adapter lacks that capability.
+  `move_tab_to_new_window`). Extension 0.5.0 checks the live `chrome.sessions`,
+  `chrome.windows.create` and native group APIs before advertising them, so an
+  outdated manifest fails honestly rather than claiming support. The move
+  picker hides `New Window` when the connected adapter lacks that capability.
+- Native tab group support (Milestone 12 Phase 3): `tabGroups` permission plus
+  runtime detection of all ten independent group capabilities; scoped group
+  metadata/tab membership snapshots; `tabGroups.onCreated/onUpdated/onRemoved`
+  and `tabs.onUpdated` `groupId` mapping; all five group commands with same-
+  window validation, immediate revalidation, explicit validated `windowId` on
+  create, metadata field gating, remove-by-ungroup (tabs stay open) and
+  structured stale/unsupported errors. Without `tabGroups`, membership-based
+  create/add/remove-tabs still work while metadata/update/remove return
+  `unsupported_capability`. See `docs/NATIVE_GROUPS.md` for the verified
+  Chromium 159 matrix/ordering and reload requirements. The Native Groups TUI
+  remains Phase 4 (no group keybindings/overlays yet).
 - The extension identifies itself as
-  `bloodytabs-chromium-extension/0.4.1`; unknown payload types return a
+  `bloodytabs-chromium-extension/0.5.0`; unknown payload types return a
   structured `unknown_message_type` error naming the offending type instead of
   a bare "unknown payload type".
 - BUG-008 workspace focus: only Chromium window focus is implemented; workspace
@@ -277,8 +294,8 @@ and awaits correlated responses plus authoritative events or snapshots:
 Run these checks if a feature appears to fail in your normal Chromium profile:
 
 1. Open `chrome://extensions` and inspect **BloodyTabs Chromium Adapter**.
-   - Expected version: `0.4.1` (or newer).
-   - Expected permissions include `sessions`.
+   - Expected version: `0.5.0` (or newer).
+   - Expected permissions include `sessions` and `tabGroups`.
    - Expected source path: `/home/friday/Projects/BloodyTabs/adapters/chromium`.
 2. Click **Reload** on the extension card. Reload the TUI (`q`, then restart
    `./bloodytabs --chromium`) so it reconnects and receives fresh capabilities.
@@ -287,11 +304,11 @@ Run these checks if a feature appears to fail in your normal Chromium profile:
 4. Confirm the TUI is not linked to an old running process: close old
    `bloodytabs --chromium` sessions and start one fresh session.
 
-| Symptom in old loaded extension (0.1.0 / pre-Milestone 4) | Missing behavior | Fix in repository/extension 0.4.1 |
+| Symptom in old loaded extension (0.1.0 / pre-Milestone 4) | Missing behavior | Fix in repository/extension 0.4.1+ (current 0.5.0) |
 | --- | --- | --- |
-| `s` does not make a tab sleep; after discarding, pin/unpin says tab no longer exists | Older loaded extension did not emit `tab_replaced` when Chromium replaced the tab ID during discard; TUI kept the stale ID | 0.4.1 emits `tab_replaced`, verifies discarded state, and Blood remaps pending/selection/mark IDs |
-| `u` says the browser does not support restoring closed tabs | `restore_closed` capability and `sessions` permission absent | Manifest requests `sessions`; 0.4.1 advertises `restore_closed` only when the API is actually available |
-| `m` → New Window shows unknown payload type | Old extension did not recognize `move_tab_to_new_window` | 0.4.1 handles it; new `move_tab_to_new_window` capability gates the picker option for older adapters |
+| `s` does not make a tab sleep; after discarding, pin/unpin says tab no longer exists | Older loaded extension did not emit `tab_replaced` when Chromium replaced the tab ID during discard; TUI kept the stale ID | 0.4.1+ emits `tab_replaced`, verifies discarded state, and Blood remaps pending/selection/mark IDs |
+| `u` says the browser does not support restoring closed tabs | `restore_closed` capability and `sessions` permission absent | Manifest requests `sessions`; 0.4.1+ advertises `restore_closed` only when the API is actually available |
+| `m` → New Window shows unknown payload type | Old extension did not recognize `move_tab_to_new_window` | 0.4.1+ handles it; new `move_tab_to_new_window` capability gates the picker option for older adapters |
 | `changeInfo` / protocol errors were vague | Unknown types reported without the type name; host dropped rejected browser frames without telling TUI | Extension error names the payload type; host forwards rejected browser frames to both browser and TUI; connection remains usable |
 
 Real-Chromium verification should always be done in a clean temporary profile
@@ -431,11 +448,12 @@ Blood TUI process: bloodytabs --chromium
 - Capturing tab lifecycle events is done with the `tabs` API (`onUpdated`,
   `onCreated`, `onRemoved`, `onActivated`, `onMoved`, `onAttached`, and
   `windows.onFocusChanged`); no page content is read or injected.
-- Verified on Arch Linux x86-64 Chromium 159.0.8154.112 with extension 0.4.1
+- Verified on Arch Linux x86-64 Chromium 159.0.8154.112 with extension 0.5.0
   in clean temporary profiles, including real discard state
   (pinned/unpinned), tab-ID replacement, same-window reorder, new-window move,
-  `sessions.restore` undo (tab and multi-tab window metadata), and peer-index
-  reconciliation after middle tab insertion/close. Milestone 6.1 additionally
+  `sessions.restore` undo (tab and multi-tab window metadata), peer-index
+  reconciliation after middle tab insertion/close, and native group
+  permissions/capabilities/snapshots/events/commands/error paths (`0.5.0`). Milestone 6.1 additionally
   verified that the user's long-running Chromium had cached an earlier
   extension build; see `BUGS.md` BUG-013 for that evidence and BUG-015..027 for
   the follow-up audits and race/lifecycle fixes.

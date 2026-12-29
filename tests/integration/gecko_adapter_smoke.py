@@ -268,6 +268,13 @@ def run_smoke(browser_bin, expected_family):
         assert caps.get("tab_events") and caps.get("tab_snapshot"), caps
         assert caps.get("pin_tab") and caps.get("discard_tab") and caps.get("restore_closed"), caps
         assert caps.get("resource_metrics") is False, caps
+        for flag in (
+            "tab_group_membership", "tab_group_metadata", "tab_group_create",
+            "tab_group_remove", "tab_group_add_tabs", "tab_group_remove_tabs",
+            "tab_group_update_title", "tab_group_update_color", "tab_group_collapse",
+            "tab_group_expand",
+        ):
+            assert caps.get(flag) is True, (flag, caps)
 
         snapshot = tui.wait_for(
             lambda msgs: next(
@@ -276,6 +283,7 @@ def run_smoke(browser_bin, expected_family):
             ),
             label="initial tab_snapshot",
         )
+        assert snapshot["payload"].get("groups") == [], snapshot
         initial_tabs = snapshot["payload"].get("tabs", [])
         for tab in initial_tabs:
             assert tab["id"].startswith(payload["browser_id"] + ":tab:"), tab

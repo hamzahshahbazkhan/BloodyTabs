@@ -1740,7 +1740,7 @@ actual browser-specific differences rather than assuming identical APIs.
 
 # Milestone 12 — Native Browser Tab Groups
 
-**Status: IN PROGRESS (Phase 1 protocol contracts and Phase 2 core/mock complete; Phase 3 adapters and Phase 4 Native Groups TUI pending)**
+**Status: IN PROGRESS (Phases 1–3 complete: protocol, core/mock, and real Chromium/Firefox/Zen adapters; Phase 4 Native Groups TUI pending)**
 
 ### Objective
 
@@ -1765,8 +1765,8 @@ them distinct from BloodyTabs' virtual Domain Tree (Milestone 10).
 ### Progress
 
 - [x] Phase 1 protocol/domain contracts (`NativeTabGroup`, palette, `Tab.group_id`, capability flags, group events/commands/errors, strict Blood + JS validation).
-- [x] Phase 2 core/mock: browser-scoped state and reconciliation, pending group operations, capability gating, deterministic mock Chromium/Gecko behavior, group search filters, tests/benchmarks/docs. Real adapters still report group capabilities false.
-- [ ] Phase 3 real Chromium/Firefox/Zen adapter group API/detection/integration.
+- [x] Phase 2 core/mock: browser-scoped state and reconciliation, pending group operations, capability gating, deterministic mock Chromium/Gecko behavior, group search filters, tests/benchmarks/docs. (Real adapter implementation completed in Phase 3 below.)
+- [x] Phase 3 real Chromium/Firefox/Zen adapters: `tabGroups` permission + runtime capability detection (permission/no-permission verified), scoped metadata/membership snapshots, event mapping/ordering/intermediate convergence, all five commands with same-window validation/revalidation, structured error mapping and strict validation, real integration/performance harnesses, installation/compatibility docs. Verified on Chromium 159.0.8154.112, Firefox 162.0.2 and Zen 1.28b; Zen workspace mirroring remains experimental/BUG-056.
 - [ ] Phase 4 Native Groups TUI.
 
 ### Completion criteria

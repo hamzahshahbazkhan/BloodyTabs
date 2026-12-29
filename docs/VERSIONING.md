@@ -4,9 +4,12 @@
 
 - **BloodyTabs application package:** `0.1.0` (`package.blood`; also printed by
   `./bloodytabs --help`). No tagged release exists yet.
-- **Chromium extension:** `0.4.1` (`adapters/chromium/manifest.json` and
+- **Chromium extension:** `0.5.0` (`adapters/chromium/manifest.json` and
   `EXTENSION_VERSION` in `adapters/chromium/background.js`; adapter identity is
-  `bloodytabs-chromium-extension/0.4.1`).
+  `bloodytabs-chromium-extension/0.5.0`).
+- **Firefox/Zen adapter:** `0.2.0` (`adapters/firefox/manifest.json` and
+  `EXTENSION_VERSION` in `adapters/firefox/background.js`; adapter identity is
+  `bloodytabs-firefox-adapter/0.2.0`).
 - **Browser protocol:** v1 (`PROTOCOL_VERSION = 1`). Additive compatible changes
   have kept protocol v1 so far.
 - **Blood toolchain pin:** `0.0.23` (`package.blood`), validated by
@@ -47,8 +50,9 @@ Use `MAJOR.MINOR.PATCH`:
 
 - Each browser adapter has its own SemVer matching its manifest/adapter
   identifier. Any extension/adapter code or capability change updates that
-  adapter's version (for example `0.4.0 -> 0.4.1` for the external discard wake
-  fix) and is documented in `CHANGELOG.md` and `docs/CHROMIUM.md`.
+  adapter's version (for example `0.4.1 -> 0.5.0` for native tab group
+  permissions/APIs on Chromium, and `0.1.0 -> 0.2.0` on shared Firefox/Zen)
+  and is documented in `CHANGELOG.md` and `docs/CHROMIUM.md`/`docs/FIREFOX.md`.
 - Application releases should state tested adapter/protocol versions in release
   notes.
 

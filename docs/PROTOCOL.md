@@ -121,7 +121,7 @@ restored tabs (new IDs after restoration); `window_id` is optional. The field
 is optional for backwards compatibility: older adapters that omit it still
 decode, and the TUI falls back to accepting their correlated success response
 without using unrelated `tab_created` events as proof. Because the v1 decoder
-rejects unknown fields, extension 0.4.1 changes should be deployed together
+rejects unknown fields, extension 0.5.0 changes should be deployed together
 with the matching updated TUI/host binaries. When metadata is present,
 the TUI waits until every reported restored tab ID is observed through
 `tab_created` or is present in an authoritative snapshot before confirming the
@@ -158,9 +158,30 @@ and strict decoders remain synchronized with Blood.
 - Structural validation requires non-empty IDs/arrays, valid colors, at least
   one field on `update_tab_group`, and rejects unknown fields at every level.
 
-The Phase 1 contracts are present in Blood and both JavaScript validators;
-browser adapter group capabilities remain `false` until later Milestone 12
-phases implement group operations.
+The Phase 1 contracts are present in Blood and both JavaScript validators.
+Milestone 12 Phase 3 (extension versions Chromium `0.5.0`, Firefox/Zen `0.2.0`)
+implements them in the real adapters with runtime-detected capabilities,
+manifest `tabGroups` permissions, snapshots/events, and all five commands;
+older adapters omit the capability flags (decoded as `false`) and remain
+compatible. The Native Groups TUI is Phase 4.
+
+### Native tab group adapter implementation notes (Milestone 12 Phase 3)
+
+- Extension versions: Chromium `0.5.0`, shared Firefox/Zen `0.2.0`. Both
+  manifests request `tabGroups`; older/loaded extensions without it fall back
+  gracefully (capabilities false, no fabricated metadata/groups).
+- Real adapters emit `tab_group_created`/`tab_group_updated`/`tab_group_removed`
+  and membership through `tab_updated`; event ordering differs by browser
+  (Chromium membership-before-create and mostly single metadata updates;
+  Firefox/Zen create-before-membership and intermediate Gecko updates) and is
+  reconciled by the Phase 2 core.
+- All five commands enforce same-window validation in both core and adapter,
+  include structured `group_id`/`tab_id` context in errors where available,
+  and never emit raw browser exceptions. Removal means ungrouping all current
+  members while keeping tabs open.
+- Full capability matrix, permissions/reload notes, event ordering, Zen
+  workspace limitations and real-browser test commands are in
+  `docs/NATIVE_GROUPS.md`.
 
 ## 3. Browser-independent tab model
 
@@ -352,9 +373,12 @@ Native tab group capability flags (`tab_group_membership`,
 `tab_group_add_tabs`, `tab_group_remove_tabs`, `tab_group_update_title`,
 `tab_group_update_color`, `tab_group_collapse`, `tab_group_expand`) are
 independent booleans that default to `false` when omitted by older adapters.
-No single flag implies full native group support. Browser adapters report these
-flags as `false` until group operations are implemented in later Milestone 12
-phases.
+No single flag implies full native group support. Phase 3 browser adapters
+detect these flags at runtime per browser instance (including runtime
+`tabGroups` permission/API availability); older adapters omit them and decode as
+`false`. Chromium/Gecko without the `tabGroups` permission still report
+membership/create/add-tabs/remove-tabs but report metadata/remove/update flags
+false. See `docs/NATIVE_GROUPS.md` for the verified capability matrix.
 
 A command for a capability reported as `false` fails with
 `unsupported_capability`; it is not silently ignored. `restore_closed` and
@@ -543,7 +567,7 @@ envelope/payload/error validation in both Chromium and Firefox/Zen validators,
 while `stabilization_chromium_smoke.py` checks runtime behavior against real
 Chromium.
 
-| Payload type | Direction | Blood TUI / host | Chromium extension 0.4.1 | Notes |
+| Payload type | Direction | Blood TUI / host | Chromium extension 0.5.0 | Notes |
 | --- | --- | --- | --- | --- |
 | `client_hello` | App -> adapter | Encodes/decodes | Accepts | Sent once when the TUI bridge connection opens; triggers a snapshot. |
 | `browser_connected` | Adapter -> App | Decodes | Emits | Carries capabilities and versioned `adapter_name`. |
@@ -571,7 +595,15 @@ Chromium.
 | `set_pinned` | App -> adapter | Encodes/decodes | Accepts | Pin/unpin selected/marked tabs. |
 | `set_discarded` | App -> adapter | Encodes/decodes | Accepts | Discard/wake; extension verifies real discarded state after possible ID replacement. |
 | `focus_window` | App -> adapter | Encodes/decodes | Accepts | Browser-window focus command (not desktop workspace switching). |
-| `command_response` | Adapter -> App | Decodes | Emits | Correlated response; failures carry structured `error`; restore responses include optional `restored` metadata. |
+| `create_tab_group` | App -> adapter | Encodes/decodes | Accepts (gated) | Creates a same-window native group and optional metadata; response carries `tab_group_id`; requires `tab_group_create` + membership (metadata fields require metadata/field flags). |
+| `update_tab_group` | App -> adapter | Encodes/decodes | Accepts (gated) | Updates only requested title/color/collapsed fields with independent capability checks. |
+| `remove_tab_group` | App -> adapter | Encodes/decodes | Accepts (gated) | Ungroups current members while keeping tabs open; no nonexistent `tabGroups.remove` call. |
+| `add_tabs_to_group` | App -> adapter | Encodes/decodes | Accepts (gated) | Adds same-window tabs to an existing group; rejects cross-window requests before browser calls. |
+| `remove_tabs_from_group` | App -> adapter | Encodes/decodes | Accepts (gated) | Ungroups only requested tabs; handles already-ungrouped/closed tabs explicitly. |
+| `tab_group_created` | Adapter -> App | Decodes | Emits | Native group metadata created; requires metadata capability. |
+| `tab_group_updated` | Adapter -> App | Decodes | Emits | Native group metadata/window updated; intermediate Gecko updates emitted in order. |
+| `tab_group_removed` | Adapter -> App | Decodes | Emits | Native group disappeared; membership updates still arrive through `tab_updated`. |
+| `command_response` | Adapter -> App | Decodes | Emits | Correlated response; failures carry structured `error`; restore responses include optional `restored`, create-group responses `tab_group_id` metadata. |
 | `error` | Both directions | Encodes/decodes | Accepts/emits | Structured protocol/command failures. Unknown incoming command types return `unknown_message_type` with the offending type in `message` and `field: "payload.type"`; malformed browser frames are forwarded to the TUI by the host. The connection remains usable. |
 | `disconnected` | Adapter -> App | Decodes | Not emitted | Chromium transport loss closes the native port/socket; the TUI marks the adapter disconnected and waits for reconnect. Used directly by the mock adapter/tests. |
 
@@ -582,10 +614,14 @@ pick up changed JS or manifest permissions after rebuilding the repository. A
 0.1.0 Milestone 3 extension lacked `tab_replaced`, the `sessions` permission and
 `restore_closed` capability, and the Milestone 6 commands. It therefore
 appeared to make discard/pin, undo, and New Window fail and emitted
-`unknown payload type` errors. Extension 0.4.1 includes those handlers,
-capabilities, and restore metadata; it must be reloaded in
-`chrome://extensions` after extension changes. See `docs/CHROMIUM.md` for the
-reload and verification procedure.
+`unknown payload type` errors. Extension 0.5.0 includes those handlers,
+capabilities and restore metadata plus the Milestone 12 native group
+permission/APIs/events/commands. It must be reloaded in `chrome://extensions`
+after extension changes (including the new `tabGroups` permission); see
+`docs/CHROMIUM.md` and `docs/NATIVE_GROUPS.md` for reload and verification
+procedures. Older 0.4.1 adapters decode with group capabilities false and are
+safe for non-group workflows; group commands are not sent to them unless the
+capability flags are true.
 
 
 ## 9. Firefox and Zen adapter compatibility (Milestone 11)
@@ -608,4 +644,6 @@ for Firefox and Zen.
 | Discard | verifies result/ID replacement | verifies `discarded:true`; no-op active discard fails clearly |
 | Restore | `sessions` | `sessions`; tab/window metadata where Gecko exposes it |
 | Per-tab metrics | `resource_metrics: false` | `resource_metrics: false`; Linux host `host_metrics: true` |
+| Native groups | `tabGroups` permission; runtime-detected 10 flags; membership updates before create event; group remove via `tabs.ungroup` | Same shared manifest permission/runtime detection; create event before membership; intermediate metadata updates; group remove via `tabs.ungroup` |
+| Group caveats | cross-window create/add rejected before browser APIs; create thread uses validated `windowId` | Same cross-window rejection; Zen default window-sync can mirror groups/tabs into new windows with same raw group ID (unsupported/experimental, BUG-056) |
 | Known family caveat | discard can replace local tab ID | Zen default window-sync mirrors windows/tabs; documented experimental gap |

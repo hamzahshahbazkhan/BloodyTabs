@@ -5,12 +5,39 @@ All notable changes to BloodyTabs are documented here. The format follows
 [Semantic Versioning](https://semver.org/).
 
 No tagged releases have been published yet. The application package is currently
-`0.1.0` in development; the Chromium extension is currently `0.4.1`.
+`0.1.0` in development; the Chromium extension is currently `0.5.0` and the shared Firefox/Zen extension is `0.2.0`.
 
 ## [Unreleased]
 
 ### Added
 
+- Milestone 12 Phase 3 real browser native tab groups: Chromium `0.5.0` and
+  shared Firefox/Zen `0.2.0` manifests request the minimal `tabGroups`
+  permission (with existing permissions preserved); runtime per-instance
+  capability detection for all ten flags using permission state, `Tab.groupId`
+  membership, `tabGroups` query/get/events and `tabs.group`/`tabs.ungroup`
+  (including no-permission fallback and explicit unsupported errors);
+  scoped group metadata and tab membership snapshots with `groups: []` vs
+  omitted metadata semantics; Chromium/Firefox/Zen group event mapping for
+  create/update/remove and `tabs.onUpdated` membership changes (Chromium
+  membership-before-create ordering; Gecko create-before-membership and
+  intermediate metadata update convergence; duplicate/stale suppression,
+  snapshot state seeding, invalid/negative tab-ID filtering and tolerant
+  `onRemoved` argument handling); all five group commands with same-window
+  validation and immediate revalidation, explicit validated `windowId` on
+  create, field-specific metadata updates, removal by ungrouping current members
+  via `tabs.ungroup` while keeping tabs open, closure/race handling, structured
+  `stale_group_id`/`stale_tab_id`/`unsupported_capability`/`command_failed`
+  errors with `group_id`/`tab_id` context, and strict Blood/JS validator
+  alignment. Added real Chromium/Firefox/Zen native-group integration suites
+  (`native_group_chromium_smoke.py`, `native_group_gecko_smoke.py`),
+  measurement-only `native_group_performance_smoke.py`, permission/reload and
+  verified capability/event/command/cross-window documentation, and Zen
+  workspace-mirroring investigation (default window sync can expose mirrored
+  group/tab state with the same raw group ID in multiple windows; remains
+  unsupported/experimental under BUG-056). Existing Phase 2 mock/core behavior,
+  protocol v1 compatibility, and Native Groups TUI deferral to Phase 4 remain
+  intact.
 - Milestone 12 Phase 2 core native tab groups: browser-instance-scoped
   `NativeTabGroup` state/index with derived `Tab.group_id` membership semantics
   (unknown vs ungrouped explicitly separated); scoped snapshot reconciliation

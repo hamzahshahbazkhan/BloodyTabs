@@ -78,7 +78,8 @@ Blood sources, tests and mock fixtures were mostly flat in the repository root:
     `CONTRIBUTING.md`, `CHANGELOG.md`, `SECURITY.md`, `.editorconfig`, CI
     workflow, release/versioning policy or license file; no explicit licensing
     or dependency-license policy; package version (`0.1.0`) and extension
-    version (`0.4.1`) have no documented relationship.
+    version (`0.5.0`) follow the separate release policies documented in
+    `docs/VERSIONING.md`.
 
 ## Target structure
 
@@ -339,7 +340,7 @@ specifics stay in adapters.
   another instance rather than pretending a window destination is shared.
 
 
-## Milestone 12 Native Tab Groups (Phase 2 core implemented)
+## Milestone 12 Native Tab Groups (Phases 1–3 implemented; Phase 4 TUI pending)
 
 `domain/tab.blood` adds `NativeTabGroup`, `TabGroupColor`, and optional
 `Tab.group_id`; `protocol/protocol.blood` carries group metadata in snapshots,
@@ -371,9 +372,36 @@ Phase 2 adds `core/native_groups.blood` and integrates groups into `AppState`:
 - `adapters/mock/adapter.blood` simulates groups, membership, snapshots/events,
   deterministic Chromium/Gecko event styles, intermediate updates, failures,
   capabilities, duplicate raw IDs across transports, external changes, and
-  disconnect/reconnect. Real adapters still report group capabilities false;
-  Phase 3 implements browser API calls and detection. Phase 4 implements the
-  Native Groups TUI.
+  disconnect/reconnect.
 
-See `docs/NATIVE_GROUPS.md`, `docs/SEARCH.md`, `docs/PROTOCOL.md`, and
-`docs/PERFORMANCE.md`.
+Phase 3 adds real group integration to `adapters/chromium/background.js` and
+the shared `adapters/firefox/background.js`:
+
+- Both manifests request the minimal `tabGroups` permission in addition to
+  existing permissions (Chromium `0.5.0`, Firefox/Zen `0.2.0`); no host
+  permissions/content scripts added. Runtime detection checks the actual
+  permission state, `tabs.query` `groupId` membership, `tabGroups`
+  query/get/events and `tabs.group`/`tabs.ungroup` APIs per browser instance
+  and populates all ten capability flags independently.
+- Snapshots emit scoped `Tab.group_id` membership and `groups` only when
+  metadata is available (`groups: []` when authoritative empty; omitted when
+  unavailable/query failure). Events map `tabGroups` create/update/remove and
+  `tabs.onUpdated` membership changes with Chromium/Gecko ordering,
+  intermediate Gecko updates, duplicate/stale suppression, snapshot state
+  seeding, wrong-connection isolation and invalid/negative tab-ID filtering.
+- All five commands validate same-window requests in the adapter as well as the
+  core, revalidate immediately before browser calls, create groups with an
+  explicit validated `windowId`, update only requested fields, remove groups by
+  ungrouping current members via `tabs.ungroup` (no nonexistent remove API),
+  keep tabs open, tolerate member closures, and map browser failures to
+  structured `stale_group_id`/`stale_tab_id`/`unsupported_capability`/
+  `command_failed` errors with context. Removal is asynchronous browser state;
+  the core confirms through authoritative events/snapshots, not optimistic
+  mutation.
+- Zen's default window-sync workspace mirroring (same raw group ID/tabs in
+  multiple windows) remains unsupported/experimental and documented under
+  BUG-056; single-window group commands and cross-window rejection are verified.
+  Phase 4 implements the Native Groups TUI.
+
+See `docs/NATIVE_GROUPS.md`, `docs/SEARCH.md`, `docs/PROTOCOL.md`,
+`docs/TESTING.md`, and `docs/PERFORMANCE.md`.

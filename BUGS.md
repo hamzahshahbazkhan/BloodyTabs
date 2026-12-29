@@ -1471,7 +1471,22 @@ general bug-fixing pass.
 - **Revalidated (post-M11 stabilization):** still applies on real Zen 1.28b;
   no dedupe/logical-tab change or claim of full window-sync support. Keep
   documented as experimental with `zen.window-sync.enabled=false` mitigation.
-- **Status:** open — documented compatibility limitation (Milestone 11)
+- **Revalidated (Milestone 12 Phase 3 native groups):** real Zen 1.28b group
+  smoke tests verify same-window create/update/add/remove/ungroup, snapshots,
+  intermediate updates, cross-window rejection, closures, reconnect and
+  no-permission fallback. With default `zen.window-sync.enabled=true`, opening
+  an additional window while a workspace group exists mirrors grouped tabs and
+  group metadata into the new window and exposes the **same raw group ID in
+  multiple windows** (`NativeTabGroup.window_id` differs). The v1 protocol group
+  identity is browser-instance-scoped only, so this mirrored duplicate cannot be
+  represented distinctly by the current command/group-ID contract; the adapter
+  passes actual browser state through rather than fabricating dedupe IDs or
+  silently moving tabs. Grouping itself did not cause unexpected tab movement
+  or duplicate creation within a single window, and invalid Zen `tab:-1`
+  updates are now ignored. Keep BUG-056 open/experimental; recommend
+  `zen.window-sync.enabled=false` for deterministic group/window behavior.
+- **Status:** open — documented compatibility limitation (Milestone 11,
+  revalidated Milestone 12 Phase 3)
 
 ### BUG-057 — Cross-instance move/reorder targets skip tabs in other browsers
 
@@ -1485,6 +1500,9 @@ general bug-fixing pass.
   tab migration is not a v1 protocol capability.
 - **Revalidated (post-M11 stabilization):** still the intended limitation; no
   cross-browser tab migration added.
+- **Revalidated (Milestone 12 Phase 3):** native group commands remain
+  browser-instance and same-window scoped; mixed browser/window selections are
+  rejected in core and adapters without migrating tabs across instances/windows.
 - **Status:** by design / documented limitation (Milestone 11)
 
 ## Known limitations observed in code and tests
@@ -1502,10 +1520,14 @@ for follow-up planning.
 - Native host installation automation targets Linux (Chromium profile manifest
   plus shared Firefox/Zen `~/.mozilla` manifest); macOS/Windows installers are
   not implemented.
-- Milestone 12 native groups currently implement protocol contracts and
-  core/mock behavior only (Phases 1–2). Real Chromium/Firefox/Zen group adapter
-  API calls, runtime capability detection/permissions, and the Native Groups
-  TUI remain Phase 3–4 work and are not claimed as supported yet.
+- Milestone 12 native groups implement protocol contracts (Phase 1),
+  core/mock behavior (Phase 2), and real Chromium/Firefox/Zen adapter
+  permissions/runtime capability detection/snapshots/events/commands (Phase 3,
+  verified on Chromium 159, Firefox 162 and Zen 1.28b). The Native Groups TUI
+  (Phase 4) is not implemented yet. Zen default window-sync workspace mirroring
+  can expose mirrored group/tab state with the same raw group ID in multiple
+  windows, which the browser-scoped v1 group identity cannot represent
+  distinctly; BUG-056 remains open/experimental.
 - Zen Browser 1.28b basic adapter path is verified, but default window-sync/
   workspace behavior is experimental (BUG-056); Firefox/Zen permanent unsigned
   installation is not supported in release Firefox.

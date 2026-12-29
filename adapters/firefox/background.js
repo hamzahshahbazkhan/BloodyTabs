@@ -11,7 +11,7 @@ const PROTOCOL_VERSION = 1;
 const HOST_NAME = 'com.bloodytabs.host';
 const RECONNECT_ALARM = 'bloodytabs-reconnect';
 const RECONNECT_DELAY_MS = 1000;
-const EXTENSION_VERSION = '0.1.0';
+const EXTENSION_VERSION = '0.2.0';
 const ADAPTER_NAME = `bloodytabs-firefox-adapter/${EXTENSION_VERSION}`;
 const BROWSER_NAME = 'Firefox';
 
@@ -20,6 +20,21 @@ let browserIdPromise = null;
 let outputQueue = Promise.resolve();
 let reconnectTimer = null;
 let reconnectAlarmArmed = false;
+
+let groupCapabilities = {
+  membership: false,
+  metadata: false,
+  create: false,
+  remove: false,
+  add_tabs: false,
+  remove_tabs: false,
+  update_title: false,
+  update_color: false,
+  collapse: false,
+  expand: false,
+};
+let groupCapabilitiesPromise = null;
+let groupCapabilitiesResolved = false;
 
 function windowsCreateAvailable() {
   return typeof browserApi.windows !== 'undefined'
@@ -32,6 +47,77 @@ function sessionsAvailable() {
     && browserApi.sessions !== null
     && typeof browserApi.sessions.getRecentlyClosed === 'function'
     && typeof browserApi.sessions.restore === 'function';
+}
+
+function hasListener(value, name) {
+  return !!value && !!value[name] && typeof value[name].addListener === 'function';
+}
+
+async function detectGroupCapabilities() {
+  const tabsApi = browserApi.tabs;
+  const tabGroupsApi = browserApi.tabGroups;
+  let permission = !!tabGroupsApi;
+  if (browserApi.permissions && typeof browserApi.permissions.contains === 'function') {
+    try {
+      const granted = await browserApi.permissions.contains({ permissions: ['tabGroups'] });
+      if (typeof granted === 'boolean') permission = granted;
+    } catch (_) {
+      // Fall back to API object presence when the permissions API is unavailable.
+    }
+  }
+  const canGroup = !!tabsApi && typeof tabsApi.group === 'function';
+  const canUngroup = !!tabsApi && typeof tabsApi.ungroup === 'function';
+  let membership = false;
+  if (tabsApi && typeof tabsApi.query === 'function') {
+    try {
+      const sample = await tabsApi.query({});
+      if (Array.isArray(sample) && sample.length > 0) {
+        membership = sample.some((tab) => tab
+          && typeof tab.groupId === 'number'
+          && Number.isSafeInteger(tab.groupId));
+      } else {
+        membership = canGroup || canUngroup;
+      }
+    } catch (_) {
+      membership = canGroup || canUngroup;
+    }
+  } else {
+    membership = canGroup || canUngroup;
+  }
+  const metadata = permission
+    && !!tabGroupsApi
+    && typeof tabGroupsApi.get === 'function'
+    && typeof tabGroupsApi.query === 'function'
+    && hasListener(tabGroupsApi, 'onCreated')
+    && hasListener(tabGroupsApi, 'onUpdated')
+    && hasListener(tabGroupsApi, 'onRemoved');
+  const canUpdate = metadata && typeof tabGroupsApi.update === 'function';
+  groupCapabilities = {
+    membership,
+    metadata,
+    create: canGroup && membership,
+    remove: metadata && canUngroup && membership,
+    add_tabs: canGroup && membership,
+    remove_tabs: canUngroup && membership,
+    update_title: canUpdate,
+    update_color: canUpdate,
+    collapse: canUpdate,
+    expand: canUpdate,
+  };
+  groupCapabilitiesResolved = true;
+  return groupCapabilities;
+}
+
+async function refreshGroupCapabilities() {
+  groupCapabilitiesPromise = detectGroupCapabilities();
+  return await groupCapabilitiesPromise;
+}
+
+async function ensureGroupCapabilities() {
+  if (groupCapabilitiesResolved) return groupCapabilities;
+  if (!groupCapabilitiesPromise) groupCapabilitiesPromise = detectGroupCapabilities();
+  await groupCapabilitiesPromise;
+  return groupCapabilities;
 }
 
 function capabilities() {
@@ -50,16 +136,16 @@ function capabilities() {
     host_metrics: false,
     favicon_metadata: true,
     last_accessed: true,
-    tab_group_membership: false,
-    tab_group_metadata: false,
-    tab_group_create: false,
-    tab_group_remove: false,
-    tab_group_add_tabs: false,
-    tab_group_remove_tabs: false,
-    tab_group_update_title: false,
-    tab_group_update_color: false,
-    tab_group_collapse: false,
-    tab_group_expand: false,
+    tab_group_membership: groupCapabilities.membership,
+    tab_group_metadata: groupCapabilities.metadata,
+    tab_group_create: groupCapabilities.create,
+    tab_group_remove: groupCapabilities.remove,
+    tab_group_add_tabs: groupCapabilities.add_tabs,
+    tab_group_remove_tabs: groupCapabilities.remove_tabs,
+    tab_group_update_title: groupCapabilities.update_title,
+    tab_group_update_color: groupCapabilities.update_color,
+    tab_group_collapse: groupCapabilities.collapse,
+    tab_group_expand: groupCapabilities.expand,
   };
 }
 
@@ -150,7 +236,7 @@ function toProtocolTab(tab, browserId) {
     ? { url: tab.favIconUrl, mime_type: null, width: null, height: null }
     : null;
   const loading = tab.status === 'loading' ? true : (tab.status === 'complete' ? false : null);
-  return {
+  const mapped = {
     id: tabIdFor(browserId, tab.id),
     browser_id: browserId,
     window_id: windowIdFor(browserId, tab.windowId),
@@ -167,6 +253,191 @@ function toProtocolTab(tab, browserId) {
     last_accessed_ms: typeof tab.lastAccessed === 'number' && Number.isFinite(tab.lastAccessed) ? Math.trunc(tab.lastAccessed) : null,
     metrics: null,
   };
+  if (groupCapabilities.membership
+      && typeof tab.groupId === 'number'
+      && Number.isSafeInteger(tab.groupId)
+      && tab.groupId >= 0) {
+    mapped.group_id = groupIdFor(browserId, tab.groupId);
+  }
+  return mapped;
+}
+
+function groupIdFor(browserId, localGroupId) {
+  return `${browserId}:grp:${localGroupId}`;
+}
+
+function toProtocolGroup(group, browserId) {
+  if (!group || typeof group !== 'object') return null;
+  if (typeof group.id !== 'number' || !Number.isSafeInteger(group.id) || group.id < 0) return null;
+  if (typeof group.windowId !== 'number' || !Number.isSafeInteger(group.windowId) || group.windowId < 0) return null;
+  return {
+    id: groupIdFor(browserId, group.id),
+    browser_id: browserId,
+    window_id: windowIdFor(browserId, group.windowId),
+    title: typeof group.title === 'string' ? group.title : null,
+    color: typeof group.color === 'string' && TAB_GROUP_COLORS.has(group.color) ? group.color : null,
+    collapsed: typeof group.collapsed === 'boolean' ? group.collapsed : null,
+  };
+}
+
+function postGroupCreated(conn, group, browserId) {
+  const mapped = toProtocolGroup(group, browserId);
+  if (!mapped) return false;
+  const serialized = JSON.stringify(mapped);
+  if (conn.removedGroups) conn.removedGroups.delete(mapped.id);
+  if (conn.lastGroups && conn.lastGroups.get(mapped.id) === serialized) return false;
+  if (conn.lastGroups) conn.lastGroups.set(mapped.id, serialized);
+  return postEnvelope(conn, { type: 'tab_group_created', group: mapped });
+}
+
+function postGroupUpdated(conn, group, browserId) {
+  const mapped = toProtocolGroup(group, browserId);
+  if (!mapped) return false;
+  if (conn.removedGroups && conn.removedGroups.has(mapped.id)) return false;
+  const serialized = JSON.stringify(mapped);
+  if (conn.lastGroups && conn.lastGroups.get(mapped.id) === serialized) return false;
+  if (conn.lastGroups) conn.lastGroups.set(mapped.id, serialized);
+  return postEnvelope(conn, { type: 'tab_group_updated', group: mapped });
+}
+
+function postGroupRemoved(conn, localGroupId, browserId) {
+  const scoped = groupIdFor(browserId, localGroupId);
+  if (conn.removedGroups) {
+    if (conn.removedGroups.has(scoped)) return false;
+    conn.removedGroups.add(scoped);
+  }
+  if (conn.lastGroups) conn.lastGroups.delete(scoped);
+  return postEnvelope(conn, { type: 'tab_group_removed', group_id: scoped });
+}
+
+function isGroupedTab(tab) {
+  return !!tab && typeof tab.groupId === 'number'
+    && Number.isSafeInteger(tab.groupId) && tab.groupId >= 0;
+}
+
+async function collectGroupMemberTabs(localGroupId) {
+  const all = await browserApi.tabs.query({});
+  if (!Array.isArray(all)) return [];
+  return all.filter((tab) => tab
+    && typeof tab.id === 'number'
+    && isGroupedTab(tab)
+    && tab.groupId === localGroupId);
+}
+
+async function resolveGroup(browserId, scopedGroupId) {
+  const localId = parseLocalId(browserId, scopedGroupId, 'grp');
+  if (localId === null) {
+    return { ok: false, localId: null, code: 'stale_group_id', message: 'group identifier is stale or unknown' };
+  }
+  if (groupCapabilities.metadata && browserApi.tabGroups
+      && typeof browserApi.tabGroups.get === 'function') {
+    try {
+      const group = await browserApi.tabGroups.get(localId);
+      if (!group) {
+        return { ok: false, localId, code: 'stale_group_id', message: 'group no longer exists' };
+      }
+      return { ok: true, localId, group, windowId: group.windowId };
+    } catch (_) {
+      return { ok: false, localId, code: 'stale_group_id', message: 'group no longer exists' };
+    }
+  }
+  if (!groupCapabilities.membership) {
+    return { ok: false, localId, code: 'stale_group_id', message: 'group metadata is unavailable' };
+  }
+  let members;
+  try {
+    members = await collectGroupMemberTabs(localId);
+  } catch (_) {
+    return { ok: false, localId, code: 'command_failed', message: 'could not query group members' };
+  }
+  if (!Array.isArray(members) || members.length === 0) {
+    return { ok: false, localId, code: 'stale_group_id', message: 'group no longer exists' };
+  }
+  let windowId = null;
+  for (const tab of members) {
+    if (typeof tab.windowId !== 'number') continue;
+    if (windowId === null) windowId = tab.windowId;
+    else if (windowId !== tab.windowId) {
+      return { ok: false, localId, code: 'command_failed', message: 'group members span multiple windows' };
+    }
+  }
+  if (windowId === null) {
+    return { ok: false, localId, code: 'stale_group_id', message: 'group no longer exists' };
+  }
+  return { ok: true, localId, group: null, windowId };
+}
+
+async function resolveScopedTabs(browserId, scopedTabIds) {
+  const localIds = [];
+  for (const scoped of scopedTabIds) {
+    const local = parseLocalId(browserId, scoped, 'tab');
+    if (local === null) {
+      return { ok: false, code: 'stale_tab_id', message: 'tab identifier is stale or unknown', tabId: scoped };
+    }
+    if (!localIds.includes(local)) localIds.push(local);
+  }
+  const resolved = [];
+  for (const local of localIds) {
+    const scoped = browserApi.tabs && tabIdFor(browserId, local);
+    try {
+      const tab = await browserApi.tabs.get(local);
+      if (!tab) {
+        return { ok: false, code: 'stale_tab_id', message: 'tab no longer exists', tabId: scoped };
+      }
+      resolved.push({ local, scoped, tab });
+    } catch (_) {
+      return { ok: false, code: 'stale_tab_id', message: 'tab no longer exists', tabId: scoped };
+    }
+  }
+  return { ok: true, tabs: resolved };
+}
+
+async function revalidateTabsInWindow(browserId, localIds, windowId) {
+  let windowTabs;
+  try {
+    windowTabs = await browserApi.tabs.query({ windowId });
+  } catch (_) {
+    return { ok: false, code: 'command_failed', message: 'could not verify tab windows' };
+  }
+  const present = new Set(Array.isArray(windowTabs)
+    ? windowTabs.filter((tab) => tab && typeof tab.id === 'number').map((tab) => tab.id)
+    : []);
+  for (const local of localIds) {
+    if (present.has(local)) continue;
+    let current = null;
+    try {
+      current = await browserApi.tabs.get(local);
+    } catch (_) {
+      current = null;
+    }
+    if (current && typeof current.windowId === 'number' && current.windowId !== windowId) {
+      return {
+        ok: false,
+        code: 'command_failed',
+        message: 'cross-window grouping rejected: tab moved to another window',
+        tabId: tabIdFor(browserId, local),
+      };
+    }
+    return {
+      ok: false,
+      code: 'stale_tab_id',
+      message: 'tab no longer exists',
+      tabId: tabIdFor(browserId, local),
+    };
+  }
+  return { ok: true };
+}
+
+function mapGroupError(err, groupId = null, tabId = null) {
+  const message = chromeErrorMessage(err);
+  const lower = message.toLowerCase();
+  let code = 'command_failed';
+  if (/no group|group.*(?:not found|does not exist|no longer exists)|invalid group|unknown group|group id.*invalid/.test(lower)) {
+    code = 'stale_group_id';
+  } else if (/no tab|tab.*(?:not found|does not exist|was closed|has been closed)|invalid tab|unknown tab|tab id.*invalid/.test(lower)) {
+    code = 'stale_tab_id';
+  }
+  return commandError(code, message, tabId, null, groupId);
 }
 
 function restoreSessionId(entry) {
@@ -238,10 +509,11 @@ function postErrorEnvelope(conn, requestId, code, message, field = null, tabId =
   return postEnvelope(conn, { type: 'error', error }, requestId);
 }
 
-function postCommandResponse(conn, requestId, ok, message = null, error = null, restored = null) {
+function postCommandResponse(conn, requestId, ok, message = null, error = null, restored = null, tabGroupId = null) {
   const payload = { type: 'command_response', ok };
   if (message) payload.message = message;
   if (restored) payload.restored = restored;
+  if (tabGroupId) payload.tab_group_id = tabGroupId;
   return postEnvelope(conn, payload, requestId, error);
 }
 
@@ -286,6 +558,7 @@ function scheduleReconnect() {
 }
 
 async function sendConnected(conn) {
+  await refreshGroupCapabilities();
   const browserId = await getBrowserId();
   const family = await getBrowserFamily();
   const browserName = await getBrowserName();
@@ -302,6 +575,7 @@ async function sendConnected(conn) {
 }
 
 async function sendSnapshot(conn, requestId = undefined) {
+  await ensureGroupCapabilities();
   const browserId = await getBrowserId();
   let tabs;
   try {
@@ -323,7 +597,34 @@ async function sendSnapshot(conn, requestId = undefined) {
     if (!tab || typeof tab.id !== 'number' || typeof tab.windowId !== 'number' || tab.windowId < 0) continue;
     mapped.push(toProtocolTab(tab, browserId));
   }
-  postEnvelope(conn, { type: 'tab_snapshot', tabs: mapped }, requestId);
+  const payload = { type: 'tab_snapshot', tabs: mapped };
+  if (groupCapabilities.metadata) {
+    try {
+      const groups = await browserApi.tabGroups.query({});
+      if (Array.isArray(groups)) {
+        const mappedGroups = [];
+        for (const group of groups) {
+          const mappedGroup = toProtocolGroup(group, browserId);
+          if (mappedGroup) mappedGroups.push(mappedGroup);
+        }
+        payload.groups = mappedGroups;
+        if (conn.lastGroups) {
+          const incoming = new Set(mappedGroups.map((group) => group.id));
+          for (const oldId of conn.lastGroups.keys()) {
+            if (!incoming.has(oldId) && conn.removedGroups) conn.removedGroups.add(oldId);
+          }
+          conn.lastGroups.clear();
+          for (const group of mappedGroups) {
+            conn.lastGroups.set(group.id, JSON.stringify(group));
+            if (conn.removedGroups) conn.removedGroups.delete(group.id);
+          }
+        }
+      }
+    } catch (err) {
+      console.warn(`BloodyTabs adapter: group metadata query failed: ${chromeErrorMessage(err)}`);
+    }
+  }
+  postEnvelope(conn, payload, requestId);
 }
 
 function connectNative() {
@@ -335,7 +636,7 @@ function connectNative() {
     scheduleReconnect();
     return;
   }
-  const conn = { port, sequence: 0 };
+  const conn = { port, sequence: 0, lastGroups: new Map(), removedGroups: new Set() };
   activeConnection = conn;
   clearReconnect();
   port.onMessage.addListener((message) => {
@@ -718,9 +1019,10 @@ async function activateAndWakeTab(localId, windowId) {
   }
 }
 
-function commandError(code, message, tabId = null, field = null) {
+function commandError(code, message, tabId = null, field = null, groupId = null) {
   const error = { code, message };
   if (tabId) error.tab_id = tabId;
+  if (groupId) error.group_id = groupId;
   if (field) error.field = field;
   return error;
 }
@@ -729,9 +1031,373 @@ async function commandFailure(conn, requestId, error) {
   postCommandResponse(conn, requestId, false, null, error);
 }
 
+async function handleCreateTabGroup(conn, browserId, payload, requestId) {
+  await ensureGroupCapabilities();
+  if (!groupCapabilities.create || !groupCapabilities.membership) {
+    await commandFailure(conn, requestId, commandError(
+      'unsupported_capability',
+      'creating native tab groups is not supported by this browser',
+    ));
+    return;
+  }
+  const title = payload.title !== undefined && payload.title !== null ? payload.title : null;
+  const color = payload.color !== undefined && payload.color !== null ? payload.color : null;
+  const collapsed = payload.collapsed !== undefined && payload.collapsed !== null ? payload.collapsed : null;
+  if (title !== null && (!groupCapabilities.metadata || !groupCapabilities.update_title)) {
+    await commandFailure(conn, requestId, commandError(
+      'unsupported_capability', 'native group titles are not supported by this browser', null, 'title'));
+    return;
+  }
+  if (color !== null && (!groupCapabilities.metadata || !groupCapabilities.update_color)) {
+    await commandFailure(conn, requestId, commandError(
+      'unsupported_capability', 'native group colors are not supported by this browser', null, 'color'));
+    return;
+  }
+  if (collapsed !== null && (!groupCapabilities.metadata
+      || (collapsed ? !groupCapabilities.collapse : !groupCapabilities.expand))) {
+    await commandFailure(conn, requestId, commandError(
+      'unsupported_capability',
+      collapsed ? 'collapsing native groups is not supported by this browser'
+        : 'expanding native groups is not supported by this browser',
+      null,
+      'collapsed'));
+    return;
+  }
+  const resolved = await resolveScopedTabs(browserId, payload.tab_ids);
+  if (!resolved.ok) {
+    await commandFailure(conn, requestId, commandError(resolved.code, resolved.message, resolved.tabId));
+    return;
+  }
+  const localIds = resolved.tabs.map((entry) => entry.local);
+  const windowId = resolved.tabs[0].tab.windowId;
+  if (typeof windowId !== 'number') {
+    await commandFailure(conn, requestId, commandError(
+      'command_failed', 'could not determine tab window', resolved.tabs[0].scoped));
+    return;
+  }
+  for (const entry of resolved.tabs) {
+    if (entry.tab.windowId !== windowId) {
+      await commandFailure(conn, requestId, commandError(
+        'command_failed',
+        'cross-window grouping rejected: move tabs into one window first',
+        entry.scoped,
+      ));
+      return;
+    }
+  }
+  const revalidated = await revalidateTabsInWindow(browserId, localIds, windowId);
+  if (!revalidated.ok) {
+    await commandFailure(conn, requestId, commandError(
+      revalidated.code, revalidated.message, revalidated.tabId));
+    return;
+  }
+  let createdLocalId = null;
+  try {
+    const created = await browserApi.tabs.group({
+      tabIds: localIds,
+      createProperties: { windowId },
+    });
+    if (typeof created !== 'number' || !Number.isSafeInteger(created) || created < 0) {
+      await commandFailure(conn, requestId, commandError(
+        'command_failed', 'browser did not return a created group identifier'));
+      return;
+    }
+    createdLocalId = created;
+  } catch (err) {
+    const message = chromeErrorMessage(err);
+    const lower = message.toLowerCase();
+    let code = 'command_failed';
+    if (/no tab|tab.*(?:not found|does not exist|closed)|invalid tab/.test(lower)) code = 'stale_tab_id';
+    else if (/group.*(?:not found|does not exist|invalid)|no group/.test(lower)) code = 'stale_group_id';
+    await commandFailure(conn, requestId, commandError(code, message));
+    return;
+  }
+  const scopedGroupId = groupIdFor(browserId, createdLocalId);
+  const updateProps = {};
+  if (title !== null) updateProps.title = title;
+  if (color !== null) updateProps.color = color;
+  if (collapsed !== null) updateProps.collapsed = collapsed;
+  if (Object.keys(updateProps).length > 0) {
+    try {
+      await browserApi.tabGroups.update(createdLocalId, updateProps);
+    } catch (err) {
+      await commandFailure(conn, requestId, mapGroupError(err, scopedGroupId));
+      return;
+    }
+  }
+  postCommandResponse(conn, requestId, true, null, null, null, scopedGroupId);
+}
+
+async function handleUpdateTabGroup(conn, browserId, payload, requestId) {
+  await ensureGroupCapabilities();
+  if (!groupCapabilities.metadata || (!groupCapabilities.update_title
+      && !groupCapabilities.update_color && !groupCapabilities.collapse && !groupCapabilities.expand)) {
+    await commandFailure(conn, requestId, commandError(
+      'unsupported_capability',
+      'updating native group metadata is not supported by this browser',
+      null, null, payload.group_id));
+    return;
+  }
+  const hasTitle = payload.title !== undefined && payload.title !== null;
+  const hasColor = payload.color !== undefined && payload.color !== null;
+  const hasCollapsed = payload.collapsed !== undefined && payload.collapsed !== null;
+  if (hasTitle && !groupCapabilities.update_title) {
+    await commandFailure(conn, requestId, commandError(
+      'unsupported_capability', 'native group titles are not supported by this browser',
+      null, 'title', payload.group_id));
+    return;
+  }
+  if (hasColor && !groupCapabilities.update_color) {
+    await commandFailure(conn, requestId, commandError(
+      'unsupported_capability', 'native group colors are not supported by this browser',
+      null, 'color', payload.group_id));
+    return;
+  }
+  if (hasCollapsed && payload.collapsed && !groupCapabilities.collapse) {
+    await commandFailure(conn, requestId, commandError(
+      'unsupported_capability', 'collapsing native groups is not supported by this browser',
+      null, 'collapsed', payload.group_id));
+    return;
+  }
+  if (hasCollapsed && !payload.collapsed && !groupCapabilities.expand) {
+    await commandFailure(conn, requestId, commandError(
+      'unsupported_capability', 'expanding native groups is not supported by this browser',
+      null, 'collapsed', payload.group_id));
+    return;
+  }
+  const resolved = await resolveGroup(browserId, payload.group_id);
+  if (!resolved.ok) {
+    await commandFailure(conn, requestId, commandError(
+      resolved.code, resolved.message, null, null, payload.group_id));
+    return;
+  }
+  const props = {};
+  if (hasTitle) props.title = payload.title;
+  if (hasColor) props.color = payload.color;
+  if (hasCollapsed) props.collapsed = payload.collapsed;
+  try {
+    await browserApi.tabGroups.update(resolved.localId, props);
+  } catch (err) {
+    await commandFailure(conn, requestId, mapGroupError(err, payload.group_id));
+    return;
+  }
+  postCommandResponse(conn, requestId, true);
+}
+
+async function handleRemoveTabGroup(conn, browserId, payload, requestId) {
+  await ensureGroupCapabilities();
+  if (!groupCapabilities.remove || !groupCapabilities.metadata || !groupCapabilities.membership) {
+    await commandFailure(conn, requestId, commandError(
+      'unsupported_capability',
+      'removing native tab groups is not supported by this browser',
+      null, null, payload.group_id));
+    return;
+  }
+  const resolved = await resolveGroup(browserId, payload.group_id);
+  if (!resolved.ok) {
+    await commandFailure(conn, requestId, commandError(
+      resolved.code, resolved.message, null, null, payload.group_id));
+    return;
+  }
+  const localGroupId = resolved.localId;
+  let lastError = null;
+  for (let attempt = 0; attempt < 4; attempt++) {
+    let members;
+    try {
+      members = await collectGroupMemberTabs(localGroupId);
+    } catch (err) {
+      await commandFailure(conn, requestId, mapGroupError(err, payload.group_id));
+      return;
+    }
+    if (!Array.isArray(members) || members.length === 0) {
+      // No live member tabs remain. Chromium/Gecko may delete the group
+      // metadata asynchronously (Zen can lag behind the tab ungroup events),
+      // so acknowledge the command and let authoritative group/tab events
+      // confirm the final state without inventing a removal event.
+      postCommandResponse(conn, requestId, true);
+      return;
+    }
+    let ungroupError = null;
+    try {
+      await browserApi.tabs.ungroup(members.map((tab) => tab.id));
+    } catch (err) {
+      ungroupError = err;
+      lastError = err;
+    }
+    if (ungroupError) {
+      let remaining = [];
+      try {
+        remaining = await collectGroupMemberTabs(localGroupId);
+      } catch (_) {
+        remaining = [];
+      }
+      if (!Array.isArray(remaining) || remaining.length === 0) {
+        let groupExists = false;
+        try {
+          const group = await browserApi.tabGroups.get(localGroupId);
+          groupExists = !!group;
+        } catch (_) {
+          groupExists = false;
+        }
+        if (!groupExists) {
+          postCommandResponse(conn, requestId, true);
+          return;
+        }
+      }
+      continue;
+    }
+    lastError = null;
+  }
+  if (lastError) {
+    await commandFailure(conn, requestId, mapGroupError(lastError, payload.group_id));
+    return;
+  }
+  await commandFailure(conn, requestId, commandError(
+    'command_failed',
+    'group still has member tabs after ungrouping',
+    null, null, payload.group_id));
+}
+
+async function handleAddTabsToGroup(conn, browserId, payload, requestId) {
+  await ensureGroupCapabilities();
+  if (!groupCapabilities.add_tabs || !groupCapabilities.membership) {
+    await commandFailure(conn, requestId, commandError(
+      'unsupported_capability',
+      'adding tabs to native groups is not supported by this browser',
+      null, null, payload.group_id));
+    return;
+  }
+  const resolvedGroup = await resolveGroup(browserId, payload.group_id);
+  if (!resolvedGroup.ok) {
+    await commandFailure(conn, requestId, commandError(
+      resolvedGroup.code, resolvedGroup.message, null, null, payload.group_id));
+    return;
+  }
+  const resolvedTabs = await resolveScopedTabs(browserId, payload.tab_ids);
+  if (!resolvedTabs.ok) {
+    await commandFailure(conn, requestId, commandError(
+      resolvedTabs.code, resolvedTabs.message, resolvedTabs.tabId, null, payload.group_id));
+    return;
+  }
+  const groupWindow = resolvedGroup.windowId;
+  if (typeof groupWindow !== 'number') {
+    await commandFailure(conn, requestId, commandError(
+      'command_failed', 'could not determine target group window',
+      null, null, payload.group_id));
+    return;
+  }
+  for (const entry of resolvedTabs.tabs) {
+    if (entry.tab.windowId !== groupWindow) {
+      await commandFailure(conn, requestId, commandError(
+        'command_failed',
+        'cross-window grouping rejected: move tabs into the group window first',
+        entry.scoped,
+        null,
+        payload.group_id));
+      return;
+    }
+  }
+  const localIds = resolvedTabs.tabs
+    .filter((entry) => entry.tab.groupId !== resolvedGroup.localId)
+    .map((entry) => entry.local);
+  if (localIds.length > 0) {
+    const groupCheck = await resolveGroup(browserId, payload.group_id);
+    if (!groupCheck.ok) {
+      await commandFailure(conn, requestId, commandError(
+        groupCheck.code, groupCheck.message, null, null, payload.group_id));
+      return;
+    }
+    const revalidated = await revalidateTabsInWindow(browserId, resolvedTabs.tabs.map((entry) => entry.local), groupWindow);
+    if (!revalidated.ok) {
+      await commandFailure(conn, requestId, commandError(
+        revalidated.code, revalidated.message, revalidated.tabId, null, payload.group_id));
+      return;
+    }
+    try {
+      const result = await browserApi.tabs.group({ groupId: resolvedGroup.localId, tabIds: localIds });
+      if (typeof result !== 'number' || result !== resolvedGroup.localId) {
+        // Some implementations return the group id; tolerate valid group ids.
+        if (typeof result === 'number' && Number.isSafeInteger(result) && result >= 0 && result !== resolvedGroup.localId) {
+          await commandFailure(conn, requestId, commandError(
+            'command_failed',
+            'browser placed tabs into an unexpected group',
+            null, null, payload.group_id));
+          return;
+        }
+      }
+    } catch (err) {
+      await commandFailure(conn, requestId, mapGroupError(err, payload.group_id));
+      return;
+    }
+  } else {
+    const revalidated = await revalidateTabsInWindow(browserId, resolvedTabs.tabs.map((entry) => entry.local), groupWindow);
+    if (!revalidated.ok) {
+      await commandFailure(conn, requestId, commandError(
+        revalidated.code, revalidated.message, revalidated.tabId, null, payload.group_id));
+      return;
+    }
+  }
+  postCommandResponse(conn, requestId, true);
+}
+
+async function handleRemoveTabsFromGroup(conn, browserId, payload, requestId) {
+  await ensureGroupCapabilities();
+  if (!groupCapabilities.remove_tabs || !groupCapabilities.membership) {
+    await commandFailure(conn, requestId, commandError(
+      'unsupported_capability',
+      'removing tabs from native groups is not supported by this browser'));
+    return;
+  }
+  const resolved = await resolveScopedTabs(browserId, payload.tab_ids);
+  if (!resolved.ok) {
+    await commandFailure(conn, requestId, commandError(resolved.code, resolved.message, resolved.tabId));
+    return;
+  }
+  let remaining = resolved.tabs
+    .filter((entry) => isGroupedTab(entry.tab))
+    .map((entry) => ({ local: entry.local, scoped: entry.scoped }));
+  if (remaining.length === 0) {
+    postCommandResponse(conn, requestId, true);
+    return;
+  }
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      await browserApi.tabs.ungroup(remaining.map((entry) => entry.local));
+      postCommandResponse(conn, requestId, true);
+      return;
+    } catch (err) {
+      const next = [];
+      let missing = null;
+      for (const entry of remaining) {
+        try {
+          const tab = await browserApi.tabs.get(entry.local);
+          if (isGroupedTab(tab)) next.push(entry);
+        } catch (_) {
+          if (!missing) missing = entry.scoped;
+        }
+      }
+      if (next.length === 0) {
+        if (missing) {
+          await commandFailure(conn, requestId, commandError(
+            'stale_tab_id', 'tab no longer exists', missing));
+        } else {
+          postCommandResponse(conn, requestId, true);
+        }
+        return;
+      }
+      if (attempt === 1) {
+        await commandFailure(conn, requestId, mapGroupError(err));
+        return;
+      }
+      remaining = next;
+    }
+  }
+}
+
 async function handleCommand(conn, type, payload, requestId) {
   const browserId = await getBrowserId();
   if (type === 'request_capabilities') {
+    await refreshGroupCapabilities();
     postEnvelope(conn, { type: 'capabilities_report', capabilities: capabilities() }, requestId);
     return;
   }
@@ -976,6 +1642,26 @@ async function handleCommand(conn, type, payload, requestId) {
     }
     return;
   }
+  if (type === 'create_tab_group') {
+    await handleCreateTabGroup(conn, browserId, payload, requestId);
+    return;
+  }
+  if (type === 'update_tab_group') {
+    await handleUpdateTabGroup(conn, browserId, payload, requestId);
+    return;
+  }
+  if (type === 'remove_tab_group') {
+    await handleRemoveTabGroup(conn, browserId, payload, requestId);
+    return;
+  }
+  if (type === 'add_tabs_to_group') {
+    await handleAddTabsToGroup(conn, browserId, payload, requestId);
+    return;
+  }
+  if (type === 'remove_tabs_from_group') {
+    await handleRemoveTabsFromGroup(conn, browserId, payload, requestId);
+    return;
+  }
   await commandFailure(conn, requestId, commandError('unknown_message_type', 'unknown command'));
 }
 
@@ -1009,7 +1695,7 @@ async function handleNativeMessage(conn, message) {
 
 function registerTabEvents() {
   browserApi.tabs.onCreated.addListener((tab) => {
-    if (!tab || typeof tab.id !== 'number' || typeof tab.windowId !== 'number' || tab.windowId < 0) return;
+    if (!tab || typeof tab.id !== 'number' || tab.id < 0 || typeof tab.windowId !== 'number' || tab.windowId < 0) return;
     withConnection(async (conn) => {
       const browserId = await getBrowserId();
       postEnvelope(conn, { type: 'tab_created', tab: toProtocolTab(tab, browserId) });
@@ -1017,11 +1703,11 @@ function registerTabEvents() {
   });
 
   browserApi.tabs.onUpdated.addListener((_tabId, changeInfo, tab) => {
-    if (!tab || typeof tab.id !== 'number' || typeof tab.windowId !== 'number' || tab.windowId < 0) return;
+    if (!tab || typeof tab.id !== 'number' || tab.id < 0 || typeof tab.windowId !== 'number' || tab.windowId < 0) return;
     const change = changeInfo || {};
     const pinnedChanged = Object.prototype.hasOwnProperty.call(change, 'pinned');
     const discardedChanged = Object.prototype.hasOwnProperty.call(change, 'discarded');
-    const otherKeys = ['title', 'url', 'favIconUrl', 'status', 'audible', 'active', 'lastAccessed'];
+    const otherKeys = ['title', 'url', 'favIconUrl', 'status', 'audible', 'active', 'lastAccessed', 'groupId'];
     const otherChanged = otherKeys.some((key) => Object.prototype.hasOwnProperty.call(change, key));
     if (!pinnedChanged && !discardedChanged && !otherChanged) return;
     withConnection(async (conn) => {
@@ -1040,6 +1726,7 @@ function registerTabEvents() {
   });
 
   browserApi.tabs.onRemoved.addListener((tabId) => {
+    if (typeof tabId !== 'number' || !Number.isSafeInteger(tabId) || tabId < 0) return;
     withConnection(async (conn) => {
       const browserId = await getBrowserId();
       postEnvelope(conn, { type: 'tab_closed', tab_id: tabIdFor(browserId, tabId) });
@@ -1047,7 +1734,8 @@ function registerTabEvents() {
   });
 
   browserApi.tabs.onActivated.addListener((activeInfo) => {
-    if (!activeInfo || typeof activeInfo.tabId !== 'number' || typeof activeInfo.windowId !== 'number') return;
+    if (!activeInfo || typeof activeInfo.tabId !== 'number' || activeInfo.tabId < 0
+        || typeof activeInfo.windowId !== 'number' || activeInfo.windowId < 0) return;
     withConnection(async (conn) => {
       const browserId = await getBrowserId();
       postEnvelope(conn, {
@@ -1059,7 +1747,8 @@ function registerTabEvents() {
   });
 
   browserApi.tabs.onReplaced.addListener((addedTabId, removedTabId) => {
-    if (typeof addedTabId !== 'number' || typeof removedTabId !== 'number') return;
+    if (typeof addedTabId !== 'number' || addedTabId < 0
+        || typeof removedTabId !== 'number' || removedTabId < 0) return;
     withConnection(async (conn) => {
       const browserId = await getBrowserId();
       postEnvelope(conn, {
@@ -1071,7 +1760,8 @@ function registerTabEvents() {
   });
 
   browserApi.tabs.onMoved.addListener((tabId, moveInfo) => {
-    if (!moveInfo || typeof moveInfo.windowId !== 'number' || typeof moveInfo.toIndex !== 'number') return;
+    if (typeof tabId !== 'number' || tabId < 0
+        || !moveInfo || typeof moveInfo.windowId !== 'number' || typeof moveInfo.toIndex !== 'number') return;
     withConnection(async (conn) => {
       const browserId = await getBrowserId();
       postEnvelope(conn, {
@@ -1084,7 +1774,8 @@ function registerTabEvents() {
   });
 
   browserApi.tabs.onAttached.addListener((tabId, attachInfo) => {
-    if (!attachInfo || typeof attachInfo.newWindowId !== 'number' || typeof attachInfo.newPosition !== 'number') return;
+    if (typeof tabId !== 'number' || tabId < 0
+        || !attachInfo || typeof attachInfo.newWindowId !== 'number' || typeof attachInfo.newPosition !== 'number') return;
     withConnection(async (conn) => {
       const browserId = await getBrowserId();
       postEnvelope(conn, {
@@ -1106,6 +1797,46 @@ function registerTabEvents() {
       });
     });
   });
+
+  const tabGroupsApi = browserApi.tabGroups;
+  if (tabGroupsApi && typeof tabGroupsApi === 'object') {
+    if (tabGroupsApi.onCreated && typeof tabGroupsApi.onCreated.addListener === 'function') {
+      tabGroupsApi.onCreated.addListener((group) => {
+        if (!group || typeof group.id !== 'number' || !Number.isSafeInteger(group.id) || group.id < 0) return;
+        withConnection(async (conn) => {
+          await ensureGroupCapabilities();
+          if (!groupCapabilities.metadata) return;
+          const browserId = await getBrowserId();
+          postGroupCreated(conn, group, browserId);
+        });
+      });
+    }
+    if (tabGroupsApi.onUpdated && typeof tabGroupsApi.onUpdated.addListener === 'function') {
+      tabGroupsApi.onUpdated.addListener((group) => {
+        if (!group || typeof group.id !== 'number' || !Number.isSafeInteger(group.id) || group.id < 0) return;
+        withConnection(async (conn) => {
+          await ensureGroupCapabilities();
+          if (!groupCapabilities.metadata) return;
+          const browserId = await getBrowserId();
+          postGroupUpdated(conn, group, browserId);
+        });
+      });
+    }
+    if (tabGroupsApi.onRemoved && typeof tabGroupsApi.onRemoved.addListener === 'function') {
+      tabGroupsApi.onRemoved.addListener((removed) => {
+        const groupId = typeof removed === 'number'
+          ? removed
+          : (removed && typeof removed === 'object' && typeof removed.id === 'number' ? removed.id : null);
+        if (groupId === null || !Number.isSafeInteger(groupId) || groupId < 0) return;
+        withConnection(async (conn) => {
+          await ensureGroupCapabilities();
+          if (!groupCapabilities.metadata) return;
+          const browserId = await getBrowserId();
+          postGroupRemoved(conn, groupId, browserId);
+        });
+      });
+    }
+  }
 }
 
 registerTabEvents();

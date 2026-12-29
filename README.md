@@ -106,13 +106,16 @@ See [docs/BROWSERS.md](docs/BROWSERS.md) for the compatibility matrix and setup
 overview.
 
 - Chromium: load `adapters/chromium` unpacked; extension ID
-  `hbifdeolpkkkidgfmiolfhppbjnjjbeb`, version `0.4.1`. Register the host with
-  `./scripts/install-chromium-host.sh`. Reload unpacked extensions after updates.
-  Details: [docs/CHROMIUM.md](docs/CHROMIUM.md).
+  `hbifdeolpkkkidgfmiolfhppbjnjjbeb`, version `0.5.0` (requests `tabGroups`).
+  Register the host with `./scripts/install-chromium-host.sh`. Reload unpacked
+  extensions after updates (including new permissions). Details:
+  [docs/CHROMIUM.md](docs/CHROMIUM.md).
 - Firefox and Zen: shared `adapters/firefox` extension (Gecko MV3 event page,
-  id `bloodytabs@bloodytabs.dev`, version `0.1.0`). Register the host with
-  `./scripts/install-firefox-host.sh` or `./scripts/install-zen-host.sh`.
-  Details: [docs/FIREFOX.md](docs/FIREFOX.md) and [docs/ZEN.md](docs/ZEN.md).
+  id `bloodytabs@bloodytabs.dev`, version `0.2.0`, requests `tabGroups`).
+  Register the host with `./scripts/install-firefox-host.sh` or
+  `./scripts/install-zen-host.sh`. Details: [docs/FIREFOX.md](docs/FIREFOX.md),
+  [docs/ZEN.md](docs/ZEN.md), and native group capability/limitations in
+  [docs/NATIVE_GROUPS.md](docs/NATIVE_GROUPS.md). Native Groups TUI is Phase 4.
 
 ## Usage
 
