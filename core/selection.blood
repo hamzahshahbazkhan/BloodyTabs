@@ -1,12 +1,14 @@
 namespace bloodytabs
 
 pub fn find_tab_index(state: AppState, tab_id: str) -> Option<u64> {
-    for i in 0..state.tabs.len() {
-        if state.tabs[i].id == tab_id {
-            return .Some(i)
+    match state.tab_indices.lookup(tab_id) {
+        .Some(index) => if index < state.tabs.len() && state.tabs[index].id == tab_id {
+            .Some(index)
+        } else {
+            .None
         }
+        .None => .None
     }
-    .None
 }
 
 pub fn tab_title(state: AppState, tab_id: str) -> str {
@@ -67,22 +69,34 @@ pub fn remove_selection_ids(mut state: AppState, ids: Vec<str>) {
             consumed.insert(ids[k].clone(), true)
         }
     }
-    let i = 0u64
-    while i < state.marked.len() {
-        if consumed.contains(state.marked[i]) {
-            let _ = state.marked.remove(i) ?? ""
-        } else {
-            i += 1u64
+    let write = 0u64
+    let marked_len = state.marked.len()
+    for read in 0..marked_len {
+        let id = state.marked[read].clone()
+        if !consumed.contains(id) {
+            if write != read {
+                state.marked[write] = id
+            }
+            write += 1u64
         }
     }
+    while state.marked.len() > write {
+        let _ = state.marked.pop() ?? ""
+    }
     if state.visual_active {
-        let j = 0u64
-        while j < state.visual_selected.len() {
-            if consumed.contains(state.visual_selected[j]) {
-                let _ = state.visual_selected.remove(j) ?? ""
-            } else {
-                j += 1u64
+        let vwrite = 0u64
+        let visual_len = state.visual_selected.len()
+        for read in 0..visual_len {
+            let id = state.visual_selected[read].clone()
+            if !consumed.contains(id) {
+                if vwrite != read {
+                    state.visual_selected[vwrite] = id
+                }
+                vwrite += 1u64
             }
+        }
+        while state.visual_selected.len() > vwrite {
+            let _ = state.visual_selected.pop() ?? ""
         }
         if state.visual_selected.len() == 0u64 {
             state.visual_active = false
@@ -109,17 +123,37 @@ pub fn exit_visual_selection(mut state: AppState) {
     state.visual_selected.clear()
 }
 
+priv fn add_visual_selection_to_marks(mut state: AppState) {
+    if state.visual_selected.len() == 0u64 {
+        return
+    }
+    if state.marked.len() == 0u64 {
+        for id in state.visual_selected {
+            if find_tab_index(state, id).is_some() {
+                state.marked.push(id.clone())
+            }
+        }
+        return
+    }
+    let seen: Set<str> = Set.new<str>()
+    for id in state.marked {
+        seen.insert(id.clone())
+    }
+    for id in state.visual_selected {
+        if find_tab_index(state, id).is_some() && !seen.contains(id) {
+            seen.insert(id.clone())
+            state.marked.push(id.clone())
+        }
+    }
+}
+
 /// Preserve remaining visual selections as independent marks when an operation
 /// partially completes or succeeds with non-target visual IDs still selected.
 pub fn keep_visual_as_marks_and_exit(mut state: AppState) {
     if !state.visual_active {
         return
     }
-    for id in state.visual_selected {
-        if find_tab_index(state, id).is_some() && !state.marked.contains(id) {
-            state.marked.push(id.clone())
-        }
-    }
+    add_visual_selection_to_marks(mut state)
     state.visual_active = false
     state.visual_anchor_id = ""
     state.visual_selected.clear()
@@ -142,23 +176,29 @@ pub fn effective_selection_ids(state: AppState) -> Vec<str> {
         return ids
     }
     if !state.visual_active {
+        if state.marked.len() == 1u64 {
+            ids.push(state.marked[0u64].clone())
+            return ids
+        }
+        let seen: Set<str> = Set.new<str>()
         for id in state.marked {
-            if !ids.contains(id) {
+            if !seen.contains(id) {
+                seen.insert(id.clone())
                 ids.push(id.clone())
             }
         }
         return ids
     }
-    let seen: Map<str, bool> = Map.new<str, bool>()
+    let seen: Set<str> = Set.new<str>()
     for id in state.marked {
         if !seen.contains(id) {
-            seen.insert(id.clone(), true)
+            seen.insert(id.clone())
             ids.push(id.clone())
         }
     }
     for id in state.visual_selected {
         if !seen.contains(id) {
-            seen.insert(id.clone(), true)
+            seen.insert(id.clone())
             ids.push(id.clone())
         }
     }
@@ -178,14 +218,29 @@ pub fn effective_selection_count(state: AppState) -> u64 {
     }
     // Count the union without allocating a map for ordinary-sized selections.
     if std.num.min<u64>(state.marked.len(), state.visual_selected.len()) > 64u64 {
-        let seen: Map<str, bool> = Map.new<str, bool>()
-        for id in state.marked {
-            seen.insert(id.clone(), true)
+        let overlap = 0u64
+        if state.marked.len() <= state.visual_selected.len() {
+            let seen: Set<str> = Set.new<str>()
+            for id in state.marked {
+                seen.insert(id.clone())
+            }
+            for id in state.visual_selected {
+                if seen.contains(id) {
+                    overlap += 1u64
+                }
+            }
+        } else {
+            let seen: Set<str> = Set.new<str>()
+            for id in state.visual_selected {
+                seen.insert(id.clone())
+            }
+            for id in state.marked {
+                if seen.contains(id) {
+                    overlap += 1u64
+                }
+            }
         }
-        for id in state.visual_selected {
-            seen.insert(id.clone(), true)
-        }
-        return seen.len()
+        return state.marked.len() + state.visual_selected.len() - overlap
     }
     let overlap = 0u64
     if state.marked.len() <= state.visual_selected.len() {
@@ -205,25 +260,35 @@ pub fn effective_selection_count(state: AppState) -> u64 {
 }
 
 pub fn prune_marked(mut state: AppState) {
-    let i = 0u64
-    while i < state.marked.len() {
-        let id = state.marked[i]
-        if find_tab_index(state, id).is_none() {
-            let _ = state.marked.remove(i) ?? ""
-        } else {
-            i += 1u64
+    let write = 0u64
+    let marked_len = state.marked.len()
+    for read in 0..marked_len {
+        let id = state.marked[read].clone()
+        if find_tab_index(state, id).is_some() {
+            if write != read {
+                state.marked[write] = id
+            }
+            write += 1u64
         }
+    }
+    while state.marked.len() > write {
+        let _ = state.marked.pop() ?? ""
     }
     if state.visual_active {
         let had_visual = state.visual_selected.len() > 0u64
-        let j = 0u64
-        while j < state.visual_selected.len() {
-            let id = state.visual_selected[j]
-            if find_tab_index(state, id).is_none() {
-                let _ = state.visual_selected.remove(j) ?? ""
-            } else {
-                j += 1u64
+        let vwrite = 0u64
+        let visual_len = state.visual_selected.len()
+        for read in 0..visual_len {
+            let id = state.visual_selected[read].clone()
+            if find_tab_index(state, id).is_some() {
+                if vwrite != read {
+                    state.visual_selected[vwrite] = id
+                }
+                vwrite += 1u64
             }
+        }
+        while state.visual_selected.len() > vwrite {
+            let _ = state.visual_selected.pop() ?? ""
         }
         if state.visual_selected.len() == 0u64 {
             state.visual_active = false
@@ -309,11 +374,7 @@ pub fn visual_cursor_moved(mut state: AppState) {
 
 pub fn start_or_exit_visual(mut state: AppState) -> bool {
     if state.visual_active {
-        for id in state.visual_selected {
-            if find_tab_index(state, id).is_some() && !state.marked.contains(id) {
-                state.marked.push(id.clone())
-            }
-        }
+        add_visual_selection_to_marks(mut state)
         state.visual_active = false
         state.visual_anchor_id = ""
         state.visual_selected.clear()

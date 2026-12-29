@@ -956,6 +956,206 @@ within noise.
   complete snapshots, ambiguous replacements, visual/mark/pending remapping,
   and incremental row/window/search/sort cache checks).
 
+## Milestone 9.3 stable-ID indexing and selection/visual membership optimization
+
+### What changed and why
+
+- **Persistent tab-ID index (`core/state.blood`, `core/selection.blood`):**
+  added `tab_indices: Map<str, u64>` to `AppState`. `refresh_rows` rebuilds it
+  in the same pass that builds rows (first occurrence preserved for duplicate
+  IDs); `clear_tabs` clears it. Every structural mutation path (`TabSnapshot`
+  changed/reconnect, `TabCreated`, `TabClosed`, `TabMoved`, `TabReplaced`,
+  `TabUpdated` structural window/index changes) already calls `refresh_rows`,
+  so no second index pass or separate invalidation protocol was added.
+  `find_tab_index` is now an O(1) map lookup with a defensive bounds/ID check.
+  The old linear `find_tab_by_id` helper and its call sites were replaced by
+  `find_tab_index`. `TabReplaced` deferred-discard application now uses the
+  known tab index directly, avoiding any stale index window between an ID
+  mutation and `refresh_rows`.
+- **Why persistent instead of temporary:** stable-ID lookups are spread across
+  events, operations, selection cleanup, move-picker/sequence paths and
+  `sync_selection`. Structural mutations already perform full row reconcile
+  passes, so folding index construction into `refresh_rows` adds one map insert
+  per tab to an existing O(n) pass and makes all later lookups O(1). A temporary
+  per-operation index would still leave ordinary calls to `find_tab_index`
+  linear and would require repeated builds in nested paths. The index stores
+  one entry per unique tab ID and is cleared/rebuilt with tabs.
+- **Selection cleanup (`core/selection.blood`, `core/move.blood`):**
+  `prune_marked` and `remove_selection_ids` now compact marked/visual vectors
+  in place in a single pass using O(1) index lookups and `.pop()` tail trimming
+  instead of repeated lookup/removal shifts. Visual-to-marks conversion
+  (`start_or_exit_visual` exit and `keep_visual_as_marks_and_exit`) uses a
+  temporary membership `Set` and index lookups instead of checking
+  `marked.contains`/linear find per visual ID. `effective_selection_ids` uses
+  set membership for dedup; union count uses a set of the smaller selection
+  rather than allocating a map of both sides. `selection_ids_physical_order`
+  uses an index `Set<u64>` for dedup. No selection behavior changed.
+- **Rendering membership (`ui/app.blood`):** `draw_body` no longer calls
+  `is_visual_tab`/`is_marked_tab` per row when a selection is large. For
+  selections larger than 8 IDs it builds temporary visible-row ID sets plus
+  only the selected visible IDs once per frame, so each rendered row does O(1)
+  membership checks. Small/no selections keep direct checks to avoid set-build
+  overhead. The source-of-truth selection vectors remain directly mutable and
+  always fresh; no persistent selection-membership cache was introduced (thus
+  no stale-cache risk when tests/callers mutate selection vectors). Visual red,
+  Space-mark amber and cursor markers retain their existing precedence/colors;
+  hidden selected IDs remain in selection/counts and reappear correctly.
+- **Move-picker/sequence integration:** `open_move_overlay`,
+  `refresh_move_targets`, `dispatch_move*`, bulk physical ordering and sequence
+  advancement now use O(1) `find_tab_index`; move behavior, destination
+  identity, warnings, skip reporting, sequential semantics and duplicate-dispatch
+  guards are unchanged.
+
+Complexity changes:
+
+- Stable-ID lookup: O(n) scan → expected O(1) map lookup (`Map<str,u64>`),
+  with O(1) extra per-tab work folded into structural row rebuilds.
+- Selection pruning: O(k×n) lookups plus shift-based removals → O(k) index
+  lookups + O(k) in-place compaction.
+- Bulk selection cleanup: O(k²) shift loop in worst case → O(k) compaction
+  plus O(consumed) set build.
+- Visual keep/exit conversion: O(k×n + k×m) → O(k + m) with temporary set.
+- Rendered membership: O(viewport×selection) `Vec.contains` scans → O(viewport
+  + selection) once-per-frame visible membership sets for large selections;
+  O(1) lookup per rendered row.
+- Move-picker/bulk ordering: O(k×n) lookups → O(k) lookups + O(k log k)
+  physical-order sort.
+
+### Reproduction commands
+
+```sh
+blood test --release -k "performance audit selection" --show-output
+blood test --release -k "performance audit reconciliation" --show-output
+blood test --release -k "performance audit" --show-output
+python3 tests/integration/performance_ipc_audit.py
+python3 tests/integration/performance_audit.py
+python3 tests/integration/performance_baseline.py
+```
+
+Focused benchmark: `tests/bench/selection_index_bench_tests.blood`. Before
+numbers are from M9.1/M9.2 commit `d2055a1`; after numbers are a clean M9.3
+run. Shared-host variance remains; representative values are shown below and
+the key improvements are order-of-magnitude/large-factor changes.
+
+### Before/after: stable-ID lookup (ns per call)
+
+| Tabs | Begin before → after | Middle before → after | End before → after |
+| ---: | ---: | ---: | ---: |
+| 100 | 9 → 25 | 397 → 23 | 495 → 39 |
+| 1000 | 5 → 24 | 3064 → 24 | 7229 → 24 |
+| 5000 | 5 → 28 | 10,175 → 25 | 25,304 → 25 |
+| 10000 | 7 → 30 | 26,013 → 28 | 57,963 → 27 |
+
+Beginning lookup pays ~15–20 ns map hashing overhead versus an immediate first
+element match; middle/end lookups are effectively constant-time, improving from
+hundreds/thousands of ns to ~25–30 ns (up to ~2100× at 10000-tab end lookup).
+
+### Before/after: move-picker lookup and bulk ordering
+
+| Tabs | Open at begin (before → after) | Open at middle | Open at end | Bulk order 64 IDs |
+| ---: | ---: | ---: | ---: | ---: |
+| 100 | 3.14 → 3.52 µs | 4.23 → 3.13 µs | 5.95 → 3.05 µs | 22.6 → 8.7 µs |
+| 1000 | 3.01 → 3.69 µs | 15.5 → 3.55 µs | 29.0 → 3.52 µs | 141.1 → 8.5 µs |
+| 5000 | 3.40 → 3.90 µs | 99.3 → 3.58 µs | 156.7 → 3.60 µs | 755.7 → 12.2 µs |
+| 10000 | 3.82 → 4.12 µs | 162.3 → 3.62 µs | 575.4 → 3.65 µs | 2187.0 → 15.1 µs |
+
+Move-picker open latency is now ~3–4 µs regardless of selected tab position;
+bulk 64-ID physical ordering is ~8–15 µs (up to ~145× faster at 10000 tabs).
+
+### Before/after: selection pruning (µs per prune)
+
+`prune_marked` with valid selections; at 100 tabs requested counts >100 are
+clamped to the full 100-tab selection.
+
+| Tabs | 1 mark | 16 marks | 64 marks | 256 marks | 1000 marks | Full selection |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 100 | 0.31 → 0.59 | 5.16 → 0.83 | 19.0 → 2.70 | — | — | 29.3 → 3.81 |
+| 1000 | 0.17 → 0.20 | 43.1 → 1.79 | 175.6 → 3.42 | 762.6 → 10.8 | 2916 → 41.1 | 2905 → 40.8 |
+| 5000 | 0.41 → 0.54 | 221.9 → 3.35 | 843.4 → 8.02 | 4345 → 27.0 | 13,799 → 59.4 | 72,389 → 238.8 |
+| 10000 | 0.31 → 0.85 | 537.0 → 6.03 | 2200.8 → 16.6 | 11,577 → 46.9 | 40,713 → 126.6 | 416,278 → 660.3 |
+
+Single-mark pruning is sub-microsecond in both versions (map hash overhead
+slightly increases the tiny case); at 16+ marks pruning is dramatically
+cheaper, and full 10000-tab pruning drops from ~416 ms to ~0.66 ms (-99.84%,
+~630×). Half-missing 256-mark prunes drop from 1.02/4.14/8.70 ms to
+9.7/12.5/18.6 µs at 1000/5000/10000 tabs. Bulk cleanup (`remove_selection_ids`
+for 128 consumed IDs) drops from ~0.11–0.24 ms to ~10–27 µs depending on size.
+
+### Before/after: visual/Space-mark membership and rendering
+
+Direct single-call `is_visual_tab`/`is_marked_tab` remain O(k) for standalone
+callers (unchanged by design to avoid stale persistent selection caches), but
+rendered rows are now O(1) per row for selections >8 IDs via per-frame visible
+sets:
+
+| Tabs | Visual draw before → after | Marked draw before → after | Direct visual check before → after | Direct marked check before → after |
+| ---: | ---: | ---: | ---: | ---: |
+| 100 | 431 → 232 µs | 224 → 237 µs | 336 → 339 ns | 313 → 334 ns |
+| 1000 | 352 → 273 µs | 356 → 232 µs | 2477 → 2631 ns | 2853 → 2409 ns |
+| 5000 | 970 → 264 µs | 1022 → 248 µs | 10,372 → 10,615 ns | 10,651 → 10,581 ns |
+| 10000 | 1811 → 342 µs | 1724 → 504 µs | 22,139 → 28,838 ns | 22,653 → 25,801 ns |
+
+Full-selection visual rendering improved ~73% at 5000 tabs and ~81% at 10000;
+full Space-mark rendering improved ~76% / ~71% (small-run variation on shared
+host; second post-change run measured ~275–345 µs visual and ~248–525 µs
+marked at 5000/10000). Direct tiny selections use the existing helpers, so no
+small-selection regression.
+
+Visual lifecycle:
+
+| Tabs | Entry (before → after) | Extend to full (before → after) | Cancel (before → after) | Full visual keep/exit (before → after) |
+| ---: | ---: | ---: | ---: | ---: |
+| 100 | 0.35 → 0.49 µs | 2.16 → 4.91 µs | 0.32 → 0.30 µs | 59.2 → 31.3 µs |
+| 1000 | 0.30 → 0.31 µs | 6.79 → 12.35 µs | 1.02 → 1.01 µs | 5.72 ms → 89.5 µs |
+| 5000 | 0.29 → 0.53 µs | 103.4 → 128.4 µs | 4.32 → 4.44 µs | 131.1 ms → 0.864 ms |
+| 10000 | 0.35 → 0.71 µs | 121.0 → 244.3 µs | 11.9 → 17.5 µs | 608.3 ms → 2.192 ms |
+
+Entry/extend/cancel are unchanged or within noise; full visual-to-marks
+conversion improved ~98.5% at 1000 and ~99.6% at 10000. Status formatting and
+full range materialization remain in entry/extend paths.
+
+### Structural events, M9.2 behavior and memory/input checks
+
+- Structural event latency stayed within shared-host variance:
+  `TabCreated`/`TabClosed`/`TabMoved`/`TabReplaced` at 5000 tabs ~2.9–4.6 ms
+  and at 10000 tabs ~8.3–12.9 ms across runs (before ~3.6–4.3 ms / ~6.6–11.6
+  ms). These paths still rebuild full rows/visible order; folding index
+  maintenance into `refresh_rows` did not create a material regression, but
+  structural row/index splicing remains deferred beyond M9.3.
+- M9.2 event updates remain fast: unchanged snapshot reapply 6.1 ms at 10000
+  tabs, changed snapshot ~24 ms, replacement snapshot ~21 ms within run noise;
+  100-event/5000-tab update burst improved further from 270 µs (M9.2) to
+  169 µs and 1000-event burst from 11.9 ms to 1.25 ms because `TabUpdated`
+  now finds its tab via O(1) index instead of linear ID scan. M9.1 audit
+  `prune64_us` improved from ~0.9–2.1 ms to ~7–11 µs at 5000/10000 tabs.
+- Memory/input/lifecycle: M9.2 vs M9.3 fake-bridge RSS after 100/1000/5000/
+  10000-tab snapshots was 4.37/5.44/13.92/27.09 MB → 4.39/5.56/12.07/27.46 MB
+  (within shared-host/allocator variance; one map entry per unique tab ID).
+  Mock idle RSS 4.26 MB (unchanged), 3 threads, 9 fds, 0 idle output bytes;
+  startup ~12.1 ms vs 11.3 ms and input-to-render ~2.11 ms vs 2.10 ms
+  (noise); line navigation avg 1.98 ms; stress RSS delta +0.05 MB and
+  fds/threads unchanged. No material input/idle/memory regression was observed.
+
+### Trade-offs, remaining bottlenecks and deferred work
+
+- Persistent index memory is proportional to distinct tab IDs and uses one
+  map entry per tab ID; it is cleared/rebuilt with tabs and never persisted
+  across browser sessions.
+- Index maintenance is part of structural `refresh_rows`, not ordinary
+  navigation or non-structural events. If a future structural-event
+  optimization splices rows incrementally, it must update `tab_indices`
+  consistently (invariant tests in `tests/unit/stable_id_index_tests.blood`
+  cover create/close/move/replace/snapshot/duplicate-ID/churn paths).
+- No persistent selection membership sets/flags were added: vectors remain the
+  source of truth, avoiding invalidation bugs with direct selection mutation;
+  large-selection rendering builds temporary visible sets per frame. Direct
+  standalone `is_visual_tab`/`is_marked_tab` calls remain O(k).
+- Search/sort/filter costs are untouched (M9.4). Snapshot protocol decode,
+  snapshot/memory footprint and M9.5 lifecycle items remain deferred.
+- Visual range extension still has a per-step O(range) rebuild and status-
+  string update; entry/extend/cancel were not the M9.3 bottleneck and remain
+  candidates for later if measured to matter.
+
 ## Scope notes
 
 - This baseline covers startup, idle resource usage, input-to-render latency,

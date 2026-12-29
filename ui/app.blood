@@ -196,12 +196,17 @@ priv fn draw_table_header(mut v: tui.View<Msg>, state: AppState, cols: Columns) 
     }
 }
 
-priv fn draw_tab_row(mut v: tui.View<Msg>, state: AppState, tab_index: u64, selected: bool, cols: Columns) {
+priv fn draw_tab_row(
+    mut v: tui.View<Msg>,
+    state: AppState,
+    tab_index: u64,
+    selected: bool,
+    cols: Columns,
+    visual: bool,
+    independent: bool,
+) {
     let th = v.theme()
     let row = state.rows[tab_index]
-    let tab_id = state.tabs[tab_index].id
-    let visual = is_visual_tab(state, tab_id)
-    let independent = is_marked_tab(state, tab_id)
     let selected_marker = visual || independent
     let marker_color = if visual { th.danger.foreground } else { th.warn.foreground }
     let hover_bg = if selected { tui.Color.default() } else { th.overlay }
@@ -329,6 +334,34 @@ priv fn draw_body(mut v: tui.View<Msg>, state: AppState, body_rows: u64, cols: C
     let total = state.display_rows.len()
     let start = scroll_start_for_selection(state, body_rows)
     let end = std.num.min<u64>(start + body_rows, total)
+    let use_visual_set = state.visual_active && state.visual_selected.len() > 8u64
+    let use_marked_set = state.marked.len() > 8u64
+    let visible_ids: Set<str> = Set.new<str>()
+    let visual_ids: Set<str> = Set.new<str>()
+    let marked_ids: Set<str> = Set.new<str>()
+    if use_visual_set || use_marked_set {
+        for line_pos in start..end {
+            let entry = state.display_rows[line_pos]
+            if (entry & DISPLAY_ROW_HEADER_FLAG) == 0u64 {
+                let tab_index = state.visible[entry]
+                visible_ids.insert(state.tabs[tab_index].id.clone())
+            }
+        }
+        if use_visual_set {
+            for id in state.visual_selected {
+                if visible_ids.contains(id) {
+                    visual_ids.insert(id.clone())
+                }
+            }
+        }
+        if use_marked_set {
+            for id in state.marked {
+                if visible_ids.contains(id) {
+                    marked_ids.insert(id.clone())
+                }
+            }
+        }
+    }
     v.col_keyed("body", width: .Fill, height: .Fill, gap: 0) { mut v =>
         for line_pos in start..end {
             let entry = state.display_rows[line_pos]
@@ -339,7 +372,26 @@ priv fn draw_body(mut v: tui.View<Msg>, state: AppState, body_rows: u64, cols: C
                 let slot = entry
                 let tab_index = state.visible[slot]
                 let selected = tab_index == state.selected
-                draw_tab_row(mut v, state, tab_index, selected, cols)
+                let tab_id = state.tabs[tab_index].id
+                let visual = if state.visual_active {
+                    if use_visual_set {
+                        visual_ids.contains(tab_id)
+                    } else {
+                        is_visual_tab(state, tab_id)
+                    }
+                } else {
+                    false
+                }
+                let independent = if state.marked.len() > 0u64 {
+                    if use_marked_set {
+                        marked_ids.contains(tab_id)
+                    } else {
+                        is_marked_tab(state, tab_id)
+                    }
+                } else {
+                    false
+                }
+                draw_tab_row(mut v, state, tab_index, selected, cols, visual, independent)
             }
         }
     }

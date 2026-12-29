@@ -191,9 +191,13 @@ priv fn compare_selection_physical(
 
 pub fn selection_ids_physical_order(state: AppState, ids: Vec<str>) -> Vec<str> {
     let indices: Vec<u64> = Vec.with_capacity<u64>(ids.len())
+    let seen: Set<u64> = Set.new<u64>()
     for id in ids {
         match find_tab_index(state, id) {
-            .Some(i) => if !indices.contains(i) { indices.push(i) },
+            .Some(i) => if !seen.contains(i) {
+                seen.insert(i)
+                indices.push(i)
+            },
             .None => ()
         }
     }

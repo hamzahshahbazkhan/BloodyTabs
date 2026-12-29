@@ -43,6 +43,8 @@ Chromium tests remain local/manual checks as described later in this guide.
 | `tests/unit/move_picker_tests.blood` | Move picker presentation/navigation, destination refresh/fallback, skips, bulk lifecycle, disconnect and 5000-tab cases |
 | `tests/unit/stabilization_tests.blood` | Visual mode, discard/wake, layout and lifecycle regressions |
 | `tests/unit/reconciliation_tests.blood` | Replacement/out-of-order events, snapshots, restore confirmation |
+| `tests/unit/snapshot_reconciliation_tests.blood` | Snapshot edge cases, replacement remapping and incremental event cache checks |
+| `tests/unit/stable_id_index_tests.blood` | Stable-ID index invariants, deterministic structural churn, selection cleanup and visual conversion |
 | `tests/unit/metrics_tests.blood` | CPU deltas, metric freshness/units, `/proc` parsers, mock metrics, dashboard/sorting |
 | `tests/unit/app_tests.blood` | TUI rendering, key handling and layout |
 | `tests/protocol/protocol_tests.blood` | Protocol round-trips, validation, request tracker |
@@ -58,6 +60,7 @@ blood test --release -k "window sections rendering" --show-output
 blood test --release -k "move picker opening" --show-output
 blood test --release -k "performance audit" --show-output
 blood test --release -k "performance audit reconciliation" --show-output
+blood test --release -k "performance audit selection" --show-output
 blood test --release -k "snapshot and event" --show-output
 blood test --release -k "navigation latency" --show-output
 ```

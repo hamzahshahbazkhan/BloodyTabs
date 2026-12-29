@@ -1,0 +1,426 @@
+namespace bloodytabs
+
+priv fn si_tab(index: u64, windows: u64) -> Tab {
+    let id = "si-tab-"
+    std.text.push_u64(mut id, index)
+    let title = "Selection Index Tab "
+    std.text.push_u64(mut title, index)
+    let window = "window-"
+    std.text.push_u64(mut window, (index % windows) + 1u64)
+    Tab {
+        id
+        browser_id: MOCK_BROWSER_ID
+        window_id: window
+        index: .Some(index / windows)
+        title: .Some(title)
+        url: .Some("https://si.example/${index}")
+        domain: .Some("si.example")
+        active: .Some(index == 0u64)
+        pinned: .Some(index % 11u64 == 0u64)
+        discarded: .Some(index % 13u64 == 0u64)
+        audible: .Some(false)
+        loading: .Some(false)
+        last_accessed_ms: .Some(1_700_000_000_000u64 + index * 1000u64)
+    }
+}
+
+priv fn si_state(count: u64, windows: u64) -> AppState {
+    let tabs: Vec<Tab> = Vec.with_capacity<Tab>(count)
+    for i in 0..count {
+        tabs.push(si_tab(i, windows))
+    }
+    let state = AppState.new()
+    state.connected = true
+    state.connection_label = "connected"
+    state.browser_id = MOCK_BROWSER_ID
+    state.browser_label = MOCK_BROWSER_NAME
+    state.adapter_label = MOCK_ADAPTER_NAME
+    state.capabilities = .Some(Capabilities.full())
+    state.tabs = tabs
+    refresh_rows(mut state)
+    rebuild_visible(mut state)
+    state
+}
+
+priv fn si_push(mut output: str, label: str, value: u64) {
+    output.push(" ")
+    output.push(label)
+    output.push("=")
+    std.text.push_u64(mut output, value)
+}
+
+priv fn si_mark_spread(mut state: AppState, count: u64) {
+    state.marked.clear()
+    let n = state.tabs.len()
+    for i in 0..count {
+        let idx = (i * n) / count
+        state.marked.push(state.tabs[idx].id.clone())
+    }
+}
+
+priv fn si_assert_caches(state: AppState) {
+    assert state.rows.len() == state.tabs.len()
+    assert state.window_tab_counts.len() == state.window_order.len()
+    assert state.window_pinned_counts.len() == state.window_order.len()
+    assert state.display_rows.len() == state.visible.len() + state.window_sections.len()
+    for i in 0..state.tabs.len() {
+        match find_tab_index(state, state.tabs[i].id) {
+            .Some(found) => assert found == i
+            .None => assert false
+        }
+    }
+}
+
+@tag("bench")
+test "performance audit selection stable-id lookup and move ordering" {
+    provide { std.sys.Clock.Live, std.sys.SystemStdio } {
+        let sizes = [100u64, 1000u64, 5000u64, 10000u64]
+        for n in sizes {
+            let state = si_state(n, 20u64)
+            let begin_id = state.tabs[0u64].id.clone()
+            let middle_id = state.tabs[n / 2u64].id.clone()
+            let end_id = state.tabs[n - 1u64].id.clone()
+            let lookup_iter = if n >= 10000u64 { 100u64 } else if n >= 5000u64 { 200u64 } else { 500u64 }
+
+            let sink = 0u64
+            let b0 = std.sys.Clock.now()
+            for _ in 0..lookup_iter {
+                let found = find_tab_index(state, begin_id)
+                sink += if found is .Some(_) { 1u64 } else { 0u64 }
+            }
+            let begin_ns = (std.sys.Clock.now() - b0) / lookup_iter
+            let m0 = std.sys.Clock.now()
+            for _ in 0..lookup_iter {
+                let found = find_tab_index(state, middle_id)
+                sink += if found is .Some(_) { 1u64 } else { 0u64 }
+            }
+            let middle_ns = (std.sys.Clock.now() - m0) / lookup_iter
+            let e0 = std.sys.Clock.now()
+            for _ in 0..lookup_iter {
+                let found = find_tab_index(state, end_id)
+                sink += if found is .Some(_) { 1u64 } else { 0u64 }
+            }
+            let end_ns = (std.sys.Clock.now() - e0) / lookup_iter
+            assert sink == lookup_iter * 3u64
+
+            let open_iter = if n >= 10000u64 { 8u64 } else if n >= 5000u64 { 12u64 } else { 20u64 }
+            let _ = select_row(mut state, 0u64)
+            let ob0 = std.sys.Clock.now()
+            for _ in 0..open_iter {
+                let _ = open_move_overlay(mut state)
+                assert state.move_open
+                close_move_overlay(mut state)
+            }
+            let move_open_begin_ns = (std.sys.Clock.now() - ob0) / open_iter
+            let _ = select_row(mut state, n / 2u64)
+            let om0 = std.sys.Clock.now()
+            for _ in 0..open_iter {
+                let _ = open_move_overlay(mut state)
+                assert state.move_open
+                close_move_overlay(mut state)
+            }
+            let move_open_middle_ns = (std.sys.Clock.now() - om0) / open_iter
+            let _ = select_row(mut state, n - 1u64)
+            let oe0 = std.sys.Clock.now()
+            for _ in 0..open_iter {
+                let _ = open_move_overlay(mut state)
+                assert state.move_open
+                close_move_overlay(mut state)
+            }
+            let move_open_end_ns = (std.sys.Clock.now() - oe0) / open_iter
+
+            let bulk_count = std.num.min<u64>(64u64, n)
+            let bulk_ids: Vec<str> = Vec.with_capacity<str>(bulk_count)
+            for i in 0..bulk_count {
+                let idx = (i * n) / bulk_count
+                bulk_ids.push(state.tabs[idx].id.clone())
+            }
+            let bulk_iter = if n >= 10000u64 { 3u64 } else if n >= 5000u64 { 5u64 } else { 10u64 }
+            let bo0 = std.sys.Clock.now()
+            for _ in 0..bulk_iter {
+                let ordered = selection_ids_physical_order(state, bulk_ids)
+                assert ordered.len() == bulk_count
+            }
+            let bulk_order_ns = (std.sys.Clock.now() - bo0) / bulk_iter
+
+            let line = "BENCH si_lookup tabs=${n} windows=20"
+            si_push(mut line, "lookup_begin_ns", begin_ns)
+            si_push(mut line, "lookup_middle_ns", middle_ns)
+            si_push(mut line, "lookup_end_ns", end_ns)
+            si_push(mut line, "move_open_begin_ns", move_open_begin_ns)
+            si_push(mut line, "move_open_middle_ns", move_open_middle_ns)
+            si_push(mut line, "move_open_end_ns", move_open_end_ns)
+            si_push(mut line, "bulk_order64_ns", bulk_order_ns)
+            std.sys.Stdio.eprintln(line)
+            si_assert_caches(state)
+        }
+    }
+}
+
+@tag("bench")
+test "performance audit selection pruning and cleanup" {
+    provide { std.sys.Clock.Live, std.sys.SystemStdio } {
+        let sizes = [100u64, 1000u64, 5000u64, 10000u64]
+        for n in sizes {
+            let state = si_state(n, 20u64)
+            let c1 = 1u64
+            let c16 = std.num.min<u64>(16u64, n)
+            let c64 = std.num.min<u64>(64u64, n)
+            let c256 = std.num.min<u64>(256u64, n)
+            let c1000 = std.num.min<u64>(1000u64, n)
+            let cfull = n
+
+            si_mark_spread(mut state, c1)
+            let p1 = std.sys.Clock.now()
+            prune_marked(mut state)
+            let p1_ns = std.sys.Clock.now() - p1
+            assert state.marked.len() == c1
+
+            si_mark_spread(mut state, c16)
+            let p16 = std.sys.Clock.now()
+            prune_marked(mut state)
+            let p16_ns = std.sys.Clock.now() - p16
+            assert state.marked.len() == c16
+
+            si_mark_spread(mut state, c64)
+            let p64 = std.sys.Clock.now()
+            prune_marked(mut state)
+            let p64_ns = std.sys.Clock.now() - p64
+            assert state.marked.len() == c64
+
+            si_mark_spread(mut state, c256)
+            let p256 = std.sys.Clock.now()
+            prune_marked(mut state)
+            let p256_ns = std.sys.Clock.now() - p256
+            assert state.marked.len() == c256
+
+            si_mark_spread(mut state, c1000)
+            let p1000 = std.sys.Clock.now()
+            prune_marked(mut state)
+            let p1000_ns = std.sys.Clock.now() - p1000
+            assert state.marked.len() == c1000
+
+            si_mark_spread(mut state, cfull)
+            let pfull = std.sys.Clock.now()
+            prune_marked(mut state)
+            let pfull_ns = std.sys.Clock.now() - pfull
+            assert state.marked.len() == cfull
+
+            // Half of 256 marks reference removed IDs; removal must preserve order
+            // of the surviving selected IDs.
+            if n >= 256u64 {
+                state.marked.clear()
+                for i in 0..128u64 {
+                    let idx = (i * n) / 128u64
+                    state.marked.push(state.tabs[idx].id.clone())
+                    let bogus = "si-missing-"
+                    std.text.push_u64(mut bogus, i)
+                    state.marked.push(bogus)
+                }
+                let ph = std.sys.Clock.now()
+                prune_marked(mut state)
+                let phalf_ns = std.sys.Clock.now() - ph
+                assert state.marked.len() == 128u64
+                let line = "BENCH si_prune tabs=${n} windows=20"
+                si_push(mut line, "prune_1_ns", p1_ns)
+                si_push(mut line, "prune_16_ns", p16_ns)
+                si_push(mut line, "prune_64_ns", p64_ns)
+                si_push(mut line, "prune_256_ns", p256_ns)
+                si_push(mut line, "prune_1000_ns", p1000_ns)
+                si_push(mut line, "prune_full_ns", pfull_ns)
+                si_push(mut line, "prune_256_half_missing_ns", phalf_ns)
+                std.sys.Stdio.eprintln(line)
+            } else {
+                let line = "BENCH si_prune tabs=${n} windows=20"
+                si_push(mut line, "prune_1_ns", p1_ns)
+                si_push(mut line, "prune_16_ns", p16_ns)
+                si_push(mut line, "prune_64_ns", p64_ns)
+                si_push(mut line, "prune_256_ns", p256_ns)
+                si_push(mut line, "prune_1000_ns", p1000_ns)
+                si_push(mut line, "prune_full_ns", pfull_ns)
+                si_push(mut line, "prune_256_half_missing_ns", 0u64)
+                std.sys.Stdio.eprintln(line)
+            }
+
+            let remove_count = std.num.min<u64>(256u64, n)
+            si_mark_spread(mut state, remove_count)
+            let consumed: Vec<str> = Vec.with_capacity<str>(remove_count / 2u64)
+            for i in 0..(remove_count / 2u64) {
+                consumed.push(state.marked[i].clone())
+            }
+            let r0 = std.sys.Clock.now()
+            remove_selection_ids(mut state, consumed)
+            let remove_ns = std.sys.Clock.now() - r0
+            let expected_removed = remove_count - (remove_count / 2u64)
+            assert state.marked.len() == expected_removed
+            let line2 = "BENCH si_cleanup tabs=${n} consumed=${remove_count / 2u64} remaining=${expected_removed}"
+            si_push(mut line2, "remove_ns", remove_ns)
+            std.sys.Stdio.eprintln(line2)
+            si_assert_caches(state)
+        }
+    }
+}
+
+@tag("bench")
+test "performance audit selection visual lifecycle and membership rendering" {
+    provide { std.sys.Clock.Live, std.sys.SystemStdio } {
+        let sizes = [100u64, 1000u64, 5000u64, 10000u64]
+        for n in sizes {
+            let state = si_state(n, 20u64)
+            let _ = select_row(mut state, 0u64)
+            let e0 = std.sys.Clock.now()
+            let _ = start_or_exit_visual(mut state)
+            let visual_entry_ns = std.sys.Clock.now() - e0
+            assert state.visual_active
+            let x0 = std.sys.Clock.now()
+            let _ = move_selection_last(mut state)
+            let visual_extend_ns = std.sys.Clock.now() - x0
+            assert state.visual_selected.len() == n
+            let c0 = std.sys.Clock.now()
+            let _ = cancel_visual_selection(mut state)
+            let visual_cancel_ns = std.sys.Clock.now() - c0
+            assert !state.visual_active
+            assert state.visual_selected.len() == 0u64
+
+            // Full visual selection kept as independent marks.
+            si_mark_spread(mut state, std.num.min<u64>(64u64, n))
+            let _ = select_row(mut state, 0u64)
+            let _ = start_or_exit_visual(mut state)
+            let _ = move_selection_last(mut state)
+            let ex0 = std.sys.Clock.now()
+            let _ = start_or_exit_visual(mut state)
+            let visual_exit_keep_ns = std.sys.Clock.now() - ex0
+            assert state.marked.len() == n
+            assert !state.visual_active
+            state.marked.clear()
+
+            // Direct membership checks on full visual and full marked selections.
+            let ids: Vec<str> = Vec.with_capacity<str>(n)
+            for i in 0..n {
+                ids.push(state.tabs[i].id.clone())
+            }
+            state.visual_active = true
+            state.visual_anchor_id = ids[0u64].clone()
+            state.visual_selected.clear()
+            for id in ids {
+                state.visual_selected.push(id.clone())
+            }
+            let mid_id = state.tabs[n / 2u64].id.clone()
+            let check_iter = if n >= 5000u64 { 200u64 } else { 1000u64 }
+            let sink = 0u64
+            let vc0 = std.sys.Clock.now()
+            for _ in 0..check_iter {
+                sink += if is_visual_tab(state, mid_id) { 1u64 } else { 0u64 }
+            }
+            let visual_member_ns = (std.sys.Clock.now() - vc0) / check_iter
+
+            let app = tui.TestApp.new<Msg>(120u16, 40u16)
+            let _ = app.draw { mut v => draw(mut v, state) }
+            let draw_iter = if n >= 10000u64 { 4u64 } else if n >= 5000u64 { 8u64 } else { 15u64 }
+            let vd0 = std.sys.Clock.now()
+            for _ in 0..draw_iter {
+                let _ = app.draw { mut v => draw(mut v, state) }
+            }
+            let visual_draw_ns = (std.sys.Clock.now() - vd0) / draw_iter
+
+            state.visual_active = false
+            state.visual_selected.clear()
+            state.marked.clear()
+            for id in state.tabs {
+                state.marked.push(id.id.clone())
+            }
+            let mc0 = std.sys.Clock.now()
+            for _ in 0..check_iter {
+                sink += if is_marked_tab(state, mid_id) { 1u64 } else { 0u64 }
+            }
+            let marked_member_ns = (std.sys.Clock.now() - mc0) / check_iter
+            assert sink == check_iter * 2u64
+            let _ = app.draw { mut v => draw(mut v, state) }
+            let md0 = std.sys.Clock.now()
+            for _ in 0..draw_iter {
+                let _ = app.draw { mut v => draw(mut v, state) }
+            }
+            let marked_draw_ns = (std.sys.Clock.now() - md0) / draw_iter
+
+            let line = "BENCH si_visual tabs=${n} windows=20"
+            si_push(mut line, "visual_entry_ns", visual_entry_ns)
+            si_push(mut line, "visual_extend_ns", visual_extend_ns)
+            si_push(mut line, "visual_cancel_ns", visual_cancel_ns)
+            si_push(mut line, "visual_exit_keep_ns", visual_exit_keep_ns)
+            si_push(mut line, "visual_member_check_ns", visual_member_ns)
+            si_push(mut line, "marked_member_check_ns", marked_member_ns)
+            si_push(mut line, "visual_draw_us", visual_draw_ns / 1000u64)
+            si_push(mut line, "marked_draw_us", marked_draw_ns / 1000u64)
+            std.sys.Stdio.eprintln(line)
+            si_assert_caches(state)
+        }
+    }
+}
+
+@tag("bench")
+test "performance audit selection structural reconciliation" {
+    provide { std.sys.Clock.Live, std.sys.SystemStdio } {
+        let sizes = [100u64, 1000u64, 5000u64, 10000u64]
+        for n in sizes {
+            let state = si_state(n, 20u64)
+            si_mark_spread(mut state, std.num.min<u64>(64u64, n))
+            let selected_slot = n / 2u64
+            if selected_slot < state.visible.len() {
+                let selected_tab = state.visible[selected_slot]
+                let _ = select_row(mut state, selected_tab)
+            }
+
+            let create_tab = si_tab(0u64, 20u64)
+            create_tab.id = "si-created"
+            create_tab.window_id = "window-1"
+            create_tab.index = .Some(0u64)
+            create_tab.active = .Some(false)
+            let cr0 = std.sys.Clock.now()
+            let _ = apply_envelope(mut state, Envelope {
+                version: PROTOCOL_VERSION
+                payload: .TabCreated { tab: create_tab.clone() }
+            })
+            let created_ns = std.sys.Clock.now() - cr0
+            assert find_tab_index(state, "si-created") is .Some(_)
+            assert state.marked.len() == std.num.min<u64>(64u64, n)
+
+            let moved_id = create_tab.id.clone()
+            let mv0 = std.sys.Clock.now()
+            let _ = apply_envelope(mut state, Envelope {
+                version: PROTOCOL_VERSION
+                payload: .TabMoved { tab_id: moved_id.clone(), window_id: "window-2", index: 0u64 }
+            })
+            let moved_ns = std.sys.Clock.now() - mv0
+            assert find_tab_index(state, moved_id) is .Some(_)
+
+            let close_target = state.tabs[state.tabs.len() / 2u64].id.clone()
+            let cl0 = std.sys.Clock.now()
+            let _ = apply_envelope(mut state, Envelope {
+                version: PROTOCOL_VERSION
+                payload: .TabClosed { tab_id: close_target.clone() }
+            })
+            let closed_ns = std.sys.Clock.now() - cl0
+            assert find_tab_index(state, close_target) is .None
+            si_assert_caches(state)
+
+            let replace_id = state.tabs[1u64].id.clone()
+            let new_id = "si-replaced"
+            let rp0 = std.sys.Clock.now()
+            let _ = apply_envelope(mut state, Envelope {
+                version: PROTOCOL_VERSION
+                payload: .TabReplaced { old_tab_id: replace_id.clone(), new_tab_id: new_id.clone() }
+            })
+            let replaced_ns = std.sys.Clock.now() - rp0
+            assert find_tab_index(state, replace_id) is .None
+            assert find_tab_index(state, new_id) is .Some(_)
+            si_assert_caches(state)
+
+            let line = "BENCH si_struct tabs=${n} windows=20"
+            si_push(mut line, "created_ns", created_ns)
+            si_push(mut line, "moved_ns", moved_ns)
+            si_push(mut line, "closed_ns", closed_ns)
+            si_push(mut line, "replaced_ns", replaced_ns)
+            std.sys.Stdio.eprintln(line)
+        }
+    }
+}

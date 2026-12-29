@@ -1248,7 +1248,7 @@ records an honest performance baseline for Milestone 9.
 
 # Milestone 9 — Performance Engineering
 
-**Status: IN PROGRESS — Milestones 9.1–9.2 complete; M9.3–M9.5 planned**
+**Status: IN PROGRESS — Milestones 9.1–9.3 complete; M9.4–M9.5 planned**
 
 ### Objective
 
@@ -1307,7 +1307,7 @@ honest metric scoping.
 
 - [x] Performance baseline from Milestone 8 reproduced and compared (M9.1).
 - [x] Major bottlenecks profiled (M9.1).
-- [ ] Measured optimizations implemented (M9.2 complete; M9.3–M9.5 remaining).
+- [ ] Measured optimizations implemented (M9.2–M9.3 complete; M9.4–M9.5 remaining).
 - [ ] Before-and-after benchmarks recorded for every optimization.
 - [ ] No regressions in correctness, async confirmation or UI behavior.
 - [x] Large tab collections tested (100/500/1000/5000/10000-tab M9.1 baseline;
@@ -1383,22 +1383,42 @@ honest metric scoping.
   integration suites. See `docs/PERFORMANCE.md` M9.2 section for tables,
   commands, complexity changes, trade-offs and residual risks.
 
-#### Milestone 9.3 — Stable-ID index, selection and visual membership (planned)
+#### Milestone 9.3 — Stable-ID index, selection and visual membership
 
-**Status: PLANNED — next after M9.2 review**
+**Status: COMPLETE**
 
-- Use a maintained id→index index or single-pass index build for selection
-  pruning/removal, move-picker open/refresh and bulk physical ordering instead
-  of O(k×n) `find_tab_index` scans.
-- Replace per-row `visual_selected.contains`/`marked.contains` scans in draw
-  with set/bitset or row membership flags while preserving visual-vs-Space mark
-  semantics.
-- Revisit structural event row/index splicing (create/close/move) once the
-  id→index map is available if it remains a measured bottleneck.
-- Validate selection/reconciliation/move/visual tests, audit selection/stress
-  benchmarks, PTY picker behavior and real Chromium move suites. Target
-  selection cleanup independent of tab count per mark and full-list visual draw
-  near ordinary draw.
+- **Completed:** Added persistent `tab_indices: Map<str,u64>` rebuilt/cleared
+  with tabs during structural reconciliation (`refresh_rows`/`clear_tabs`);
+  `find_tab_index` is now O(1) with defensive bounds/ID validation and replaces
+  linear `find_tab_by_id` call sites. Selection pruning and consumed-ID cleanup
+  compact in place in a single pass; visual-to-marks conversion uses temporary
+  membership sets and index lookups; effective selection dedup/count use set
+  membership; move physical ordering dedups with `Set<u64>` and uses O(1)
+  lookups. Large-selection rendering builds temporary visible-row membership
+  sets per frame (small selections keep direct checks) so rendered membership
+  is O(1) per row without persistent selection-cache staleness risk.
+- **Measured results (M9.2 baseline vs M9.3):** stable-ID lookup at end of
+  10000 tabs 57.96 µs → 27 ns (~2100×); middle lookup 26.0 µs → 28 ns; move
+  open at middle/end 99–162 µs at 5000–10000 tabs → ~3.6 µs constant; bulk
+  64-ID order 2.19 ms → 15.1 µs at 10000 (-99.3%); full 10000-mark prune
+  416.3 ms → 0.66 ms (-99.84%); visual-to-marks exit 608.3 ms → 2.19 ms at
+  10000; full visual render 1.81 ms → 0.34 ms and full marked render 1.72 ms →
+  0.50 ms at 10000. Structural event timings remained neutral within noise
+  (~2.9–4.6 ms at 5000, ~8–13 ms at 10000); M9.2 non-structural event/snapshot
+  gains preserved and TabUpdated burst improved further (1000-event/5000-tab
+  11.9 ms → 1.25 ms). IPC RSS/mock idle RSS/startup/input all within shared-host
+  variance (no material regression; one map entry per unique tab ID).
+- **Validation:** `tests/bench/selection_index_bench_tests.blood`,
+  `tests/unit/stable_id_index_tests.blood`, all existing unit/protocol/mock/
+  selection/visual/move/snapshot/stabilization tests, mock PTY suites, M9.1/M9.2
+  audit benchmarks, IPC/PTY/baseline audits and all real Chromium integration
+  suites. See `docs/PERFORMANCE.md` M9.3 section for full tables, complexity,
+  trade-offs and residual risks.
+- **Deferred:** structural `TabCreated`/`TabClosed`/`TabMoved`/`TabReplaced`
+  still use full row/visible reconciliation and can revisit incremental row
+  splicing after M9.4/M9.5 if still a priority; direct standalone
+  `is_visual_tab`/`is_marked_tab` calls remain O(k) (render path is optimized);
+  visual range extension still materializes ranges per step.
 
 #### Milestone 9.4 — Search, filter and sort hot paths (planned)
 
@@ -1953,15 +1973,16 @@ CI, versioning policy and licensing audit), Milestone 8.3 (selection lifecycle
 correctness), Milestone 8.4 (navigation improvements), Milestone 8.5
 (chronological sorting in both directions), Milestone 8.6 (window sections) and
 Milestone 8.7 (move window picker consistency), Milestone 9.1
-(comprehensive performance audit/profile) and Milestone 9.2 (snapshot/event
-reconciliation and row-cache pipeline) are complete. The MIT `LICENSE` still
+(comprehensive performance audit/profile), Milestone 9.2 (snapshot/event
+reconciliation and row-cache pipeline) and Milestone 9.3 (stable-ID indexing
+and selection/visual membership) are complete. The MIT `LICENSE` still
 contains the explicit placeholder
 `[COPYRIGHT HOLDER — MAINTAINER CONFIRMATION REQUIRED]` awaiting maintainer
 confirmation before the license is finalized.
 
-Review the M9.2 results in `docs/PERFORMANCE.md` and the M9.3–M9.5 plan in
-`ROADMAP.md`, then implement **Milestone 9.3 — Stable-ID index, selection and
-visual membership** with before/after measurements.
+Review the M9.3 results in `docs/PERFORMANCE.md` and the M9.4–M9.5 plan in
+`ROADMAP.md`, then implement **Milestone 9.4 — Search, filter and sort hot
+paths** with before/after measurements.
 Preserve all completed Milestone 1–8 behavior, including stabilized
 mock/Chromium operations, visual/multi-tab actions, move picker, search/sorting,
 navigation, window sections and honest resource monitoring.

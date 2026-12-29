@@ -93,6 +93,7 @@ pub struct ReplacedTabAlias {
 /// protocol tab identifier so sorting and adapter updates preserve selection.
 pub struct AppState {
     pub tabs: Vec<Tab>,
+    pub tab_indices: Map<str, u64>,
     pub rows: Vec<TabRow>,
     pub visible: Vec<u64>,
     pub selected: u64,
@@ -168,6 +169,7 @@ pub fn AppState.new() -> AppState {
     let input = tui.TextInputState.single_line()
     let state = AppState {
         tabs: Vec.with_capacity(16u64)
+        tab_indices: Map.new<str, u64>()
         rows: Vec.with_capacity(16u64)
         visible: Vec.with_capacity(16u64)
         selected: 0u64
@@ -433,9 +435,13 @@ pub fn refresh_rows(mut state: AppState) {
         window_short_lowers.push(std.text.lower(short))
     }
     state.rows.clear()
+    state.tab_indices.clear()
     state.active_tab_window_id = ""
     for i in 0..state.tabs.len() {
         let tab = state.tabs[i]
+        if !state.tab_indices.contains(tab.id) {
+            state.tab_indices.insert(tab.id.clone(), i)
+        }
         let rank = match rank_map.lookup(tab.window_id) {
             .Some(value) => value
             .None => 0u64
@@ -757,15 +763,6 @@ priv fn find_slot(ids: Vec<u64>, target: u64) -> Option<u64> {
     .None
 }
 
-priv fn find_tab_by_id(tabs: Vec<Tab>, tab_id: str) -> Option<u64> {
-    for i in 0..tabs.len() {
-        if tabs[i].id == tab_id {
-            return .Some(i)
-        }
-    }
-    .None
-}
-
 priv fn update_tabs_label(mut state: AppState) {
     let label = ""
     if state.query.len() > 0 {
@@ -960,13 +957,13 @@ pub fn sync_selection(mut state: AppState) {
     }
     if state.visible.len() == 0 {
         if state.query.len() > 0u64 && state.filter_return_id.len() == 0u64
-            && find_tab_by_id(state.tabs, state.selected_id) is .Some(_) {
+            && find_tab_index(state, state.selected_id) is .Some(_) {
             state.filter_return_id = state.selected_id.clone()
         }
         state.selected_slot = 0
         return
     }
-    match find_tab_by_id(state.tabs, state.selected_id) {
+    match find_tab_index(state, state.selected_id) {
         .Some(index) => match find_slot(state.visible, index) {
             .Some(slot) => {
                 state.selected = index
@@ -1001,7 +998,7 @@ priv fn restore_filter_cursor(mut state: AppState) {
     }
     let returning = state.filter_return_id.clone()
     state.filter_return_id = ""
-    match find_tab_by_id(state.tabs, returning) {
+    match find_tab_index(state, returning) {
         .Some(index) => match find_slot(state.visible, index) {
             .Some(slot) => {
                 state.selected = index

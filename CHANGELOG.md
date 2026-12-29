@@ -11,6 +11,14 @@ No tagged releases have been published yet. The application package is currently
 
 ### Added
 
+- Stable tab-ID indexing and selection/membership performance optimization:
+  persistent O(1) tab-ID index maintained with structural row rebuilds,
+  single-pass in-place selection pruning/consumed-ID cleanup, set-based visual
+  conversion/dedup, and per-frame visible membership sets for large-selection
+  rendering. Preserves visual-vs-Space mark semantics, replacement remapping,
+  partial failures, move-picker behavior and protocol v1. Added focused
+  selection-index benchmarks and deterministic invariant tests with before/after
+  evidence in `docs/PERFORMANCE.md`.
 - Deep snapshot/event performance optimization: linear temporary-set/map
   snapshot replacement detection (no quadratic ID scans or full old-snapshot
   clone), unchanged-snapshot fast path that preserves pending reconciliation,

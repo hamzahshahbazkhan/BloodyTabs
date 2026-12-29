@@ -46,6 +46,7 @@ pub fn mark_adapter_disconnected(mut state: AppState) -> bool {
 
 priv fn clear_tabs(mut state: AppState) {
     state.tabs.clear()
+    state.tab_indices.clear()
     state.rows.clear()
     state.visible.clear()
     state.selected = 0u64
@@ -86,7 +87,7 @@ priv fn prune_confirm_ids(mut state: AppState) {
     }
     let i = 0u64
     while i < state.confirm_ids.len() {
-        if find_tab_by_id(state.tabs, state.confirm_ids[i]).is_none() {
+        if find_tab_index(state, state.confirm_ids[i]).is_none() {
             let _ = state.confirm_ids.remove(i) ?? ""
         } else {
             i += 1u64
@@ -249,19 +250,17 @@ priv fn store_deferred_discard(mut state: AppState, tab_id: str, discarded: bool
     }
 }
 
-priv fn apply_deferred_discard(mut state: AppState, tab_id: str) -> bool {
+priv fn apply_deferred_discard(mut state: AppState, tab_index: u64, tab_id: str) -> bool {
     let i = 0u64
     while i < state.deferred_discards.len() {
         if state.deferred_discards[i].tab_id == tab_id {
             let discarded = state.deferred_discards[i].discarded
             let _ = state.deferred_discards.remove(i) ?? DeferredDiscard { tab_id: "", discarded: false }
-            match find_tab_by_id(state.tabs, tab_id) {
-                .Some(tab_index) => {
-                    state.tabs[tab_index].discarded = .Some(discarded)
-                    return true
-                }
-                .None => return false
+            if tab_index < state.tabs.len() && state.tabs[tab_index].id == tab_id {
+                state.tabs[tab_index].discarded = .Some(discarded)
+                return true
             }
+            return false
         }
         i += 1u64
     }
@@ -586,7 +585,7 @@ pub fn apply_envelope(mut state: AppState, move envelope: Envelope) -> bool {
             if state.browser_id.len() > 0 && tab.browser_id != state.browser_id {
                 return false
             }
-            if find_tab_by_id(state.tabs, tab.id).is_some() {
+            if find_tab_index(state, tab.id).is_some() {
                 return false
             }
             let new_window = tab.window_id.clone()
@@ -618,7 +617,7 @@ pub fn apply_envelope(mut state: AppState, move envelope: Envelope) -> bool {
             if state.browser_id.len() > 0 && tab.browser_id != state.browser_id {
                 return false
             }
-            let index = match find_tab_by_id(state.tabs, tab.id) {
+            let index = match find_tab_index(state, tab.id) {
                 .Some(index) => index
                 .None => return false
             }
@@ -724,7 +723,7 @@ pub fn apply_envelope(mut state: AppState, move envelope: Envelope) -> bool {
         }
         .TabClosed { tab_id } => {
             let actual_id = resolve_tab_alias(state, tab_id)
-            let index = match find_tab_by_id(state.tabs, actual_id) {
+            let index = match find_tab_index(state, actual_id) {
                 .Some(index) => index
                 .None => {
                     if actual_id != tab_id || has_deferred_closure(state, actual_id) {
@@ -738,11 +737,11 @@ pub fn apply_envelope(mut state: AppState, move envelope: Envelope) -> bool {
             true
         }
         .TabReplaced { old_tab_id, new_tab_id } => {
-            let found = match find_tab_by_id(state.tabs, old_tab_id) {
+            let found = match find_tab_index(state, old_tab_id) {
                 .Some(found) => found
                 .None => return false
             }
-            if old_tab_id == new_tab_id || find_tab_by_id(state.tabs, new_tab_id).is_some() {
+            if old_tab_id == new_tab_id || find_tab_index(state, new_tab_id).is_some() {
                 return false
             }
             if has_deferred_closure(state, new_tab_id) || has_deferred_closure(state, old_tab_id) {
@@ -756,7 +755,7 @@ pub fn apply_envelope(mut state: AppState, move envelope: Envelope) -> bool {
             remap_tab_references(mut state, old_tab_id.clone(), new_tab_id.clone())
             remember_replacement_alias(mut state, old_tab_id, new_tab_id.clone())
             remove_deferred_closure(mut state, new_tab_id.clone())
-            let _ = apply_deferred_discard(mut state, new_tab_id)
+            let _ = apply_deferred_discard(mut state, found, new_tab_id)
             refresh_rows(mut state)
             rebuild_visible(mut state)
             confirm_events(mut state)
@@ -764,7 +763,7 @@ pub fn apply_envelope(mut state: AppState, move envelope: Envelope) -> bool {
         }
         .TabMoved { tab_id, window_id, index } => {
             let moved_id = resolve_tab_alias(state, tab_id)
-            let found = match find_tab_by_id(state.tabs, moved_id) {
+            let found = match find_tab_index(state, moved_id) {
                 .Some(found) => found
                 .None => return false
             }
@@ -789,7 +788,7 @@ pub fn apply_envelope(mut state: AppState, move envelope: Envelope) -> bool {
         }
         .TabPinned { tab_id, pinned } => {
             let pinned_id = resolve_tab_alias(state, tab_id)
-            let found = match find_tab_by_id(state.tabs, pinned_id) {
+            let found = match find_tab_index(state, pinned_id) {
                 .Some(found) => found
                 .None => return false
             }
@@ -815,7 +814,7 @@ pub fn apply_envelope(mut state: AppState, move envelope: Envelope) -> bool {
         }
         .TabDiscarded { tab_id, discarded } => {
             let discarded_id = resolve_tab_alias(state, tab_id)
-            let found = match find_tab_by_id(state.tabs, discarded_id) {
+            let found = match find_tab_index(state, discarded_id) {
                 .Some(found) => found
                 .None => {
                     store_deferred_discard(mut state, discarded_id, discarded)
@@ -841,7 +840,7 @@ pub fn apply_envelope(mut state: AppState, move envelope: Envelope) -> bool {
             true
         }
         .MetricsUpdated { tab_id, metrics } => {
-            let found = match find_tab_by_id(state.tabs, tab_id) {
+            let found = match find_tab_index(state, tab_id) {
                 .Some(found) => found
                 .None => return false
             }

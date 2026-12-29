@@ -1,0 +1,290 @@
+namespace bloodytabs
+
+priv fn sidx_tab(id: str, window_id: str, index: u64, title: str) -> Tab {
+    Tab {
+        id: id.clone()
+        browser_id: MOCK_BROWSER_ID
+        window_id: window_id.clone()
+        index: .Some(index)
+        title: .Some(title.clone())
+        url: .Some("https://sidx.example/${id}")
+        domain: .Some("sidx.example")
+        active: .Some(id == "a")
+        pinned: .Some(false)
+        discarded: .Some(false)
+        audible: .Some(false)
+        loading: .Some(false)
+        last_accessed_ms: .Some(1_700_000_000_000u64 + index * 1000u64)
+    }
+}
+
+priv fn sidx_state(tabs: Vec<Tab>) -> AppState {
+    let state = AppState.new()
+    state.connected = true
+    state.connection_label = "connected"
+    state.browser_id = MOCK_BROWSER_ID
+    state.browser_label = MOCK_BROWSER_NAME
+    state.adapter_label = MOCK_ADAPTER_NAME
+    state.capabilities = .Some(Capabilities.full())
+    state.tabs = tabs.clone()
+    refresh_rows(mut state)
+    rebuild_visible(mut state)
+    state
+}
+
+priv fn sidx_assert_index(state: AppState) {
+    assert state.rows.len() == state.tabs.len()
+    assert state.window_tab_counts.len() == state.window_order.len()
+    assert state.window_pinned_counts.len() == state.window_order.len()
+    assert state.display_rows.len() == state.visible.len() + state.window_sections.len()
+    let unique: Map<str, bool> = Map.new<str, bool>()
+    for tab in state.tabs {
+        if !unique.contains(tab.id) {
+            unique.insert(tab.id.clone(), true)
+        }
+    }
+    assert state.tab_indices.len() == unique.len()
+    for i in 0..state.tabs.len() {
+        let id = state.tabs[i].id.clone()
+        let first = 0u64
+        let found = false
+        for j in 0..state.tabs.len() {
+            if state.tabs[j].id == id {
+                first = j
+                found = true
+                break
+            }
+        }
+        assert found
+        match find_tab_index(state, id) {
+            .Some(index) => assert index == first
+            .None => assert false
+        }
+    }
+}
+
+priv fn sidx_snapshot(tabs: Vec<Tab>) -> Envelope {
+    Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabSnapshot { tabs: tabs.clone() }
+    }
+}
+
+test "stable id index tracks snapshot create move close replace and clear" {
+    let tabs: Vec<Tab> = Vec.with_capacity<Tab>(3u64)
+    tabs.push(sidx_tab("a", "window-1", 0u64, "Alpha"))
+    tabs.push(sidx_tab("b", "window-1", 1u64, "Beta"))
+    tabs.push(sidx_tab("c", "window-2", 0u64, "Gamma"))
+    let state = AppState.new()
+    state.connected = true
+    state.browser_id = MOCK_BROWSER_ID
+    state.capabilities = .Some(Capabilities.full())
+    assert state.tab_indices.len() == 0u64
+    assert apply_envelope(mut state, sidx_snapshot(tabs))
+    sidx_assert_index(state)
+    assert find_tab_index(state, "a") == .Some(0u64)
+    assert find_tab_index(state, "b") == .Some(1u64)
+    assert find_tab_index(state, "c") == .Some(2u64)
+
+    let created = sidx_tab("created", "window-1", 0u64, "Created")
+    assert apply_envelope(mut state, Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabCreated { tab: created }
+    })
+    sidx_assert_index(state)
+    assert find_tab_index(state, "created") == .Some(3u64)
+
+    assert apply_envelope(mut state, Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabMoved { tab_id: "b", window_id: "window-2", index: 0u64 }
+    })
+    sidx_assert_index(state)
+    assert find_tab_index(state, "b") == .Some(1u64)
+
+    assert apply_envelope(mut state, Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabClosed { tab_id: "b" }
+    })
+    sidx_assert_index(state)
+    assert find_tab_index(state, "b") is .None
+    assert find_tab_index(state, "c") == .Some(1u64)
+    assert find_tab_index(state, "created") == .Some(2u64)
+
+    assert apply_envelope(mut state, Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabReplaced { old_tab_id: "c", new_tab_id: "c-new" }
+    })
+    sidx_assert_index(state)
+    assert find_tab_index(state, "c") is .None
+    assert find_tab_index(state, "c-new") == .Some(1u64)
+
+    // Browser identity change clears tabs and the index together.
+    assert apply_envelope(mut state, Envelope {
+        version: PROTOCOL_VERSION
+        payload: .BrowserConnected {
+            browser_id: "other-browser"
+            browser_name: "Other"
+            adapter_name: "test"
+            capabilities: Capabilities.full()
+        }
+    })
+    assert state.tabs.len() == 0u64
+    assert state.tab_indices.len() == 0u64
+    assert find_tab_index(state, "a") is .None
+    sidx_assert_index(state)
+}
+
+test "stable id index preserves first-occurrence semantics for duplicate ids" {
+    let tabs: Vec<Tab> = Vec.with_capacity<Tab>(3u64)
+    tabs.push(sidx_tab("dup", "window-1", 0u64, "First"))
+    tabs.push(sidx_tab("dup", "window-1", 1u64, "Second"))
+    tabs.push(sidx_tab("unique", "window-1", 2u64, "Unique"))
+    let state = AppState.new()
+    state.connected = true
+    state.browser_id = MOCK_BROWSER_ID
+    state.capabilities = .Some(Capabilities.full())
+    assert apply_envelope(mut state, sidx_snapshot(tabs))
+    sidx_assert_index(state)
+    assert find_tab_index(state, "dup") == .Some(0u64)
+    // Close the first duplicate; the remaining duplicate becomes first.
+    assert apply_envelope(mut state, Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabClosed { tab_id: "dup" }
+    })
+    sidx_assert_index(state)
+    assert state.tabs.len() == 2u64
+    assert state.tabs[0u64].title == .Some("Second")
+    assert find_tab_index(state, "dup") == .Some(0u64)
+    assert find_tab_index(state, "unique") == .Some(1u64)
+}
+
+test "selection pruning cleanup and visual conversion preserve stable order" {
+    let tabs: Vec<Tab> = Vec.with_capacity<Tab>(6u64)
+    tabs.push(sidx_tab("a", "window-1", 0u64, "A"))
+    tabs.push(sidx_tab("b", "window-1", 1u64, "B"))
+    tabs.push(sidx_tab("c", "window-1", 2u64, "C"))
+    tabs.push(sidx_tab("d", "window-2", 0u64, "D"))
+    tabs.push(sidx_tab("e", "window-2", 1u64, "E"))
+    tabs.push(sidx_tab("f", "window-2", 2u64, "F"))
+    let state = sidx_state(tabs)
+    state.marked.push("a")
+    state.marked.push("c")
+    state.marked.push("missing")
+    state.marked.push("e")
+    state.visual_active = true
+    state.visual_anchor_id = "b"
+    state.visual_selected.push("b")
+    state.visual_selected.push("missing-two")
+    state.visual_selected.push("d")
+    state.visual_selected.push("f")
+    prune_marked(mut state)
+    assert state.marked == ["a", "c", "e"]
+    assert state.visual_selected == ["b", "d", "f"]
+    assert state.visual_anchor_id == "b"
+
+    let consumed: Vec<str> = Vec.with_capacity<str>(2u64)
+    consumed.push("c")
+    consumed.push("f")
+    remove_selection_ids(mut state, consumed)
+    assert state.marked == ["a", "e"]
+    assert state.visual_selected == ["b", "d"]
+
+    // Full visual conversion to marks must deduplicate against existing marks
+    // and preserve existing mark order first.
+    let more_tabs: Vec<Tab> = Vec.with_capacity<Tab>(3u64)
+    more_tabs.push(sidx_tab("x", "window-1", 0u64, "X"))
+    more_tabs.push(sidx_tab("y", "window-1", 1u64, "Y"))
+    more_tabs.push(sidx_tab("z", "window-1", 2u64, "Z"))
+    let fresh = sidx_state(more_tabs)
+    fresh.marked.push("y")
+    fresh.visual_active = true
+    fresh.visual_anchor_id = "x"
+    fresh.visual_selected.push("x")
+    fresh.visual_selected.push("y")
+    fresh.visual_selected.push("z")
+    assert start_or_exit_visual(mut fresh)
+    assert !fresh.visual_active
+    assert fresh.marked == ["y", "x", "z"]
+    assert fresh.visual_selected.len() == 0u64
+    sidx_assert_index(fresh)
+
+    // Replacement remaps selected/marked IDs and updates index atomically.
+    assert apply_envelope(mut state, Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabReplaced { old_tab_id: "e", new_tab_id: "e-new" }
+    })
+    sidx_assert_index(state)
+    assert find_tab_index(state, "e") is .None
+    assert find_tab_index(state, "e-new") == .Some(4u64)
+    assert state.selected_id != "e"
+    assert start_or_exit_visual(mut state)
+    assert state.marked.contains("e-new")
+}
+
+test "deterministic structural churn preserves tab index and cache invariants" {
+    let tabs: Vec<Tab> = Vec.with_capacity<Tab>(40u64)
+    for i in 0..40u64 {
+        let id = "churn-"
+        std.text.push_u64(mut id, i)
+        let window = "window-"
+        std.text.push_u64(mut window, (i % 4u64) + 1u64)
+        tabs.push(sidx_tab(id, window, i / 4u64, "Churn"))
+    }
+    let state = sidx_state(tabs)
+    assert state.window_order.len() == 4u64
+    let seed = 1234567u64
+    let next_serial = 0u64
+    for step in 0..120u64 {
+        seed = (seed * 1103515245u64 + 12345u64) % 2147483648u64
+        let op = (seed / 65536u64) % 4u64
+        let idx = (seed / 16u64) % state.tabs.len()
+        let tab_id = state.tabs[idx].id.clone()
+        if op == 0u64 {
+            let new_id = "created-"
+            std.text.push_u64(mut new_id, next_serial)
+            next_serial += 1u64
+            let made = sidx_tab(new_id, "window-1", 0u64, "Created")
+            assert apply_envelope(mut state, Envelope {
+                version: PROTOCOL_VERSION
+                payload: .TabCreated { tab: made }
+            })
+        } else if op == 1u64 && state.tabs.len() > 8u64 {
+            assert apply_envelope(mut state, Envelope {
+                version: PROTOCOL_VERSION
+                payload: .TabClosed { tab_id: tab_id.clone() }
+            })
+        } else if op == 2u64 {
+            let target_window = "window-"
+            std.text.push_u64(mut target_window, ((seed / 1024u64) % 4u64) + 1u64)
+            let target_index = (seed / 8u64) % 13u64
+            assert apply_envelope(mut state, Envelope {
+                version: PROTOCOL_VERSION
+                payload: .TabMoved {
+                    tab_id: tab_id.clone()
+                    window_id: target_window
+                    index: target_index
+                }
+            })
+        } else {
+            let new_id = "replaced-"
+            std.text.push_u64(mut new_id, next_serial)
+            next_serial += 1u64
+            assert apply_envelope(mut state, Envelope {
+                version: PROTOCOL_VERSION
+                payload: .TabReplaced { old_tab_id: tab_id.clone(), new_tab_id: new_id }
+            })
+        }
+        // Crawl every index at some steps and validate the cache invariants.
+        sidx_assert_index(state)
+        if step % 17u64 == 0u64 {
+            let mark_id = state.tabs[state.tabs.len() / 2u64].id.clone()
+            state.marked.push(mark_id)
+            prune_marked(mut state)
+            assert state.marked.len() > 0u64
+            if state.marked.len() > 3u64 {
+                state.marked.clear()
+            }
+        }
+    }
+    sidx_assert_index(state)
+}
