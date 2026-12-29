@@ -1248,7 +1248,7 @@ records an honest performance baseline for Milestone 9.
 
 # Milestone 9 — Performance Engineering
 
-**Status: IN PROGRESS — Milestones 9.1–9.4 complete; M9.5 planned**
+**Status: COMPLETE — Milestones 9.1–9.5 complete**
 
 ### Objective
 
@@ -1307,13 +1307,13 @@ honest metric scoping.
 
 - [x] Performance baseline from Milestone 8 reproduced and compared (M9.1).
 - [x] Major bottlenecks profiled (M9.1).
-- [ ] Measured optimizations implemented (M9.2–M9.4 complete; M9.5 remaining).
-- [ ] Before-and-after benchmarks recorded for every optimization.
-- [ ] No regressions in correctness, async confirmation or UI behavior.
+- [x] Measured optimizations implemented (M9.2–M9.5 complete).
+- [x] Before-and-after benchmarks recorded for every optimization.
+- [x] No regressions in correctness, async confirmation or UI behavior.
 - [x] Large tab collections tested (100/500/1000/5000/10000-tab M9.1 baseline;
       revalidate after each optimization).
 - [x] Idle overhead and input-to-render latency measured (M9.1).
-- [x] Git commit(s) created for completed work (M9.1 audit).
+- [x] Git commit(s) created for completed work (M9.1–M9.5).
 
 #### Milestone 9.1 — Comprehensive Performance Audit and Profiling
 
@@ -1458,20 +1458,47 @@ honest metric scoping.
   visible reconciliation; long cached-string scans and single-filter operator
   paths remain; lifecycle/shutdown, protocol/memory polish are M9.5.
 
-#### Milestone 9.5 — Lifecycle, protocol/memory and polish (planned)
+#### Milestone 9.5 — Lifecycle, protocol/memory and polish
 
-**Status: PLANNED**
+**Status: COMPLETE**
 
-- Reduce mock worker shutdown wait (~34–50 ms) and evaluate idle wakeups;
-  keep Chromium shutdown path interruptible.
-- Profile/optimize large snapshot JSON decode and cached-row memory footprint
-  while keeping protocol v1 compatibility; re-measure RSS in fresh sessions
-  per scale and re-run IPC/protocol benchmarks.
-- Investigate whether lone-Esc terminal timeout (~26–29 ms) is configurable;
-  otherwise document and defer without core hacks.
-- Keep resource-monitor changes opportunistic only if new measurements justify
-  them. Validate lifecycle/soak/IPC/protocol/native-host/mock-PTY suites and
-  real Chromium lifecycle/reconnect/metrics integration.
+- **Completed:** added a strict single-pass `std.json.Pull` fast path for
+  `tab_snapshot` envelopes with exact fallback to the existing generic decoder
+  for unhandled/invalid shapes; byte-preserving validated forwarding in the
+  native host (retaining capability rewrites); early skips in snapshot
+  replacement inference for empty/same-ID-order snapshots; move-based compaction
+  of oversized decoded tab vectors; exact-capacity row caches; release/trim of
+  oversized row/map/visible/selection storage on significant shrink/clear; and
+  wakeable mock shutdown via command-sink closure plus deadline-based worker
+  waits (200 ms tick cap, ~5 idle wakes/s instead of 20/s). Lone-Esc timeout
+  investigation confirmed the fixed private 25 ms `pkg/terminal` decoder
+  constant with no application configuration; documented without hacks.
+- **Measured results (pre-M9.5 vs M9.5):** 10k snapshot decode ~30.4 ms →
+  ~9.4 ms (~3.2×); native-host 10k browser→TUI forward ~49.2 ms → ~24–27 ms;
+  host shutdown ~3.2 ms; 10k apply initial ~13.3 → ~8.8 ms and unchanged
+  reapply ~4.2 → ~2.6 ms; reconnect+changed-snapshot 10k ~20.9 → ~9.0 ms;
+  1k real IPC reconnect avg ~7.38 → ~5.33 ms; retained estimated state at 10k
+  ~12.67 → ~8.64 MB (-32%), fresh-process 10k RSS ~21.1 → ~17.3–18.0 MB;
+  large→small replacement RSS 22.73→22.73 MB (unchanged) → 17.13→10.52 MB
+  (-6.6 MB) with retained estimate 5.30 MB → 85 KB; cleared selection
+  capacities 16,384 → 8; mock shutdown ~33.8–49.9 ms → 0.51–0.66 ms normal
+  (0.86 ms after stress); IPC 10k snapshot ingest ~38.0 → ~22.7 ms and
+  bridge shutdown ~8.2 → ~2.0 ms. Repeated reconnect cycles plateau at
+  ~15.3 MB RSS (no unbounded leak); VmHWM remains historical peak. Escape
+  latency remains ~26–28 ms legacy-mode decoder timeout.
+- **Validation:** `tests/bench/protocol_lifecycle_bench_tests.blood`,
+  `tests/unit/protocol_lifecycle_optimization_tests.blood`, fast/generic
+  protocol equivalence tests, `tests/integration/performance_memory_audit.py`,
+  `tests/integration/performance_host_audit.py`, all existing M9.1–M9.4
+  benchmarks, full `blood check`/`blood test` (251 passed)/`blood lint`
+  (0 findings), both builds, version check, protocol/native-host/mock PTY and
+  all 11 real Chromium suites, IPC/PTY/baseline audits.
+- **Deliberately deferred/remaining:** structural lifecycle events still rebuild
+  rows/visible order; long-string search scans and generic non-snapshot protocol
+  decoding remain; lone-Esc timeout remains dependency-owned; no heap-profiler
+  attribution or multi-hour soak; resource metrics path remains opportunistic.
+  Full M9 cumulative summary, caveats and commands are in
+  `docs/PERFORMANCE.md`.
 
 ---
 
@@ -1995,19 +2022,21 @@ Milestone 8.1 (external discard/wake reliability), Milestone 8.2
 implementation (project foundations, modularization, open-source documentation,
 CI, versioning policy and licensing audit), Milestone 8.3 (selection lifecycle
 correctness), Milestone 8.4 (navigation improvements), Milestone 8.5
-(chronological sorting in both directions), Milestone 8.6 (window sections) and
-Milestone 8.7 (move window picker consistency), Milestone 9.1
-(comprehensive performance audit/profile), Milestone 9.2 (snapshot/event
-reconciliation and row-cache pipeline), Milestone 9.3 (stable-ID indexing
-and selection/visual membership) and Milestone 9.4 (search, filtering and
-sorting hot paths) are complete. The MIT `LICENSE` still
+(chronological sorting in both directions), Milestone 8.6 (window sections),
+Milestone 8.7 (move window picker consistency), and Milestone 9.1
+(comprehensive performance audit/profile),
+Milestone 9.2 (snapshot/event reconciliation and row-cache pipeline),
+Milestone 9.3 (stable-ID indexing and selection/visual membership),
+Milestone 9.4 (search, filtering and sorting hot paths) and Milestone 9.5
+(lifecycle, protocol/memory and polish) are complete. The MIT `LICENSE` still
 contains the explicit placeholder
 `[COPYRIGHT HOLDER — MAINTAINER CONFIRMATION REQUIRED]` awaiting maintainer
 confirmation before the license is finalized.
 
-Review the M9.4 results in `docs/PERFORMANCE.md` and the M9.5 plan in
-`ROADMAP.md`, then implement **Milestone 9.5 — Lifecycle, protocol/memory and
-polish** with before/after measurements.
-Preserve all completed Milestone 1–8 behavior, including stabilized
+Milestone 9 is complete; review the cumulative M9 results and limitations in
+`docs/PERFORMANCE.md` before starting a new feature milestone. **Milestone 10 —
+Domain Tree and Group Operations** remains planned and was not started.
+Preserve all completed Milestone 1–9 behavior, including stabilized
 mock/Chromium operations, visual/multi-tab actions, move picker, search/sorting,
-navigation, window sections and honest resource monitoring.
+navigation, window sections, performance/memory behavior and honest resource
+monitoring.

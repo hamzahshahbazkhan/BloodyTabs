@@ -428,6 +428,26 @@ priv fn build_row(
     }
 }
 
+/// Release excess trailing capacity retained by decoded snapshot vectors.
+/// Elements are moved in place (no Tab/string cloning), then reversed to keep
+/// browser order.
+pub fn compact_tab_vector(move tabs: Vec<Tab>) -> Vec<Tab> {
+    let len = tabs.len()
+    let cap = tabs.cap()
+    if cap <= len + 1024u64 + len / 4u64 {
+        return tabs
+    }
+    let compact: Vec<Tab> = Vec.with_capacity<Tab>(len)
+    while tabs.len() > 0u64 {
+        match tabs.try_pop() {
+            .Some(tab) => compact.push(tab)
+            .None => break
+        }
+    }
+    compact.reverse()
+    compact
+}
+
 pub fn refresh_rows(mut state: AppState) {
     state.title_ranks_valid = false
     state.domain_ranks_valid = false
@@ -466,8 +486,25 @@ pub fn refresh_rows(mut state: AppState) {
         window_lowers.push(std.text.lower(window_id))
         window_short_lowers.push(std.text.lower(short))
     }
-    state.rows.clear()
-    state.tab_indices.clear()
+    let previous_rows_len = state.rows.len()
+    let previous_rows_cap = state.rows.cap()
+    let previous_indices_len = state.tab_indices.len()
+    let wanted_rows = state.tabs.len()
+    if previous_rows_cap < wanted_rows
+        || (previous_rows_cap > 1024u64 && previous_rows_cap > wanted_rows + wanted_rows / 2u64 + 64u64)
+    {
+        state.rows = Vec.with_capacity<TabRow>(wanted_rows)
+    } else {
+        state.rows.clear()
+    }
+    if previous_indices_len >= 1024u64 && wanted_rows * 2u64 <= previous_indices_len {
+        state.tab_indices = Map.new<str, u64>()
+    } else {
+        state.tab_indices.clear()
+    }
+    if previous_rows_len >= 1024u64 && wanted_rows * 2u64 <= previous_rows_len {
+        let _ = std.mem.trim_heap()
+    }
     state.active_tab_window_id = ""
     for i in 0..state.tabs.len() {
         let tab = state.tabs[i]
@@ -1245,8 +1282,19 @@ pub fn rebuild_visible(mut state: AppState) {
         state.cached_search_plan = parsed.clone()
         parsed
     }
-    state.visible.clear()
-    state.search_hits.clear()
+    let previous_visible_len = state.visible.len()
+    let previous_hits_len = state.search_hits.len()
+    let wanted_buffers = state.tabs.len()
+    if previous_visible_len >= 1024u64 && wanted_buffers * 2u64 <= previous_visible_len {
+        state.visible = Vec.with_capacity<u64>(wanted_buffers)
+    } else {
+        state.visible.clear()
+    }
+    if previous_hits_len >= 1024u64 && wanted_buffers * 2u64 <= previous_hits_len {
+        state.search_hits = Vec.with_capacity<SearchHit>(wanted_buffers)
+    } else {
+        state.search_hits.clear()
+    }
     if plan.error.len() > 0u64 {
         state.search_error = plan.error.clone()
         sync_selection(mut state)

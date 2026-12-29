@@ -227,7 +227,400 @@ pub fn encode_message(envelope: Envelope) -> str {
     std.json.encode(envelope)
 }
 
+@derive(Copy)
+priv enum SnapshotFastMiss {
+    Miss
+}
+
+priv fn fast_optional_str(mut p: std.json.Pull) -> Option<str> fails { std.json.Bad, SnapshotFastMiss } {
+    let kind = p.peek_kind()?
+    if kind is .Null {
+        p.read_null()?
+        return .None
+    }
+    if kind is .Str {
+        return .Some(p.read_str()?)
+    }
+    fail SnapshotFastMiss.Miss
+}
+
+priv fn fast_optional_bool(mut p: std.json.Pull) -> Option<bool> fails { std.json.Bad, SnapshotFastMiss } {
+    let kind = p.peek_kind()?
+    if kind is .Null {
+        p.read_null()?
+        return .None
+    }
+    if kind is .Bool {
+        return .Some(p.read_bool()?)
+    }
+    fail SnapshotFastMiss.Miss
+}
+
+priv fn fast_optional_u64(mut p: std.json.Pull) -> Option<u64> fails { std.json.Bad, SnapshotFastMiss } {
+    let kind = p.peek_kind()?
+    if kind is .Null {
+        p.read_null()?
+        return .None
+    }
+    if kind is .Number {
+        return .Some(p.read_u64()?)
+    }
+    fail SnapshotFastMiss.Miss
+}
+
+priv fn fast_optional_u16(mut p: std.json.Pull) -> Option<u16> fails { std.json.Bad, SnapshotFastMiss } {
+    let value = fast_optional_u64(mut p)?
+    match value {
+        .Some(raw) => if raw > std.u16.MAX.to_u64() {
+            fail SnapshotFastMiss.Miss
+        } else {
+            .Some(raw.to_u16())
+        }
+        .None => .None
+    }
+}
+
+priv fn fast_favicon(mut p: std.json.Pull) -> FaviconMetadata fails { std.json.Bad, SnapshotFastMiss } {
+    p.enter_object()?
+    let url: Option<str> = .None
+    let mime_type: Option<str> = .None
+    let width: Option<u16> = .None
+    let height: Option<u16> = .None
+    let seen = 0u8
+    while true {
+        let raw = match p.next_field_key()? {
+            .Some(key) => key
+            .None => break
+        }
+        let field = if std.json.key_eq(raw, "url") {
+            0u8
+        } else if std.json.key_eq(raw, "mime_type") {
+            1u8
+        } else if std.json.key_eq(raw, "width") {
+            2u8
+        } else if std.json.key_eq(raw, "height") {
+            3u8
+        } else {
+            fail SnapshotFastMiss.Miss
+        }
+        let bit = 1u8 << field
+        if (seen & bit) != 0u8 {
+            fail SnapshotFastMiss.Miss
+        }
+        seen |= bit
+        if field == 0u8 {
+            url = fast_optional_str(mut p)?
+        } else if field == 1u8 {
+            mime_type = fast_optional_str(mut p)?
+        } else if field == 2u8 {
+            width = fast_optional_u16(mut p)?
+        } else {
+            height = fast_optional_u16(mut p)?
+        }
+    }
+    FaviconMetadata { url, mime_type, width, height }
+}
+
+priv fn fast_tab(mut p: std.json.Pull) -> Tab fails { std.json.Bad, SnapshotFastMiss } {
+    p.enter_object()?
+    let id: Option<str> = .None
+    let browser_id: Option<str> = .None
+    let window_id: Option<str> = .None
+    let index: Option<u64> = .None
+    let title: Option<str> = .None
+    let url: Option<str> = .None
+    let domain: Option<str> = .None
+    let favicon: Option<FaviconMetadata> = .None
+    let active: Option<bool> = .None
+    let pinned: Option<bool> = .None
+    let discarded: Option<bool> = .None
+    let audible: Option<bool> = .None
+    let loading: Option<bool> = .None
+    let last_accessed_ms: Option<u64> = .None
+    let seen = 0u16
+    while true {
+        let raw = match p.next_field_key()? {
+            .Some(key) => key
+            .None => break
+        }
+        let field: u64 = if std.json.key_eq(raw, "id") {
+            0u64
+        } else if std.json.key_eq(raw, "browser_id") {
+            1u64
+        } else if std.json.key_eq(raw, "window_id") {
+            2u64
+        } else if std.json.key_eq(raw, "index") {
+            3u64
+        } else if std.json.key_eq(raw, "title") {
+            4u64
+        } else if std.json.key_eq(raw, "url") {
+            5u64
+        } else if std.json.key_eq(raw, "domain") {
+            6u64
+        } else if std.json.key_eq(raw, "favicon") {
+            7u64
+        } else if std.json.key_eq(raw, "active") {
+            8u64
+        } else if std.json.key_eq(raw, "pinned") {
+            9u64
+        } else if std.json.key_eq(raw, "discarded") {
+            10u64
+        } else if std.json.key_eq(raw, "audible") {
+            11u64
+        } else if std.json.key_eq(raw, "loading") {
+            12u64
+        } else if std.json.key_eq(raw, "last_accessed_ms") {
+            13u64
+        } else if std.json.key_eq(raw, "metrics") {
+            14u64
+        } else {
+            fail SnapshotFastMiss.Miss
+        }
+        let bit = 1u16 << field.to_u8()
+        if (seen & bit) != 0u16 {
+            fail SnapshotFastMiss.Miss
+        }
+        seen |= bit
+        if field <= 6u64 {
+            if field < 3u64 {
+                let value = p.read_str()?
+                if field == 0u64 {
+                    id = .Some(value)
+                } else if field == 1u64 {
+                    browser_id = .Some(value)
+                } else {
+                    window_id = .Some(value)
+                }
+            } else if field == 3u64 {
+                index = fast_optional_u64(mut p)?
+            } else if field == 4u64 {
+                title = fast_optional_str(mut p)?
+            } else if field == 5u64 {
+                url = fast_optional_str(mut p)?
+            } else {
+                domain = fast_optional_str(mut p)?
+            }
+        } else if field == 7u64 {
+            let kind = p.peek_kind()?
+            if kind is .Null {
+                p.read_null()?
+                favicon = .None
+            } else if kind is .Object {
+                favicon = .Some(fast_favicon(mut p)?)
+            } else {
+                fail SnapshotFastMiss.Miss
+            }
+        } else if field == 14u64 {
+            let kind = p.peek_kind()?
+            if kind is .Null {
+                p.read_null()?
+            } else {
+                // Non-null tab metrics are uncommon in snapshots; fall back to
+                // the generic decoder for exact nested validation and errors.
+                fail SnapshotFastMiss.Miss
+            }
+        } else if field == 13u64 {
+            last_accessed_ms = fast_optional_u64(mut p)?
+        } else {
+            let value = fast_optional_bool(mut p)?
+            if field == 8u64 {
+                active = value
+            } else if field == 9u64 {
+                pinned = value
+            } else if field == 10u64 {
+                discarded = value
+            } else if field == 11u64 {
+                audible = value
+            } else {
+                loading = value
+            }
+        }
+    }
+    Tab {
+        id: match id {
+            .Some(value) => value
+            .None => fail SnapshotFastMiss.Miss
+        }
+        browser_id: match browser_id {
+            .Some(value) => value
+            .None => fail SnapshotFastMiss.Miss
+        }
+        window_id: match window_id {
+            .Some(value) => value
+            .None => fail SnapshotFastMiss.Miss
+        }
+        index
+        title
+        url
+        domain
+        favicon
+        active
+        pinned
+        discarded
+        audible
+        loading
+        last_accessed_ms
+        metrics: .None
+    }
+}
+
+priv fn fast_tab_snapshot_tabs(mut p: std.json.Pull) -> Vec<Tab> fails { std.json.Bad, SnapshotFastMiss } {
+    p.enter_object()?
+    let kind: Option<str> = .None
+    let seen_tabs = false
+    let tabs: Vec<Tab> = Vec.with_capacity<Tab>(16u64)
+    while true {
+        let raw = match p.next_field_key()? {
+            .Some(key) => key
+            .None => break
+        }
+        if std.json.key_eq(raw, "type") {
+            if kind is .Some(_) {
+                fail SnapshotFastMiss.Miss
+            }
+            kind = .Some(p.read_str()?)
+        } else if std.json.key_eq(raw, "tabs") {
+            if seen_tabs {
+                fail SnapshotFastMiss.Miss
+            }
+            let value_kind = p.peek_kind()?
+            if !(value_kind is .Array) {
+                fail SnapshotFastMiss.Miss
+            }
+            seen_tabs = true
+            p.enter_array()?
+            while true {
+                let elem = p.next_elem_kind()?
+                let elem_kind = match elem {
+                    .Some(k) => k
+                    .None => break
+                }
+                if !(elem_kind is .Object) {
+                    fail SnapshotFastMiss.Miss
+                }
+                tabs.push(fast_tab(mut p)?)
+            }
+        } else {
+            fail SnapshotFastMiss.Miss
+        }
+    }
+    let is_snapshot = match kind {
+        .Some(text) => text == "tab_snapshot"
+        .None => false
+    }
+    if !seen_tabs || !is_snapshot {
+        fail SnapshotFastMiss.Miss
+    }
+    tabs
+}
+
+priv fn fast_snapshot_envelope(text: str) -> Option<Envelope> {
+    if !text.contains("\"tab_snapshot\"") {
+        return .None
+    }
+    let bytes: [u8] = text
+    let parsed: Result<Envelope, SnapshotFastMiss> = try {
+        let p = std.json.Pull.new(bytes)
+        let root_kind = match p.next_doc()? {
+            .Some(kind) => kind
+            .None => fail SnapshotFastMiss.Miss
+        }
+        if !(root_kind is .Object) {
+            fail SnapshotFastMiss.Miss
+        }
+        p.enter_object()?
+        let version: Option<u64> = .None
+        let payload: Option<Vec<Tab>> = .None
+        let request_id: Option<u64> = .None
+        let sequence: Option<u64> = .None
+        let seen = 0u8
+        while true {
+            let raw = match p.next_field_key()? {
+                .Some(key) => key
+                .None => break
+            }
+            let field = if std.json.key_eq(raw, "version") {
+                0u8
+            } else if std.json.key_eq(raw, "payload") {
+                1u8
+            } else if std.json.key_eq(raw, "request_id") {
+                2u8
+            } else if std.json.key_eq(raw, "sequence") {
+                3u8
+            } else if std.json.key_eq(raw, "error") {
+                4u8
+            } else {
+                fail SnapshotFastMiss.Miss
+            }
+            let bit = 1u8 << field
+            if (seen & bit) != 0u8 {
+                fail SnapshotFastMiss.Miss
+            }
+            seen |= bit
+            if field == 0u8 {
+                let kind = p.peek_kind()?
+                if !(kind is .Number) {
+                    fail SnapshotFastMiss.Miss
+                }
+                version = .Some(p.read_u64()?)
+            } else if field == 1u8 {
+                let kind = p.peek_kind()?
+                if !(kind is .Object) {
+                    fail SnapshotFastMiss.Miss
+                }
+                payload = .Some(fast_tab_snapshot_tabs(mut p)?)
+            } else if field == 2u8 {
+                request_id = fast_optional_u64(mut p)?
+            } else if field == 3u8 {
+                sequence = fast_optional_u64(mut p)?
+            } else {
+                let kind = p.peek_kind()?
+                if kind is .Null {
+                    p.read_null()?
+                } else {
+                    fail SnapshotFastMiss.Miss
+                }
+            }
+        }
+        if !p.at_end() {
+            fail SnapshotFastMiss.Miss
+        }
+        let supported = match version {
+            .Some(value) => value == 1u64
+            .None => false
+        }
+        if !supported {
+            fail SnapshotFastMiss.Miss
+        }
+        let tabs = match payload {
+            .Some(value) => value
+            .None => fail SnapshotFastMiss.Miss
+        }
+        .Ok(Envelope {
+            version: PROTOCOL_VERSION
+            payload: .TabSnapshot { tabs }
+            request_id
+            sequence
+            error: .None
+        })
+    } catch {
+        _ => .Err(SnapshotFastMiss.Miss)
+    }
+    match parsed {
+        .Ok(envelope) => .Some(envelope)
+        .Err(_) => .None
+    }
+}
+
 pub fn decode_message(text: str) -> Result<Envelope, DecodeError> {
+    match fast_snapshot_envelope(text) {
+        .Some(envelope) => return .Ok(envelope),
+        .None => ()
+    }
+    decode_message_generic(text)
+}
+
+priv fn decode_message_generic(text: str) -> Result<Envelope, DecodeError> {
     let doc_result: Result<std.json.Doc, std.json.Bad> = try {
         .Ok(std.json.Doc.parse(text)?)
     } catch {

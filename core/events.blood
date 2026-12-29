@@ -45,27 +45,28 @@ pub fn mark_adapter_disconnected(mut state: AppState) -> bool {
 }
 
 priv fn clear_tabs(mut state: AppState) {
-    state.tabs.clear()
-    state.tab_indices.clear()
-    state.rows.clear()
+    let previous_tabs = state.tabs.len()
+    state.tabs = Vec.with_capacity<Tab>(16u64)
+    state.tab_indices = Map.new<str, u64>()
+    state.rows = Vec.with_capacity<TabRow>(16u64)
     state.title_ranks_valid = false
     state.domain_ranks_valid = false
-    state.visible.clear()
+    state.visible = Vec.with_capacity<u64>(16u64)
     state.selected = 0u64
     state.selected_id = ""
     state.selected_slot = 0u64
     state.tabs_label = "0 tabs"
     state.windows_label = "0 windows"
-    state.window_order.clear()
-    state.window_tab_counts.clear()
-    state.window_pinned_counts.clear()
+    state.window_order = Vec.with_capacity<str>(4u64)
+    state.window_tab_counts = Vec.with_capacity<u64>(4u64)
+    state.window_pinned_counts = Vec.with_capacity<u64>(4u64)
     state.active_tab_window_id = ""
-    state.window_sections.clear()
-    state.display_rows.clear()
+    state.window_sections = Vec.with_capacity<WindowSection>(4u64)
+    state.display_rows = Vec.with_capacity<u64>(16u64)
     state.focused_window = .None
     state.search_error = ""
-    state.search_hits.clear()
-    state.marked.clear()
+    state.search_hits = Vec.with_capacity<SearchHit>(16u64)
+    state.marked = Vec.with_capacity<str>(8u64)
     state.filter_return_id = ""
     state.g_prefix = false
     if state.visual_active {
@@ -73,14 +74,17 @@ priv fn clear_tabs(mut state: AppState) {
     }
     state.visual_active = false
     state.visual_anchor_id = ""
-    state.visual_selected.clear()
-    state.move_selected_ids.clear()
+    state.visual_selected = Vec.with_capacity<str>(8u64)
+    state.move_selected_ids = Vec.with_capacity<str>(4u64)
     state.move_sequences.clear()
     state.next_move_sequence_id = 1u64
     state.metrics_sampling_active = false
     clear_resource_metrics(mut state)
     clear_reconciliation_caches(mut state)
     close_interaction_overlays(mut state)
+    if previous_tabs >= 1024u64 {
+        let _ = std.mem.trim_heap()
+    }
 }
 
 priv fn prune_confirm_ids(mut state: AppState) {
@@ -393,6 +397,23 @@ priv fn snapshot_tabs_equal(left: [Tab], right: [Tab]) -> bool {
 /// Detect discarded-tab ID replacements between an old snapshot and a new
 /// snapshot in linear time using temporary ID/set indexes.
 priv fn infer_snapshot_replacements(mut state: AppState, new_tabs: [Tab]) {
+    if state.tabs.len() == 0u64 || new_tabs.len() == 0u64 {
+        return
+    }
+    // Common changed-snapshot case: identical IDs in the same order cannot
+    // contain a replacement; avoid allocating the temporary old/new ID sets.
+    if state.tabs.len() == new_tabs.len() {
+        let same_order = for i in 0..new_tabs.len() {
+            if state.tabs[i].id != new_tabs[i].id {
+                break false
+            }
+        } else {
+            true
+        }
+        if same_order {
+            return
+        }
+    }
     let old_ids: Set<str> = Set.new<str>()
     let new_ids: Set<str> = Set.new<str>()
     for tab in state.tabs {
@@ -571,7 +592,7 @@ pub fn apply_envelope(mut state: AppState, move envelope: Envelope) -> bool {
                 infer_snapshot_replacements(mut state, new_view)
             }
             confirm_new_window_snapshot(mut state, new_view)
-            state.tabs = move tabs
+            state.tabs = compact_tab_vector(move tabs)
             clear_deferred_events(mut state)
             if !unchanged {
                 refresh_rows(mut state)

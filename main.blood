@@ -143,6 +143,8 @@ fn run_app() -> u8 needs {
                     } },
                 )
                 std.sync.Channel.close(inbox)
+                std.sync.Sink.close(out_sink_msg)
+                std.sync.Sink.close(out_sink_ev)
                 stop_flag.store(true, std.sync.Ordering.Release)
                 let _ = std.tasks.Task.join(move worker)
                 std.sync.Sink.release<Msg>(move sink)

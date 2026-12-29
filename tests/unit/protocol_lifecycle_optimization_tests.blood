@@ -1,0 +1,126 @@
+namespace bloodytabs
+
+priv fn plo_tab(index: u64) -> Tab {
+    let id = "plo-tab-"
+    std.text.push_u64(mut id, index)
+    let title = "Protocol Lifecycle Optimization Tab "
+    std.text.push_u64(mut title, index)
+    let url = "https://plo.example/resource/"
+    std.text.push_u64(mut url, index)
+    Tab {
+        id
+        browser_id: MOCK_BROWSER_ID
+        window_id: "window-1"
+        index: .Some(index)
+        title: .Some(title)
+        url: .Some(url)
+        domain: .Some("plo.example")
+        active: .Some(index == 0u64)
+        pinned: .Some(false)
+        discarded: .Some(false)
+        audible: .Some(false)
+        loading: .Some(false)
+        last_accessed_ms: .Some(1_700_000_000_000u64 + index)
+    }
+}
+
+priv fn plo_tabs(count: u64) -> Vec<Tab> {
+    let tabs: Vec<Tab> = Vec.with_capacity<Tab>(count)
+    for i in 0..count {
+        tabs.push(plo_tab(i))
+    }
+    tabs
+}
+
+priv fn plo_connected() -> AppState {
+    let state = AppState.new()
+    state.connected = true
+    state.connection_label = "connected"
+    state.browser_id = MOCK_BROWSER_ID
+    state.browser_label = MOCK_BROWSER_NAME
+    state.adapter_label = MOCK_ADAPTER_NAME
+    state.capabilities = .Some(Capabilities.full())
+    state
+}
+
+priv fn plo_apply_snapshot(mut state: AppState, tabs: Vec<Tab>) {
+    let decoded = match decode_message(encode_message(Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabSnapshot { tabs: tabs.clone() }
+    })) {
+        .Ok(envelope) => envelope
+        .Err(_) => assert false
+    }
+    let _ = apply_envelope(mut state, move decoded)
+}
+
+test "snapshot ingestion releases excess tab/row capacity and shrinks caches" {
+    let state = plo_connected()
+    plo_apply_snapshot(mut state, plo_tabs(5000u64))
+    assert state.tabs.len() == 5000u64
+    assert state.tabs.cap() == 5000u64
+    assert state.rows.cap() == 5000u64
+    assert find_tab_index(state, "plo-tab-4999") == .Some(4999u64)
+    let _ = select_row(mut state, 4999u64)
+    assert state.selected_id == "plo-tab-4999"
+
+    plo_apply_snapshot(mut state, plo_tabs(50u64))
+    assert state.tabs.len() == 50u64
+    assert state.tabs.cap() <= 64u64
+    assert state.rows.len() == 50u64
+    assert state.rows.cap() == 50u64
+    assert state.visible.cap() <= 64u64
+    assert find_tab_index(state, "plo-tab-4999") is .None
+    assert find_tab_index(state, state.selected_id) is .Some(_)
+
+    plo_apply_snapshot(mut state, plo_tabs(2000u64))
+    assert state.tabs.cap() <= 2048u64
+    assert state.rows.cap() == 2000u64
+    let _ = apply_envelope(mut state, Envelope {
+        version: PROTOCOL_VERSION
+        payload: .BrowserConnected {
+            browser_id: "other-browser"
+            browser_name: MOCK_BROWSER_NAME
+            adapter_name: MOCK_ADAPTER_NAME
+            capabilities: Capabilities.full()
+        }
+    })
+    assert state.tabs.len() == 0u64
+    assert state.tabs.cap() <= 16u64
+    assert state.rows.len() == 0u64
+    assert state.rows.cap() <= 16u64
+    assert state.visible.cap() <= 16u64
+    assert find_tab_index(state, "plo-tab-0") is .None
+}
+
+test "large visual and marked selection clearing releases retained capacity" {
+    let state = plo_connected()
+    plo_apply_snapshot(mut state, plo_tabs(2000u64))
+    let _ = select_row(mut state, 0u64)
+    let _ = start_or_exit_visual(mut state)
+    let _ = move_selection_last(mut state)
+    assert state.visual_selected.len() == 2000u64
+    assert state.visual_selected.cap() > 1024u64
+    let _ = cancel_visual_selection(mut state)
+    assert state.visual_selected.len() == 0u64
+    assert state.visual_selected.cap() <= 8u64
+
+    let _ = move_selection_first(mut state)
+    let _ = start_or_exit_visual(mut state)
+    let _ = move_selection_last(mut state)
+    let _ = keep_visual_as_marks_and_exit(mut state)
+    assert state.marked.len() == 2000u64
+    assert state.marked.cap() > 1024u64
+    let _ = clear_marked(mut state)
+    assert state.marked.len() == 0u64
+    assert state.marked.cap() <= 8u64
+}
+
+test "mock transport exposes next queued deadline for wakeable waits" {
+    let transport = MockTransport.new_default()
+    assert transport.connect()
+    assert transport.next_due_ms() == .Some(0u64)
+    let _ = transport.poll_to_app()
+    let _ = transport.poll_to_app()
+    assert transport.next_due_ms() is .None
+}

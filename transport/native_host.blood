@@ -101,8 +101,8 @@ priv fn process_browser_frames(
                 match decode_message(body) {
                     .Ok(envelope) => {
                         let Envelope { version, payload, request_id, sequence, error } = envelope
-                        let forwarded = match payload {
-                            .BrowserConnected { browser_id, browser_name, adapter_name, capabilities } => Envelope {
+                        let rewritten: Option<Envelope> = match payload {
+                            .BrowserConnected { browser_id, browser_name, adapter_name, capabilities } => .Some(Envelope {
                                 version
                                 payload: .BrowserConnected {
                                     browser_id
@@ -116,8 +116,8 @@ priv fn process_browser_frames(
                                 request_id
                                 sequence
                                 error
-                            }
-                            .CapabilitiesReport { capabilities } => Envelope {
+                            })
+                            .CapabilitiesReport { capabilities } => .Some(Envelope {
                                 version
                                 payload: .CapabilitiesReport {
                                     capabilities: Capabilities {
@@ -128,10 +128,16 @@ priv fn process_browser_frames(
                                 request_id
                                 sequence
                                 error
-                            }
-                            other => Envelope { version, payload: other, request_id, sequence, error }
+                            })
+                            _ => .None
                         }
-                        let json = encode_message(forwarded)
+                        // Generic messages were already decoded/validated above;
+                        // forward their validated wire body directly instead of
+                        // re-encoding multi-megabyte snapshots in the host.
+                        let json = match rewritten {
+                            .Some(forwarded) => encode_message(forwarded)
+                            .None => body
+                        }
                         let frame = match encode_frame(json, NATIVE_INCOMING_LIMIT) {
                             .Ok(frame) => frame
                             .Err(_) => {
@@ -183,7 +189,7 @@ priv fn process_tui_frames(
             .Message { body } => {
                 match decode_message(body) {
                     .Ok(envelope) => {
-                        let Envelope { version, payload, request_id, sequence, error } = envelope
+                        let Envelope { payload, request_id, .. } = envelope
                         match payload {
                             .SetMetricsSampling { enabled } => {
                                 let now_ms = std.sys.Clock.now() / 1_000_000u64
@@ -203,10 +209,12 @@ priv fn process_tui_frames(
                                     return false
                                 }
                             }
-                            other => {
-                                let forwarded = Envelope { version, payload: other, request_id, sequence, error }
-                                let json = encode_message(forwarded)
-                                let frame = match encode_frame(json, NATIVE_OUTGOING_LIMIT) {
+                            _ => {
+                                // The decoded payload has already passed strict
+                                // protocol validation; preserve the validated
+                                // wire body byte-for-byte when forwarding to
+                                // Chromium instead of re-serializing it.
+                                let frame = match encode_frame(body, NATIVE_OUTGOING_LIMIT) {
                                     .Ok(frame) => frame
                                     .Err(error) => {
                                         match error {

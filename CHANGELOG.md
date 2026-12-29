@@ -11,6 +11,19 @@ No tagged releases have been published yet. The application package is currently
 
 ### Added
 
+- Lifecycle, protocol and memory performance optimization: strict single-pass
+  `std.json.Pull` fast path for validated `tab_snapshot` decoding with exact
+  generic fallback, byte-preserving validated native-host forwarding,
+  same-ID/empty snapshot replacement-inference fast paths, move-based compact
+  tab vector capacity, exact-capacity row caches, release/trim of oversized
+  row/map/visible/selection storage on shrink/clear, wakeable mock shutdown via
+  sink closure, and deadline-based mock worker waits (200 ms tick cap, fewer
+  idle wakeups). Preserves protocol v1 validation/error reporting, framing and
+  message-size limits, pending/selection reconciliation, capability rewrites
+  and mock/Chromium lifecycle semantics. Added focused protocol/lifecycle
+  benchmarks and unit/integration memory/host/host-lifecycle audits with
+  before/after data in `docs/PERFORMANCE.md`; lone-Esc terminal timeout remains
+  a documented dependency-owned limitation.
 - Search, filtering and sorting performance optimization: cached query plans
   with exact-query reuse, precomputed window-filter matches, cheap filters
   before fuzzy scoring, tier-preserving early scoring/index shortcuts and

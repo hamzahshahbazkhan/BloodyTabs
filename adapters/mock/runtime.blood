@@ -1,7 +1,7 @@
 namespace bloodytabs
 
 pub const RUNTIME_TICK_INTERVAL_MS: u64 = 200u64
-priv const MOCK_WORKER_WAIT_NS: u64 = 50_000_000u64
+priv const MOCK_MAX_WAIT_MS: u64 = RUNTIME_TICK_INTERVAL_MS
 
 priv fn emit_mock_message(
     sink: std.sync.Sink<Msg>,
@@ -62,7 +62,15 @@ pub fn mock_worker(
                 break
             }
         }
-        let waited = std.sync.Channel.recv_timeout(out_ch, MOCK_WORKER_WAIT_NS)
+        let wait_now = std.sys.Clock.now() / 1_000_000u64
+        let tick_due = last_tick_ms + RUNTIME_TICK_INTERVAL_MS
+        let wake_ms = match transport.next_due_ms() {
+            .Some(due) => std.num.min<u64>(due, tick_due)
+            .None => tick_due
+        }
+        let remaining = if wake_ms > wait_now { wake_ms - wait_now } else { 1u64 }
+        let wait_ms = std.num.min<u64>(remaining, MOCK_MAX_WAIT_MS)
+        let waited = std.sync.Channel.recv_timeout(out_ch, wait_ms * 1_000_000u64)
         match move waited {
             .Ok(text) => {
                 match decode_message(text) {

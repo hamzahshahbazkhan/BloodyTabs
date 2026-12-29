@@ -46,6 +46,7 @@ Chromium tests remain local/manual checks as described later in this guide.
 | `tests/unit/snapshot_reconciliation_tests.blood` | Snapshot edge cases, replacement remapping and incremental event cache checks |
 | `tests/unit/stable_id_index_tests.blood` | Stable-ID index invariants, deterministic structural churn, selection cleanup and visual conversion |
 | `tests/unit/search_sort_optimization_tests.blood` | Search scoring/prepared-filter equivalence against reference, all sort-mode cache invalidation and active-search event relevance |
+| `tests/unit/protocol_lifecycle_optimization_tests.blood` | Snapshot capacity/shrink/clear release, selection storage release and mock wake deadlines |
 | `tests/unit/metrics_tests.blood` | CPU deltas, metric freshness/units, `/proc` parsers, mock metrics, dashboard/sorting |
 | `tests/unit/app_tests.blood` | TUI rendering, key handling and layout |
 | `tests/protocol/protocol_tests.blood` | Protocol round-trips, validation, request tracker |
@@ -65,6 +66,9 @@ blood test --release -k "performance audit sorting" --show-output
 blood test --release -k "performance audit search and sort event updates" --show-output
 blood test --release -k "performance audit reconciliation" --show-output
 blood test --release -k "performance audit selection" --show-output
+blood test --release -k "performance audit protocol snapshot breakdown" --show-output
+blood test --release -k "performance audit protocol memory footprint" --show-output
+blood test --release -k "performance audit reconnect recovery" --show-output
 blood test --release -k "snapshot and event" --show-output
 blood test --release -k "navigation latency" --show-output
 ```
@@ -75,6 +79,8 @@ Interactive and IPC audit harnesses (measurement-only; built binary required):
 python3 tests/integration/performance_baseline.py
 python3 tests/integration/performance_audit.py
 python3 tests/integration/performance_ipc_audit.py
+python3 tests/integration/performance_memory_audit.py
+python3 tests/integration/performance_host_audit.py ./bloodytabs-host
 ```
 
 ## Local real-Chromium integration tests (Linux)

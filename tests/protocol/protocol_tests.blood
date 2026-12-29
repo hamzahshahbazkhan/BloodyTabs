@@ -176,6 +176,37 @@ test "protocol reports invalid JSON and malformed envelopes" {
     }
 }
 
+test "snapshot fast-path decoder matches generic validation exactly" {
+    let cases: [str] = [
+        "{\"version\":1,\"payload\":{\"type\":\"tab_snapshot\",\"tabs\":[]}}",
+        "{\"version\":1,\"sequence\":3,\"payload\":{\"tabs\":[{\"metrics\":null,\"last_accessed_ms\":0,\"loading\":true,\"audible\":false,\"discarded\":true,\"pinned\":false,\"active\":true,\"favicon\":{\"height\":16,\"width\":32,\"mime_type\":\"image/png\",\"url\":\"https://a/icon.png\"},\"domain\":\"a.example\",\"url\":\"https://a.example/x\",\"title\":\"Title \\\"quoted\\\"\\nline\",\"index\":2,\"window_id\":\"w1\",\"browser_id\":\"b\",\"id\":\"t1\"}],\"type\":\"tab_snapshot\"},\"request_id\":4,\"error\":null}",
+        "{\"version\":1,\"payload\":{\"type\":\"tab_snapshot\",\"tabs\":[{\"id\":\"t\",\"browser_id\":\"b\",\"window_id\":\"w\",\"title\":null,\"url\":null,\"domain\":null,\"index\":null,\"favicon\":null,\"active\":null,\"pinned\":null,\"discarded\":null,\"audible\":null,\"loading\":null,\"last_accessed_ms\":null,\"metrics\":null}]}}",
+        "{\"version\":1,\"payload\":{\"type\":\"tab_snapshot\",\"tabs\":[{\"id\":\"t\",\"browser_id\":\"b\",\"window_id\":\"w\",\"metrics\":{\"memory\":null,\"cpu\":null}}]}}",
+        "{\"version\":1,\"payload\":{\"type\":\"tab_snapshot\",\"tabs\":[{\"id\":\"t\",\"browser_id\":\"b\",\"window_id\":\"w\",\"favicon\":{\"width\":65536}}]}}",
+        "{\"version\":1,\"payload\":{\"type\":\"tab_snapshot\",\"tabs\":[{\"id\":\"t\",\"browser_id\":\"b\",\"window_id\":\"w\",\"index\":-1}]}}",
+        "{\"version\":1,\"payload\":{\"type\":\"tab_snapshot\",\"tabs\":[{\"id\":\"t\",\"browser_id\":\"b\",\"window_id\":\"w\",\"extra\":1}]}}",
+        "{\"version\":1,\"payload\":{\"type\":\"tab_snapshot\",\"tabs\":[{\"id\":\"t\",\"id\":\"t2\",\"browser_id\":\"b\",\"window_id\":\"w\"}]}}",
+        "{\"version\":1,\"payload\":{\"type\":\"tab_snapshot\",\"tabs\":[{\"id\":\"t\",\"browser_id\":\"b\"}]}}",
+        "{\"version\":1,\"payload\":{\"type\":\"tab_snapshot\",\"tabs\":\"bad\"}}",
+        "{\"version\":1,\"payload\":{\"type\":\"tab_snapshot\",\"tabs\":[]}} trailing",
+        "{\"version\":1,\"payload\":{\"type\":\"tab_snapshot\",\"tabs\":[{\"id\":\"t\",\"browser_id\":\"b\",\"window_id\":\"w\"}]},\"extra\":true}",
+        "{\"version\":99,\"payload\":{\"type\":\"tab_snapshot\",\"tabs\":[]}}",
+        "{\"version\":1,\"payload\":{\"type\":\"request_snapshot\"}}",
+        "{\"version\":1,\"payload\":{\"type\":\"mystery\"}}",
+        "{}",
+        "[]",
+        "{",
+        "{\"version\":1,\"payload\":{\"type\":\"tab_snapshot\",\"tabs\":[{\"id\":\"t\",\"browser_id\":\"b\",\"window_id\":\"w\"}]},}",
+    ]
+    for text in cases {
+        assert decode_message(text) == decode_message_generic(text)
+    }
+    let valid_snapshot = cases[1u64]
+    assert fast_snapshot_envelope(valid_snapshot) is .Some(_)
+    assert fast_snapshot_envelope(cases[2u64]) is .Some(_)
+    assert fast_snapshot_envelope(cases[3u64]) is .None
+}
+
 test "protocol reports version, missing field and unknown message errors" {
     let unsupported = proto_decode_error("{\"version\":99,\"payload\":{\"type\":\"request_snapshot\"},\"request_id\":1}")
     match unsupported {

@@ -127,6 +127,26 @@ priv fn MockTransport.pending_count(t: MockTransport) -> u64 {
     t.queue.len()
 }
 
+/// Earliest queued delayed message or periodic metrics deadline, if any.
+/// The worker combines this with its 200 ms tick deadline so idle waits do
+/// not require a fixed 50 ms polling interval.
+pub fn MockTransport.next_due_ms(t: MockTransport) -> Option<u64> {
+    let due: Option<u64> = .None
+    for item in t.queue {
+        due = match due {
+            .Some(current) => .Some(std.num.min<u64>(current, item.due_ms))
+            .None => .Some(item.due_ms)
+        }
+    }
+    if t.metrics_enabled {
+        due = match due {
+            .Some(current) => .Some(std.num.min<u64>(current, t.next_metrics_ms))
+            .None => .Some(t.next_metrics_ms)
+        }
+    }
+    due
+}
+
 priv fn MockTransport.find_tab(t: MockTransport, tab_id: str) -> Option<u64> {
     for i in 0..t.tabs.len() {
         if t.tabs[i].id == tab_id {

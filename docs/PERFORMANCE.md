@@ -1340,6 +1340,257 @@ for correctness.
   rebuild window-view pinned counts) remain measured costs for M9.5 if they
   become priorities.
 
+## Milestone 9.5 lifecycle, protocol, reconnect and memory optimization
+
+### What changed and why
+
+- **Strict single-pass snapshot decode fast path (`protocol/protocol.blood`):**
+  `decode_message` first tries a strict `std.json.Pull` decoder for the common
+  `tab_snapshot` envelope shape (all Tab fields including optional favicon
+  objects, arbitrary field order, JSON escapes/Unicode, explicit/implicit
+  null optional values). It builds the typed envelope directly without the
+  intermediate `std.json.Doc` tree or a second traversal. Any unhandled shape
+  (non-snapshot payload, unknown/duplicate fields, wrong/missing types,
+  non-null nested metrics, malformed JSON, invalid number ranges, trailing
+  bytes, unsupported version, etc.) returns to the unchanged generic path
+  (`decode_message_generic`), preserving exact protocol v1 validation and
+  `DecodeError` mapping. A reference-equivalence test compares fast and generic
+  results across valid snapshots, escaped strings, null/omitted fields,
+  favicon objects, unknown/duplicate fields, bad types/ranges, malformed JSON
+  and non-snapshot messages.
+- **Byte-preserving native-host forwarding (`transport/native_host.blood`):**
+  browser scenes still decode and validate every message strictly, and
+  `browser_connected` / `capabilities_report` still rewrite `host_metrics` as
+  before. Generic validated frames (notably multi-megabyte `tab_snapshot`) are
+  now re-framed from their validated body directly instead of being decoded,
+  re-encoded and copied again in the host; validated TUI-to-browser frames use
+  the same path. Native Messaging 1 MiB outgoing / 16 MiB incoming limits,
+  malformed-frame errors, socket cleanup and host metrics interception are
+  unchanged.
+- **Snapshot/reconnect processing and memory release (`core/events.blood`,
+  `core/state.blood`, `core/selection.blood`):**
+  - Empty->snapshot and same-ID-order changed snapshots skip building temporary
+    old/new ID `Set`/`Map` replacement indexes in
+    `infer_snapshot_replacements`; replacement/deferred-alias behavior remains
+    unchanged for differing IDs.
+  - Decoded tab vectors with excessive power-of-two capacity are compacted by
+    moving elements (no Tab/string cloning), and `refresh_rows` allocates the
+    row cache to exact tab length instead of growth-rounded capacity.
+  - Large-to-small snapshot replacement, tab clearing/browser replacement and
+    reduced visible/search buffers release oversized vector/map storage;
+    significant shrink/clear paths call best-effort `std.mem.trim_heap()`.
+  - Large visual/Space selections release oversized selection-vector storage
+    when cleared/cancelled (selection contents and semantics unchanged).
+  - Snapshot/listener state and pending-operation reconciliation behavior is
+    unchanged; the existing `TabSnapshot`, replacement, selection and pending
+    tests remain the regression contract.
+- **Wakeable mock shutdown and deadline-based waits (`main.blood`,
+  `adapters/mock/runtime.blood`, `adapters/mock/adapter.blood`):** closing the
+  mock command sinks wakes the worker's `recv_timeout` immediately on quit
+  instead of waiting for a fixed 50 ms timeout. The worker computes the next
+  queued message/metrics/tick deadline (`MockTransport.next_due_ms`) and waits
+  until it (capped by the 200 ms UI tick), reducing idle wakes from ~20/s to
+  ~5/s without busy-waiting, polling changes, dropped pending messages or new
+  threads. The Chromium worker's existing wake-pipe shutdown remains
+  interruptible.
+- **Lone-Esc terminal latency:** investigation confirmed the ~25 ms delay is
+  the streaming decoder's private `ESC_TIMEOUT_NS = 25_000_000` in the locked
+  `pkg/terminal` dependency (`input.blood`/`input/stream.blood`); no
+  application-level timeout/option is exposed through the pinned terminal/tui
+  packages. The PTY harness runs in legacy key mode (it does not answer the
+  Kitty query), so a lone `ESC` remains ambiguous until that deadline; on
+  terminals that negotiate Kitty keyboard flags, Escape arrives as a complete
+  sequence. No fragile key-handling hack or dependency change was made;
+  ordinary/arrow/Page/Home/End timing remains correct and the ~26–29 ms
+  lone-Esc behavior is documented as an inherited terminal-layer limitation.
+
+### Reproduction commands
+
+```sh
+blood test --release -k "performance audit protocol snapshot breakdown" --show-output
+blood test --release -k "performance audit protocol memory footprint" --show-output
+blood test --release -k "performance audit reconnect recovery" --show-output
+blood test --release -k "performance audit protocol serialization" --show-output
+blood test --release -k "performance audit reconciliation" --show-output
+python3 tests/integration/performance_memory_audit.py
+python3 tests/integration/performance_host_audit.py ./bloodytabs-host
+python3 tests/integration/performance_ipc_audit.py
+python3 tests/integration/performance_audit.py
+python3 tests/integration/performance_baseline.py
+```
+
+Shared-host variance remains material; sub-millisecond timings and RSS should
+be compared across fresh same-session runs, not treated as exact thresholds.
+
+### Before/after: protocol decode, validation and apply (µs, p50)
+
+| Tabs | Frame bytes | Decode message (pre-M9.5 → M9.5) | Parse Doc only | Apply initial snapshot | Apply unchanged snapshot |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 100 | 36,819 | 375 → 102 | 90 → 38 | 181 → 101 | 27 → 21 |
+| 1,000 | 371,463 | 3,184 → 1,033 | 430 → 249 | 1,569 → 622 | 415 → 165 |
+| 5,000 | 1,874,193 | 16,254 → 4,438 | 2,911 → 1,273 | 5,546 → 3,793 | 2,363 → 1,018 |
+| 10,000 | 3,753,875 | 30,397–32,607 → 9,410 | 4,472 → 2,612 | 13,283 → 8,775 | 4,175 → 2,588 |
+
+The M9.1 `audit_protocol` run measured 30,439 µs decode at 10,000 tabs; M9.5
+measured 9,410 µs (~3.2× faster) using the same snapshot envelope shape. The
+legacy `audit_protocol` benchmark also dropped to ~9.87 ms at 10k in the final
+M9.5 regression pass. Encode serialization itself was not changed and varied
+with host load (~5.8–8.8 ms at 10k); no encode improvement is claimed. Frame
+encoding/popping remain unchanged (10k frame encode ~0.58–0.81 ms, pop
+~1.7–2.6 ms depending on host load), while `validate_envelope` remained
+sub-microsecond per message (the 10k loop number includes host jitter).
+
+### Before/after: native host forwarding
+
+`performance_host_audit.py` drives the real `bloodytabs-host` binary with
+framed browser/TUI traffic (full snapshot payloads include favicon objects).
+
+| Tabs | Direction | Bytes | Before | After |
+| ---: | --- | ---: | ---: | ---: |
+| 100 | browser→TUI | 39,969 | 1.09 ms | 0.57 ms |
+| 1,000 | browser→TUI | 403,814 | 6.73 ms | 3.62 ms |
+| 5,000 | browser→TUI | 2,040,342 | 26.75 ms | 14.32 ms |
+| 10,000 | browser→TUI | 4,087,252 | 49.24 ms | 24.06–26.89 ms |
+| 1,000 | TUI→browser | 403,814 | 6.63 ms | 2.64–3.01 ms |
+
+Forwarded generic frame bodies are asserted byte-for-byte identical to the
+validated input body; host shutdown after stdin EOF measured ~3.2–3.3 ms.
+Host-side browser→TUI savings combine the strict fast decoder and removing the
+redundant re-encode pass.
+
+### Before/after: reconnect and backlog recovery (µs unless noted)
+
+`performance audit reconnect recovery and backlog` includes disconnect with a
+pending operation cancelled, reconnection + snapshot recovery with selection
+preservation, and a 100-event update backlog followed by a changed snapshot.
+
+| Tabs | Disconnect | Recover same snapshot | Recover changed snapshot |
+| ---: | ---: | ---: | ---: |
+| 1,000 | 6 → 1 | 1,123 → 164 | 2,894 → 681 |
+| 5,000 | 6 → 1 | 3,384 → 1,043 | 19,808 → 4,422 |
+| 10,000 | 2 → 2 | 5,603 → 2,536 | 20,925 → 8,985 |
+
+The real fake-bridge IPC audit measured 1,000-tab reconnect+snapshot recovery
+at **5.33 ms avg** (min 2.31, max 13.13; M9.1 baseline 7.38 ms) with pending
+navigation remaining responsive during a 200 ms delayed response and no pending
+operations left at shutdown. Repeated reconnect cycles at 5,000 tabs in the
+memory audit stabilized at 15.34 MB RSS after cycle 4 (baseline ~15.72 MB
+plateau), with no unbounded growth observed.
+
+### Memory: retained state estimate and fresh-process RSS
+
+Blood retained estimate counts `size_of<Tab>() * tabs.cap()` +
+`size_of<TabRow>() * rows.cap()` + visible/search-hit buffers + owned heap
+strings (>23 bytes) in tab/row caches. It intentionally excludes map buckets,
+allocator headers/rounding and allocator high-water; RSS below is VmRSS from a
+fresh TUI process per scale (not heap attribution, and RSS includes shared file
+pages).
+
+| Tabs | Retained estimate before → after | Fresh empty RSS → snapshot RSS before | Fresh empty RSS → snapshot RSS after |
+| ---: | ---: | ---: | ---: |
+| 100 | 103,026 → 94,290 B | 4.28 → 4.45 MB | 4.29 → 4.45 MB |
+| 1,000 | 869,066 → 861,578 B | 4.23 → 5.52 MB | 4.30 → 5.56 MB |
+| 5,000 | 6,332,586 → 4,315,242 B | 4.28 → 11.31 MB | 4.26 → 10.59 MB |
+| 10,000 | 12,670,466 → 8,635,778 B | 4.22 → 21.11 MB | 4.29 → 18.00 MB |
+
+Retained estimate drops ~32% at 10,000 tabs (-4.03 MB, mainly exact row/tab
+vector capacities). Fresh-process RSS at 10,000 tabs measured ~17.3–18.0 MB
+in final runs versus 21.1 MB pre-M9.5 (same-session repeat variance ±~1 MB).
+
+Transition/lifecycle memory behavior (10,000 → 100 tabs unless noted):
+
+| Scenario | Before | After |
+| --- | ---: | ---: |
+| Retained estimate after 10,000→100 snapshot | 5.30 MB | 85 KB |
+| RSS after 10,000 snapshot → 100 snapshot | 22.73 → 22.73 MB (unchanged) | 17.13 → 10.52 MB (-6.6 MB) |
+| RSS after browser identity change / empty clear | 22.73 MB retained | 10.54 MB; retained estimate ~10.5 KB |
+| 10000 visual-selection vector capacity after cancel | 16,384 slots | 8 slots |
+| 10000 Space-mark vector capacity after clear | 16,384 slots | 8 slots |
+| Repeated 5000→100 replacement cycles | RSS high-water retained (22.75 MB) | stable ~10.45–10.51 MB |
+| Repeated 1000/5000 reconnect cycles | RSS plateau ~15.7 MB | RSS plateau ~15.3 MB (VmHWM 17.38 MB retained as peak) |
+
+VmHWM remains ~17.4 MB after shrink because the process once reached that peak
+and glibc does not reset the high-water counter; current VmRSS falls as shown.
+Repeated reconnect cycles plateau rather than growing without bound, consistent
+with allocator/arena retention rather than a live-state leak. Active-tab
+counts, rows, selection lists and pending state remain bounded by current
+tabs; no fabricated per-tab resource metrics were added.
+
+### Lifecycle: mock startup/shutdown, idle, IPC and escape
+
+| Measurement | M9.1 baseline | M9.5 final |
+| --- | ---: | ---: |
+| Mock shutdown after `q` (normal runs) | 33.8–49.9 ms | 0.51–0.66 ms (5 runs; stress run 0.86 ms) |
+| Mock idle 10 s CPU / RSS / threads / fds / output | 0.20% / 4.25 MB / 3 / 9 / 0 B | 0.00% (tick floor) / 4.29 MB / 3 / 9 / 0 B |
+| Mock worker idle wake cadence | 50 ms recv timeout (~20/s) | deadline-based, capped by 200 ms tick (~5/s) |
+| IPC snapshot ingest 100 / 1k / 5k / 10k | 2.24 / 4.77 / 18.42 / 37.96 ms | 1.78 / 4.40 / 11.52 / 22.71 ms |
+| IPC tab event avg at 5k | 4.04 ms | 0.54 ms (p95 0.64 ms) |
+| IPC 101-event burst at 5k | 335.29 ms | 0.97 ms |
+| IPC 1000-tab reconnect+snapshot avg | 7.38 ms | 5.33 ms |
+| Bridge-mode shutdown after `q` | 8.21 ms | 2.00 ms |
+| Native host shutdown after stdin EOF | not separately timed | ~3.2–3.3 ms |
+| Input line move / resource open·close | 2.10 ms / 3.90·4.04 ms | 1.21 ms / 2.59·2.50 ms (noise) |
+| Search clear / visual cancel / move-picker close (`Esc`) | 27.55 / 26.27 / 28.43 ms | 27.86 / 25.87 / 27.33 ms (unchanged terminal timeout) |
+| Arrow/Home/End/Page key latency | ~1.6–2.6 ms | ~2.0–2.9 ms (unchanged semantic path) |
+
+Mock startup remained fast within shared-host variance (~4–7 ms first-frame in
+the final PTY audit; 12 ms baseline-script startup under different load), and
+the baseline script reported idle RSS 4.29 MB / 0.00% CPU and input-to-render
+2.51 ms avg (noise). Resource-monitor open/close cycles preserved 0 leak delta,
+3 threads and 9 fds; pending cancellation and disconnect/reconnect semantics
+passed all existing and new tests.
+
+### Final Milestone 9 performance engineering summary
+
+**What improved (cumulative M9.2–M9.5):**
+- Snapshot reconciliation: quadratic replacement inference became linear;
+  changed-snapshot reapply at 10k dropped from ~372 ms in the M9.1 audit to
+  ~12 ms processing time (plus decode), with unchanged snapshots ~2–5 ms
+  processing; initial 10k snapshot apply ~9–13 ms including rows/visible work.
+- Protocol/host path: 10k snapshot decode ~30 ms → ~9.4 ms; native-host
+  forwarding ~49 ms → ~24–27 ms; validated generic frames avoid redundant
+  host re-encoding.
+- Memory: retained estimated state at 10k tabs ~12.7 MB → ~8.6 MB; fresh RSS
+  ~21.1 MB → ~17.3–18.0 MB; large-to-small replacement drops current RSS by
+  ~6.6 MB instead of retaining the large baseline; selection caches release
+  capacity on clear.
+- Active/interactive paths: M9.3 stable-ID lookup ~58 µs → ~28 ns at 10k and
+  full visual render ~1.8 ms → ~0.34 ms; M9.4 search/sort hot paths improved
+  typical 5k–10k fuzzy/search ~1.4–2.7×, Name/Domain sort ~2–3.8× and
+  irrelevant active-search events to ~µs; M9.5 IPC snapshot/event/reconnect
+  and mock shutdown improved as above.
+- Lifecycle: mock quit ~34–50 ms → sub-millisecond; idle wake cadence reduced
+  4×; bridge shutdown remains interruptible (~2 ms observed); no threads/fds
+  leaked in repetition/soak runs.
+
+**Deliberately left unchanged / known limitations:**
+- Protocol v1 wire schema and framing limits are unchanged; strict validation
+  is retained (fast path falls back to the generic decoder for unhandled or
+  invalid shapes, and non-snapshot event decoding remains generic).
+- Structural `TabCreated`/`TabClosed`/`TabMoved`/`TabReplaced` still use full
+  row/visible reconciliation (~0.4–1.7 ms at 10k in final reconciliation
+  bench, deferred row splicing); initial/changed snapshot row construction
+  remains O(n) work.
+- Long-title/URL fuzzy scans and single-filter operator paths remain as
+  documented in M9.4; resource metrics aggregation is already microseconds for
+  realistic process counts.
+- RSS is not live heap attribution; allocator high-water (VmHWM) is retained
+  after shrink and varies across hosts/runs. No long multi-hour leak soak or
+  heap-profiler attribution was performed; repeated reconnect/idle/stress
+  windows showed bounded plateaus and stable fd/thread counts.
+- Lone-Esc ~25 ms disambiguation is inherited from the locked `pkg/terminal`
+  dependency and remains unchanged; Kitty-capable terminals avoid lone legacy
+  ESC ambiguity by protocol negotiation. No unsafe input-parser workaround or
+  new dependency was added.
+- Supported validated workload scale remains 100–10,000 tabs, 1–100 windows,
+  repeated snapshots/reconnects, large event bursts, large selections and
+  resource-monitor cycles, with protocol v1 and mock/real Chromium parity.
+
+**Reproducible validation command set:** all commands above plus
+`blood check`, `blood test`, `blood lint`, both builds, version check, protocol
+compatibility/native-host/mock PTY shells, all 11 real Chromium suites, and
+`git diff --check`.
+
 ## Scope notes
 
 - This baseline covers startup, idle resource usage, input-to-render latency,
