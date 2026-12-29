@@ -118,6 +118,64 @@ test "search filters live, shows a clean empty state, and Escape clears then exi
     assert press_key(mut state, terminal.KEY_ESCAPE) == .Quit
 }
 
+test "zero-tab connected and disconnected empty states avoid filter guidance" {
+    let state = app_mock_state()
+    state.tabs = Vec.with_capacity<Tab>(0u64)
+    refresh_rows(mut state)
+    rebuild_visible(mut state)
+    let app = tui.TestApp.new<Msg>(100u16, 30u16)
+    let _ = app.draw { mut v => draw(mut v, state) }
+    assert app.contains("No open tabs")
+    assert app.contains("The connected browser has no open tabs.")
+    assert app.contains("Esc / q")
+    assert app.contains("quit")
+    assert !app.contains("No tabs match")
+    assert !app.contains("Try another")
+    assert !app.contains("clear search")
+    assert tui.lint_layout(app.rt.view.decl, app.rt.laid).len() == 0u64
+
+    let disconnected = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .Disconnected { reason: .BrowserClosed, detail: .None }
+    }
+    assert apply_envelope(mut state, move disconnected)
+    let _ = app.draw { mut v => draw(mut v, state) }
+    assert app.contains("Browser not connected")
+    assert app.contains("Waiting for a browser with the BloodyTabs adapter.")
+    assert app.contains("Esc / q")
+    assert !app.contains("No tabs match")
+    assert !app.contains("Try another")
+    assert !app.contains("clear search")
+    assert tui.lint_layout(app.rt.view.decl, app.rt.laid).len() == 0u64
+}
+
+test "wide summary uses maintained product label instead of stale milestone" {
+    let state = app_mock_state()
+    let app = tui.TestApp.new<Msg>(150u16, 30u16)
+    let _ = app.draw { mut v => draw(mut v, state) }
+    assert app.contains("BloodyTabs · tab manager")
+    assert !app.contains("Milestone 6")
+    assert !app.contains("Milestone")
+    assert tui.lint_layout(app.rt.view.decl, app.rt.laid).len() == 0u64
+}
+
+test "search caret renders at the edited cursor offset" {
+    let state = app_mock_state()
+    let app = tui.TestApp.new<Msg>(100u16, 30u16)
+    assert press_key(mut state, '/') == .Redraw
+    type_ascii(mut state, "github")
+    assert state.input.caret() == 6u64
+    assert press_key(mut state, terminal.KEY_LEFT) == .None
+    assert state.input.caret() == 5u64
+    let _ = app.draw { mut v => draw(mut v, state) }
+    assert app.contains("githu▌b")
+    type_ascii(mut state, "x")
+    assert state.query == "githuxb"
+    let _ = app.draw { mut v => draw(mut v, state) }
+    assert app.contains("githux▌b")
+    assert tui.lint_layout(app.rt.view.decl, app.rt.laid).len() == 0u64
+}
+
 test "Enter keeps an active filter while returning to navigation" {
     let state = app_mock_state()
     let app = tui.TestApp.new<Msg>(100u16, 30u16)

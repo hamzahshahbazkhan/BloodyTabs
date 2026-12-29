@@ -114,8 +114,17 @@ priv fn draw_search(mut v: tui.View<Msg>, state: AppState) {
                     v.span("▌ ", tui.Style { foreground: th.accent.foreground, bold: true })
                     v.span("Type to filter by title, domain, or status", tui.Style { foreground: th.faint.foreground, dim: true })
                 } else {
-                    v.span(safe_text(state.query), tui.Style { foreground: th.text.foreground, bold: true })
+                    let caret = std.num.min<u64>(state.input.caret(), state.query.len())
+                    let at = std.text.floor_char_boundary(state.query, caret)
+                    let before = state.query[0u64..at].clone()
+                    let after = state.query[at..state.query.len()].clone()
+                    if before.len() > 0u64 {
+                        v.span(safe_text(before), tui.Style { foreground: th.text.foreground, bold: true })
+                    }
                     v.span("▌", tui.Style { foreground: th.accent.foreground, bold: true })
+                    if after.len() > 0u64 {
+                        v.span(safe_text(after), tui.Style { foreground: th.text.foreground, bold: true })
+                    }
                 }
             }
             if width >= 64u16 {
@@ -203,7 +212,7 @@ priv fn draw_summary(mut v: tui.View<Msg>, state: AppState) {
         }
         v.spacer(.Fill, .fixed(1))
         if width >= 140u16 {
-            v.text("BloodyTabs · Milestone 6", foreground: th.faint.foreground, dim: true)
+            v.text("BloodyTabs · tab manager", foreground: th.faint.foreground, dim: true)
         }
     }
 }
@@ -353,6 +362,14 @@ priv fn draw_empty_state(mut v: tui.View<Msg>, state: AppState) {
                 }
             }
             v.text("Supported: is:pinned/active/discarded/audible/loading, domain:, window:", width: .Fill, height: .fixed(1), cut: .Right, foreground: th.faint.foreground, dim: true)
+        } else if state.query.len() == 0u64 && state.tabs.len() == 0u64 {
+            if any_browser_connected(state) {
+                v.text("No open tabs", foreground: th.text.foreground, bold: true)
+                v.text("The connected browser has no open tabs.", foreground: th.faint.foreground, dim: true)
+            } else {
+                v.text("Browser not connected", foreground: th.text.foreground, bold: true)
+                v.text("Waiting for a browser with the BloodyTabs adapter.", foreground: th.faint.foreground, dim: true)
+            }
         } else {
             v.row(width: .Fill, height: .fixed(1)) { mut v =>
                 v.rich { mut v =>
@@ -369,9 +386,16 @@ priv fn draw_empty_state(mut v: tui.View<Msg>, state: AppState) {
                 v.text("Filters: is:pinned/active/discarded · domain:github.com · window:2", width: .Fill, height: .fixed(1), cut: .Right, foreground: th.faint.foreground, dim: true)
             }
         }
-        v.rich { mut v =>
-            v.span("Esc", tui.Style { foreground: th.accent.foreground, bold: true })
-            v.span(" clear search", tui.Style { foreground: th.quiet.foreground })
+        if state.search_error.len() == 0u64 && state.query.len() == 0u64 && state.tabs.len() == 0u64 {
+            v.rich { mut v =>
+                v.span("Esc / q", tui.Style { foreground: th.accent.foreground, bold: true })
+                v.span(" quit", tui.Style { foreground: th.quiet.foreground })
+            }
+        } else {
+            v.rich { mut v =>
+                v.span("Esc", tui.Style { foreground: th.accent.foreground, bold: true })
+                v.span(" clear search", tui.Style { foreground: th.quiet.foreground })
+            }
         }
     }
 }
