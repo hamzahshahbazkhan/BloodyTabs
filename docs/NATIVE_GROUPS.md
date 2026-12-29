@@ -160,6 +160,11 @@ strings). Detection checks:
 - **remove group:** metadata is available (verification/removal events),
   `tabs.ungroup` exists and membership works. Removal is implemented by
   ungrouping current members; no nonexistent `tabGroups.remove` API is called.
+  `tab_group_remove` is therefore always false whenever
+  `tab_group_metadata` is false; the emitted capability payload enforces the
+  same conjunction (`remove && metadata`), so no permission-less instance
+  advertises `tab_group_remove=true`. Membership-based create/add/remove-tabs
+  remain independent of this flag.
 - **title/color/collapse/expand:** metadata permission/API is available and
   `tabGroups.update` exists. The four flags are wired and gated independently;
   each update request checks the exact requested field(s) and sends only those
@@ -188,7 +193,10 @@ All values below were verified by real-browser integration tests on
 Without `tabGroups`, the extension still supports membership-based create,
 add-tabs and remove-tabs through `tabs.group`/`tabs.ungroup`, while metadata
 queries/updates and group removal return `unsupported_capability` (or are
-gated by the core) and snapshots omit `groups`.
+gated by the core) and snapshots omit `groups`. Specifically,
+`tab_group_remove` is **false** for every permission-less Chromium, Firefox and
+Zen instance; the with-permission value is **true** only when the metadata,
+membership and `tabs.ungroup` APIs are all available.
 
 ## Real adapter event mapping and ordering
 

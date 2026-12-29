@@ -318,6 +318,100 @@ test "mock duplicate raw group ids across instances and capability failures" {
     assert full.tabs[8u64].window_id == MOCK_WINDOW_SECONDARY
 }
 
+test "mock remove group requires metadata or remove capability while remove tabs stays independent" {
+    let caps = Capabilities.full()
+    caps.tab_group_metadata = false
+    // Leave tab_group_remove true to prove the metadata requirement itself.
+    let t = MockTransport.new(MockOptions { capabilities: caps, ..MockOptions.standard() })
+    let _ = t.connect()
+    let _ = ngm_take(mut t)
+    let _ = ngm_take(mut t)
+    let ids: Vec<str> = Vec.with_capacity<str>(1u64)
+    ids.push("tab-3")
+    let create_without_metadata = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .CreateTabGroup { tab_ids: ids.clone(), title: .None, color: .None, collapsed: .None }
+        request_id: .Some(50u64)
+    }
+    assert t.send_from_app(move create_without_metadata) is .Ok(())
+    let create_events = ngm_drain_raw(mut t)
+    let create_response = create_events[create_events.len() - 1u64]
+    match create_response.payload {
+        .CommandResponse { ok, tab_group_id, .. } => {
+            assert ok
+            assert tab_group_id == .Some("group-1")
+        }
+        _ => assert false
+    }
+    let remove_group = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .RemoveTabGroup { group_id: "group-1" }
+        request_id: .Some(51u64)
+    }
+    assert t.send_from_app(move remove_group) is .Ok(())
+    let rejected = ngm_take(mut t)
+    match rejected.payload {
+        .CommandResponse { ok, .. } => assert !ok
+        _ => assert false
+    }
+    match rejected.error {
+        .Some(err) => {
+            assert err.code == .UnsupportedCapability
+            assert err.group_id == .Some("group-1")
+        }
+        .None => assert false
+    }
+    assert mock_group_count(t) == 1u64
+    let tab3 = match mock_find_tab(t, "tab-3") { .Some(value) => value, .None => 0u64 }
+    assert t.tabs[tab3].group_id == .Some("group-1")
+
+    // Membership-based ungroup remains available without metadata permission.
+    let remove_tabs = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .RemoveTabsFromGroup { tab_ids: ["tab-3"] }
+        request_id: .Some(52u64)
+    }
+    assert t.send_from_app(move remove_tabs) is .Ok(())
+    let remove_tabs_events = ngm_drain_raw(mut t)
+    assert remove_tabs_events.len() == 2u64
+    match remove_tabs_events[0u64].payload {
+        .TabUpdated { tab } => assert tab.group_id is .None
+        _ => assert false
+    }
+    match remove_tabs_events[1u64].payload {
+        .CommandResponse { ok, .. } => assert ok
+        _ => assert false
+    }
+    assert mock_group_count(t) == 0u64
+
+    // With metadata available but remove capability false, reject explicitly.
+    let no_remove_caps = Capabilities.full()
+    no_remove_caps.tab_group_remove = false
+    let t2 = MockTransport.new(MockOptions { capabilities: no_remove_caps, ..MockOptions.standard() })
+    let _ = t2.connect()
+    let _ = ngm_take(mut t2)
+    let _ = ngm_take(mut t2)
+    let ids2: Vec<str> = Vec.with_capacity<str>(1u64)
+    ids2.push("tab-3")
+    assert t2.send_from_app(ngm_create_command(ids2, .None, .None, 53u64)) is .Ok(())
+    let _ = ngm_drain_raw(mut t2)
+    let remove_group2 = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .RemoveTabGroup { group_id: "group-1" }
+        request_id: .Some(54u64)
+    }
+    assert t2.send_from_app(move remove_group2) is .Ok(())
+    let rejected2 = ngm_take(mut t2)
+    match rejected2.error {
+        .Some(err) => {
+            assert err.code == .UnsupportedCapability
+            assert err.group_id == .Some("group-1")
+        }
+        .None => assert false
+    }
+    assert mock_group_count(t2) == 1u64
+}
+
 test "mock external group emitters and disconnect reconnect preserve deterministic events" {
     let t = MockTransport.new_default()
     let _ = t.connect()

@@ -214,6 +214,9 @@ for (const message of invalid) {
             assert f"{cap}: false" not in source.split("function capabilities()", 1)[1].split("}", 1)[0], (label, cap)
         for required in ("detectGroupCapabilities", "permissions.contains", "tabGroups", "tabs.group", "tabs.ungroup"):
             assert required in source, (label, required)
+        assert re.search(r"const canRemoveGroup = metadata && canUngroup && membership;", source), label
+        assert "tab_group_remove: groupCapabilities.remove && groupCapabilities.metadata" in source, label
+        assert "tab_group_remove: true" not in source, label
         if node:
             subprocess.run([node, "-e", node_script, path], check=True)
 

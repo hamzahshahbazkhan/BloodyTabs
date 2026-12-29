@@ -378,7 +378,11 @@ detect these flags at runtime per browser instance (including runtime
 `tabGroups` permission/API availability); older adapters omit them and decode as
 `false`. Chromium/Gecko without the `tabGroups` permission still report
 membership/create/add-tabs/remove-tabs but report metadata/remove/update flags
-false. See `docs/NATIVE_GROUPS.md` for the verified capability matrix.
+false. In particular, `tab_group_remove` is conjunctively gated by
+`tab_group_metadata` + `tab_group_membership` + `tabs.ungroup`: adapters must
+never advertise it when metadata capability is unavailable, and the core still
+requires the same conjunction before dispatching `remove_tab_group`. See
+`docs/NATIVE_GROUPS.md` for the verified capability matrix.
 
 A command for a capability reported as `false` fails with
 `unsupported_capability`; it is not silently ignored. `restore_closed` and

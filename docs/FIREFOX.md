@@ -140,7 +140,8 @@ connect concurrently alongside Chromium profiles.
   `onRemoved` callback argument shape is accepted as either numeric ID or group
   object (verified Gecko 162/Zen pass an object). Without `tabGroups`,
   membership/create/add/remove-tabs remain available and metadata/update/remove
-  report `unsupported_capability`. Verified capability matrix and event/command
+  report `unsupported_capability` (`tab_group_remove` is always false when
+  `tab_group_metadata` is false). Verified capability matrix and event/command
   details are in `docs/NATIVE_GROUPS.md`; `native_group_gecko_smoke.py` covers
   Firefox and Zen separately (Zen workspace mirroring remains BUG-056).
 

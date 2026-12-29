@@ -279,8 +279,10 @@ and awaits correlated responses plus authoritative events or snapshots:
   create, metadata field gating, remove-by-ungroup (tabs stay open) and
   structured stale/unsupported errors. Without `tabGroups`, membership-based
   create/add/remove-tabs still work while metadata/update/remove return
-  `unsupported_capability`. See `docs/NATIVE_GROUPS.md` for the verified
-  Chromium 159 matrix/ordering and reload requirements. The Native Groups TUI
+  `unsupported_capability`. `tab_group_remove` is always false when
+  `tab_group_metadata` is false (both detection and emitted capability
+  payloads enforce the conjunction). See `docs/NATIVE_GROUPS.md` for the
+  verified Chromium 159 matrix/ordering and reload requirements. The Native Groups TUI
   remains Phase 4 (no group keybindings/overlays yet).
 - The extension identifies itself as
   `bloodytabs-chromium-extension/0.5.0`; unknown payload types return a

@@ -305,6 +305,11 @@ test "group capabilities are independently gated" {
     assert dispatch_remove_tab_group(mut state6, "group-1")
     assert state6.status_kind == .Error
     assert state6.status_message.contains("removing tab groups")
+    assert state6.pending.len() == 0u64
+    assert state6.outbound.len() == 0u64
+    assert state6.native_groups.len() == 1u64
+    assert !operation_supported_for_browser(state6, MOCK_BROWSER_ID, .RemoveGroup)
+    assert operation_supported_for_browser(state6, MOCK_BROWSER_ID, .RemoveGroupTabs)
 
     let no_add_caps = Capabilities.full()
     no_add_caps.tab_group_add_tabs = false
@@ -748,9 +753,14 @@ test "membership supported while metadata unavailable creates groups without fab
     assert dispatch_update_tab_group(mut state, "group-1", .Some("Title"), .None, .None)
     assert state.status_kind == .Error
     assert state.status_message.contains("metadata")
+    assert !operation_supported_for_browser(state, MOCK_BROWSER_ID, .RemoveGroup)
+    assert operation_supported_for_browser(state, MOCK_BROWSER_ID, .RemoveGroupTabs)
     assert dispatch_remove_tab_group(mut state, "group-1")
     assert state.status_kind == .Error
     assert state.status_message.contains("metadata")
+    assert state.pending.len() == 0u64
+    assert state.outbound.len() == 0u64
+    assert state.tabs[t3].group_id == .Some("group-1")
     let add_ids: Vec<str> = Vec.with_capacity<str>(1u64)
     add_ids.push("tab-4")
     assert dispatch_add_tabs_to_group(mut state, "group-1", add_ids)

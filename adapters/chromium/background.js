@@ -88,11 +88,15 @@ async function detectGroupCapabilities() {
     && hasListener(tabGroupsApi, 'onUpdated')
     && hasListener(tabGroupsApi, 'onRemoved');
   const canUpdate = metadata && typeof tabGroupsApi.update === 'function';
+  // Removing a group means ungrouping its members and requires metadata
+  // discovery/events plus membership and tabs.ungroup. Never advertise it
+  // when metadata capability is unavailable.
+  const canRemoveGroup = metadata && canUngroup && membership;
   groupCapabilities = {
     membership,
     metadata,
     create: canGroup && membership,
-    remove: metadata && canUngroup && membership,
+    remove: canRemoveGroup,
     add_tabs: canGroup && membership,
     remove_tabs: canUngroup && membership,
     update_title: canUpdate,
@@ -135,7 +139,8 @@ function capabilities() {
     tab_group_membership: groupCapabilities.membership,
     tab_group_metadata: groupCapabilities.metadata,
     tab_group_create: groupCapabilities.create,
-    tab_group_remove: groupCapabilities.remove,
+    // Defense in depth: emitted remove capability always requires metadata.
+    tab_group_remove: groupCapabilities.remove && groupCapabilities.metadata,
     tab_group_add_tabs: groupCapabilities.add_tabs,
     tab_group_remove_tabs: groupCapabilities.remove_tabs,
     tab_group_update_title: groupCapabilities.update_title,

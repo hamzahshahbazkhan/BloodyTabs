@@ -29,7 +29,8 @@ Verified with real headless Zen 1.28b using
   converging), stale group/tab errors, cross-window create/add rejection,
   member closure, disconnect/reconnect, and duplicate/same-value handling;
 - without `tabGroups`: membership/create/add-tabs/remove-tabs remain true and
-  metadata/remove/update flags false, with snapshots omitting `groups` and
+  metadata/remove/update flags false (`tab_group_remove` is explicitly false
+  whenever metadata is unavailable), with snapshots omitting `groups` and
   metadata commands rejected explicitly.
 
 ## Experimental differences and gaps

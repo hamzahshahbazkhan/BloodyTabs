@@ -210,6 +210,15 @@ No tagged releases have been published yet. The application package is currently
 
 ### Fixed
 
+- Milestone 12 Phase 3 capability correction: `tab_group_remove` is enforced
+  as `metadata && tabs.ungroup && membership` in both Chromium and shared
+  Firefox/Zen detection and capped by `metadata` again at emitted
+  `capabilities()` serialization, so no permission-less browser instance can
+  advertise `tab_group_remove=true`; permission-enabled instances still report
+  it true, membership-based create/add/remove-tabs remain independent, and
+  core metadata/remove gating plus adapter/mock `unsupported_capability` error
+  paths now have explicit regression assertions. Documentation capability
+  matrix/notes state the same contract.
 - Post-M11 reliability audit: delayed restore responses now resolve replacement
   aliases so successful restores confirm the replacement tab instead of timing
   out (BUG-044); mock disconnects drop queued delayed commands/events/metrics

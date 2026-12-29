@@ -342,6 +342,8 @@ def run_without_permission(root, browser_bin, expected_family, label):
         assert caps.get("tab_group_create") is True, caps
         assert caps.get("tab_group_add_tabs") is True, caps
         assert caps.get("tab_group_remove_tabs") is True, caps
+        assert caps.get("tab_group_create") is True, caps
+        assert caps.get("tab_group_add_tabs") is True, caps
         assert caps.get("tab_group_metadata") is False, caps
         assert caps.get("tab_group_remove") is False, caps
         assert caps.get("tab_group_update_title") is False, caps
@@ -389,6 +391,7 @@ def run_without_permission(root, browser_bin, expected_family, label):
         rid += 1
         resp = send_command(tui, rid, {"type": "remove_tab_group", "group_id": gid})
         assert resp["payload"]["ok"] is False and resp["error"]["code"] == "unsupported_capability", resp
+        assert resp["error"].get("group_id") == gid, resp
         print(f"{expected_family} native groups without tabGroups permission: ok")
         session.quit()
         session = None
@@ -409,6 +412,7 @@ def run_with_permission(root, browser_bin, expected_family):
             "tab_group_expand",
         ):
             assert caps.get(flag) is True, (flag, caps)
+        assert caps.get("tab_group_metadata") is True and caps.get("tab_group_remove") is True, caps
         tui = session.tui
         browser_id = connected["browser_id"]
         poller = SnapshotPoller(tui)
