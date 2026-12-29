@@ -22,8 +22,11 @@ pub enum ViewMode {
 pub enum Msg {
     SelectRow(u64)
     AdapterFrame(str)
+    AdapterFrameFrom(str, str)
     AdapterDisconnected
+    AdapterDisconnectedFor(str)
     AdapterError(str)
+    AdapterErrorFor(str, str)
     Tick(u64)
 }
 
@@ -45,6 +48,7 @@ pub const DISPLAY_ROW_HEADER_FLAG: u64 = 9223372036854775808u64
 @derive(Eq, Show)
 pub struct WindowSection {
     pub window_id: str
+    pub browser_id: str
     pub label: str
     pub count_text: str
     pub pinned_text: str
@@ -61,6 +65,9 @@ pub struct WindowSection {
 /// path does not allocate or format values per frame.
 pub struct TabRow {
     pub index_label: str
+    pub browser_id: str
+    pub browser_rank: u64
+    pub browser_text_lower: str
     pub title: str
     pub title_lower: str
     pub title_key: u64,
@@ -107,6 +114,8 @@ pub struct ReplacedTabAlias {
 pub struct AppState {
     pub tabs: Vec<Tab>,
     pub tab_indices: Map<str, u64>,
+    pub scoped_tab_indices: Map<str, u64>,
+    pub ambiguous_tab_ids: Set<str>,
     pub rows: Vec<TabRow>,
     pub visible: Vec<u64>,
     pub selected: u64,
@@ -123,6 +132,9 @@ pub struct AppState {
     pub help_visible: bool,
     pub input: tui.TextInputState,
     pub tabs_label: str,
+    pub browsers: Vec<BrowserInstance>,
+    pub browser_filter_id: str,
+    pub browser_active_windows: Map<str, str>,
     pub connected: bool,
     pub connection_label: str,
     pub browser_id: str,
@@ -137,6 +149,7 @@ pub struct AppState {
     pub tracker: RequestTracker,
     pub pending: Vec<PendingOp>,
     pub outbound: Vec<Envelope>,
+    pub outbound_targets: Vec<str>,
     pub batches: Vec<BulkBatch>,
     pub next_batch_id: u64,
     pub marked: Vec<str>,
@@ -189,6 +202,8 @@ pub fn AppState.new() -> AppState {
     let state = AppState {
         tabs: Vec.with_capacity(16u64)
         tab_indices: Map.new<str, u64>()
+        scoped_tab_indices: Map.new<str, u64>()
+        ambiguous_tab_ids: Set.new<str>()
         rows: Vec.with_capacity(16u64)
         visible: Vec.with_capacity(16u64)
         selected: 0u64
@@ -205,6 +220,9 @@ pub fn AppState.new() -> AppState {
         help_visible: false
         input: move input
         tabs_label: "0 tabs"
+        browsers: Vec.with_capacity<BrowserInstance>(4u64)
+        browser_filter_id: ""
+        browser_active_windows: Map.new<str, str>()
         connected: false
         connection_label: "offline"
         browser_id: ""
@@ -219,6 +237,7 @@ pub fn AppState.new() -> AppState {
         tracker: request_tracker_new(DEFAULT_COMMAND_TIMEOUT_MS)
         pending: Vec.with_capacity<PendingOp>(8u64)
         outbound: Vec.with_capacity<Envelope>(8u64)
+        outbound_targets: Vec.with_capacity<str>(8u64)
         batches: Vec.with_capacity<BulkBatch>(4u64)
         next_batch_id: 1u64
         marked: Vec.with_capacity<str>(8u64)
@@ -389,6 +408,8 @@ priv fn sort_string_prefix_key(value: str) -> u64 {
 priv fn build_row(
     tab: Tab,
     position: u64,
+    browser_rank: u64,
+    browser_text_lower: str,
     window_rank: u64,
     window_label: str,
     window_lower: str,
@@ -420,6 +441,9 @@ priv fn build_row(
     let status = display_status(tab)
     TabRow {
         index_label: format_index(index_value)
+        browser_id: tab.browser_id.clone()
+        browser_rank
+        browser_text_lower: browser_text_lower.clone()
         title
         title_lower
         title_key
@@ -470,10 +494,11 @@ pub fn refresh_rows(mut state: AppState) {
     state.domain_ranks_valid = false
     let present: Map<str, bool> = Map.new<str, bool>()
     for tab in state.tabs {
-        if !present.contains(tab.window_id) {
-            present.insert(tab.window_id.clone(), true)
-            if !state.window_order.contains(tab.window_id) {
-                state.window_order.push(tab.window_id.clone())
+        let scope_key = window_scope_key(state, tab.browser_id, tab.window_id)
+        if !present.contains(scope_key) {
+            present.insert(scope_key.clone(), true)
+            if !state.window_order.contains(scope_key) {
+                state.window_order.push(scope_key)
             }
         }
     }
@@ -496,8 +521,8 @@ pub fn refresh_rows(mut state: AppState) {
     let window_lowers: Vec<str> = Vec.with_capacity<str>(state.window_order.len())
     let window_short_lowers: Vec<str> = Vec.with_capacity<str>(state.window_order.len())
     for rank in 0..state.window_order.len() {
-        let window_id = state.window_order[rank]
-        rank_map.insert(window_id.clone(), rank)
+        let window_id = display_window_id(state.window_order[rank])
+        rank_map.insert(state.window_order[rank].clone(), rank)
         let short = short_window_id(window_id)
         window_labels.push(short.clone())
         window_lowers.push(std.text.lower(window_id))
@@ -516,19 +541,55 @@ pub fn refresh_rows(mut state: AppState) {
     }
     if previous_indices_len >= 1024u64 && wanted_rows * 2u64 <= previous_indices_len {
         state.tab_indices = Map.new<str, u64>()
+        state.scoped_tab_indices = Map.new<str, u64>()
+        state.ambiguous_tab_ids = Set.new<str>()
     } else {
         state.tab_indices.clear()
+        state.scoped_tab_indices.clear()
+        state.ambiguous_tab_ids.clear()
     }
     if previous_rows_len >= 1024u64 && wanted_rows * 2u64 <= previous_rows_len {
         let _ = std.mem.trim_heap()
     }
     state.active_tab_window_id = ""
+    state.browser_active_windows.clear()
+    let browser_rank_map: Map<str, u64> = Map.new<str, u64>()
+    let browser_text_map: Map<str, str> = Map.new<str, str>()
+    for i in 0..state.browsers.len() {
+        let id = state.browsers[i].id.clone()
+        browser_rank_map.insert(id.clone(), i)
+        browser_text_map.insert(id.clone(), std.text.lower(browser_search_text(state, id)))
+    }
+    if state.browsers.len() == 0u64 && state.browser_id.len() > 0u64 {
+        browser_rank_map.insert(state.browser_id.clone(), 0u64)
+    }
+    let legacy_browser_text = if state.browsers.len() <= 1u64 {
+        std.text.lower(browser_search_text(state, current_browser_id(state)))
+    } else {
+        ""
+    }
+    let next_browser_rank = state.browsers.len()
+    let multi_browser = state.browsers.len() > 1u64
+    let tab_id_owners: Map<str, str> = Map.new<str, str>()
     for i in 0..state.tabs.len() {
         let tab = state.tabs[i]
         if !state.tab_indices.contains(tab.id) {
             state.tab_indices.insert(tab.id.clone(), i)
         }
-        let rank = match rank_map.lookup(tab.window_id) {
+        if multi_browser {
+            match tab_id_owners.lookup(tab.id) {
+                .Some(owner) => if owner != tab.browser_id {
+                    state.ambiguous_tab_ids.insert(tab.id.clone())
+                }
+                .None => tab_id_owners.insert(tab.id.clone(), tab.browser_id.clone())
+            }
+            let scoped_key = scoped_tab_key(tab.browser_id, tab.id)
+            if !state.scoped_tab_indices.contains(scoped_key) {
+                state.scoped_tab_indices.insert(scoped_key, i)
+            }
+        }
+        let scope_key = window_scope_key(state, tab.browser_id, tab.window_id)
+        let rank = match rank_map.lookup(scope_key) {
             .Some(value) => value
             .None => 0u64
         }
@@ -541,9 +602,26 @@ pub fn refresh_rows(mut state: AppState) {
         if state.active_tab_window_id.len() == 0u64 && tab.active == .Some(true) {
             state.active_tab_window_id = tab.window_id.clone()
         }
+        if tab.active == .Some(true) && !state.browser_active_windows.contains(tab.browser_id) {
+            state.browser_active_windows.insert(tab.browser_id.clone(), tab.window_id.clone())
+        }
+        let browser_rank = match browser_rank_map.lookup(tab.browser_id) {
+            .Some(value) => value,
+            .None => next_browser_rank
+        }
+        let browser_text_lower = if state.browsers.len() <= 1u64 {
+            copy_lower(legacy_browser_text)
+        } else {
+            match browser_text_map.lookup(tab.browser_id) {
+                .Some(text) => copy_lower(text),
+                .None => copy_lower(legacy_browser_text)
+            }
+        }
         let row = build_row(
             tab,
             i,
+            browser_rank,
+            browser_text_lower,
             rank,
             window_labels[rank],
             window_lowers[rank],
@@ -571,8 +649,9 @@ pub fn refresh_row_only(mut state: AppState, index: u64) {
     }
     let tab = state.tabs[index]
     let rank = 0u64
+    let scope_key = window_scope_key(state, tab.browser_id, tab.window_id)
     let found = for r in 0..state.window_order.len() {
-        if state.window_order[r] == tab.window_id {
+        if state.window_order[r] == scope_key {
             rank = r
             break true
         }
@@ -584,9 +663,16 @@ pub fn refresh_row_only(mut state: AppState, index: u64) {
         return
     }
     let short = short_window_id(tab.window_id)
+    let browser_rank = match browser_find_index(state, tab.browser_id) {
+        .Some(value) => value,
+        .None => if state.browsers.len() == 0u64 && tab.browser_id == state.browser_id { 0u64 } else { state.browsers.len() }
+    }
+    let browser_text_lower = std.text.lower(browser_search_text(state, tab.browser_id))
     let row = build_row(
         tab,
         index,
+        browser_rank,
+        browser_text_lower,
         rank,
         short,
         std.text.lower(tab.window_id),
@@ -605,6 +691,14 @@ pub fn refresh_row_fields(mut state: AppState, index: u64, old_tab: Tab) {
     if old_tab.window_id != new_tab.window_id || old_tab.index != new_tab.index {
         refresh_row_only(mut state, index)
         return
+    }
+    if old_tab.browser_id != new_tab.browser_id {
+        state.rows[index].browser_id = new_tab.browser_id.clone()
+        state.rows[index].browser_rank = match browser_find_index(state, new_tab.browser_id) {
+            .Some(value) => value,
+            .None => state.browsers.len()
+        }
+        state.rows[index].browser_text_lower = std.text.lower(browser_search_text(state, new_tab.browser_id))
     }
     if old_tab.title != new_tab.title {
         let title = match new_tab.title {
@@ -682,16 +776,22 @@ pub fn refresh_row_metrics(mut state: AppState, index: u64) {
 
 pub fn refresh_active_tab_window_fallback(mut state: AppState) {
     state.active_tab_window_id = ""
+    state.browser_active_windows.clear()
     for tab in state.tabs {
         if tab.active == .Some(true) {
-            state.active_tab_window_id = tab.window_id.clone()
-            return
+            if state.active_tab_window_id.len() == 0u64 {
+                state.active_tab_window_id = tab.window_id.clone()
+            }
+            if !state.browser_active_windows.contains(tab.browser_id) {
+                state.browser_active_windows.insert(tab.browser_id.clone(), tab.window_id.clone())
+            }
         }
     }
 }
 
 priv fn adjust_window_pinned_count(
     mut state: AppState,
+    browser_id: str,
     window_id: str,
     old_pinned: bool,
     new_pinned: bool,
@@ -699,8 +799,9 @@ priv fn adjust_window_pinned_count(
     if old_pinned == new_pinned {
         return
     }
+    let scope_key = window_scope_key(state, browser_id, window_id)
     for rank in 0..state.window_order.len() {
-        if state.window_order[rank] == window_id {
+        if state.window_order[rank] == scope_key {
             if rank < state.window_pinned_counts.len() {
                 if new_pinned {
                     state.window_pinned_counts[rank] += 1u64
@@ -1022,16 +1123,149 @@ priv fn update_tabs_label(mut state: AppState) {
     state.tabs_label = label
 }
 
+pub fn scoped_tab_key(browser_id: str, tab_id: str) -> str {
+    let key = browser_id.clone()
+    key.push("|")
+    key.push(tab_id)
+    key
+}
+
+priv fn copy_lower(value: str) -> str {
+    value.clone()
+}
+
+pub fn tab_selection_ref(state: AppState, index: u64) -> str {
+    if index >= state.tabs.len() {
+        return ""
+    }
+    let tab = state.tabs[index]
+    if state.ambiguous_tab_ids.contains(tab.id) && tab.browser_id.len() > 0u64 {
+        return scoped_tab_key(tab.browser_id, tab.id)
+    }
+    tab.id.clone()
+}
+
+pub fn selection_ref_for_browser(state: AppState, browser_id: str, tab_id: str) -> str {
+    if tab_id.len() == 0u64 || browser_id.len() == 0u64 {
+        return tab_id.clone()
+    }
+    if state.ambiguous_tab_ids.contains(tab_id) {
+        return scoped_tab_key(browser_id, tab_id)
+    }
+    tab_id.clone()
+}
+
+pub fn find_tab_index_scoped(state: AppState, browser_id: str, tab_id: str) -> Option<u64> {
+    if browser_id.len() == 0u64 {
+        return find_tab_index(state, tab_id)
+    }
+    let key = scoped_tab_key(browser_id, tab_id)
+    match state.scoped_tab_indices.lookup(key) {
+        .Some(index) => if index < state.tabs.len()
+            && state.tabs[index].browser_id == browser_id
+            && state.tabs[index].id == tab_id {
+            .Some(index)
+        } else {
+            .None
+        }
+        .None => .None
+    }
+}
+
+pub fn window_scope_key(state: AppState, browser_id: str, window_id: str) -> str {
+    let multi_browser = state.browsers.len() > 1u64
+    if !multi_browser {
+        return window_id.clone()
+    }
+    if browser_id.len() == 0u64 {
+        return window_id.clone()
+    }
+    let key = browser_id.clone()
+    key.push("|")
+    key.push(window_id)
+    key
+}
+
+pub fn display_window_id(scoped_key: str) -> str {
+    let bytes: [u8] = scoped_key
+    for i in 0..bytes.len() {
+        if bytes[i] == 124u8 {
+            return scoped_key[i + 1u64..bytes.len()].clone()
+        }
+    }
+    scoped_key.clone()
+}
+
+pub fn window_exists_for_browser(state: AppState, browser_id: str, window_id: str) -> bool {
+    let key = window_scope_key(state, browser_id, window_id)
+    state.window_order.contains(key)
+}
+
+pub fn find_window_rank_for_browser(state: AppState, browser_id: str, window_id: str) -> Option<u64> {
+    let key = window_scope_key(state, browser_id, window_id)
+    for rank in 0..state.window_order.len() {
+        if state.window_order[rank] == key {
+            return .Some(rank)
+        }
+    }
+    .None
+}
+
+pub fn browser_search_text(state: AppState, browser_id: str) -> str {
+    let resolved = if state.browsers.len() == 0u64 || (browser_find_index(state, browser_id).is_none() && state.browsers.len() <= 1u64) {
+        current_browser_id(state)
+    } else {
+        browser_id.clone()
+    }
+    let text = browser_display_name(state, resolved)
+    if resolved.len() > 0u64 {
+        if text.len() > 0u64 {
+            text.push(" ")
+        }
+        text.push(resolved)
+    }
+    text
+}
+
 pub fn active_window_id(state: AppState) -> str {
+    let browser_id = current_browser_id(state)
+    let active = active_window_id_for_browser(state, browser_id)
+    if active.len() > 0u64 {
+        return active
+    }
     match state.focused_window {
         .Some(window_id) => {
-            if state.window_order.contains(window_id) {
+            if window_exists_for_browser(state, browser_id, window_id) {
                 return window_id.clone()
             }
         }
         .None => ()
     }
     state.active_tab_window_id.clone()
+}
+
+pub fn active_window_id_for_browser(state: AppState, browser_id: str) -> str {
+    match browser_find_index(state, browser_id) {
+        .Some(index) => match state.browsers[index].focused_window {
+            .Some(window_id) => if window_exists_for_browser(state, browser_id, window_id) {
+                return window_id.clone()
+            }
+            .None => ()
+        }
+        .None => ()
+    }
+    if browser_id == state.browser_id {
+        match state.focused_window {
+            .Some(window_id) => if window_exists_for_browser(state, browser_id, window_id) {
+                return window_id.clone()
+            }
+            .None => ()
+        }
+    }
+    match state.browser_active_windows.lookup(browser_id) {
+        .Some(window_id) => window_id.clone(),
+        .None => ""
+    }
 }
 
 priv fn format_window_count_text(visible_count: u64, total_count: u64) -> str {
@@ -1083,17 +1317,18 @@ pub fn rebuild_window_view(mut state: AppState) {
     for _ in 0..window_count {
         seen_window.push(false)
     }
-    let active_window = active_window_id(state)
     let slot = 0u64
     while slot < state.visible.len() {
         let first_tab = state.visible[slot]
         let window_id = state.tabs[first_tab].window_id.clone()
+        let browser_id = state.tabs[first_tab].browser_id.clone()
+        let browser_active_window = active_window_id_for_browser(state, browser_id)
         let rank = state.rows[first_tab].window_rank
         let start_slot = slot
         let run_end = slot + 1u64
         while run_end < state.visible.len() {
             let next_tab = state.visible[run_end]
-            if state.tabs[next_tab].window_id != window_id {
+            if state.tabs[next_tab].browser_id != browser_id || state.tabs[next_tab].window_id != window_id {
                 break
             }
             run_end += 1u64
@@ -1109,11 +1344,12 @@ pub fn rebuild_window_view(mut state: AppState) {
         label.push(short_window_id(window_id))
         let count_text = format_window_count_text(visible_count, total_count)
         let pinned_text = if pinned_count > 0u64 { format_pinned_text(pinned_count) } else { "" }
-        let active = active_window.len() > 0u64 && window_id == active_window
+        let active = browser_active_window.len() > 0u64 && window_id == browser_active_window
         let section_index = state.window_sections.len()
         let header_line = state.display_rows.len()
         state.window_sections.push(WindowSection {
             window_id: window_id.clone()
+            browser_id: browser_id.clone()
             label
             count_text
             pinned_text
@@ -1134,9 +1370,10 @@ pub fn rebuild_window_view(mut state: AppState) {
 }
 
 pub fn refresh_window_section_activity(mut state: AppState) {
-    let active_window = active_window_id(state)
-    for section in mut state.window_sections {
-        section.active = active_window.len() > 0u64 && section.window_id == active_window
+    for i in 0..state.window_sections.len() {
+        let browser_id = state.window_sections[i].browser_id.clone()
+        let active_window = active_window_id_for_browser(state, browser_id)
+        state.window_sections[i].active = active_window.len() > 0u64 && state.window_sections[i].window_id == active_window
     }
 }
 
@@ -1224,7 +1461,7 @@ pub fn sync_selection(mut state: AppState) {
                 }
                 state.selected_slot = 0u64
                 state.selected = state.visible[0u64]
-                state.selected_id = state.tabs[state.selected].id.clone()
+                state.selected_id = tab_selection_ref(state, state.selected)
                 return
             }
         }
@@ -1234,7 +1471,7 @@ pub fn sync_selection(mut state: AppState) {
     let max_slot = state.visible.len() - 1u64
     state.selected_slot = std.num.min<u64>(state.selected_slot, max_slot)
     state.selected = state.visible[state.selected_slot]
-    state.selected_id = state.tabs[state.selected].id.clone()
+    state.selected_id = tab_selection_ref(state, state.selected)
 }
 
 priv fn restore_filter_cursor(mut state: AppState) {
@@ -1248,7 +1485,7 @@ priv fn restore_filter_cursor(mut state: AppState) {
             .Some(slot) => {
                 state.selected = index
                 state.selected_slot = slot
-                state.selected_id = state.tabs[index].id.clone()
+                state.selected_id = tab_selection_ref(state, index)
             }
             .None => ()
         }
@@ -1345,12 +1582,16 @@ pub fn rebuild_visible(mut state: AppState) {
     let window_matches = prepare_window_filter_matches(plan, state.window_order)
     let use_prepared = state.tabs.len() > 8u64
     if !has_text {
-        if plan_matches_everything(plan) {
+        if plan_matches_everything(plan) && state.browser_filter_id.len() == 0u64 {
             for i in 0..state.tabs.len() {
                 state.visible.push(i)
             }
         } else {
+            let filter_active = state.browser_filter_id.len() > 0u64
             for i in 0..state.tabs.len() {
+                if filter_active && !browser_filter_allows(state, state.tabs[i].browser_id) {
+                    continue
+                }
                 let matches = if use_prepared {
                     plan_matches_tab_prepared(plan, state.tabs[i], state.rows[i], window_matches)
                 } else {
@@ -1381,9 +1622,21 @@ pub fn rebuild_visible(mut state: AppState) {
             browser_text.push(id_lower)
         }
         let scoring = prepare_search_scoring(plan, browser_text, state.window_order)
+        if state.browsers.len() > 1u64 && use_prepared {
+            let browser_lowers: Vec<str> = Vec.with_capacity<str>(state.browsers.len() + 1u64)
+            for browser in state.browsers {
+                browser_lowers.push(std.text.lower(browser_search_text(state, browser.id)))
+            }
+            browser_lowers.push(std.text.lower(browser_search_text(state, "__unknown__")))
+            scoring = prepare_multi_browser_scores(move scoring, plan, browser_lowers)
+        }
+        let filter_active = state.browser_filter_id.len() > 0u64
         for i in 0..state.tabs.len() {
             let tab = state.tabs[i]
             let row = state.rows[i]
+            if filter_active && !browser_filter_allows(state, tab.browser_id) {
+                continue
+            }
             let matches = if use_prepared {
                 plan_matches_tab_prepared(plan, tab, row, window_matches)
             } else {
@@ -1394,6 +1647,8 @@ pub fn rebuild_visible(mut state: AppState) {
             }
             let score = if use_prepared {
                 score_tab_text_prepared(plan, row, scoring)
+            } else if row.browser_text_lower.len() > 0u64 {
+                score_tab_text(plan, row, row.browser_text_lower)
             } else {
                 score_tab_text(plan, row, browser_text)
             }
@@ -1443,7 +1698,7 @@ pub fn move_selection_to_slot(mut state: AppState, slot: u64) -> bool {
     }
     state.selected_slot = target
     state.selected = state.visible[target]
-    state.selected_id = state.tabs[state.selected].id.clone()
+    state.selected_id = tab_selection_ref(state, state.selected)
     if state.visual_active {
         visual_cursor_moved(mut state)
     }
@@ -1550,7 +1805,7 @@ pub fn select_row(mut state: AppState, tab_index: u64) -> bool {
             }
             state.selected = tab_index
             state.selected_slot = slot
-            state.selected_id = state.tabs[tab_index].id.clone()
+            state.selected_id = tab_selection_ref(state, tab_index)
             if state.visual_active {
                 visual_cursor_moved(mut state)
             }

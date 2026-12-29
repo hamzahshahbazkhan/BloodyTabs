@@ -77,3 +77,23 @@ pub fn open_listener(path: str) -> Result<std.os.Fd, std.sys.IoError> needs { st
         error => .Err(error)
     }
 }
+
+
+/// Internal routing prefix used only between the Blood TUI and its local
+/// Chromium worker. Wire-protocol envelopes stay untouched.
+pub fn encode_routed_outbound(target: str, json: str) -> str {
+    let routed = target.clone()
+    routed.push("\t")
+    routed.push(json)
+    routed
+}
+
+pub fn split_routed_outbound(raw: str) -> (str, str) {
+    let bytes: [u8] = raw
+    for i in 0..bytes.len() {
+        if bytes[i] == 9u8 {
+            return (raw[0u64..i].clone(), raw[i + 1u64..bytes.len()].clone())
+        }
+    }
+    ("", raw.clone())
+}

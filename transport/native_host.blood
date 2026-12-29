@@ -106,12 +106,13 @@ priv fn process_browser_frames(
                     .Ok(envelope) => {
                         let Envelope { version, payload, request_id, sequence, error } = envelope
                         let rewritten: Option<Envelope> = match payload {
-                            .BrowserConnected { browser_id, browser_name, adapter_name, capabilities } => .Some(Envelope {
+                            .BrowserConnected { browser_id, browser_name, adapter_name, browser_family, capabilities } => .Some(Envelope {
                                 version
                                 payload: .BrowserConnected {
                                     browser_id
                                     browser_name
                                     adapter_name
+                                    browser_family
                                     capabilities: Capabilities {
                                         host_metrics: linux_metrics_available()
                                         ..capabilities

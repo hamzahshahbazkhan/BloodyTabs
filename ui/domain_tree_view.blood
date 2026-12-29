@@ -90,7 +90,12 @@ pub fn draw_domain_tree_body(mut v: tui.View<Msg>, state: AppState, body_rows: u
                     v.row_keyed("tree_group", width: .Fill, height: .fixed(1), gap: 1, padding: .x(1), selected: chosen, hover_background: if chosen { tui.Color.default() } else { th.overlay }) { mut v =>
                         v.text(if chosen { "▸" } else { " " }, width: .fixed(1), height: .fixed(1), foreground: th.accent.foreground, bold: true)
                         v.text(if collapsed { "▸" } else { "▾" }, width: .fixed(1), height: .fixed(1), foreground: th.quiet.foreground, bold: true)
-                        v.text_untrusted(group.label, width: .Fill, height: .fixed(1), cut: .Right, foreground: th.text.foreground, bold: true)
+                        let group_label = if state.browsers.len() > 1u64 {
+                            "[${browser_badge_code(state, group.browser_id)}] ${group.label}"
+                        } else {
+                            group.label.clone()
+                        }
+                        v.text_untrusted(group_label, width: .Fill, height: .fixed(1), cut: .Right, foreground: th.text.foreground, bold: true)
                         if width >= 44u16 {
                             v.text_untrusted(group.counts_text, width: .fixed(18), height: .fixed(1), cut: .Right, foreground: th.accent.foreground, bold: chosen)
                         }
@@ -112,7 +117,12 @@ pub fn draw_domain_tree_body(mut v: tui.View<Msg>, state: AppState, body_rows: u
                         v.text("  ", width: .fixed(2), height: .fixed(1))
                         v.text(if marked { "●" } else { " " }, width: .fixed(1), height: .fixed(1), foreground: th.warn.foreground, bold: marked)
                         v.text(if row.pinned { "★" } else { " " }, width: .fixed(1), height: .fixed(1), foreground: th.warn.foreground, bold: true)
-                        v.text_untrusted(row.title, width: .Fill, height: .fixed(1), cut: .Right, foreground: th.text.foreground, bold: chosen)
+                        let leaf_title = if state.browsers.len() > 1u64 {
+                            "[${browser_badge_code(state, row.browser_id)}] ${row.title}"
+                        } else {
+                            row.title.clone()
+                        }
+                        v.text_untrusted(leaf_title, width: .Fill, height: .fixed(1), cut: .Right, foreground: th.text.foreground, bold: chosen)
                         if width >= 80u16 {
                             v.text_untrusted(row.domain, width: .fixed(24), height: .fixed(1), cut: .Right, foreground: th.quiet.foreground)
                         }

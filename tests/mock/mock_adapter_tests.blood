@@ -57,7 +57,7 @@ test "connect emits ordered browser connection and snapshot" {
     assert connected.request_id is .None
     assert connected.sequence == .Some(1u64)
     match connected.payload {
-        .BrowserConnected { browser_id, browser_name, adapter_name, capabilities } => {
+        .BrowserConnected { browser_id, browser_name, adapter_name, capabilities, .. } => {
             assert browser_id == MOCK_BROWSER_ID
             assert browser_name == MOCK_BROWSER_NAME
             assert adapter_name == MOCK_ADAPTER_NAME

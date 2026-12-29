@@ -49,6 +49,8 @@ valid_semver() {
 APP_VERSION=$(sed -n 's/^[[:space:]]*version: "\([^"]*\)".*/\1/p' "$ROOT/package.blood" | head -n 1)
 MANIFEST_VERSION=$(sed -n 's/^[[:space:]]*"version": "\([^"]*\)".*/\1/p' "$ROOT/adapters/chromium/manifest.json" | head -n 1)
 JS_VERSION=$(sed -n "s/^const EXTENSION_VERSION = '\\([^']*\\)';$/\\1/p" "$ROOT/adapters/chromium/background.js" | head -n 1)
+FIREFOX_MANIFEST_VERSION=$(sed -n 's/^[[:space:]]*"version": "\([^"]*\)".*/\1/p' "$ROOT/adapters/firefox/manifest.json" | head -n 1)
+FIREFOX_JS_VERSION=$(sed -n "s/^const EXTENSION_VERSION = '\([^']*\)';$/\\1/p" "$ROOT/adapters/firefox/background.js" | head -n 1)
 TOOLCHAIN_VERSION=$(sed -n 's/^[[:space:]]*toolchain: "\([^"]*\)".*/\1/p' "$ROOT/package.blood" | head -n 1)
 
 if ! valid_semver "$APP_VERSION"; then
@@ -67,6 +69,14 @@ if [ "$MANIFEST_VERSION" != "$JS_VERSION" ]; then
     echo "error: Chromium manifest ($MANIFEST_VERSION) != EXTENSION_VERSION ($JS_VERSION)" >&2
     exit 1
 fi
+if ! valid_semver "$FIREFOX_MANIFEST_VERSION"; then
+    echo "error: Firefox/Zen manifest version is not SemVer: '$FIREFOX_MANIFEST_VERSION'" >&2
+    exit 1
+fi
+if [ "$FIREFOX_MANIFEST_VERSION" != "$FIREFOX_JS_VERSION" ]; then
+    echo "error: Firefox/Zen manifest ($FIREFOX_MANIFEST_VERSION) != EXTENSION_VERSION ($FIREFOX_JS_VERSION)" >&2
+    exit 1
+fi
 if [ -n "$EXPECTED_APP" ] && [ "$APP_VERSION" != "$EXPECTED_APP" ]; then
     echo "error: expected app version $EXPECTED_APP, found $APP_VERSION" >&2
     exit 1
@@ -80,4 +90,4 @@ if [ -n "$EXPECTED_TOOLCHAIN" ] && [ "$TOOLCHAIN_VERSION" != "$EXPECTED_TOOLCHAI
     exit 1
 fi
 
-echo "version check ok: application=$APP_VERSION extension=$MANIFEST_VERSION toolchain=$TOOLCHAIN_VERSION"
+echo "version check ok: application=$APP_VERSION chromium-extension=$MANIFEST_VERSION firefox-zen-extension=$FIREFOX_MANIFEST_VERSION toolchain=$TOOLCHAIN_VERSION"

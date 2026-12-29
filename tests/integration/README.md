@@ -14,6 +14,23 @@ profile and unpacked extension; never use a personal profile.
 - `tui_window_sections_mock_pty_smoke.py` — window headers/counts/active/continued and move/filter PTY
 - `tui_move_picker_mock_pty_smoke.py` — move picker rows/navigation/cancel/single+bulk moves/narrow layout PTY
 
+## CI-safe multi-browser/transport smoke
+
+```sh
+python3 tests/integration/multi_browser_worker_smoke.py
+```
+
+## Local Linux + Firefox / Zen Browser
+
+```sh
+python3 tests/integration/gecko_adapter_smoke.py firefox
+python3 tests/integration/gecko_adapter_smoke.py zen
+```
+
+Uses temporary profiles/HOME, Marionette temporary extension install and the
+real `bloodytabs-host`; no `geckodriver`/`web-ext` dependency. See
+`docs/FIREFOX.md` and `docs/ZEN.md`.
+
 ## Local Linux + Chromium (requires `chromium` or `CHROMIUM_BIN`)
 
 - `chromium_adapter_smoke.py` — adapter commands/events/reconnect

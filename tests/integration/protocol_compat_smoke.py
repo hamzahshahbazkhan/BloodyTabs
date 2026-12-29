@@ -55,8 +55,37 @@ def main():
     assert manifest["version"] == version, (manifest["version"], version)
     assert "sessions" in manifest["permissions"], manifest["permissions"]
     assert "const ADAPTER_NAME = `bloodytabs-chromium-extension/${EXTENSION_VERSION}`;" in background
+    assert "browser_family: 'chromium'" in background
 
-    print(f"protocol compatibility smoke test: ok ({len(protocol_types)} payload types, {len(cap_fields)} capabilities)")
+    # Shared Firefox/Zen Gecko adapter: same v1 payloads/capabilities, MV3
+    # background.scripts (Gecko rejects service_worker), stable Gecko ID.
+    geo_background = open(os.path.join(REPO, "adapters", "firefox", "background.js"), encoding="utf-8").read()
+    geo_manifest = json.load(open(os.path.join(REPO, "adapters", "firefox", "manifest.json"), encoding="utf-8"))
+    geo_accepts_match = re.search(r"const APP_MESSAGE_TYPES = new Set\(\[(.*?)\]\);", geo_background, re.S)
+    geo_accepts = set(re.findall(r"'([a-z_]+)'", geo_accepts_match.group(1)))
+    geo_emits = set(re.findall(r"type:\s*'([a-z_]+)'", geo_background))
+    assert geo_accepts <= protocol_types, sorted(geo_accepts - protocol_types)
+    assert geo_emits <= protocol_types, sorted(geo_emits - protocol_types)
+    assert geo_emits >= {"browser_connected", "tab_snapshot", "tab_created", "tab_updated", "tab_pinned"}
+    geo_caps_fn = re.search(r"function capabilities\(\) \{(.*?)\n\}", geo_background, re.S).group(1)
+    geo_adapter_caps = {
+        match.group(1)
+        for match in re.finditer(r"^\s{4}([a-z_]+):", geo_caps_fn, re.M)
+    }
+    assert geo_adapter_caps == cap_fields, (sorted(cap_fields - geo_adapter_caps), sorted(geo_adapter_caps - cap_fields))
+    geo_version = re.search(r"const EXTENSION_VERSION = '([^']+)';", geo_background).group(1)
+    assert geo_manifest["version"] == geo_version, (geo_manifest["version"], geo_version)
+    assert geo_manifest.get("manifest_version") == 3
+    assert "service_worker" not in geo_manifest.get("background", {})
+    assert "background.js" in geo_manifest.get("background", {}).get("scripts", [])
+    gecko = geo_manifest.get("browser_specific_settings", {}).get("gecko", {})
+    assert gecko.get("id") == "bloodytabs@bloodytabs.dev", gecko
+    assert "nativeMessaging" in geo_manifest.get("permissions", []), geo_manifest
+    assert "sessions" in geo_manifest.get("permissions", []), geo_manifest
+    assert "const ADAPTER_NAME = `bloodytabs-firefox-adapter/${EXTENSION_VERSION}`;" in geo_background
+    assert "browser_family: family" in geo_background
+
+    print(f"protocol compatibility smoke test: ok ({len(protocol_types)} payload types, {len(cap_fields)} capabilities, Chromium + Firefox/Zen)")
 
 
 if __name__ == "__main__":

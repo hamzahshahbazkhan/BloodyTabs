@@ -314,6 +314,11 @@ test "reconnection keeps snapshot working and stale browser ids are rejected" {
     }
     assert apply_envelope(mut state, move snapshot)
     assert state.tabs.len() == 12u64
+    let disconnect_restart = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .Disconnected { reason: .BrowserClosed, detail: .None }
+    }
+    assert apply_envelope(mut state, move disconnect_restart)
 
     let restarted = Envelope {
         version: PROTOCOL_VERSION

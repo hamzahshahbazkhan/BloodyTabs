@@ -1,0 +1,146 @@
+namespace bloodytabs
+
+priv fn mb_bench_tab(id: str, browser_id: str, window_id: str, index: u64) -> Tab {
+    let title = "Multi Browser Bench "
+    std.text.push_u64(mut title, index)
+    Tab {
+        id: id.clone()
+        browser_id: browser_id.clone()
+        window_id: window_id.clone()
+        index: .Some(index)
+        title: .Some(title)
+        url: .Some("https://shared.example/${id}")
+        domain: .Some("shared.example")
+        active: .Some(index == 0u64)
+        pinned: .Some(index % 11u64 == 0u64)
+        discarded: .Some(index % 13u64 == 0u64)
+        audible: .Some(false)
+        loading: .Some(false)
+        last_accessed_ms: .Some(1_700_000_000_000u64 + index)
+    }
+}
+
+priv fn mb_bench_connected(id: str, name: str, family: str) -> Envelope {
+    Envelope {
+        version: PROTOCOL_VERSION
+        payload: .BrowserConnected {
+            browser_id: id.clone()
+            browser_name: name.clone()
+            adapter_name: "bench-adapter"
+            browser_family: .Some(family.clone())
+            capabilities: Capabilities.full()
+        }
+    }
+}
+
+priv fn mb_bench_snapshot(browser_id: str, count: u64) -> Vec<Tab> {
+    let tabs: Vec<Tab> = Vec.with_capacity<Tab>(count)
+    for i in 0..count {
+        let id = "${browser_id}:tab:"
+        std.text.push_u64(mut id, i)
+        let win = "${browser_id}:win:"
+        std.text.push_u64(mut win, (i % 4u64) + 1u64)
+        tabs.push(mb_bench_tab(id, browser_id, win, i))
+    }
+    tabs
+}
+
+priv fn mb_bench_now() -> u64 needs { std.sys.Clock } {
+    std.sys.Clock.now()
+}
+
+@tag("bench")
+test "multi browser snapshot event filter and tree latency" {
+    provide { std.sys.Clock.Live, std.sys.SystemStdio } {
+        let sizes = [100u64, 1000u64, 5000u64]
+        for n in sizes {
+            let per_browser = n / 2u64
+            let state = AppState.new()
+            let _ = apply_envelope_from(mut state, "chr-a", mb_bench_connected("chr-a", "Chromium A", "chromium"))
+            let _ = apply_envelope_from(mut state, "ffx-b", mb_bench_connected("ffx-b", "Firefox B", "firefox"))
+            let a_tabs = mb_bench_snapshot("chr-a", per_browser)
+            let _ = apply_envelope_from(mut state, "chr-a", Envelope {
+                version: PROTOCOL_VERSION
+                payload: .TabSnapshot { tabs: a_tabs }
+            })
+            let b_tabs = mb_bench_snapshot("ffx-b", per_browser)
+            let snap_iters = 5u64
+            let s0 = mb_bench_now()
+            for _ in 0..snap_iters {
+                let _ = apply_envelope_from(mut state, "ffx-b", Envelope {
+                    version: PROTOCOL_VERSION
+                    payload: .TabSnapshot { tabs: b_tabs.clone() }
+                })
+            }
+            let snapshot_us = (mb_bench_now() - s0) / (snap_iters * 1000u64)
+            assert state.tabs.len() == n
+
+            let event_iters = 200u64
+            let target = "ffx-b:tab:0"
+            let e0 = mb_bench_now()
+            for i in 0..event_iters {
+                let updated = Tab {
+                    id: target.clone()
+                    browser_id: "ffx-b"
+                    window_id: "ffx-b:win:1"
+                    index: .Some(0u64)
+                    title: .Some("Updated ${i}")
+                    url: .Some("https://shared.example/${target}")
+                    domain: .Some("shared.example")
+                    active: .Some(true)
+                    pinned: .Some(i % 2u64 == 0u64)
+                    discarded: .Some(false)
+                    audible: .Some(false)
+                    loading: .Some(false)
+                }
+                let _ = apply_envelope_from(mut state, "ffx-b", Envelope {
+                    version: PROTOCOL_VERSION
+                    payload: .TabUpdated { tab: updated }
+                })
+            }
+            let event_us = (mb_bench_now() - e0) / (event_iters * 1000u64)
+
+            let filter_iters = 20u64
+            let f0 = mb_bench_now()
+            for _ in 0..filter_iters {
+                let _ = cycle_browser_filter(mut state)
+            }
+            let filter_us = (mb_bench_now() - f0) / (filter_iters * 1000u64)
+            while state.browser_filter_id.len() > 0u64 {
+                let _ = cycle_browser_filter(mut state)
+            }
+
+            state.query = "firefox b"
+            rebuild_visible(mut state)
+            let search_iters = 9u64
+            let q0 = mb_bench_now()
+            for _ in 0..search_iters {
+                state.query = "firefox b"
+                rebuild_visible(mut state)
+            }
+            let search_us = (mb_bench_now() - q0) / (search_iters * 1000u64)
+            assert state.visible.len() == per_browser
+
+            state.query = ""
+            rebuild_visible(mut state)
+            let _ = set_view_mode(mut state, .DomainTree)
+            let t0 = mb_bench_now()
+            rebuild_domain_tree(mut state)
+            let tree_us = (mb_bench_now() - t0) / 1000u64
+            // Same domain is isolated per browser instance.
+            assert state.domain_tree.groups.len() == 2u64
+
+            let line = "BENCH multi_tabs=${n} snapshot_us="
+            std.text.push_u64(mut line, snapshot_us)
+            line.push(" event_us=")
+            std.text.push_u64(mut line, event_us)
+            line.push(" filter_us=")
+            std.text.push_u64(mut line, filter_us)
+            line.push(" search_us=")
+            std.text.push_u64(mut line, search_us)
+            line.push(" tree_us=")
+            std.text.push_u64(mut line, tree_us)
+            std.sys.Stdio.eprintln(line)
+        }
+    }
+}

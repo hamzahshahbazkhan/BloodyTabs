@@ -68,6 +68,10 @@ pub enum MessagePayload {
         browser_name: str
         adapter_name: str
         capabilities: Capabilities
+        /// Optional browser-family metadata (chromium/firefox/zen/...).
+        /// Older adapters omit it; the core derives a deterministic fallback.
+        @std.Json(omit_empty)
+        browser_family: Option<str> = .None
     },
     RequestCapabilities,
     CapabilitiesReport { capabilities: Capabilities },

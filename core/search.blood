@@ -64,6 +64,10 @@ pub struct SearchScoringContext {
     pub status_scores: Vec<u64>,
     pub window_scores: Vec<u64>,
     pub window_count: u64,
+    /// Optional per-browser score matrix used only when multiple browser
+    /// instances are connected; single-browser search keeps the flat path.
+    pub browser_matrix: Vec<u64>,
+    pub browser_count: u64,
 }
 
 pub fn short_window_id(window_id: str) -> str {
@@ -183,7 +187,8 @@ pub fn prepare_window_filter_matches(plan: SearchPlan, window_order: Vec<str>) -
     if plan.windows.len() == 0u64 {
         return matches
     }
-    for window_id in window_order {
+    for window_key in window_order {
+        let window_id = display_window_id(window_key)
         let short = short_window_id(window_id)
         let full_lower = std.text.lower(window_id)
         let short_lower = std.text.lower(short)
@@ -543,7 +548,8 @@ pub fn prepare_search_scoring(
     let window_count = window_order.len()
     let window_lowers: Vec<str> = Vec.with_capacity<str>(window_count)
     let window_short_lowers: Vec<str> = Vec.with_capacity<str>(window_count)
-    for window_id in window_order {
+    for window_key in window_order {
+        let window_id = display_window_id(window_key)
         let short = short_window_id(window_id)
         window_lowers.push(std.text.lower(window_id))
         window_short_lowers.push(std.text.lower(short))
@@ -561,7 +567,29 @@ pub fn prepare_search_scoring(
         status_scores
         window_scores
         window_count
+        browser_matrix: Vec.with_capacity<u64>(0u64)
+        browser_count: 0u64
     }
+}
+
+pub fn prepare_multi_browser_scores(
+    move scoring: SearchScoringContext,
+    plan: SearchPlan,
+    browser_lowers: Vec<str>,
+) -> SearchScoringContext {
+    let token_count = plan.text.len()
+    let count = browser_lowers.len()
+    if count == 0u64 || token_count == 0u64 {
+        return scoring
+    }
+    scoring.browser_count = count
+    scoring.browser_matrix = Vec.with_capacity<u64>(token_count * count)
+    for token in plan.text {
+        for lower in browser_lowers {
+            scoring.browser_matrix.push(score_field(lower, token, BROWSER_WEIGHT))
+        }
+    }
+    scoring
 }
 
 priv fn status_score_index(status: TabStatus) -> u64 {
@@ -583,7 +611,18 @@ pub fn score_tab_text_prepared(plan: SearchPlan, row: TabRow, scoring: SearchSco
     let total = 0u64
     for ti in 0..plan.text.len() {
         let token = plan.text[ti]
-        let browser_score = if ti < scoring.browser_scores.len() { scoring.browser_scores[ti] } else { 0u64 }
+        let browser_score = if scoring.browser_count > 0u64 {
+            let offset = ti * scoring.browser_count + row.browser_rank
+            if row.browser_rank < scoring.browser_count && offset < scoring.browser_matrix.len() {
+                scoring.browser_matrix[offset]
+            } else {
+                0u64
+            }
+        } else if ti < scoring.browser_scores.len() {
+            scoring.browser_scores[ti]
+        } else {
+            0u64
+        }
         let status_offset = ti * 6u64 + status_idx
         let status_score = if status_offset < scoring.status_scores.len() { scoring.status_scores[status_offset] } else { 0u64 }
         let window_offset = ti * scoring.window_count + row.window_rank

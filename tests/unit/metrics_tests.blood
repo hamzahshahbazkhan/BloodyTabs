@@ -583,6 +583,13 @@ test "browser restart clears metrics and resubscribes while dashboard remains op
     }
     assert metrics_apply_snapshot(mut state, move snapshot)
     assert state.metrics is .Some(_)
+    // Multi-instance semantics: a different browser id is an additional
+    // instance unless the previous one disconnected first.
+    let disconnected = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .Disconnected { reason: .BrowserClosed, detail: .None }
+    }
+    assert apply_envelope(mut state, move disconnected)
     let connected = Envelope {
         version: PROTOCOL_VERSION
         payload: .BrowserConnected {

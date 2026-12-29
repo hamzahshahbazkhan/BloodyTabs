@@ -252,6 +252,7 @@ async function sendConnected(conn) {
     type: 'browser_connected',
     browser_id: browserId,
     browser_name: BROWSER_NAME,
+    browser_family: 'chromium',
     adapter_name: ADAPTER_NAME,
     capabilities: capabilities(),
   });

@@ -1,0 +1,406 @@
+namespace bloodytabs
+
+priv fn mb_tab(id: str, browser_id: str, window_id: str, index: u64, title: str, domain: str, active: bool) -> Tab {
+    Tab {
+        id: id.clone()
+        browser_id: browser_id.clone()
+        window_id: window_id.clone()
+        index: .Some(index)
+        title: .Some(title.clone())
+        url: .Some("https://${domain}/${id}")
+        domain: .Some(domain.clone())
+        active: .Some(active)
+        pinned: .Some(false)
+        discarded: .Some(false)
+        audible: .Some(false)
+        loading: .Some(false)
+    }
+}
+
+priv fn mb_connected(id: str, name: str, family: str, caps: Capabilities) -> Envelope {
+    Envelope {
+        version: PROTOCOL_VERSION
+        payload: .BrowserConnected {
+            browser_id: id.clone()
+            browser_name: name.clone()
+            adapter_name: "test-adapter"
+            browser_family: .Some(family.clone())
+            capabilities: caps
+        }
+    }
+}
+
+priv fn mb_snapshot(move tabs: Vec<Tab>) -> Envelope {
+    Envelope { version: PROTOCOL_VERSION, payload: .TabSnapshot { tabs } }
+}
+
+priv fn mb_two_browsers() -> AppState {
+    let state = AppState.new()
+    assert apply_envelope_from(mut state, "chr-a", mb_connected("chr-a", "Chromium Profile A", "chromium", Capabilities.full()))
+    assert apply_envelope_from(mut state, "chr-b", mb_connected("chr-b", "Chromium Profile B", "chromium", Capabilities.full()))
+    let a_tabs: Vec<Tab> = Vec.with_capacity<Tab>(2u64)
+    a_tabs.push(mb_tab("shared-tab", "chr-a", "window-1", 0u64, "Alpha One", "example.test", true))
+    a_tabs.push(mb_tab("a-2", "chr-a", "window-1", 1u64, "Alpha Two", "alpha.test", false))
+    assert apply_envelope_from(mut state, "chr-a", mb_snapshot(move a_tabs))
+    let b_tabs: Vec<Tab> = Vec.with_capacity<Tab>(2u64)
+    b_tabs.push(mb_tab("shared-tab", "chr-b", "window-1", 0u64, "Bravo One", "example.test", true))
+    b_tabs.push(mb_tab("b-2", "chr-b", "window-1", 1u64, "Bravo Two", "beta.test", false))
+    assert apply_envelope_from(mut state, "chr-b", mb_snapshot(move b_tabs))
+    state
+}
+
+test "two browser instances preserve independent snapshots and duplicate ids" {
+    let state = mb_two_browsers()
+    assert state.browsers.len() == 2u64
+    assert state.connected
+    assert state.connection_label == "2/2 connected"
+    assert state.tabs.len() == 4u64
+    assert state.window_order.len() == 2u64
+    assert state.window_sections.len() == 2u64
+    assert state.window_sections[0u64].browser_id != state.window_sections[1u64].browser_id
+    assert state.rows[0u64].browser_id == "chr-a"
+    assert state.rows[2u64].browser_id == "chr-b"
+    assert browser_family_for(state, "chr-a") == "chromium"
+    // Same domain is in distinct Domain Tree groups per browser instance.
+    assert set_view_mode(mut state, .DomainTree)
+    let example_groups = count_domain_groups_for(state, "example.test")
+    assert example_groups == 2u64
+    // Targeted snapshot replaces only its browser's tabs.
+    let updated_b: Vec<Tab> = Vec.with_capacity<Tab>(1u64)
+    updated_b.push(mb_tab("shared-tab", "chr-b", "window-9", 0u64, "Bravo Updated", "example.test", true))
+    assert apply_envelope_from(mut state, "chr-b", mb_snapshot(move updated_b))
+    assert state.tabs.len() == 3u64
+    assert find_tab_index_scoped(state, "chr-a", "a-2").is_some()
+    assert find_tab_index_scoped(state, "chr-b", "b-2").is_none()
+    let b_idx = find_tab_index_scoped(state, "chr-b", "shared-tab") ?? 0u64
+    assert state.tabs[b_idx].title == .Some("Bravo Updated")
+}
+
+priv fn count_domain_groups_for(state: AppState, key: str) -> u64 {
+    let count = 0u64
+    for group in state.domain_tree.groups {
+        if group.key == key {
+            count += 1u64
+        }
+    }
+    count
+}
+
+test "source attributed events update only their browser and focus stays isolated" {
+    let state = mb_two_browsers()
+    let update_b = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabUpdated { tab: mb_tab("shared-tab", "chr-b", "window-1", 0u64, "Bravo Renamed", "example.test", true) }
+    }
+    assert apply_envelope_from(mut state, "chr-b", move update_b)
+    let a_idx = find_tab_index_scoped(state, "chr-a", "shared-tab") ?? 99u64
+    let b_idx = find_tab_index_scoped(state, "chr-b", "shared-tab") ?? 99u64
+    assert a_idx != b_idx
+    assert state.tabs[a_idx].title == .Some("Alpha One")
+    assert state.tabs[b_idx].title == .Some("Bravo Renamed")
+    let wrong_source = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabUpdated { tab: mb_tab("shared-tab", "chr-a", "window-1", 0u64, "Wrong Source", "example.test", true) }
+    }
+    assert !apply_envelope_from(mut state, "chr-b", move wrong_source)
+    assert state.tabs[a_idx].title == .Some("Alpha One")
+    let focus_b = Envelope { version: PROTOCOL_VERSION, payload: .WindowFocused { window_id: "window-1" } }
+    assert apply_envelope_from(mut state, "chr-b", move focus_b)
+    assert state.browsers[1u64].focused_window == .Some("window-1")
+    // Focus is recorded only on B; A's instance focus remains untouched.
+    assert state.browsers[0u64].focused_window is .None
+    assert state.browsers[1u64].focused_window == .Some("window-1")
+    assert state.window_sections[1u64].active
+}
+
+test "disconnect isolates browser state, pending work and reconnection" {
+    let state = mb_two_browsers()
+    assert select_row(mut state, 1u64)
+    assert dispatch_close_tabs(mut state, ["a-2"])
+    assert state.pending.len() == 1u64
+    assert state.pending[0u64].browser_id == "chr-a"
+    // Disconnect B leaves A pending work and tabs untouched.
+    assert apply_envelope_from(mut state, "chr-b", Envelope {
+        version: PROTOCOL_VERSION
+        payload: .Disconnected { reason: .TransportClosed, detail: .Some("b gone") }
+    })
+    assert state.browsers[0u64].connected
+    assert !state.browsers[1u64].connected
+    assert state.connection_label == "1/2 connected"
+    assert state.pending.len() == 1u64
+    assert state.tabs.len() == 4u64
+    // Disconnect A fails only A's pending close and keeps B's tabs.
+    assert apply_envelope_from(mut state, "chr-a", Envelope {
+        version: PROTOCOL_VERSION
+        payload: .Disconnected { reason: .BrowserClosed, detail: .None }
+    })
+    assert state.pending.len() == 0u64
+    assert state.tabs.len() == 4u64
+    assert !state.connected
+    // Reconnect B preserves its tabs until the new snapshot arrives.
+    assert apply_envelope_from(mut state, "chr-b", mb_connected("chr-b", "Chromium Profile B", "chromium", Capabilities.full()))
+    assert state.browsers[1u64].connected
+    assert state.tabs.len() == 4u64
+    assert state.status_message == "Browser reconnected"
+}
+
+test "capabilities are per browser and mixed bulk close reports unsupported tabs" {
+    let state = AppState.new()
+    let limited = Capabilities.full()
+    limited.close_tab = false
+    limited.pin_tab = false
+    assert apply_envelope_from(mut state, "chr-a", mb_connected("chr-a", "Chrome", "chromium", Capabilities.full()))
+    assert apply_envelope_from(mut state, "ffx-b", mb_connected("ffx-b", "Firefox", "firefox", limited))
+    let a_tabs: Vec<Tab> = Vec.with_capacity<Tab>(1u64)
+    a_tabs.push(mb_tab("a-1", "chr-a", "a-win", 0u64, "A", "a.test", true))
+    assert apply_envelope_from(mut state, "chr-a", mb_snapshot(move a_tabs))
+    let b_tabs: Vec<Tab> = Vec.with_capacity<Tab>(1u64)
+    b_tabs.push(mb_tab("b-1", "ffx-b", "b-win", 0u64, "B", "b.test", true))
+    assert apply_envelope_from(mut state, "ffx-b", mb_snapshot(move b_tabs))
+    assert browser_family_for(state, "ffx-b") == "firefox"
+    assert operation_supported_for_browser(state, "chr-a", .Close)
+    assert !operation_supported_for_browser(state, "ffx-b", .Close)
+    let ids: Vec<str> = Vec.with_capacity<str>(2u64)
+    ids.push("a-1")
+    ids.push("b-1")
+    assert dispatch_close_tabs(mut state, ids)
+    assert state.pending.len() == 1u64
+    assert state.pending[0u64].browser_id == "chr-a"
+    assert state.outbound.len() == 1u64
+    assert state.outbound_targets[0u64] == "chr-a"
+    assert state.batches.len() == 1u64
+    assert state.batches[0u64].skipped == 1u64
+    assert state.batches[0u64].skipped_unsupported == 1u64
+    // Simulate the supported browser completing its close: final report is explicit.
+    assert apply_envelope_from(mut state, "chr-a", Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabClosed { tab_id: "a-1" }
+    })
+    assert apply_envelope_from(mut state, "chr-a", Envelope {
+        version: PROTOCOL_VERSION
+        payload: .CommandResponse { ok: true, message: .None }
+        request_id: .Some(state.tracker.next_id - 1u64)
+    })
+    assert state.pending.len() == 0u64
+    assert state.status_message.contains("1 skipped")
+    assert state.status_message.contains("1 unsupported")
+    // Unsupported tab remains selected/retryable.
+    assert find_tab_index_scoped(state, "ffx-b", "b-1").is_some()
+}
+
+test "browser filter narrows tabs and per-browser metrics stay isolated" {
+    let state = mb_two_browsers()
+    assert state.visible.len() == 4u64
+    assert cycle_browser_filter(mut state)
+    assert state.browser_filter_id == "chr-a"
+    assert state.visible.len() == 2u64
+    assert state.visible[0u64] < 2u64
+    let metrics_a = ResourceMetrics {
+        timestamp_ms: 1000u64
+        browser_memory: .None
+        browser_cpu: .None
+        process_count: .Some(0u64)
+        processes: Vec.with_capacity<ProcessMetrics>(0u64)
+    }
+    let metrics_b = ResourceMetrics {
+        timestamp_ms: 2000u64
+        browser_memory: .None
+        browser_cpu: .None
+        process_count: .Some(1u64)
+        processes: Vec.with_capacity<ProcessMetrics>(0u64)
+    }
+    assert apply_envelope_from(mut state, "chr-a", Envelope {
+        version: PROTOCOL_VERSION
+        payload: .MetricsSnapshot { metrics: metrics_a.clone() }
+    })
+    assert apply_envelope_from(mut state, "chr-b", Envelope {
+        version: PROTOCOL_VERSION
+        payload: .MetricsSnapshot { metrics: metrics_b.clone() }
+    })
+    assert state.browsers[0u64].metrics == .Some(metrics_a.clone())
+    assert state.browsers[1u64].metrics == .Some(metrics_b.clone())
+    assert state.metrics == .Some(metrics_a.clone())
+    // Cycle to B: filter hides A, mirror/dashboard shows B metrics.
+    assert cycle_browser_filter(mut state)
+    assert state.browser_filter_id == "chr-b"
+    assert state.visible.len() == 2u64
+    assert state.visible[0u64] >= 2u64
+    assert state.metrics == .Some(metrics_b.clone())
+    // Cycle to all.
+    assert cycle_browser_filter(mut state)
+    assert state.browser_filter_id == ""
+    assert state.visible.len() == 4u64
+}
+
+test "search matches browser metadata per tab and domains disambiguate in UI" {
+    let state = mb_two_browsers()
+    state.query = "profileb"
+    rebuild_visible(mut state)
+    assert state.visible.len() == 2u64
+    assert state.visible[0u64] >= 2u64
+    state.query = "profilea"
+    rebuild_visible(mut state)
+    assert state.visible.len() == 2u64
+    assert state.visible[0u64] < 2u64
+    state.query = ""
+    rebuild_visible(mut state)
+    assert set_view_mode(mut state, .DomainTree)
+    let app = tui.TestApp.new<Msg>(120u16, 34u16)
+    let _ = app.draw { mut v => draw(mut v, state) }
+    assert app.contains("[chr1]")
+    assert app.contains("[chr2]")
+    assert app.contains("example.test")
+    assert app.contains("BROWSERS")
+    assert tui.lint_layout(app.rt.view.decl, app.rt.laid).len() == 0u64
+    let narrow = tui.TestApp.new<Msg>(60u16, 20u16)
+    let _ = narrow.draw { mut v => draw(mut v, state) }
+    assert tui.lint_layout(narrow.rt.view.decl, narrow.rt.laid).len() == 0u64
+}
+
+test "protocol browser_family round trips and legacy fallback infers families" {
+    let envelope = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .BrowserConnected {
+            browser_id: "ff-1"
+            browser_name: "Firefox"
+            adapter_name: "bloodytabs-firefox-adapter/0.1.0"
+            browser_family: .Some("firefox")
+            capabilities: Capabilities.full()
+        }
+    }
+    let decoded = match decode_message(encode_message(envelope)) {
+        .Ok(value) => value,
+        .Err(_) => assert false
+    }
+    match decoded.payload {
+        .BrowserConnected { browser_family, .. } => assert browser_family == .Some("firefox"),
+        _ => assert false,
+    }
+    // Legacy envelope without browser_family still decodes.
+    let legacy = "{\"version\":1,\"payload\":{\"type\":\"browser_connected\",\"browser_id\":\"zen-1\",\"browser_name\":\"Firefox\",\"adapter_name\":\"test\",\"capabilities\":{\"tab_events\":true,\"tab_snapshot\":true,\"activate_tab\":true,\"close_tab\":true,\"move_tab\":true,\"pin_tab\":true,\"discard_tab\":true,\"focus_window\":true,\"resource_metrics\":false,\"favicon_metadata\":true,\"last_accessed\":true}}}"
+    let old = match decode_message(legacy) {
+        .Ok(value) => value,
+        .Err(_) => assert false
+    }
+    match old.payload {
+        .BrowserConnected { browser_id, browser_name, adapter_name, browser_family, .. } => {
+            assert browser_family is .None
+            assert infer_browser_family(browser_family, browser_id, browser_name, adapter_name) == "zen"
+        }
+        _ => assert false
+    }
+}
+
+test "metrics sampling subscriptions route to each supported browser instance" {
+    let state = mb_two_browsers()
+    state.resource_view = true
+    assert sync_metrics_subscription(mut state)
+    assert state.outbound.len() == 2u64
+    assert state.outbound_targets == ["chr-a", "chr-b"]
+    match state.outbound[0u64].payload {
+        .SetMetricsSampling { enabled } => assert enabled,
+        _ => assert false
+    }
+    assert state.browsers[0u64].metrics_sampling_active
+    assert state.browsers[1u64].metrics_sampling_active
+    // No duplicate control requests while already enabled.
+    assert !sync_metrics_subscription(mut state)
+    assert state.outbound.len() == 2u64
+    // Disabling sends one targeted stop per browser.
+    state.outbound.clear()
+    state.outbound_targets.clear()
+    state.resource_view = false
+    assert sync_metrics_subscription(mut state)
+    assert state.outbound.len() == 2u64
+    assert state.outbound_targets == ["chr-a", "chr-b"]
+    match state.outbound[1u64].payload {
+        .SetMetricsSampling { enabled } => assert !enabled,
+        _ => assert false
+    }
+    // An unsupported/disconnected instance is not subscribed, but supported one is.
+    let mixed = AppState.new()
+    let limited = Capabilities.full()
+    limited.resource_metrics = false
+    limited.host_metrics = false
+    assert apply_envelope_from(mut mixed, "chr-a", mb_connected("chr-a", "Chrome", "chromium", Capabilities.full()))
+    assert apply_envelope_from(mut mixed, "ffx-b", mb_connected("ffx-b", "Firefox", "firefox", limited))
+    mixed.resource_view = true
+    assert sync_metrics_subscription(mut mixed)
+    assert mixed.outbound.len() == 1u64
+    assert mixed.outbound_targets == ["chr-a"]
+    assert mixed.browsers[0u64].metrics_sampling_active
+    assert !mixed.browsers[1u64].metrics_sampling_active
+}
+
+test "mock transports drive two independent browser instances through protocol" {
+    let a_opts = MockOptions {
+        browser_id: "chromium-mock-a"
+        browser_name: "Mock Chromium A"
+        adapter_name: MOCK_ADAPTER_NAME
+        ..MockOptions.standard()
+    }
+    let b_opts = MockOptions {
+        browser_id: "firefox-mock-b"
+        browser_name: "Mock Firefox B"
+        adapter_name: MOCK_ADAPTER_NAME
+        ..MockOptions.standard()
+    }
+    let a = MockTransport.new(a_opts)
+    let b = MockTransport.new(b_opts)
+    assert a.connect()
+    assert b.connect()
+    let state = AppState.new()
+    while true {
+        match a.poll_to_app() {
+            .Some(envelope) => {
+                let _ = apply_envelope_from(mut state, "chromium-mock-a", move envelope)
+            }
+            .None => break
+        }
+    }
+    while true {
+        match b.poll_to_app() {
+            .Some(envelope) => {
+                let _ = apply_envelope_from(mut state, "firefox-mock-b", move envelope)
+            }
+            .None => break
+        }
+    }
+    assert state.browsers.len() == 2u64
+    assert browser_family_for(state, "chromium-mock-a") == "chromium"
+    assert browser_family_for(state, "firefox-mock-b") == "firefox"
+    assert state.tabs.len() == 24u64
+    // Target a Firefox tab by browser filter and dispatch pin.
+    assert cycle_browser_filter(mut state)
+    assert state.browser_filter_id == "chromium-mock-a"
+    assert cycle_browser_filter(mut state)
+    assert state.browser_filter_id == "firefox-mock-b"
+    let _ = select_row(mut state, state.visible[0u64])
+    let selected_id = state.selected_id.clone()
+    assert selected_id == "firefox-mock-b|tab-1"
+    assert state.ambiguous_tab_ids.contains("tab-1")
+    assert find_tab_index(state, selected_id) == .Some(state.selected)
+    assert dispatch_pin_tabs(mut state, [selected_id], .Some(true))
+    assert state.outbound.len() >= 1u64
+    let target = state.outbound_targets[state.outbound.len() - 1u64].clone()
+    assert target == "firefox-mock-b"
+    // Only the Firefox mock receives its routed command.
+    let envelope = state.outbound.remove(state.outbound.len() - 1u64) ?? Envelope { version: 0u16, payload: .RequestSnapshot }
+    let _ = state.outbound_targets.remove(state.outbound_targets.len() - 1u64) ?? ""
+    assert b.send_from_app(move envelope) is .Ok(())
+    let before_a = state.tabs.len()
+    // Feed Firefox response/events; Chromium snapshot remains intact.
+    let steps = 0u64
+    while state.pending.len() > 0u64 && steps < 10u64 {
+        match b.poll_to_app() {
+            .Some(event) => {
+                let _ = apply_envelope_from(mut state, "firefox-mock-b", move event)
+            }
+            .None => break
+        }
+        steps += 1u64
+    }
+    assert state.pending.len() == 0u64
+    assert state.tabs.len() == before_a
+    assert state.status_kind == .Success
+}

@@ -118,7 +118,11 @@ test "stable id index tracks snapshot create move close replace and clear" {
     assert find_tab_index(state, "c") is .None
     assert find_tab_index(state, "c-new") == .Some(1u64)
 
-    // Browser identity change clears tabs and the index together.
+    // Browser restart after disconnect clears tabs and the index together.
+    assert apply_envelope(mut state, Envelope {
+        version: PROTOCOL_VERSION
+        payload: .Disconnected { reason: .BrowserClosed, detail: .None }
+    })
     assert apply_envelope(mut state, Envelope {
         version: PROTOCOL_VERSION
         payload: .BrowserConnected {

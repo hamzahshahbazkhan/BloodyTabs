@@ -1,7 +1,14 @@
 namespace bloodytabs
 
+priv fn selected_resource_connected(state: AppState) -> bool {
+    if state.browsers.len() > 0u64 {
+        return browser_is_connected(state, current_browser_id(state))
+    }
+    state.connected
+}
+
 priv fn resource_status_label(state: AppState) -> str {
-    if !state.connected {
+    if !selected_resource_connected(state) {
         return "DISCONNECTED"
     }
     if !metrics_supported(state) {
@@ -135,6 +142,9 @@ priv fn draw_resource_dashboard(mut v: tui.View<Msg>, state: AppState, body_rows
             let status_fg = resource_status_color(status, th)
             v.row_keyed("res_title", width: .Fill, height: .fixed(1), background: th.raised, padding: .x(1), gap: 1) { mut v =>
                 v.text("RESOURCE MONITOR", foreground: th.accent.foreground, bold: true)
+                if state.browsers.len() > 0u64 {
+                    v.text_untrusted(browser_display_name(state, current_browser_id(state)), foreground: th.accent.foreground, bold: true)
+                }
                 v.text(status, foreground: status_fg, bold: true)
                 v.spacer(.Fill, .fixed(1))
                 if width >= 70u16 {
@@ -190,7 +200,7 @@ priv fn draw_resource_dashboard(mut v: tui.View<Msg>, state: AppState, body_rows
         let n = state.process_order.len()
         if list_rows > 0u64 {
             if n == 0u64 || state.metrics is .None {
-                let message = if !state.connected {
+                let message = if !selected_resource_connected(state) {
                     "Disconnected · metrics unavailable"
                 } else if !metrics_supported(state) {
                     "Resource metrics are not supported by this adapter"

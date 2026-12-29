@@ -40,10 +40,21 @@ pub fn handle_msg(mut state: AppState, msg: Msg) -> tui.Action {
             if select_row(mut state, tab_index) { .Redraw } else { .None }
         }
         .AdapterFrame(body) => if apply_adapter_frame(mut state, body) { .Redraw } else { .None }
+        .AdapterFrameFrom(source, body) => if apply_adapter_frame_from(mut state, source, body) { .Redraw } else { .None }
         .AdapterDisconnected => if mark_adapter_disconnected(mut state) { .Redraw } else { .None }
+        .AdapterDisconnectedFor(source) => if mark_adapter_disconnected_for(mut state, source) { .Redraw } else { .None }
         .AdapterError(detail) => {
             let error = ProtocolError { code: .InvalidMessage, message: detail.clone() }
             state.last_error = .Some(error)
+            set_status(mut state, .Error, "Adapter error: ${detail}")
+            .Redraw
+        }
+        .AdapterErrorFor(source, detail) => {
+            let error = ProtocolError { code: .InvalidMessage, message: detail.clone() }
+            match browser_find_index(state, source) {
+                .Some(index) => state.browsers[index].last_error = .Some(error),
+                .None => state.last_error = .Some(error)
+            }
             set_status(mut state, .Error, "Adapter error: ${detail}")
             .Redraw
         }
@@ -317,7 +328,10 @@ pub fn handle_key(mut state: AppState, ev: terminal.Event) -> tui.Action {
             .None
         }
     } else if state.resource_view {
-        if key_is(ev, terminal.KEY_ESCAPE) || key_is(ev, 'r') {
+        if key_is(ev, 'b') {
+            let _ = cycle_browser_filter(mut state)
+            .Redraw
+        } else if key_is(ev, terminal.KEY_ESCAPE) || key_is(ev, 'r') {
             let _ = set_resource_view(mut state, false)
             .Redraw
         } else if symbol_key_is(ev, '?') {
@@ -345,7 +359,10 @@ pub fn handle_key(mut state: AppState, ev: terminal.Event) -> tui.Action {
         enter_search(mut state)
         .Redraw
     } else if state.view_mode is .DomainTree {
-        if key_is(ev, 't') {
+        if key_is(ev, 'b') {
+            let _ = cycle_browser_filter(mut state)
+            .Redraw
+        } else if key_is(ev, 't') {
             let _ = set_view_mode(mut state, .Flat)
             .Redraw
         } else if key_is(ev, terminal.KEY_ESCAPE) {
@@ -443,6 +460,9 @@ pub fn handle_key(mut state: AppState, ev: terminal.Event) -> tui.Action {
         } else if key_is(ev, 'K') {
             let _ = dispatch_reorder_selection(mut state, -1i64)
             .Redraw
+        } else if key_is(ev, 'b') {
+            let _ = cycle_browser_filter(mut state)
+            .Redraw
         } else if key_is(ev, 'n') {
             cycle_sort(mut state)
             .Redraw
@@ -486,6 +506,9 @@ pub fn handle_key(mut state: AppState, ev: terminal.Event) -> tui.Action {
         .Redraw
     } else if key_is(ev, 'K') {
         let _ = dispatch_reorder_selection(mut state, -1i64)
+        .Redraw
+    } else if key_is(ev, 'b') {
+        let _ = cycle_browser_filter(mut state)
         .Redraw
     } else if key_is(ev, 'n') {
         cycle_sort(mut state)

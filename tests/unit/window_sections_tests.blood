@@ -372,6 +372,7 @@ test "headers update on create move close replacement snapshot and reconnect" {
     assert apply_envelope(mut state, move reconnect)
     assert state.window_sections.len() == 2u64
     ws_assert_sections_consistent(state)
+    assert mark_adapter_disconnected(mut state)
     let restarted = Envelope {
         version: PROTOCOL_VERSION
         payload: .BrowserConnected {

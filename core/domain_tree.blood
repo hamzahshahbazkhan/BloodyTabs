@@ -282,7 +282,7 @@ priv fn find_node_index_by_key(
         let target = key[2u64..key.len()]
         for i in 0..nodes.len() {
             let node = nodes[i]
-            if node.kind is .Tab && node.tab_index < state.tabs.len() && state.tabs[node.tab_index].id == target {
+            if node.kind is .Tab && node.tab_index < state.tabs.len() && tab_selection_ref(state, node.tab_index) == target {
                 return .Some(i)
             }
         }
@@ -301,7 +301,7 @@ priv fn node_key(state: AppState, groups: Vec<DomainGroup>, node: DomainTreeNode
     }
     let key = "t:"
     if node.tab_index < state.tabs.len() {
-        key.push(state.tabs[node.tab_index].id)
+        key.push(tab_selection_ref(state, node.tab_index))
         return key
     }
     key
@@ -568,7 +568,7 @@ pub fn domain_tree_selected_tab_id(state: AppState) -> Option<str> {
     }
     let node = state.domain_tree.nodes[state.domain_tree.selected_node]
     if node.kind is .Tab && node.tab_index < state.tabs.len() {
-        return .Some(state.tabs[node.tab_index].id.clone())
+        return .Some(tab_selection_ref(state, node.tab_index))
     }
     .None
 }
@@ -585,7 +585,7 @@ pub fn domain_tree_selected_group_tab_ids(state: AppState) -> Vec<str> {
     let group = state.domain_tree.groups[group_index]
     for tab_index in group.tab_indices {
         if tab_index < state.tabs.len() {
-            ids.push(state.tabs[tab_index].id.clone())
+            ids.push(tab_selection_ref(state, tab_index))
         }
     }
     ids

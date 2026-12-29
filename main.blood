@@ -7,16 +7,20 @@ enum AdapterMode {
 }
 
 priv fn usage() -> str {
-    "BloodyTabs 0.1.0\n\nUsage:\n  bloodytabs [--mock | --chromium] [--socket PATH]\n  bloodytabs --help\n\nAdapters:\n  --mock       Use the built-in synthetic mock adapter (default)\n  --chromium   Connect to the Chromium native host bridge\n\nEnvironment:\n  BLOODYTABS_ADAPTER=mock|chromium\n  BLOODYTABS_SOCKET=/path/to/bridge.sock\n"
+    "BloodyTabs 0.1.0\n\nUsage:\n  bloodytabs [--mock | --multi | --chromium] [--socket PATH]\n  bloodytabs --help\n\nAdapters:\n  --mock       Use the built-in synthetic mock adapter (default)\n  --multi      Connect to browser native-host bridges (Chromium/Firefox/Zen)\n  --chromium   Legacy alias for --multi\n\nEnvironment:\n  BLOODYTABS_ADAPTER=mock|multi|chromium\n  BLOODYTABS_SOCKET=/path/to/bridge.sock\n"
 }
 
 priv fn parse_mode(args: Vec<str>) -> AdapterMode needs { std.sys.Env } {
     let mode = match std.sys.Env.var("BLOODYTABS_ADAPTER") {
-        .Some(value) => if value == "chromium" { AdapterMode.Chromium } else { AdapterMode.Mock }
+        .Some(value) => if value == "chromium" || value == "multi" || value == "multi-browser" {
+            AdapterMode.Chromium
+        } else {
+            AdapterMode.Mock
+        }
         .None => AdapterMode.Mock
     }
     for i in 0..args.len() {
-        if args[i] == "--chromium" {
+        if args[i] == "--chromium" || args[i] == "--multi" || args[i] == "--multi-browser" {
             mode = .Chromium
         } else if args[i] == "--mock" {
             mode = .Mock
@@ -44,8 +48,8 @@ priv fn initial_state(mode: AdapterMode, now_ms: u64) -> AppState {
             initial.connection_label = "offline"
         }
         .Chromium => {
-            initial.adapter_badge = "CHROMIUM"
-            initial.source_label = "chromium adapter"
+            initial.adapter_badge = "MULTI"
+            initial.source_label = "browser bridges"
             initial.connection_label = "offline"
         }
     }
@@ -59,7 +63,21 @@ priv fn flush_outbound_plain(mut state: AppState, sink: std.sync.Sink<str>) -> b
         let _ = sink.try_send(text)
         sent = true
     }
-    state.outbound.clear()
+    clear_outbound(mut state)
+    sent
+}
+
+priv fn flush_outbound_routed(mut state: AppState, sink: std.sync.Sink<str>) -> bool {
+    ensure_outbound_targets(mut state)
+    let sent = false
+    for i in 0..state.outbound.len() {
+        let target = state.outbound_targets[i].clone()
+        let text = encode_message(state.outbound[i])
+        let routed = encode_routed_outbound(target, text)
+        let _ = sink.try_send(routed)
+        sent = true
+    }
+    clear_outbound(mut state)
     sent
 }
 
@@ -196,14 +214,14 @@ fn run_app() -> u8 needs {
                     } },
                     { mut s, move msg => {
                         let action = handle_msg(mut s, msg)
-                        if flush_outbound_plain(mut s, out_sink_msg) {
+                        if flush_outbound_routed(mut s, out_sink_msg) {
                             wake_worker(wake_tx)
                         }
                         action
                     } },
                     { mut s, ev, _ => {
                         let action = handle_key(mut s, ev)
-                        if flush_outbound_plain(mut s, out_sink_ev) {
+                        if flush_outbound_routed(mut s, out_sink_ev) {
                             wake_worker(wake_tx)
                         }
                         action

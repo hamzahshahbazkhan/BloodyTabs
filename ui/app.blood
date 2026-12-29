@@ -86,6 +86,15 @@ priv fn draw_header(mut v: tui.View<Msg>, state: AppState) {
                 bold: true
             })
         }
+        if state.browsers.len() > 1u64 {
+            let connected = browser_connected_count(state)
+            let total = state.browsers.len()
+            v.badge("${connected}/${total} BROWSERS", tui.Style {
+                foreground: th.base
+                background: if connected > 0u64 { th.ok.foreground } else { th.warn.foreground }
+                bold: true
+            })
+        }
         v.badge(state.adapter_badge, tui.Style {
             foreground: th.base
             background: th.warn.foreground
@@ -131,7 +140,17 @@ priv fn draw_search(mut v: tui.View<Msg>, state: AppState) {
         v.text("/", foreground: th.accent.foreground, bold: true)
         v.text("Search tabs by title, domain, or status", foreground: th.faint.foreground, dim: true)
         v.spacer(.Fill, .fixed(1))
-        if width >= 66u16 {
+        if state.browsers.len() > 1u64 {
+            let browser_line = "BROWSERS "
+            for i in 0..state.browsers.len() {
+                if i > 0u64 {
+                    browser_line.push(" · ")
+                }
+                browser_line.push(browser_display_name(state, state.browsers[i].id))
+                browser_line.push(if state.browsers[i].connected { " ●" } else { " ○" })
+            }
+            v.text_untrusted(browser_line, width: .Fill, height: .fixed(1), cut: .Right, foreground: th.accent.foreground)
+        } else if width >= 66u16 {
             v.text("Press / to filter", foreground: th.faint.foreground, dim: true)
         }
     }
@@ -169,6 +188,18 @@ priv fn draw_summary(mut v: tui.View<Msg>, state: AppState) {
             v.span("LINK ", tui.Style { foreground: th.quiet.foreground, bold: true })
             let link_fg = if state.connected { th.ok.foreground } else { th.warn.foreground }
             v.span(state.connection_label, tui.Style { foreground: link_fg, bold: true })
+        }
+        if state.browsers.len() > 1u64 && width >= 110u16 {
+            v.rich { mut v =>
+                v.span("BROWSER ", tui.Style { foreground: th.quiet.foreground, bold: true })
+                let filter_text = if state.browser_filter_id.len() == 0u64 {
+                    "all"
+                } else {
+                    let name = browser_display_name(state, state.browser_filter_id)
+                    "${name} (${if browser_is_connected(state, state.browser_filter_id) { "on" } else { "off" }})"
+                }
+                v.span(safe_text(filter_text), tui.Style { foreground: th.accent.foreground, bold: true })
+            }
         }
         v.spacer(.Fill, .fixed(1))
         if width >= 140u16 {
@@ -232,7 +263,12 @@ priv fn draw_tab_row(
                 v.text(if row.pinned { "★" } else { " " }, width: .fixed(1), height: .fixed(1), foreground: th.warn.foreground, bold: true)
             }
             v.text(row.index_label, width: .fixed(4), height: .fixed(1), foreground: if selected { th.text.foreground } else { th.quiet.foreground }, align: .End)
-            v.text_untrusted(row.title, width: .Fill, height: .fixed(1), cut: .Right, foreground: th.text.foreground, bold: selected)
+            let row_title = if state.browsers.len() > 1u64 {
+                "[${browser_badge_code(state, row.browser_id)}] ${row.title}"
+            } else {
+                row.title.clone()
+            }
+            v.text_untrusted(row_title, width: .Fill, height: .fixed(1), cut: .Right, foreground: th.text.foreground, bold: selected)
             if cols.show_domain {
                 v.text_untrusted(row.domain, width: .fixed(cols.domain_w), height: .fixed(1), cut: .Right, foreground: th.quiet.foreground)
             }
@@ -574,7 +610,7 @@ priv fn draw_help(mut v: tui.View<Msg>, state: AppState) {
             if content_rows >= 13u64 { draw_help_line(mut v, "m", "Move all tabs in selected domain", th) }
             if content_rows >= 14u64 { draw_help_line(mut v, "Space", "Mark all domain tabs / toggle leaf tab", th) }
             if content_rows >= 15u64 { draw_help_line(mut v, "w", "Wake discarded selected leaf tab", th) }
-            if content_rows >= 16u64 { draw_help_line(mut v, "n", "Cycle sort order for tabs inside domains", th) }
+            if content_rows >= 16u64 { draw_help_line(mut v, "n", "Cycle sort order for tabs inside domains · b browser filter", th) }
             if content_rows >= 17u64 { draw_help_line(mut v, "t", "Return to the flat tab list", th) }
             if content_rows >= 18u64 { draw_help_line(mut v, "Esc", "Clear search or return to flat tab list", th) }
             if content_rows >= 19u64 { draw_help_line(mut v, "/", "Search domains and tabs (existing syntax)", th) }
@@ -637,7 +673,7 @@ priv fn draw_help(mut v: tui.View<Msg>, state: AppState) {
             draw_help_line(mut v, "/", "Search title, domain, or status", th)
         }
         if content_rows >= 18u64 {
-            draw_help_line(mut v, "n", "Sort: manual/name/domain/recent↓/oldest↑/pinned/active", th)
+            draw_help_line(mut v, "n", "Sort: manual/name/domain/recent↓/oldest↑/pinned/active · b browser filter", th)
         }
         if content_rows >= 19u64 {
             draw_help_line(mut v, "u", "Undo last closed tab/window", th)

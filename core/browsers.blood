@@ -1,0 +1,507 @@
+namespace bloodytabs
+
+/// One connected or previously known browser instance. `id` is the stable
+/// instance identity from `browser_connected.browser_id`; `family` describes
+/// the browser implementation (chromium/firefox/zen/unknown). Browser family
+/// and browser instance are deliberately distinct.
+@derive(Eq, Show)
+pub struct BrowserInstance {
+    pub id: str
+    pub family: str
+    pub name: str
+    pub adapter_name: str
+    pub capabilities: Option<Capabilities>,
+    pub connected: bool
+    pub connection_label: str
+    pub focused_window: Option<str>,
+    pub last_error: Option<ProtocolError>,
+    pub metrics: Option<ResourceMetrics>,
+    pub metrics_sampling_active: bool
+}
+
+pub struct BrowserDescriptor {
+    pub id: str
+    pub family: str
+    pub name: str
+    pub adapter_name: str
+}
+
+pub fn BrowserInstance.new(meta: BrowserDescriptor, capabilities: Option<Capabilities>) -> BrowserInstance {
+    BrowserInstance {
+        id: meta.id.clone()
+        family: meta.family.clone()
+        name: meta.name.clone()
+        adapter_name: meta.adapter_name.clone()
+        capabilities
+        connected: false
+        connection_label: "offline"
+        focused_window: .None
+        last_error: .None
+        metrics: .None
+        metrics_sampling_active: false
+    }
+}
+
+pub fn infer_browser_family(
+    provided: Option<str>,
+    browser_id: str,
+    browser_name: str,
+    adapter_name: str,
+) -> str {
+    match provided {
+        .Some(raw) => {
+            let value = std.text.lower(raw.trim())
+            if value.len() > 0u64 {
+                return value
+            }
+        }
+        .None => ()
+    }
+    let text = "${std.text.lower(browser_id)} ${std.text.lower(browser_name)} ${std.text.lower(adapter_name)}"
+    if text.contains("zen") {
+        "zen"
+    } else if text.contains("firefox") || text.contains("mozilla") {
+        "firefox"
+    } else if text.contains("chrom") || text.contains("chrome") {
+        "chromium"
+    } else if text.contains("mock") {
+        "mock"
+    } else {
+        "unknown"
+    }
+}
+
+pub fn browser_find_index(state: AppState, browser_id: str) -> Option<u64> {
+    if browser_id.len() == 0u64 {
+        return .None
+    }
+    for i in 0..state.browsers.len() {
+        if state.browsers[i].id == browser_id {
+            return .Some(i)
+        }
+    }
+    .None
+}
+
+pub fn browser_ensure(
+    mut state: AppState,
+    meta: BrowserDescriptor,
+    capabilities: Option<Capabilities>,
+) -> u64 {
+    match browser_find_index(state, meta.id) {
+        .Some(index) => {
+            if meta.family.len() > 0u64 {
+                state.browsers[index].family = meta.family.clone()
+            }
+            if meta.name.len() > 0u64 {
+                state.browsers[index].name = meta.name.clone()
+            }
+            if meta.adapter_name.len() > 0u64 {
+                state.browsers[index].adapter_name = meta.adapter_name.clone()
+            }
+            if capabilities is .Some(_) {
+                state.browsers[index].capabilities = capabilities
+            }
+            index
+        }
+        .None => {
+            let index = state.browsers.len()
+            let resolved_family = if meta.family.len() > 0u64 { meta.family.clone() } else { "unknown" }
+            let resolved_name = if meta.name.len() > 0u64 { meta.name.clone() } else { meta.id.clone() }
+            state.browsers.push(BrowserInstance.new(
+                BrowserDescriptor {
+                    id: meta.id.clone()
+                    family: resolved_family
+                    name: resolved_name
+                    adapter_name: meta.adapter_name.clone()
+                },
+                capabilities,
+            ))
+            index
+        }
+    }
+}
+
+pub fn browser_capabilities(state: AppState, browser_id: str) -> Option<Capabilities> {
+    match browser_find_index(state, browser_id) {
+        .Some(index) => state.browsers[index].capabilities,
+        .None => {
+            if state.browsers.len() == 0u64 || browser_id == state.browser_id {
+                state.capabilities
+            } else {
+                .None
+            }
+        }
+    }
+}
+
+pub fn browser_is_connected(state: AppState, browser_id: str) -> bool {
+    match browser_find_index(state, browser_id) {
+        .Some(index) => state.browsers[index].connected,
+        .None => if state.browsers.len() == 0u64 || browser_id == state.browser_id {
+            state.connected
+        } else {
+            false
+        }
+    }
+}
+
+pub fn browser_display_name(state: AppState, browser_id: str) -> str {
+    match browser_find_index(state, browser_id) {
+        .Some(index) => {
+            let name = state.browsers[index].name.clone()
+            if name.len() > 0u64 {
+                name
+            } else {
+                state.browsers[index].id.clone()
+            }
+        }
+        .None => if browser_id.len() > 0u64 && browser_id == state.browser_id && state.browser_label.len() > 0u64 {
+            state.browser_label.clone()
+        } else if browser_id.len() > 0u64 {
+            browser_id.clone()
+        } else if state.browser_label.len() > 0u64 {
+            state.browser_label.clone()
+        } else {
+            state.source_label.clone()
+        }
+    }
+}
+
+pub fn browser_family_for(state: AppState, browser_id: str) -> str {
+    match browser_find_index(state, browser_id) {
+        .Some(index) => state.browsers[index].family.clone(),
+        .None => {
+            if state.browsers.len() == 0u64 || browser_id == state.browser_id {
+                infer_browser_family(.None, state.browser_id, state.browser_label, state.adapter_label)
+            } else {
+                infer_browser_family(.None, browser_id, "", "")
+            }
+        }
+    }
+}
+
+pub fn browser_short_code(state: AppState, browser_id: str) -> str {
+    let family = browser_family_for(state, browser_id)
+    if family == "chromium" {
+        "chr"
+    } else if family == "firefox" {
+        "ffx"
+    } else if family == "zen" {
+        "zen"
+    } else if family == "mock" {
+        "mck"
+    } else {
+        "unk"
+    }
+}
+
+pub fn browser_connected_count(state: AppState) -> u64 {
+    if state.browsers.len() == 0u64 {
+        return if state.connected { 1u64 } else { 0u64 }
+    }
+    let count = 0u64
+    for browser in state.browsers {
+        if browser.connected {
+            count += 1u64
+        }
+    }
+    count
+}
+
+pub fn browser_instance_count(state: AppState) -> u64 {
+    if state.browsers.len() == 0u64 && state.browser_id.len() > 0u64 {
+        1u64
+    } else {
+        state.browsers.len()
+    }
+}
+
+pub fn any_browser_connected(state: AppState) -> bool {
+    if state.browsers.len() == 0u64 {
+        state.connected
+    } else {
+        browser_connected_count(state) > 0u64
+    }
+}
+
+pub fn current_browser_id(state: AppState) -> str {
+    if state.browser_id.len() > 0u64 {
+        return state.browser_id.clone()
+    }
+    if state.browsers.len() > 0u64 {
+        return state.browsers[0u64].id.clone()
+    }
+    ""
+}
+
+pub fn active_browser_id_for_ui(state: AppState) -> str {
+    if state.browser_filter_id.len() > 0u64 {
+        return state.browser_filter_id.clone()
+    }
+    current_browser_id(state)
+}
+
+pub fn browser_filter_allows(state: AppState, browser_id: str) -> bool {
+    state.browser_filter_id.len() == 0u64 || state.browser_filter_id == browser_id
+}
+
+pub fn sync_legacy_browser_mirror(mut state: AppState) {
+    if state.browsers.len() == 0u64 {
+        return
+    }
+    let mirror_any = false
+    let mirror = 0u64
+    let preferred_id = if state.browser_filter_id.len() > 0u64 {
+        state.browser_filter_id.clone()
+    } else {
+        state.browser_id.clone()
+    }
+    match browser_find_index(state, preferred_id) {
+        .Some(index) => {
+            if state.browsers[index].connected || state.browser_filter_id.len() > 0u64 {
+                mirror = index
+                mirror_any = true
+            }
+        }
+        .None => ()
+    }
+    if !mirror_any {
+        for i in 0..state.browsers.len() {
+            if state.browsers[i].connected {
+                mirror = i
+                mirror_any = true
+                break
+            }
+        }
+    }
+    if !mirror_any {
+        match browser_find_index(state, state.browser_id) {
+            .Some(index) => {
+                mirror = index
+                mirror_any = true
+            }
+            .None => {
+                if state.browsers.len() > 0u64 {
+                    mirror = 0u64
+                    mirror_any = true
+                }
+            }
+        }
+    }
+    if !mirror_any {
+        return
+    }
+    let instance = state.browsers[mirror]
+    state.browser_id = instance.id.clone()
+    state.browser_label = instance.name.clone()
+    state.adapter_label = instance.adapter_name.clone()
+    state.capabilities = instance.capabilities
+    state.focused_window = instance.focused_window.clone()
+    state.last_error = instance.last_error.clone()
+    state.metrics = instance.metrics.clone()
+    state.metrics_sampling_active = instance.metrics_sampling_active
+    let connected_count = browser_connected_count(state)
+    state.connected = connected_count > 0u64
+    if state.browsers.len() <= 1u64 {
+        state.connection_label = instance.connection_label.clone()
+    } else if connected_count == 0u64 {
+        state.connection_label = "disconnected"
+    } else {
+        let label = ""
+        std.text.push_u64(mut label, connected_count)
+        label.push("/")
+        std.text.push_u64(mut label, state.browsers.len())
+        label.push(" connected")
+        state.connection_label = label
+    }
+}
+
+pub fn cycle_browser_filter(mut state: AppState) -> bool {
+    if state.browsers.len() == 0u64 {
+        set_status(mut state, .Info, "Only one browser instance")
+        return true
+    }
+    let next = ""
+    if state.browser_filter_id.len() == 0u64 {
+        if state.browsers.len() > 0u64 {
+            next = state.browsers[0u64].id.clone()
+        }
+    } else {
+        let current_index = match browser_find_index(state, state.browser_filter_id) {
+            .Some(index) => index,
+            .None => state.browsers.len()
+        }
+        if current_index + 1u64 < state.browsers.len() {
+            next = state.browsers[current_index + 1u64].id.clone()
+        } else {
+            next = ""
+        }
+    }
+    state.browser_filter_id = next
+    if state.browser_filter_id.len() > 0u64 {
+        state.browser_id = state.browser_filter_id.clone()
+        sync_legacy_browser_mirror(mut state)
+        if state.resource_view {
+            rebuild_process_order(mut state)
+        }
+    } else {
+        sync_legacy_browser_mirror(mut state)
+        if state.resource_view {
+            rebuild_process_order(mut state)
+        }
+    }
+    rebuild_visible(mut state)
+    let label = "Browser filter: "
+    if state.browser_filter_id.len() == 0u64 {
+        label.push("all")
+    } else {
+        label.push(browser_display_name(state, state.browser_filter_id))
+        label.push(" (")
+        if browser_is_connected(state, state.browser_filter_id) {
+            label.push("connected")
+        } else {
+            label.push("disconnected")
+        }
+        label.push(")")
+    }
+    set_status(mut state, .Info, label)
+    true
+}
+
+pub fn operation_supported_for_browser(
+    state: AppState,
+    browser_id: str,
+    kind: OperationKind,
+) -> bool {
+    if !browser_is_connected(state, browser_id) {
+        return false
+    }
+    match browser_capabilities(state, browser_id) {
+        .Some(caps) => match kind {
+            .Activate | .Wake => caps.activate_tab
+            .Close => caps.close_tab
+            .Pin => caps.pin_tab
+            .Move => caps.move_tab
+            .NewWindow => caps.move_tab_to_new_window
+            .Discard => caps.discard_tab
+            .Restore => caps.restore_closed
+        }
+        .None => false
+    }
+}
+
+pub fn operation_unsupported_label(kind: OperationKind) -> str {
+    match kind {
+        .Activate | .Wake => "activating tabs"
+        .Close => "closing tabs"
+        .Pin => "pinning tabs"
+        .Move => "moving tabs"
+        .NewWindow => "moving tabs to new windows"
+        .Discard => "discarding tabs"
+        .Restore => "restoring closed tabs"
+    }
+}
+
+
+pub fn browser_id_for_tab(state: AppState, tab_id: str) -> str {
+    match find_tab_index(state, tab_id) {
+        .Some(index) => {
+            let id = state.tabs[index].browser_id.clone()
+            if id.len() > 0u64 {
+                return id
+            }
+        }
+        .None => ()
+    }
+    current_browser_id(state)
+}
+
+pub fn browser_id_for_tab_index(state: AppState, index: u64) -> str {
+    if index < state.tabs.len() {
+        let id = state.tabs[index].browser_id.clone()
+        if id.len() > 0u64 {
+            return id
+        }
+    }
+    current_browser_id(state)
+}
+
+pub fn ensure_outbound_targets(mut state: AppState) {
+    if state.outbound_targets.len() == state.outbound.len() {
+        return
+    }
+    state.outbound_targets = Vec.with_capacity<str>(state.outbound.len())
+    for _ in 0..state.outbound.len() {
+        state.outbound_targets.push("")
+    }
+}
+
+pub fn enqueue_outbound(mut state: AppState, target: str, move envelope: Envelope) {
+    ensure_outbound_targets(mut state)
+    state.outbound.push(move envelope)
+    state.outbound_targets.push(target.clone())
+}
+
+pub fn clear_outbound(mut state: AppState) {
+    state.outbound.clear()
+    state.outbound_targets.clear()
+}
+
+pub fn pending_count_for_browser(state: AppState, browser_id: str) -> u64 {
+    let count = 0u64
+    for op in state.pending {
+        if op.browser_id == browser_id || (op.browser_id.len() == 0u64 && browser_id == current_browser_id(state)) {
+            count += 1u64
+        }
+    }
+    count
+}
+
+pub fn remove_outbound_for_browser(mut state: AppState, browser_id: str) {
+    ensure_outbound_targets(mut state)
+    let i = 0u64
+    while i < state.outbound.len() {
+        let target = state.outbound_targets[i]
+        if target == browser_id {
+            let _ = state.outbound.remove(i) ?? Envelope { version: 0u16, payload: .RequestSnapshot }
+            let _ = state.outbound_targets.remove(i) ?? ""
+        } else {
+            i += 1u64
+        }
+    }
+}
+
+pub fn browser_metrics_supported(state: AppState, browser_id: str) -> bool {
+    match browser_capabilities(state, browser_id) {
+        .Some(caps) => caps.resource_metrics || caps.host_metrics
+        .None => false
+    }
+}
+
+pub fn browser_metrics(state: AppState, browser_id: str) -> Option<ResourceMetrics> {
+    match browser_find_index(state, browser_id) {
+        .Some(index) => state.browsers[index].metrics,
+        .None => if state.browsers.len() == 0u64 || browser_id == state.browser_id {
+            state.metrics
+        } else {
+            .None
+        }
+    }
+}
+
+
+pub fn browser_badge_code(state: AppState, browser_id: str) -> str {
+    let code = browser_short_code(state, browser_id)
+    if state.browsers.len() <= 1u64 {
+        return code
+    }
+    match browser_find_index(state, browser_id) {
+        .Some(index) => {
+            let label = code
+            std.text.push_u64(mut label, index + 1u64)
+            label
+        }
+        .None => code
+    }
+}

@@ -7,7 +7,21 @@ pub fn find_tab_index(state: AppState, tab_id: str) -> Option<u64> {
         } else {
             .None
         }
-        .None => .None
+        .None => {
+            // Composite selection refs (`browser|tab`) disambiguate duplicate
+            // raw IDs across browser instances; single-browser raw IDs still
+            // use the first-occurrence semantics above.
+            match state.scoped_tab_indices.lookup(tab_id) {
+                .Some(index) => if index < state.tabs.len() {
+                    let key = scoped_tab_key(state.tabs[index].browser_id, state.tabs[index].id)
+                    if key == tab_id {
+                        return .Some(index)
+                    }
+                }
+                .None => ()
+            }
+            .None
+        }
     }
 }
 
@@ -373,7 +387,7 @@ pub fn visual_cursor_moved(mut state: AppState) {
     state.visual_selected.clear()
     for pos in lo..=hi {
         let tab_index = state.visible[pos]
-        state.visual_selected.push(state.tabs[tab_index].id.clone())
+        state.visual_selected.push(tab_selection_ref(state, tab_index))
     }
     let count = effective_selection_count(state)
     let msg = "VISUAL · ${count} selected · j/k extend · v keep · Esc cancel"

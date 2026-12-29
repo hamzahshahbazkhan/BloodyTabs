@@ -148,6 +148,9 @@ pub fn format_metric_age(age_ms: u64) -> str {
 }
 
 pub fn metrics_supported(state: AppState) -> bool {
+    if state.browsers.len() > 0u64 {
+        return browser_metrics_supported(state, current_browser_id(state))
+    }
     match state.capabilities {
         .Some(caps) => caps.resource_metrics || caps.host_metrics
         .None => false
@@ -163,6 +166,35 @@ pub fn clear_resource_metrics(mut state: AppState) {
 /// Requests host/adapter sampling only while the resource view is visible and
 /// the browser connection supports metrics. Sending false stops host timers.
 pub fn sync_metrics_subscription(mut state: AppState) -> bool {
+    if state.browsers.len() > 0u64 {
+        let changed = false
+        for i in 0..state.browsers.len() {
+            let target = state.browsers[i].id.clone()
+            let want = state.resource_view
+                && state.browsers[i].connected
+                && browser_metrics_supported(state, target)
+            if want == state.browsers[i].metrics_sampling_active {
+                continue
+            }
+            state.browsers[i].metrics_sampling_active = want
+            let id = state.next_control_request_id
+            state.next_control_request_id += 1u64
+            enqueue_outbound(mut state, target, Envelope {
+                version: PROTOCOL_VERSION
+                payload: .SetMetricsSampling { enabled: want }
+                request_id: .Some(id)
+            })
+            changed = true
+        }
+        state.metrics_sampling_active = false
+        for browser in state.browsers {
+            if browser.metrics_sampling_active {
+                state.metrics_sampling_active = true
+                break
+            }
+        }
+        return changed
+    }
     let want = state.resource_view && state.connected && metrics_supported(state)
     if want == state.metrics_sampling_active {
         return false
@@ -170,7 +202,7 @@ pub fn sync_metrics_subscription(mut state: AppState) -> bool {
     state.metrics_sampling_active = want
     let id = state.next_control_request_id
     state.next_control_request_id += 1u64
-    state.outbound.push(Envelope {
+    enqueue_outbound(mut state, current_browser_id(state), Envelope {
         version: PROTOCOL_VERSION
         payload: .SetMetricsSampling { enabled: want }
         request_id: .Some(id)
@@ -319,7 +351,43 @@ pub fn tick_resource_view(mut state: AppState, now_ms: u64) -> bool {
 }
 
 pub fn apply_metrics_snapshot(mut state: AppState, move metrics: ResourceMetrics) -> bool {
-    state.metrics = .Some(metrics)
-    rebuild_process_order(mut state)
-    true
+    apply_metrics_snapshot_for(mut state, "", move metrics)
+}
+
+pub fn apply_metrics_snapshot_for(
+    mut state: AppState,
+    source_browser_id: str,
+    move metrics: ResourceMetrics,
+) -> bool {
+    if state.browsers.len() == 0u64 {
+        state.metrics = .Some(metrics)
+        rebuild_process_order(mut state)
+        return true
+    }
+    let target = if source_browser_id.len() > 0u64 {
+        source_browser_id.clone()
+    } else {
+        current_browser_id(state)
+    }
+    match browser_find_index(state, target) {
+        .Some(index) => {
+            state.browsers[index].metrics = .Some(metrics.clone())
+            if state.browsers.len() == 1u64 || target == state.browser_id {
+                state.metrics = .Some(metrics)
+                if state.resource_view || state.browsers.len() == 1u64 {
+                    rebuild_process_order(mut state)
+                }
+            }
+            true
+        }
+        .None => {
+            if state.browsers.len() == 0u64 {
+                state.metrics = .Some(metrics)
+                rebuild_process_order(mut state)
+                true
+            } else {
+                false
+            }
+        }
+    }
 }

@@ -78,6 +78,10 @@ test "snapshot ingestion releases excess tab/row capacity and shrinks caches" {
     assert state.rows.cap() == 2000u64
     let _ = apply_envelope(mut state, Envelope {
         version: PROTOCOL_VERSION
+        payload: .Disconnected { reason: .BrowserClosed, detail: .None }
+    })
+    let _ = apply_envelope(mut state, Envelope {
+        version: PROTOCOL_VERSION
         payload: .BrowserConnected {
             browser_id: "other-browser"
             browser_name: MOCK_BROWSER_NAME

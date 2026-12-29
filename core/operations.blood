@@ -44,6 +44,8 @@ pub enum StatusKind {
 @derive(Eq, Show)
 pub struct PendingOp {
     pub request_id: u64
+    pub browser_id: str
+    pub selection_id: str
     pub kind: OperationKind
     pub tab_id: str
     pub title: str
@@ -72,6 +74,8 @@ pub struct BulkBatch {
     pub ok: u64
     pub failed: u64
     pub skipped: u64
+    pub skipped_unsupported: u64
+    pub skipped_disconnected: u64
     pub succeeded_ids: Vec<str>
     pub visual_session: u64
 }
@@ -80,6 +84,8 @@ pub struct BulkBatch {
 priv fn pending_dummy() -> PendingOp {
     PendingOp {
         request_id: 0u64
+        browser_id: ""
+        selection_id: ""
         kind: .Close
         tab_id: ""
         title: ""
@@ -109,6 +115,8 @@ priv fn empty_batch() -> BulkBatch {
         ok: 0u64
         failed: 0u64
         skipped: 0u64
+        skipped_unsupported: 0u64
+        skipped_disconnected: 0u64
         succeeded_ids: Vec.with_capacity<str>(0u64)
         visual_session: 0u64
     }
@@ -164,7 +172,7 @@ priv fn can_start_pending(state: AppState) -> bool {
 
 priv fn has_pending_for(state: AppState, kind: OperationKind, tab_id: str) -> bool {
     for op in state.pending {
-        if op.kind == kind && op.tab_id == tab_id {
+        if op.kind == kind && (op.selection_id == tab_id || op.tab_id == tab_id) {
             return true
         }
     }
@@ -172,7 +180,11 @@ priv fn has_pending_for(state: AppState, kind: OperationKind, tab_id: str) -> bo
 }
 
 priv fn capability_ok(mut state: AppState, kind: OperationKind) -> bool {
-    let caps = match state.capabilities {
+    capability_ok_for_browser(mut state, current_browser_id(state), kind)
+}
+
+priv fn capability_ok_for_browser(mut state: AppState, browser_id: str, kind: OperationKind) -> bool {
+    let caps = match browser_capabilities(state, browser_id) {
         .Some(caps) => caps
         .None => {
             set_status(mut state, .Error, "Browser capabilities are not available")
@@ -224,7 +236,11 @@ pub fn operation_supported(state: AppState, kind: OperationKind) -> bool {
 }
 
 priv fn require_ready(mut state: AppState, kind: OperationKind) -> bool {
-    if !state.connected {
+    require_ready_for_browser(mut state, current_browser_id(state), kind)
+}
+
+priv fn require_ready_for_browser(mut state: AppState, browser_id: str, kind: OperationKind) -> bool {
+    if !browser_is_connected(state, browser_id) {
         set_status(mut state, .Error, "Not connected to a browser")
         return false
     }
@@ -232,7 +248,60 @@ priv fn require_ready(mut state: AppState, kind: OperationKind) -> bool {
         set_status(mut state, .Error, "Too many pending operations")
         return false
     }
-    capability_ok(mut state, kind)
+    capability_ok_for_browser(mut state, browser_id, kind)
+}
+
+priv fn add_batch_skip(
+    mut state: AppState,
+    batch_id: u64,
+    tab_id: str,
+    unsupported: bool,
+    disconnected: bool,
+) {
+    batch_add_outcome(mut state, batch_id, tab_id, .Skipped)
+    if batch_id == 0u64 {
+        return
+    }
+    let idx = match find_batch_index(state, batch_id) {
+        .Some(i) => i,
+        .None => return
+    }
+    if unsupported {
+        state.batches[idx].skipped_unsupported += 1u64
+    }
+    if disconnected {
+        state.batches[idx].skipped_disconnected += 1u64
+    }
+}
+
+priv fn check_tab_browser_ready(
+    mut state: AppState,
+    browser_id: str,
+    kind: OperationKind,
+    label: str,
+    title: str,
+    batch_id: u64,
+    tab_id: str,
+) -> bool {
+    if !browser_is_connected(state, browser_id) {
+        if batch_id != 0u64 {
+            add_batch_skip(mut state, batch_id, tab_id, false, true)
+            return false
+        }
+        set_status(mut state, .Error, "${label} skipped: browser is disconnected")
+        return false
+    }
+    if !operation_supported_for_browser(state, browser_id, kind) {
+        if batch_id != 0u64 {
+            add_batch_skip(mut state, batch_id, tab_id, true, false)
+            return false
+        }
+        let capability_label = operation_unsupported_label(kind)
+        set_status(mut state, .Error, "${label} skipped: this browser does not support ${capability_label}")
+        return false
+    }
+    let _ = title
+    true
 }
 
 
@@ -297,10 +366,36 @@ priv fn begin_pending_sequenced(
             }
         }
     }
+    let protocol_tab_id = tab_id.clone()
+    let browser_id = current_browser_id(state)
+    let selection_id = tab_id.clone()
+    if tab_id.len() > 0u64 {
+        match find_tab_index(state, tab_id) {
+            .Some(tab_index) => {
+                protocol_tab_id = state.tabs[tab_index].id.clone()
+                browser_id = browser_id_for_tab_index(state, tab_index)
+                selection_id = tab_selection_ref(state, tab_index)
+            }
+            .None => {
+                browser_id = browser_id_for_tab(state, tab_id)
+            }
+        }
+    }
+    let normalized_payload = match payload {
+        MessagePayload.ActivateTab { tab_id: _ } => MessagePayload.ActivateTab { tab_id: protocol_tab_id.clone() }
+        MessagePayload.CloseTab { tab_id: _ } => MessagePayload.CloseTab { tab_id: protocol_tab_id.clone() }
+        MessagePayload.MoveTab { tab_id: _, window_id, index } => MessagePayload.MoveTab { tab_id: protocol_tab_id.clone(), window_id, index }
+        MessagePayload.MoveTabToNewWindow { tab_id: _ } => MessagePayload.MoveTabToNewWindow { tab_id: protocol_tab_id.clone() }
+        MessagePayload.SetPinned { tab_id: _, pinned } => MessagePayload.SetPinned { tab_id: protocol_tab_id.clone(), pinned }
+        MessagePayload.SetDiscarded { tab_id: _, discarded } => MessagePayload.SetDiscarded { tab_id: protocol_tab_id.clone(), discarded }
+        other => other
+    }
     state.pending.push(PendingOp {
         request_id
+        browser_id: browser_id.clone()
+        selection_id: selection_id.clone()
         kind
-        tab_id: tab_id.clone()
+        tab_id: protocol_tab_id.clone()
         title: title.clone()
         desired_bool
         desired_window: desired_window.clone()
@@ -316,9 +411,9 @@ priv fn begin_pending_sequenced(
         sequence_id
         visual_session: if state.visual_active { state.visual_session } else { 0u64 }
     })
-    state.outbound.push(Envelope {
+    enqueue_outbound(mut state, browser_id.clone(), Envelope {
         version: PROTOCOL_VERSION
-        payload
+        payload: normalized_payload
         request_id: .Some(request_id)
     })
     .Some(request_id)
@@ -336,6 +431,8 @@ priv fn new_batch(mut state: AppState, action: BulkAction, target_pin: bool, tot
         ok: 0u64
         failed: 0u64
         skipped: 0u64
+        skipped_unsupported: 0u64
+        skipped_disconnected: 0u64
         succeeded_ids: Vec.with_capacity<str>(total)
         visual_session: if state.visual_active { state.visual_session } else { 0u64 }
     })
@@ -359,7 +456,8 @@ priv fn finalize_batch(mut state: AppState, index: u64) {
     let batch = state.batches.remove(index) ?? empty_batch()
     let verb = bulk_verb(batch.action, batch.target_pin)
     let msg = ""
-    if batch.action is .Discard && batch.ok == 0u64 && batch.failed == 0u64 && batch.skipped == batch.total && batch.total > 0u64 {
+    if batch.action is .Discard && batch.ok == 0u64 && batch.failed == 0u64 && batch.skipped == batch.total && batch.total > 0u64
+        && batch.skipped_unsupported == 0u64 && batch.skipped_disconnected == 0u64 {
         msg.push("No eligible tabs to discard (active, audible, loading, or already discarded)")
     } else if batch.failed == 0u64 && batch.skipped == 0u64 {
         msg.push(verb)
@@ -383,6 +481,16 @@ priv fn finalize_batch(mut state: AppState, index: u64) {
             msg.push(" · ")
             std.text.push_u64(mut msg, batch.skipped)
             msg.push(" skipped")
+        }
+        if batch.skipped_unsupported > 0u64 {
+            msg.push(" · ")
+            std.text.push_u64(mut msg, batch.skipped_unsupported)
+            msg.push(" unsupported")
+        }
+        if batch.skipped_disconnected > 0u64 {
+            msg.push(" · ")
+            std.text.push_u64(mut msg, batch.skipped_disconnected)
+            msg.push(" disconnected")
         }
     }
     let kind = if batch.failed > 0u64 {
@@ -478,7 +586,7 @@ priv fn finish_pending_at(
         handle_move_sequence_result(
             mut state,
             op.sequence_id,
-            op.tab_id,
+            op.selection_id,
             op.expected_window,
             outcome,
             detail,
@@ -498,7 +606,7 @@ priv fn finish_pending_at(
                 state.batches[batch_index].pending -= 1u64
             }
         }
-        batch_add_outcome(mut state, op.batch_id, op.tab_id, outcome)
+        batch_add_outcome(mut state, op.batch_id, op.selection_id, outcome)
         let bi = match find_batch_index(state, op.batch_id) {
             .Some(i) => i
             .None => return
@@ -535,9 +643,9 @@ priv fn finish_pending_at(
                 if state.visual_active && op.visual_session != 0u64 && op.visual_session == state.visual_session {
                     exit_visual_selection(mut state)
                 }
-            } else if op.tab_id.len() > 0u64 {
+            } else if op.selection_id.len() > 0u64 {
                 let consumed: Vec<str> = Vec.with_capacity<str>(1u64)
-                consumed.push(op.tab_id.clone())
+                consumed.push(op.selection_id.clone())
                 remove_selection_ids(mut state, consumed)
                 if state.visual_active && op.visual_session != 0u64 && op.visual_session == state.visual_session {
                     keep_visual_as_marks_and_exit(mut state)
@@ -560,31 +668,43 @@ priv fn pending_index_by_request(state: AppState, request_id: u64) -> Option<u64
     .None
 }
 
+priv fn pending_tab_index(state: AppState, op: PendingOp) -> Option<u64> {
+    if op.browser_id.len() > 0u64 && browser_find_index(state, op.browser_id).is_some()
+        && state.ambiguous_tab_ids.contains(op.tab_id) {
+        return find_tab_index_scoped(state, op.browser_id, op.tab_id)
+    }
+    find_tab_index(state, op.tab_id)
+}
+
+priv fn pending_tab_exists(state: AppState, op: PendingOp) -> bool {
+    pending_tab_index(state, op).is_some()
+}
+
 priv fn state_confirms_op(state: AppState, op: PendingOp) -> bool {
     match op.kind {
-        .Close => find_tab_index(state, op.tab_id).is_none()
-        .Activate => match find_tab_index(state, op.tab_id) {
+        .Close => !pending_tab_exists(state, op)
+        .Activate => match pending_tab_index(state, op) {
             .Some(i) => state.tabs[i].active == .Some(true)
             .None => false
         }
-        .Wake => match find_tab_index(state, op.tab_id) {
+        .Wake => match pending_tab_index(state, op) {
             .Some(i) => state.tabs[i].discarded == .Some(false)
             .None => false
         }
-        .Pin => match find_tab_index(state, op.tab_id) {
+        .Pin => match pending_tab_index(state, op) {
             .Some(i) => state.tabs[i].pinned == .Some(op.desired_bool)
             .None => false
         }
-        .Discard => match find_tab_index(state, op.tab_id) {
+        .Discard => match pending_tab_index(state, op) {
             .Some(i) => state.tabs[i].discarded == .Some(true)
             .None => false
         }
-        .Move => match find_tab_index(state, op.tab_id) {
+        .Move => match pending_tab_index(state, op) {
             .Some(i) => state.tabs[i].window_id == op.desired_window
                 && state.tabs[i].index == .Some(op.desired_index)
             .None => false
         }
-        .NewWindow => match find_tab_index(state, op.tab_id) {
+        .NewWindow => match pending_tab_index(state, op) {
             .Some(i) => op.expected_window.len() > 0u64 && state.tabs[i].window_id == op.expected_window
             .None => false
         }
@@ -594,7 +714,13 @@ priv fn state_confirms_op(state: AppState, op: PendingOp) -> bool {
             } else {
                 let ok = true
                 for id in op.restore_expected_ids {
-                    if !op.restore_observed_ids.contains(id) && find_tab_index(state, id).is_none() {
+                    let observed = if op.browser_id.len() > 0u64 && browser_find_index(state, op.browser_id).is_some()
+                        && state.ambiguous_tab_ids.contains(id) {
+                        find_tab_index_scoped(state, op.browser_id, id).is_some()
+                    } else {
+                        find_tab_index(state, id).is_some()
+                    }
+                    if !op.restore_observed_ids.contains(id) && !observed {
                         ok = false
                     }
                 }
@@ -608,12 +734,26 @@ pub fn confirm_new_window_snapshot(
     mut state: AppState,
     new_tabs: [Tab],
 ) {
+    confirm_new_window_snapshot_for(mut state, "", new_tabs)
+}
+
+pub fn confirm_new_window_snapshot_for(
+    mut state: AppState,
+    browser_id: str,
+    new_tabs: [Tab],
+) {
     let old_windows: Set<str> = Set.new<str>()
     for tab in state.tabs {
-        old_windows.insert(tab.window_id.clone())
+        if browser_id.len() == 0u64 || tab.browser_id == browser_id {
+            old_windows.insert(tab.window_id.clone())
+        }
     }
     for i in 0..state.pending.len() {
         if !(state.pending[i].kind is .NewWindow) {
+            continue
+        }
+        if browser_id.len() > 0u64 && state.pending[i].browser_id.len() > 0u64
+            && state.pending[i].browser_id != browser_id {
             continue
         }
         if state.pending[i].event_confirmed || state.pending[i].expected_window.len() > 0u64 {
@@ -622,6 +762,9 @@ pub fn confirm_new_window_snapshot(
         let tab_id = state.pending[i].tab_id.clone()
         let source_window = state.pending[i].desired_window.clone()
         for tab in new_tabs {
+            if browser_id.len() > 0u64 && tab.browser_id != browser_id {
+                continue
+            }
             if tab.id != tab_id || tab.window_id == source_window {
                 continue
             }
@@ -641,8 +784,23 @@ pub fn confirm_move_event(
     index: u64,
     target_is_new_window: bool,
 ) {
+    confirm_move_event_for(mut state, "", tab_id, window_id, index, target_is_new_window)
+}
+
+pub fn confirm_move_event_for(
+    mut state: AppState,
+    browser_id: str,
+    tab_id: str,
+    window_id: str,
+    index: u64,
+    target_is_new_window: bool,
+) {
     for i in 0..state.pending.len() {
         if state.pending[i].tab_id != tab_id {
+            continue
+        }
+        if browser_id.len() > 0u64 && state.pending[i].browser_id.len() > 0u64
+            && state.pending[i].browser_id != browser_id {
             continue
         }
         let kind = state.pending[i].kind
@@ -662,8 +820,16 @@ pub fn confirm_move_event(
 }
 
 pub fn observe_restore_created(mut state: AppState, tab_id: str) {
+    observe_restore_created_for(mut state, "", tab_id)
+}
+
+pub fn observe_restore_created_for(mut state: AppState, browser_id: str, tab_id: str) {
     for i in 0..state.pending.len() {
         if state.pending[i].kind is .Restore {
+            if browser_id.len() > 0u64 && state.pending[i].browser_id.len() > 0u64
+                && state.pending[i].browser_id != browser_id {
+                continue
+            }
             if !state.pending[i].restore_observed_ids.contains(tab_id) {
                 state.pending[i].restore_observed_ids.push(tab_id.clone())
             }
@@ -689,10 +855,18 @@ pub fn confirm_events(mut state: AppState) {
 }
 
 pub fn reconcile_snapshot_pending(mut state: AppState) {
+    reconcile_snapshot_pending_for(mut state, "")
+}
+
+pub fn reconcile_snapshot_pending_for(mut state: AppState, browser_id: str) {
     let i = 0u64
     while i < state.pending.len() {
         let op = state.pending[i]
-        let exists = find_tab_index(state, op.tab_id).is_some()
+        if browser_id.len() > 0u64 && op.browser_id.len() > 0u64 && op.browser_id != browser_id {
+            i += 1u64
+            continue
+        }
+        let exists = pending_tab_exists(state, op)
         if op.kind is .Close {
             if !exists {
                 state.pending[i].event_confirmed = true
@@ -703,9 +877,9 @@ pub fn reconcile_snapshot_pending(mut state: AppState) {
             }
             i += 1u64
         } else if op.kind is .Restore {
-            // Restore has no target tab ID until Chromium creates the restored
-            // tab; a snapshot must not turn an in-flight restore into a stale
-            // tab failure.
+            // Restore has no target tab ID until the browser creates the
+            // restored tab; a snapshot must not turn an in-flight restore into
+            // a stale tab failure.
             i += 1u64
         } else if !exists {
             finish_pending_at(mut state, i, .Failure, "tab no longer exists")
@@ -717,9 +891,16 @@ pub fn reconcile_snapshot_pending(mut state: AppState) {
 }
 
 pub fn confirm_tab_closed(mut state: AppState, tab_id: str) {
+    confirm_tab_closed_for(mut state, "", tab_id)
+}
+
+pub fn confirm_tab_closed_for(mut state: AppState, browser_id: str, tab_id: str) {
     let i = 0u64
     while i < state.pending.len() {
-        if state.pending[i].tab_id == tab_id {
+        let owner_matches = browser_id.len() == 0u64
+            || state.pending[i].browser_id.len() == 0u64
+            || state.pending[i].browser_id == browser_id
+        if state.pending[i].tab_id == tab_id && owner_matches {
             let kind = state.pending[i].kind
             if kind is .Close {
                 state.pending[i].event_confirmed = true
@@ -745,9 +926,25 @@ pub fn apply_command_response(
     error: Option<ProtocolError>,
     restored: Option<RestoreResult>,
 ) {
+    apply_command_response_for(mut state, "", request_id, ok, message, error, restored)
+}
+
+pub fn apply_command_response_for(
+    mut state: AppState,
+    source_browser_id: str,
+    request_id: u64,
+    ok: bool,
+    message: Option<str>,
+    error: Option<ProtocolError>,
+    restored: Option<RestoreResult>,
+) {
     let index = match pending_index_by_request(state, request_id) {
         .Some(i) => i
         .None => return,
+    }
+    if source_browser_id.len() > 0u64 && state.pending[index].browser_id.len() > 0u64
+        && state.pending[index].browser_id != source_browser_id {
+        return
     }
     if !ok {
         let detail = match error {
@@ -823,6 +1020,32 @@ priv fn last_error_message(state: AppState) -> str {
     }
 }
 
+pub fn fail_pending_for_browser(mut state: AppState, browser_id: str, detail: str) {
+    // Cancel queued sequence members first so in-flight completion cannot
+    // dispatch follow-up commands to a disconnected browser.
+    for seq in mut state.move_sequences {
+        if seq.browser_id.len() > 0u64 && seq.browser_id == browser_id {
+            seq.skipped += seq.remaining_ids.len()
+            seq.remaining_ids.clear()
+            if seq.cancel_reason.len() == 0u64 {
+                seq.cancel_reason = "browser disconnected"
+            }
+        }
+    }
+    let i = 0u64
+    while i < state.pending.len() {
+        if state.pending[i].browser_id == browser_id {
+            finish_pending_at(mut state, i, .Failure, detail)
+        } else {
+            i += 1u64
+        }
+    }
+    remove_outbound_for_browser(mut state, browser_id)
+    if state.pending.len() == 0u64 && state.batches.len() == 0u64 && state.move_sequences.len() == 0u64 {
+        state.suppress_enter_until_event = false
+    }
+}
+
 pub fn fail_all_pending(mut state: AppState, detail: str) {
     // Cancel queued sequence members before failing in-flight operations so a
     // disconnected or restarted browser cannot dispatch follow-up commands.
@@ -837,7 +1060,7 @@ pub fn fail_all_pending(mut state: AppState, detail: str) {
     while state.pending.len() > 0u64 {
         finish_pending_at(mut state, 0u64, .Failure, detail)
     }
-    state.outbound.clear()
+    clear_outbound(mut state)
     state.suppress_enter_until_event = false
 }
 
@@ -890,12 +1113,13 @@ pub fn dispatch_activate(mut state: AppState, wake: bool) -> bool {
 
 pub fn dispatch_activate_tab(mut state: AppState, tab_id: str, wake: bool) -> bool {
     let kind = if wake { OperationKind.Wake } else { OperationKind.Activate }
-    if !require_ready(mut state, kind) {
-        return true
-    }
     let index = match require_tab(mut state, tab_id) {
         .Some(i) => i
         .None => return true
+    }
+    let tab_browser = browser_id_for_tab_index(state, index)
+    if !require_ready_for_browser(mut state, tab_browser, kind) {
+        return true
     }
     if wake && state.tabs[index].discarded != .Some(true) {
         set_status(mut state, .Info, "Selected tab is already awake")
@@ -923,7 +1147,12 @@ pub fn dispatch_activate_tab(mut state: AppState, tab_id: str, wake: bool) -> bo
 }
 
 pub fn dispatch_close_tabs(mut state: AppState, ids: Vec<str>) -> bool {
-    if !require_ready(mut state, .Close) {
+    if state.browsers.len() <= 1u64 {
+        if !require_ready(mut state, .Close) {
+            return true
+        }
+    } else if !can_start_pending(state) {
+        set_status(mut state, .Error, "Too many pending operations")
         return true
     }
     if ids.len() == 0u64 {
@@ -952,7 +1181,11 @@ pub fn dispatch_close_tabs(mut state: AppState, ids: Vec<str>) -> bool {
             }
             continue
         }
+        let tab_browser = browser_id_for_tab(state, tab_id)
         let title = tab_title(state, tab_id)
+        if state.browsers.len() > 1u64 && !check_tab_browser_ready(mut state, tab_browser, .Close, "Close", title, batch_id, tab_id) {
+            continue
+        }
         if batch_id == 0u64 {
             set_status(mut state, .Pending, "Closing ${title}…")
         }
@@ -982,7 +1215,12 @@ pub fn dispatch_close_tabs(mut state: AppState, ids: Vec<str>) -> bool {
 }
 
 pub fn dispatch_pin_tabs(mut state: AppState, ids: Vec<str>, target_override: Option<bool>) -> bool {
-    if !require_ready(mut state, .Pin) {
+    if state.browsers.len() <= 1u64 {
+        if !require_ready(mut state, .Pin) {
+            return true
+        }
+    } else if !can_start_pending(state) {
+        set_status(mut state, .Error, "Too many pending operations")
         return true
     }
     if ids.len() == 0u64 {
@@ -1024,6 +1262,11 @@ pub fn dispatch_pin_tabs(mut state: AppState, ids: Vec<str>, target_override: Op
             } else {
                 set_status(mut state, .Info, "Pin operation already pending")
             }
+            continue
+        }
+        let tab_browser = browser_id_for_tab_index(state, index)
+        let pin_title = tab_title(state, tab_id)
+        if state.browsers.len() > 1u64 && !check_tab_browser_ready(mut state, tab_browser, .Pin, "Pin", pin_title, batch_id, tab_id) {
             continue
         }
         if batch_id != 0u64 && state.tabs[index].pinned == .Some(desired) {
@@ -1104,7 +1347,12 @@ priv fn discard_block(tab: Tab) -> Option<str> {
 }
 
 pub fn dispatch_discard_tabs(mut state: AppState, ids: Vec<str>) -> bool {
-    if !require_ready(mut state, .Discard) {
+    if state.browsers.len() <= 1u64 {
+        if !require_ready(mut state, .Discard) {
+            return true
+        }
+    } else if !can_start_pending(state) {
+        set_status(mut state, .Error, "Too many pending operations")
         return true
     }
     if ids.len() == 0u64 {
@@ -1128,6 +1376,10 @@ pub fn dispatch_discard_tabs(mut state: AppState, ids: Vec<str>) -> bool {
             }
         }
         let title = tab_title(state, tab_id)
+        let tab_browser = browser_id_for_tab_index(state, index)
+        if state.browsers.len() > 1u64 && !check_tab_browser_ready(mut state, tab_browser, .Discard, "Discard", title, batch_id, tab_id) {
+            continue
+        }
         match discard_block(state.tabs[index]) {
             .Some(reason) => {
                 if batch_id != 0u64 {

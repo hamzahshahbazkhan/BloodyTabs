@@ -10,6 +10,7 @@ pub enum MoveSequenceKind {
 @derive(Eq, Show)
 pub struct MoveSequence {
     pub id: u64
+    pub browser_id: str
     pub kind: MoveSequenceKind
     pub remaining_ids: Vec<str>
     pub member_ids: Vec<str>
@@ -46,9 +47,6 @@ pub struct MoveTarget {
 }
 
 pub fn dispatch_move(mut state: AppState, tab_id: str, window_id: str, index: u64) -> bool {
-    if !require_ready(mut state, .Move) {
-        return true
-    }
     if has_active_move_sequence(state) {
         set_status(mut state, .Info, "Move operation already pending")
         return true
@@ -60,16 +58,15 @@ pub fn dispatch_move(mut state: AppState, tab_id: str, window_id: str, index: u6
             return true
         }
     }
+    let tab_browser = browser_id_for_tab_index(state, tab_index)
+    if !require_ready_for_browser(mut state, tab_browser, .Move) {
+        return true
+    }
     if window_id == state.tabs[tab_index].window_id && state.tabs[tab_index].index == .Some(index) {
         set_status(mut state, .Info, "Tab is already at that position")
         return true
     }
-    let window_exists = false
-    for tab in state.tabs {
-        if tab.window_id == window_id {
-            window_exists = true
-        }
-    }
+    let window_exists = find_window_rank_for_browser(state, tab_browser, window_id).is_some()
     if !window_exists {
         set_status(mut state, .Error, "Move failed: destination window no longer exists")
         return true
@@ -95,9 +92,6 @@ pub fn dispatch_move(mut state: AppState, tab_id: str, window_id: str, index: u6
 }
 
 pub fn dispatch_move_to_new_window(mut state: AppState, tab_id: str) -> bool {
-    if !require_ready(mut state, .NewWindow) {
-        return true
-    }
     if has_active_move_sequence(state) {
         set_status(mut state, .Info, "Move operation already pending")
         return true
@@ -108,6 +102,10 @@ pub fn dispatch_move_to_new_window(mut state: AppState, tab_id: str) -> bool {
             set_status(mut state, .Error, "Move failed: tab no longer exists")
             return true
         }
+    }
+    let tab_browser = browser_id_for_tab_index(state, tab_index)
+    if !require_ready_for_browser(mut state, tab_browser, .NewWindow) {
+        return true
     }
     if has_pending_for(state, .Move, tab_id) || has_pending_for(state, .NewWindow, tab_id) {
         set_status(mut state, .Info, "Move already pending")
@@ -135,30 +133,29 @@ pub fn has_active_move_sequence(state: AppState) -> bool {
 }
 
 priv fn find_window_rank(state: AppState, window_id: str) -> Option<u64> {
-    for rank in 0..state.window_order.len() {
-        if state.window_order[rank] == window_id {
-            return .Some(rank)
-        }
-    }
-    .None
+    find_window_rank_for_browser(state, current_browser_id(state), window_id)
 }
 
 priv fn state_has_window(state: AppState, window_id: str) -> bool {
-    match find_window_rank(state, window_id) {
-        .Some(_) => true
-        .None => false
-    }
+    find_window_rank(state, window_id).is_some()
+}
+
+priv fn state_has_window_for(state: AppState, browser_id: str, window_id: str) -> bool {
+    find_window_rank_for_browser(state, browser_id, window_id).is_some()
 }
 
 priv fn count_tabs_in_window(state: AppState, window_id: str) -> u64 {
-    match find_window_rank(state, window_id) {
-        .Some(rank) => if rank < state.window_tab_counts.len() {
-            state.window_tab_counts[rank]
-        } else {
-            0u64
+    count_tabs_in_window_for(state, current_browser_id(state), window_id)
+}
+
+priv fn count_tabs_in_window_for(state: AppState, browser_id: str, window_id: str) -> u64 {
+    let count = 0u64
+    for tab in state.tabs {
+        if tab.browser_id == browser_id && tab.window_id == window_id {
+            count += 1u64
         }
-        .None => 0u64
     }
+    count
 }
 
 priv fn compare_selection_physical(
@@ -206,7 +203,7 @@ pub fn selection_ids_physical_order(state: AppState, ids: Vec<str>) -> Vec<str> 
     indices.sort_by { (a: u64, b: u64) -> Ordering => compare_selection_physical(rows, tabs, a, b) }
     let ordered: Vec<str> = Vec.with_capacity<str>(indices.len())
     for i in indices {
-        ordered.push(state.tabs[i].id.clone())
+        ordered.push(tab_selection_ref(state, i))
     }
     ordered
 }
@@ -214,6 +211,7 @@ pub fn selection_ids_physical_order(state: AppState, ids: Vec<str>) -> Vec<str> 
 priv fn empty_move_sequence() -> MoveSequence {
     MoveSequence {
         id: 0u64
+        browser_id: ""
         kind: .Reorder
         remaining_ids: Vec.with_capacity<str>(0u64)
         member_ids: Vec.with_capacity<str>(0u64)
@@ -421,16 +419,18 @@ priv fn advance_move_sequence(mut state: AppState, sequence_id: u64) {
         if state.move_sequences[idx].current_tab_id.len() > 0u64 {
             return
         }
-        if !state.connected {
+        let seq_browser = state.move_sequences[idx].browser_id
+        if seq_browser.len() > 0u64 && !browser_is_connected(state, seq_browser) {
             let remaining = state.move_sequences[idx].remaining_ids.len()
             state.move_sequences[idx].skipped += remaining
             state.move_sequences[idx].remaining_ids.clear()
             state.move_sequences[idx].cancel_reason = "browser disconnected"
             continue
         }
+        let seq_browser_for_window = state.move_sequences[idx].browser_id.clone()
         let kind = state.move_sequences[idx].kind
         let destination = state.move_sequences[idx].destination_window.clone()
-        if (kind is .ExistingWindow || kind is .NewWindow) && destination.len() > 0u64 && !state_has_window(state, destination) {
+        if (kind is .ExistingWindow || kind is .NewWindow) && destination.len() > 0u64 && !state_has_window_for(state, seq_browser_for_window, destination) {
             let remaining = state.move_sequences[idx].remaining_ids.len()
             state.move_sequences[idx].skipped += remaining
             state.move_sequences[idx].remaining_ids.clear()
@@ -499,6 +499,7 @@ priv fn advance_move_sequence(mut state: AppState, sequence_id: u64) {
                 }
             }
             let current_window = state.tabs[tab_index].window_id.clone()
+            let current_browser = state.tabs[tab_index].browser_id.clone()
             let direction = state.move_sequences[idx].direction
             let target_i = current_index.to_i64() + direction
             if target_i < 0i64 {
@@ -508,7 +509,7 @@ priv fn advance_move_sequence(mut state: AppState, sequence_id: u64) {
             let target_index = target_i.to_u64()
             let neighbor = 0u64
             let found = for i in 0..state.tabs.len() {
-                if i != tab_index && state.tabs[i].window_id == current_window && state.tabs[i].index == .Some(target_index) {
+                if i != tab_index && state.tabs[i].browser_id == current_browser && state.tabs[i].window_id == current_window && state.tabs[i].index == .Some(target_index) {
                     neighbor = i
                     break true
                 }
@@ -519,7 +520,7 @@ priv fn advance_move_sequence(mut state: AppState, sequence_id: u64) {
                 let _ = mark_sequence_skipped(mut state, idx)
                 continue
             }
-            let neighbor_id = state.tabs[neighbor].id.clone()
+            let neighbor_id = tab_selection_ref(state, neighbor)
             if state.move_sequences[idx].member_ids.contains(neighbor_id) {
                 let _ = mark_sequence_skipped(mut state, idx)
                 continue
@@ -581,7 +582,7 @@ priv fn advance_move_sequence(mut state: AppState, sequence_id: u64) {
             let _ = mark_sequence_skipped(mut state, idx)
             continue
         }
-        let dest_count = count_tabs_in_window(state, destination)
+        let dest_count = count_tabs_in_window_for(state, seq_browser_for_window, destination)
         let title = tab_title(state, tab_id)
         let request = begin_pending_sequenced(
             mut state,
@@ -620,10 +621,15 @@ priv fn start_move_sequence(
     ids: Vec<str>,
     destination_window: str,
     direction: i64,
+    initial_skipped: u64,
 ) -> bool {
     let ordered = selection_ids_physical_order(state, ids)
     if ordered.len() == 0u64 {
-        set_status(mut state, .Error, "No tab selected")
+        if initial_skipped > 0u64 {
+            set_status(mut state, .Warning, "Move skipped: no eligible tabs for this browser")
+        } else {
+            set_status(mut state, .Error, "No tab selected")
+        }
         return true
     }
     let sequence_ids = ordered.clone()
@@ -639,15 +645,17 @@ priv fn start_move_sequence(
     }
     let sequence_id = state.next_move_sequence_id
     state.next_move_sequence_id += 1u64
+    let first_browser_id = if sequence_ids.len() > 0u64 { browser_id_for_tab(state, sequence_ids[0u64]) } else { current_browser_id(state) }
     state.move_sequences.push(MoveSequence {
         id: sequence_id
+        browser_id: first_browser_id
         kind
         remaining_ids: ordered.clone()
         member_ids: sequence_ids
-        total: ordered.len()
+        total: ordered.len() + initial_skipped
         moved: 0u64
         failed: 0u64
-        skipped: 0u64
+        skipped: initial_skipped
         destination_window: destination_window.clone()
         direction
         current_tab_id: ""
@@ -661,11 +669,12 @@ priv fn start_move_sequence(
 }
 
 pub fn dispatch_move_tabs_existing(mut state: AppState, ids: Vec<str>, window_id: str) -> bool {
-    if !require_ready(mut state, .Move) {
-        return true
-    }
     if ids.len() == 0u64 {
         set_status(mut state, .Error, "No tab selected")
+        return true
+    }
+    let first_browser = browser_id_for_tab(state, ids[0u64])
+    if !require_ready_for_browser(mut state, first_browser, .Move) {
         return true
     }
     if has_active_move_sequence(state) {
@@ -678,7 +687,7 @@ pub fn dispatch_move_tabs_existing(mut state: AppState, ids: Vec<str>, window_id
             return true
         }
     }
-    if !state_has_window(state, window_id) {
+    if !state_has_window_for(state, first_browser, window_id) {
         set_status(mut state, .Error, "Move failed: destination window no longer exists")
         return true
     }
@@ -694,18 +703,33 @@ pub fn dispatch_move_tabs_existing(mut state: AppState, ids: Vec<str>, window_id
             }
             .None => ()
         }
-        let dest_count = count_tabs_in_window(state, window_id)
+        let dest_count = count_tabs_in_window_for(state, first_browser, window_id)
         return dispatch_move(mut state, ids[0u64].clone(), window_id, dest_count)
     }
-    start_move_sequence(mut state, .ExistingWindow, ids, window_id, 0i64)
+    let eligible: Vec<str> = Vec.with_capacity<str>(ids.len())
+    for id in ids {
+        let ok = match find_tab_index(state, id) {
+            .Some(index) => {
+                let owner = browser_id_for_tab_index(state, index)
+                owner == first_browser && operation_supported_for_browser(state, owner, .Move)
+            }
+            .None => false
+        }
+        if ok {
+            eligible.push(id.clone())
+        }
+    }
+    let skipped = ids.len() - eligible.len()
+    start_move_sequence(mut state, .ExistingWindow, eligible, window_id, 0i64, skipped)
 }
 
 pub fn dispatch_move_tabs_new_window(mut state: AppState, ids: Vec<str>) -> bool {
-    if !require_ready(mut state, .NewWindow) {
-        return true
-    }
     if ids.len() == 0u64 {
         set_status(mut state, .Error, "No tab selected")
+        return true
+    }
+    let first_browser = browser_id_for_tab(state, ids[0u64])
+    if !require_ready_for_browser(mut state, first_browser, .NewWindow) {
         return true
     }
     if has_active_move_sequence(state) {
@@ -718,14 +742,28 @@ pub fn dispatch_move_tabs_new_window(mut state: AppState, ids: Vec<str>) -> bool
             return true
         }
     }
-    if !operation_supported(state, .Move) {
-        set_status(mut state, .Error, "This browser does not support moving tabs")
+    if !operation_supported_for_browser(state, first_browser, .NewWindow) {
+        set_status(mut state, .Error, "This browser does not support moving tabs to new windows")
         return true
     }
     if ids.len() == 1u64 {
         return dispatch_move_to_new_window(mut state, ids[0u64].clone())
     }
-    start_move_sequence(mut state, .NewWindow, ids, "", 0i64)
+    let eligible: Vec<str> = Vec.with_capacity<str>(ids.len())
+    for id in ids {
+        let ok = match find_tab_index(state, id) {
+            .Some(index) => {
+                let owner = browser_id_for_tab_index(state, index)
+                owner == first_browser && operation_supported_for_browser(state, owner, .NewWindow)
+            }
+            .None => false
+        }
+        if ok {
+            eligible.push(id.clone())
+        }
+    }
+    let skipped = ids.len() - eligible.len()
+    start_move_sequence(mut state, .NewWindow, eligible, "", 0i64, skipped)
 }
 
 priv fn dispatch_reorder_single(mut state: AppState, tab_id: str, delta: i64) -> bool {
@@ -744,7 +782,8 @@ priv fn dispatch_reorder_single(mut state: AppState, tab_id: str, delta: i64) ->
         }
     }
     let window_id = state.tabs[tab_index].window_id.clone()
-    let count = count_tabs_in_window(state, window_id)
+    let tab_browser = state.tabs[tab_index].browser_id.clone()
+    let count = count_tabs_in_window_for(state, tab_browser, window_id)
     let target_i = current_index.to_i64() + delta
     if target_i < 0i64 || target_i >= count.to_i64() {
         set_status(mut state, .Info, "Tab is already at the window edge")
@@ -753,7 +792,7 @@ priv fn dispatch_reorder_single(mut state: AppState, tab_id: str, delta: i64) ->
     let target = target_i.to_u64()
     let neighbor = 0u64
     let found_neighbor = for i in 0..state.tabs.len() {
-        if i != tab_index && state.tabs[i].window_id == window_id && state.tabs[i].index == .Some(target) {
+        if i != tab_index && state.tabs[i].browser_id == tab_browser && state.tabs[i].window_id == window_id && state.tabs[i].index == .Some(target) {
             neighbor = i
             break true
         }
@@ -778,9 +817,6 @@ priv fn dispatch_reorder_single(mut state: AppState, tab_id: str, delta: i64) ->
 }
 
 pub fn dispatch_reorder_selected(mut state: AppState, delta: i64) -> bool {
-    if !require_ready(mut state, .Move) {
-        return true
-    }
     let tab_id = match selected_tab_id(state) {
         .Some(id) => id
         .None => {
@@ -792,9 +828,6 @@ pub fn dispatch_reorder_selected(mut state: AppState, delta: i64) -> bool {
 }
 
 pub fn dispatch_reorder_selection(mut state: AppState, delta: i64) -> bool {
-    if !require_ready(mut state, .Move) {
-        return true
-    }
     if has_active_move_sequence(state) {
         set_status(mut state, .Info, "Move operation already pending")
         return true
@@ -813,7 +846,22 @@ pub fn dispatch_reorder_selection(mut state: AppState, delta: i64) -> bool {
     if selected.len() == 1u64 {
         return dispatch_reorder_single(mut state, selected[0u64].clone(), delta)
     }
-    start_move_sequence(mut state, .Reorder, selected, "", delta)
+    let first_browser = browser_id_for_tab(state, selected[0u64])
+    let eligible: Vec<str> = Vec.with_capacity<str>(selected.len())
+    for id in selected {
+        let ok = match find_tab_index(state, id) {
+            .Some(index) => {
+                let owner = browser_id_for_tab_index(state, index)
+                owner == first_browser && operation_supported_for_browser(state, owner, .Move)
+            }
+            .None => false
+        }
+        if ok {
+            eligible.push(id.clone())
+        }
+    }
+    let skipped = selected.len() - eligible.len()
+    start_move_sequence(mut state, .Reorder, eligible, "", delta, skipped)
 }
 
 priv fn format_target_count(count: u64) -> str {
@@ -835,10 +883,20 @@ priv fn format_target_pinned(count: u64) -> str {
 }
 
 pub fn build_move_targets(state: AppState, source_window: str) -> Vec<MoveTarget> {
+    build_move_targets_for(state, current_browser_id(state), source_window)
+}
+
+pub fn build_move_targets_for(state: AppState, browser_id: str, source_window: str) -> Vec<MoveTarget> {
     let targets: Vec<MoveTarget> = Vec.with_capacity(state.window_order.len() + 1u64)
-    let active_window = active_window_id(state)
+    let active_window = active_window_id_for_browser(state, browser_id)
     for rank in 0..state.window_order.len() {
-        let window_id = state.window_order[rank]
+        let window_id = display_window_id(state.window_order[rank])
+        if state.browsers.len() > 1u64 {
+            let wanted_key = window_scope_key(state, browser_id, window_id)
+            if state.window_order[rank] != wanted_key {
+                continue
+            }
+        }
         if window_id == source_window {
             continue
         }
@@ -858,7 +916,7 @@ pub fn build_move_targets(state: AppState, source_window: str) -> Vec<MoveTarget
             is_new_window: false
         })
     }
-    if operation_supported(state, .NewWindow) {
+    if operation_supported_for_browser(state, browser_id, .NewWindow) {
         targets.push(MoveTarget {
             window_id: ""
             label: "＋ New Window"
@@ -908,9 +966,6 @@ pub fn open_move_overlay(mut state: AppState) -> bool {
 }
 
 pub fn open_move_overlay_for_ids(mut state: AppState, raw_ids: Vec<str>) -> bool {
-    if !require_ready(mut state, .Move) {
-        return true
-    }
     if has_active_move_sequence(state) {
         set_status(mut state, .Info, "Move operation already pending")
         return true
@@ -941,9 +996,13 @@ pub fn open_move_overlay_for_ids(mut state: AppState, raw_ids: Vec<str>) -> bool
             return true
         }
     }
+    let source_browser = browser_id_for_tab_index(state, index)
+    if !require_ready_for_browser(mut state, source_browser, .Move) {
+        return true
+    }
     let source_window = state.tabs[index].window_id.clone()
     let source_title = tab_title(state, source_id)
-    let targets = build_move_targets(state, source_window)
+    let targets = build_move_targets_for(state, source_browser, source_window)
     if targets.len() == 0u64 {
         set_status(mut state, .Error, "No destination windows available")
         return true
@@ -1057,13 +1116,14 @@ pub fn refresh_move_targets(mut state: AppState) {
             return
         }
     }
+    let source_browser = browser_id_for_tab_index(state, source_index)
     let source_window = state.tabs[source_index].window_id.clone()
     state.move_source_window = source_window.clone()
     let had_selection = state.move_selected < state.move_targets.len()
     let previous_selected = state.move_selected
     let selected_window = if had_selection { state.move_targets[previous_selected].window_id.clone() } else { "" }
     let selected_new = had_selection && state.move_targets[previous_selected].is_new_window
-    let targets = build_move_targets(state, source_window)
+    let targets = build_move_targets_for(state, source_browser, source_window)
     if targets.len() == 0u64 {
         close_move_overlay(mut state)
         set_status(mut state, .Error, "Move cancelled: no destination windows available")
@@ -1157,7 +1217,10 @@ pub fn confirm_move_overlay(mut state: AppState) -> bool {
             dispatch_move_to_new_window(mut state, fallback_id)
             return true
         }
-        let dest_count = count_tabs_in_window(state, window_id)
+        let dest_count = match find_tab_index(state, fallback_id) {
+            .Some(index) => count_tabs_in_window_for(state, browser_id_for_tab_index(state, index), window_id),
+            .None => count_tabs_in_window(state, window_id)
+        }
         dispatch_move(mut state, fallback_id, window_id, dest_count)
         return true
     }
