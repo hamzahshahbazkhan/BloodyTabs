@@ -217,6 +217,56 @@ latest mock baseline runs recorded startup 11.3–13.8 ms across runs, idle RSS
 improvement is claimed beyond the measured structural avoidance of per-frame
 full scans and header rebuilding.
 
+## Milestone 8.7 move picker benchmark
+
+`tests/bench/move_picker_bench_tests.blood` (release) measures the move
+picker separately from all browser/transport latency. It picks a source tab
+near the middle of the first window (so stable-ID lookup is not artificially
+cheap at index 0) and records repeated overlay opening, bulk-selection opening,
+`j`/`k` destination navigation, full `TestApp` destination switching/rendering
+(120×40), and synchronous bulk confirmation initiation. Bulk confirmation is
+timed from `confirm_move_overlay` until the first pending request is queued;
+synthetic pending/outbound/sequence state is cleared between iterations and no
+mock/browser response latency is included. Run with:
+
+```sh
+blood test --release -k "move picker opening" --show-output
+```
+
+Window-count scaling at 5000 tabs (one release run on the shared host):
+
+| Windows | Open single | Open bulk | Nav (ns) | Switch + render | Bulk confirm existing (ns) | Bulk confirm New Window (ns) |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 68 µs | 81 µs | 1 | 275 µs | 66,471 | 67,716 |
+| 5 | 14 µs | 39 µs | 1 | 325 µs | 40,812 | 41,397 |
+| 20 | 4 µs | 38 µs | 1 | 368 µs | 55,071 | 53,897 |
+| 100 | 19 µs | 47 µs | 1 | 396 µs | 65,561 | 63,030 |
+
+Tab-count scaling at 20 windows:
+
+| Tabs | Open single | Open bulk | Nav (ns) | Switch + render | Bulk confirm existing (ns) | Bulk confirm New Window (ns) |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 100 | 2 µs | 4 µs | 1 | 325 µs | 2,597 | 2,181 |
+| 1000 | 3 µs | 10 µs | 1 | 342 µs | 13,276 | 13,736 |
+| 5000 | 4 µs | 30 µs | 1 | 347 µs | 56,909 | 57,072 |
+
+Navigation and destination switching/rendering stay effectively flat across
+both dimensions because overlay state is cached and renders only the visible
+slice. Opening and bulk confirmation still resolve stable selected IDs and
+construct target metadata: opening includes the one-time stable-ID lookup and
+cached `window_order`/count target build (seen at 100 windows), while bulk
+confirmation scales with tab count because selected IDs are resolved against
+the tab list (about 2.6 µs at 100 tabs to 57 µs at 5000) rather than because
+of per-keypress metadata rebuilds. Existing-window destination counts now use
+cached window metadata instead of scanning every tab. The 1-window/5000-tab
+row was an early-run outlier relative to later rows, and single-run shared-host
+variance applies; the structural result is constant navigation/destination
+switching, no browser I/O in the measured path, and no per-row tab scans.
+The existing navigation/window-section benchmarks were re-run for comparison:
+at 5000 tabs, window-section render/navigation measured 224–274 µs / 235–264 µs
+across the two matching invocations and navigation keypress+render measured
+304 µs, all within the prior sub-millisecond range; no regression is claimed.
+
 ## Scope notes
 
 - This baseline covers startup, idle resource usage, input-to-render latency,

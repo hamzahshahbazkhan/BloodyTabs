@@ -1132,6 +1132,8 @@ records an honest performance baseline for Milestone 9.
 
 #### Milestone 8.7 — Move window picker consistency
 
+**Status: COMPLETE**
+
 - Make the `New Window` destination presentation consistent with existing
   window entries (clear window styling/ID/iconography rather than an
   inconsistent special-case row) while keeping it unmistakably new.
@@ -1139,6 +1141,26 @@ records an honest performance baseline for Milestone 9.
   single/bulk confirmation behavior and capability gating for older adapters.
 - Verify navigation, Esc cancellation, narrow layout and real Chromium
   new-window moves.
+- **Completed:** Unified existing-window and `New Window` destination rows with
+  shared alignment, selection marker, stable identity, source/active context,
+  cached tab/pinned metadata and responsive narrow-width columns (no fabricated
+  window titles; Chromium keeps `WINDOW <short id>` fallback labels). Picker
+  navigation supports `j`/`k`, arrows, `gg`/`G`, Home/End and picker-viewport
+  PageUp/PageDown while consuming overlay keys without touching list selection.
+  Live refresh preserves selected destination identity on window focus/pin/tab
+  changes, updates active/count metadata, and explicitly falls back with a
+  warning (or cancels) when the selected destination disappears instead of
+  silently retargeting. Single/bulk moves skip tabs already in the destination
+  and report the result clearly; sequential `MoveSequence` ordering, partial
+  failure selection semantics, duplicate Enter/pending guards, disconnect safety
+  and capability-gated `New Window` remain intact. Existing-window lookup and
+  picker targets use cached window metadata rather than full tab scans.
+  Added `tests/unit/move_picker_tests.blood`,
+  `tests/integration/tui_move_picker_mock_pty_smoke.py`,
+  `tests/bench/move_picker_bench_tests.blood`, updated existing move/PTY
+  expectations, and re-ran real Chromium single/multi-window and new-window
+  move suites. See `BUGS.md` BUG-037, `docs/SEARCH.md`,
+  `docs/CHROMIUM.md` and `docs/PERFORMANCE.md`.
 
 #### Milestone 8.8 — Performance baseline measurements (initial baseline recorded under original 8.7)
 
@@ -1186,6 +1208,12 @@ records an honest performance baseline for Milestone 9.
   tests, real Chromium PTY and metadata suites, and recorded 100/1000/5000-tab
   multi-window render/navigation/filter/sort measurements in
   `docs/PERFORMANCE.md`.
+- Milestone 8.7 move picker verified with `blood check`, `blood test`
+  (including `move_picker_tests.blood` and release move-picker benchmark),
+  `blood lint`, TUI/host builds, mock move-picker/navigation/window-section PTY
+  tests, real Chromium single/multi-window and new-window move suites, and
+  recorded 1/5/20/100-window and 100/1000/5000-tab opening/navigation/destination
+  switching/bulk-initiation measurements in `docs/PERFORMANCE.md`.
 - Licensing: MIT selected by maintainer, `LICENSE` added with exact
   copyright-holder placeholder, dependency/source/binary notice policy audited
   and documented; copyright-holder legal name confirmation still pending.
@@ -1207,13 +1235,13 @@ records an honest performance baseline for Milestone 9.
 - [x] Navigation improvements implemented and tested (8.4).
 - [x] Chronological sorting both directions implemented (8.5).
 - [x] Window separators implemented without breaking selectable rows (8.6).
-- [ ] Move window picker consistent and covered (8.7).
+- [x] Move window picker consistent and covered (8.7).
 - [x] Initial performance baseline recorded with repeatable commands/results
       (old 8.7; now 8.8 remaining redraw/broader scenarios).
 - [ ] Existing tab/multi-tab/visual/search/sort/metrics behavior preserved
       through remaining Milestone 8 changes.
 - [x] `blood check`, `blood test`, `blood lint`, builds and integration tests
-      pass for completed 8.1/8.2/8.3/8.4/8.5/8.6 work.
+      pass for completed 8.1/8.2/8.3/8.4/8.5/8.6/8.7 work.
 - [x] Git commit(s) created for completed work.
 
 ---
@@ -1808,13 +1836,14 @@ Milestone 8.1 (external discard/wake reliability), Milestone 8.2
 implementation (project foundations, modularization, open-source documentation,
 CI, versioning policy and licensing audit), Milestone 8.3 (selection lifecycle
 correctness), Milestone 8.4 (navigation improvements), Milestone 8.5
-(chronological sorting in both directions) and Milestone 8.6 (window sections)
-are complete. The MIT `LICENSE` still contains the explicit placeholder
+(chronological sorting in both directions), Milestone 8.6 (window sections) and
+Milestone 8.7 (move window picker consistency) are complete. The MIT `LICENSE`
+still contains the explicit placeholder
 `[COPYRIGHT HOLDER — MAINTAINER CONFIRMATION REQUIRED]` awaiting maintainer
 confirmation before the license is finalized.
 
-Next implement **Milestone 8.7 — Move window picker consistency**, then
-remaining performance-baseline/refactor observations in Milestone 8.8.
-Preserve all completed Milestone 1–7 behavior, including stabilized
-mock/Chromium operations, visual/multi-tab actions, search/sorting, navigation,
-window sections and honest resource monitoring.
+Next implement **Milestone 8.8 — Performance baseline measurements** for
+remaining redraw/broader scenarios, then continue to Milestone 9.
+Preserve all completed Milestone 1–7 and 8.1–8.7 behavior, including stabilized
+mock/Chromium operations, visual/multi-tab actions, move picker, search/sorting,
+navigation, window sections and honest resource monitoring.

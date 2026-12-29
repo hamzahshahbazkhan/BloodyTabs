@@ -26,6 +26,10 @@ safe asynchronous operations and minimal runtime overhead.
   window labels, visible/total tab counts, pinned count, `continued` markers
   under global sorts and text `ACTIVE` markers, while preserving global sorting
   and tab-only navigation.
+- **Move picker:** consistent aligned destination rows for existing windows and
+  `New Window`, active/count/pinned metadata, full keyboard navigation,
+  explicit unavailable-destination warnings, already-destination skip
+  reporting and sequential bulk moves that preserve failed selections.
 - **Visual selection and Space marks:** Vim-style `v` range selection with
   stable tab-ID tracking across sorting, filtering and tab replacement, plus
   direct visual actions and bulk close/pin/discard/move/reorder.
@@ -123,7 +127,7 @@ connects when the extension/native host connects.
 | `p` | Pin/unpin selected tab(s) |
 | `s` | Discard/sleep eligible selected tab(s) |
 | `w` | Wake discarded selected tab |
-| `m` | Open move-window picker (existing window or New Window) |
+| `m` | Open move-window picker (existing window or New Window; `j`/`k`/`gg`/`G`/Home/End/PageUp/PageDown navigate, Enter confirms, Esc cancels) |
 | `J`/`K` | Move tab/selection down/up in browser order |
 | `Space` | Toggle independent multi-selection mark |
 | `v` | Toggle visual selection mode; direct `x p s m u J/K` act on range |
@@ -182,6 +186,7 @@ blood build bloodytabs.host.main -o bloodytabs-host
 python3 tests/integration/protocol_compat_smoke.py
 python3 tests/integration/native_host_pipe_smoke.py ./bloodytabs-host
 python3 tests/integration/tui_mock_pty_smoke.py
+python3 tests/integration/tui_move_picker_mock_pty_smoke.py
 ```
 
 Real Chromium tests use temporary profiles and headless Chromium; they never

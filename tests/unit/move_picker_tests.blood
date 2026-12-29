@@ -1,0 +1,615 @@
+namespace bloodytabs
+
+priv fn mp_tab(
+    id: str,
+    window_id: str,
+    index: u64,
+    title: str,
+    pinned: bool,
+    active: bool,
+) -> Tab {
+    Tab {
+        id: id.clone()
+        browser_id: MOCK_BROWSER_ID
+        window_id: window_id.clone()
+        index: .Some(index)
+        title: .Some(title.clone())
+        url: .Some("https://mp.example/${id}")
+        domain: .Some("mp.example")
+        active: .Some(active)
+        pinned: .Some(pinned)
+        discarded: .Some(false)
+        audible: .Some(false)
+        loading: .Some(false)
+        last_accessed_ms: .Some(1_700_000_000_000u64 + index)
+    }
+}
+
+priv fn mp_state(move tabs: Vec<Tab>) -> AppState {
+    let state = AppState.new()
+    state.connected = true
+    state.connection_label = "connected"
+    state.browser_id = MOCK_BROWSER_ID
+    state.browser_label = MOCK_BROWSER_NAME
+    state.adapter_label = MOCK_ADAPTER_NAME
+    state.capabilities = .Some(Capabilities.full())
+    state.tabs = tabs
+    refresh_rows(mut state)
+    rebuild_visible(mut state)
+    state
+}
+
+priv fn mp_press(mut state: AppState, code: u32) -> tui.Action {
+    let ev = terminal.Event.Key { code, mods: 0u8, kind: terminal.KEY_PRESS }
+    handle_key(mut state, ev)
+}
+
+priv fn mp_press_shift(mut state: AppState, code: u32) -> tui.Action {
+    let ev = terminal.Event.Key { code, mods: terminal.MOD_SHIFT, kind: terminal.KEY_PRESS }
+    handle_key(mut state, ev)
+}
+
+priv fn mp_three_window_state() -> AppState {
+    let tabs: Vec<Tab> = Vec.with_capacity<Tab>(5u64)
+    tabs.push(mp_tab("src-a", "window-1", 0u64, "Source A", false, true))
+    tabs.push(mp_tab("src-b", "window-1", 1u64, "Source B", false, false))
+    tabs.push(mp_tab("dst-a", "window-2", 0u64, "Dest A", true, false))
+    tabs.push(mp_tab("dst-b", "window-2", 1u64, "Dest B", false, false))
+    tabs.push(mp_tab("dst-c", "window-3", 0u64, "Dest C", true, false))
+    mp_state(move tabs)
+}
+
+priv fn mp_window_ids(state: AppState) -> Vec<str> {
+    let ids: Vec<str> = Vec.with_capacity<str>(state.move_targets.len())
+    for target in state.move_targets {
+        ids.push(target.window_id.clone())
+    }
+    ids
+}
+
+priv fn mp_close_tab(mut state: AppState, tab_id: str) -> bool {
+    let event = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabClosed { tab_id: tab_id.clone() }
+    }
+    apply_envelope(mut state, move event)
+}
+
+priv fn mp_close_window(mut state: AppState, window_id: str) -> bool {
+    let ids: Vec<str> = Vec.with_capacity<str>(4u64)
+    for tab in state.tabs {
+        if tab.window_id == window_id {
+            ids.push(tab.id.clone())
+        }
+    }
+    for id in ids {
+        let _ = mp_close_tab(mut state, id)
+    }
+    true
+}
+
+test "move picker rows share consistent metadata and New Window identity" {
+    let state = mp_three_window_state()
+    assert mp_press(mut state, 'm') == .Redraw
+    assert state.move_open
+    assert state.move_targets.len() == 3u64
+    let t0 = state.move_targets[0u64]
+    assert !t0.is_new_window
+    assert t0.window_id == "window-2"
+    assert t0.label == "WINDOW 2"
+    assert t0.count_text == "2 tabs"
+    assert t0.pinned_text == "1 pinned"
+    assert t0.pinned_count == 1u64
+    assert t0.tab_count == 2u64
+    assert !t0.active
+    let t1 = state.move_targets[1u64]
+    assert t1.window_id == "window-3"
+    assert t1.label == "WINDOW 3"
+    assert t1.count_text == "1 tab"
+    assert t1.pinned_text == "1 pinned"
+    assert !t1.active
+    let tnew = state.move_targets[2u64]
+    assert tnew.is_new_window
+    assert tnew.window_id == ""
+    assert tnew.label.contains("New Window")
+    assert tnew.count_text == ""
+    assert tnew.pinned_text == ""
+    assert tnew.tab_count == 0u64
+    assert tnew.pinned_count == 0u64
+    assert !tnew.active
+    for target in state.move_targets {
+        if !target.is_new_window {
+            assert target.window_id.len() > 0u64
+            assert target.window_id != tnew.window_id
+        }
+    }
+    // Focus a destination: active marker updates without changing identity.
+    let focus = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .WindowFocused { window_id: "window-3" }
+    }
+    assert apply_envelope(mut state, move focus)
+    assert state.move_targets[0u64].window_id == "window-2"
+    assert !state.move_targets[0u64].active
+    assert state.move_targets[1u64].active
+    assert state.move_selected == 0u64
+
+    let app = tui.TestApp.new<Msg>(100u16, 30u16)
+    let _ = app.draw { mut v => draw(mut v, state) }
+    assert app.contains("MOVE 1 TAB TO")
+    assert app.contains("FROM WINDOW 1")
+    assert app.contains("WINDOW 2")
+    assert app.contains("2 tabs")
+    assert app.contains("1 pinned")
+    assert app.contains("WINDOW 3")
+    assert app.contains("ACTIVE")
+    assert app.contains("New Window")
+    assert tui.lint_layout(app.rt.view.decl, app.rt.laid).len() == 0u64
+
+    // Narrow layout degrades columns while keeping labels/navigation readable.
+    let narrow = tui.TestApp.new<Msg>(44u16, 18u16)
+    let _ = narrow.draw { mut v => draw(mut v, state) }
+    assert narrow.contains("MOVE 1 TAB TO")
+    assert narrow.contains("FROM WINDOW 1")
+    assert narrow.contains("WINDOW 2")
+    assert narrow.contains("New Window")
+    assert tui.lint_layout(narrow.rt.view.decl, narrow.rt.laid).len() == 0u64
+    let tiny = tui.TestApp.new<Msg>(28u16, 12u16)
+    let _ = tiny.draw { mut v => draw(mut v, state) }
+    assert tiny.contains("MOVE")
+    assert tiny.contains("WINDOW")
+    assert tui.lint_layout(tiny.rt.view.decl, tiny.rt.laid).len() == 0u64
+}
+
+test "move picker supports full navigation keys prefix cancel and isolation" {
+    let tabs: Vec<Tab> = Vec.with_capacity<Tab>(25u64)
+    tabs.push(mp_tab("src", "window-1", 0u64, "Source", false, true))
+    for i in 1..25u64 {
+        let id = "dest-"
+        std.text.push_u64(mut id, i)
+        let window = "window-"
+        std.text.push_u64(mut window, i + 1u64)
+        tabs.push(mp_tab(id, window, 0u64, "Dest", false, false))
+    }
+    let state = mp_state(move tabs)
+    set_terminal_rows(mut state, 12u16)
+    state.marked.push("src")
+    let selected_id = state.selected_id.clone()
+    assert mp_press(mut state, 'm') == .Redraw
+    assert state.move_open
+    assert state.move_targets.len() == 25u64
+    assert state.move_selected == 0u64
+    assert mp_press(mut state, 'j') == .Redraw
+    assert state.move_selected == 1u64
+    assert mp_press(mut state, terminal.KEY_DOWN) == .Redraw
+    assert state.move_selected == 2u64
+    assert mp_press(mut state, 'k') == .Redraw
+    assert state.move_selected == 1u64
+    assert mp_press(mut state, terminal.KEY_UP) == .Redraw
+    assert state.move_selected == 0u64
+    assert mp_press(mut state, terminal.KEY_UP) == .None
+    assert mp_press(mut state, terminal.KEY_END) == .Redraw
+    assert state.move_selected == 24u64
+    assert mp_press(mut state, terminal.KEY_END) == .None
+    assert mp_press(mut state, terminal.KEY_HOME) == .Redraw
+    assert state.move_selected == 0u64
+    assert mp_press(mut state, terminal.KEY_HOME) == .None
+
+    // gg / G and g-prefix cancellation without leaving the picker.
+    assert mp_press(mut state, 'j') == .Redraw
+    assert state.move_selected == 1u64
+    assert mp_press(mut state, 'g') == .None
+    assert state.g_prefix
+    assert mp_press(mut state, 'g') == .Redraw
+    assert state.move_selected == 0u64
+    assert !state.g_prefix
+    assert mp_press(mut state, 'j') == .Redraw
+    assert mp_press(mut state, 'g') == .None
+    assert mp_press(mut state, terminal.KEY_ESCAPE) == .None
+    assert !state.g_prefix
+    assert state.move_open
+    assert state.move_selected == 1u64
+    assert mp_press_shift(mut state, 'G') == .Redraw
+    assert state.move_selected == 24u64
+    assert mp_press(mut state, 'g') == .None
+    assert mp_press_shift(mut state, 'G') == .None
+    assert !state.g_prefix
+    assert state.move_selected == 24u64
+    assert mp_press_shift(mut state, 'G') == .None
+    assert state.move_selected == 24u64
+
+    // Page navigation derives visible picker rows, not a fixed count.
+    assert mp_press(mut state, terminal.KEY_HOME) == .Redraw
+    let layout = move_overlay_layout(state, 12u64)
+    let step = if layout.list_rows > 1u64 { layout.list_rows - 1u64 } else { 1u64 }
+    assert mp_press(mut state, terminal.KEY_PAGE_DOWN) == .Redraw
+    assert state.move_selected == step
+    assert mp_press(mut state, terminal.KEY_PAGE_DOWN) == .Redraw
+    assert state.move_selected == std.num.min<u64>(step * 2u64, 24u64)
+    assert mp_press(mut state, terminal.KEY_PAGE_UP) == .Redraw
+    assert state.move_selected == step
+
+    // Picker keys never leak to underlying actions or selection.
+    assert mp_press(mut state, 'x') == .None
+    assert mp_press(mut state, 'p') == .None
+    assert mp_press(mut state, 'v') == .None
+    assert mp_press(mut state, ' ') == .None
+    assert state.move_open
+    assert state.selected_id == selected_id
+    assert state.marked == ["src"]
+    assert state.outbound.len() == 0u64
+    assert state.pending.len() == 0u64
+    assert mp_press(mut state, terminal.KEY_ESCAPE) == .Redraw
+    assert !state.move_open
+    assert state.marked == ["src"]
+}
+
+test "move picker refreshes counts pinned active markers and new windows while open" {
+    let state = mp_state(move {
+        let tabs: Vec<Tab> = Vec.with_capacity<Tab>(6u64)
+        tabs.push(mp_tab("s1", "window-1", 0u64, "Source 1", false, true))
+        tabs.push(mp_tab("s2", "window-1", 1u64, "Source 2", false, false))
+        tabs.push(mp_tab("d1", "window-2", 0u64, "Dest 1", false, false))
+        tabs.push(mp_tab("d2", "window-2", 1u64, "Dest 2", false, false))
+        tabs.push(mp_tab("e1", "window-3", 0u64, "Dest 3", false, false))
+        tabs.push(mp_tab("f1", "window-4", 0u64, "Dest 4", false, false))
+        tabs
+    })
+    assert mp_press(mut state, 'm') == .Redraw
+    assert state.move_targets.len() == 4u64
+    assert state.move_targets[0u64].window_id == "window-2"
+    assert state.move_targets[0u64].count_text == "2 tabs"
+    assert state.move_targets[0u64].pinned_text == ""
+    assert state.status_message.contains("Choose destination")
+
+    // Focus change updates target active marker while preserving selection.
+    let focus = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .WindowFocused { window_id: "window-3" }
+    }
+    assert apply_envelope(mut state, move focus)
+    assert state.move_selected == 0u64
+    assert state.move_targets[1u64].window_id == "window-3"
+    assert state.move_targets[1u64].active
+    assert !state.move_targets[0u64].active
+
+    // Pin change updates pinned metadata live.
+    let pinned = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabPinned { tab_id: "d1", pinned: true }
+    }
+    assert apply_envelope(mut state, move pinned)
+    assert state.move_targets[0u64].pinned_count == 1u64
+    assert state.move_targets[0u64].pinned_text == "1 pinned"
+
+    // Tab closure updates tab count.
+    assert mp_close_tab(mut state, "d2")
+    assert state.move_targets[0u64].count_text == "1 tab"
+    assert state.move_targets[0u64].pinned_text == "1 pinned"
+    assert state.move_selected == 0u64
+
+    // New window creation while picker open adds a destination without
+    // changing the selected destination identity.
+    state.move_selected = 1u64
+    let created = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabCreated { tab: mp_tab("g1", "window-5", 0u64, "New Window Tab", false, false) }
+    }
+    assert apply_envelope(mut state, move created)
+    assert state.move_open
+    assert state.move_targets.len() == 5u64
+    assert state.move_targets[state.move_selected].window_id == "window-3"
+    assert state.move_targets[3u64].window_id == "window-5"
+    assert state.move_targets[3u64].count_text == "1 tab"
+}
+
+test "selected destination disappearance falls back explicitly and never silently misroutes" {
+    let state = mp_three_window_state()
+    assert mp_press(mut state, 'm') == .Redraw
+    assert mp_window_ids(state) == ["window-2", "window-3", ""]
+    assert mp_press(mut state, 'j') == .Redraw
+    assert state.move_selected == 1u64
+    assert state.move_targets[1u64].window_id == "window-3"
+
+    // Selected destination (window-3) disappears. The nearest remaining real
+    // window is selected explicitly, not New Window.
+    assert mp_close_window(mut state, "window-3")
+    assert state.move_open
+    assert state.status_kind == .Warning
+    assert state.status_message.contains("Destination unavailable")
+    assert state.move_targets[state.move_selected].window_id == "window-2"
+    assert !state.move_targets[state.move_selected].is_new_window
+
+    // The surviving real window is already selected; remove it and only New
+    // Window remains, explicitly selected with a warning rather than invented.
+    assert state.move_selected == 0u64
+    assert state.move_targets[state.move_selected].window_id == "window-2"
+    assert mp_close_window(mut state, "window-2")
+    assert state.move_open
+    assert state.move_targets.len() == 1u64
+    assert state.move_targets[state.move_selected].is_new_window
+    assert state.move_targets[state.move_selected].window_id == ""
+    assert state.status_message.contains("Destination unavailable")
+    assert state.status_message.contains("New Window")
+    assert state.outbound.len() == 0u64
+    assert state.pending.len() == 0u64
+
+    // A non-selected window disappearing keeps the selected target identity.
+    let fresh = mp_three_window_state()
+    assert mp_press(mut fresh, 'm') == .Redraw
+    assert mp_press(mut fresh, 'j') == .Redraw // select window-3
+    let kept_window = fresh.move_targets[fresh.move_selected].window_id.clone()
+    assert mp_close_window(mut fresh, "window-2")
+    assert fresh.move_targets[fresh.move_selected].window_id == kept_window
+    assert fresh.move_targets.len() == 2u64
+}
+
+test "single-window empty and unsupported new-window picker cases" {
+    let one_tabs: Vec<Tab> = Vec.with_capacity<Tab>(1u64)
+    one_tabs.push(mp_tab("only", "window-1", 0u64, "Only", false, true))
+    let one = mp_state(move one_tabs)
+    assert mp_press(mut one, 'm') == .Redraw
+    assert one.move_open
+    assert one.move_targets.len() == 1u64
+    assert one.move_targets[0u64].is_new_window
+    assert one.move_targets[0u64].label.contains("New Window")
+    assert mp_press(mut one, terminal.KEY_ESCAPE) == .Redraw
+
+    let caps = Capabilities.full()
+    caps.move_tab_to_new_window = false
+    let no_new_tabs: Vec<Tab> = Vec.with_capacity<Tab>(1u64)
+    no_new_tabs.push(mp_tab("only", "window-1", 0u64, "Only", false, true))
+    let no_new = mp_state(move no_new_tabs)
+    no_new.capabilities = .Some(caps)
+    assert mp_press(mut no_new, 'm') == .Redraw
+    assert !no_new.move_open
+    assert no_new.status_kind == .Error
+    assert no_new.status_message.contains("No destination windows available")
+
+    let two_tabs: Vec<Tab> = Vec.with_capacity<Tab>(2u64)
+    two_tabs.push(mp_tab("a", "window-1", 0u64, "A", false, true))
+    two_tabs.push(mp_tab("b", "window-2", 0u64, "B", false, false))
+    let two = mp_state(move two_tabs)
+    let caps2 = Capabilities.full()
+    caps2.move_tab_to_new_window = false
+    two.capabilities = .Some(caps2)
+    assert mp_press(mut two, 'm') == .Redraw
+    assert two.move_open
+    assert two.move_targets.len() == 1u64
+    assert two.move_targets[0u64].window_id == "window-2"
+    assert !two.move_targets[0u64].is_new_window
+
+    let empty = AppState.new()
+    empty.connected = true
+    empty.capabilities = .Some(Capabilities.full())
+    assert mp_press(mut empty, 'm') == .Redraw
+    assert !empty.move_open
+    assert empty.status_message.contains("No tab selected")
+}
+
+test "single and bulk moves skip tabs already in destination and report it" {
+    // Direct single-tab skip.
+    let tabs: Vec<Tab> = Vec.with_capacity<Tab>(2u64)
+    tabs.push(mp_tab("a", "window-1", 0u64, "A", false, true))
+    tabs.push(mp_tab("b", "window-2", 0u64, "B", false, false))
+    let single = mp_state(move tabs)
+    single.marked.push("b")
+    assert dispatch_move_tabs_existing(mut single, ["b"], "window-2")
+    assert single.status_kind == .Warning
+    assert single.status_message.contains("Move skipped")
+    assert single.status_message.contains("already in WINDOW 2")
+    assert single.pending.len() == 0u64
+    assert single.outbound.len() == 0u64
+    assert single.marked == ["b"]
+
+    // All-already-destination multi selection skips cleanly and preserves marks.
+    let t = ops_connected_transport()
+    let all_skip = ops_standard_state(mut t)
+    all_skip.marked.push("tab-9")
+    all_skip.marked.push("tab-10")
+    assert dispatch_move_tabs_existing(
+        mut all_skip,
+        all_skip.marked.clone(),
+        MOCK_WINDOW_SECONDARY,
+    )
+    assert all_skip.move_sequences.len() == 0u64
+    assert all_skip.pending.len() == 0u64
+    assert all_skip.outbound.len() == 0u64
+    assert all_skip.status_kind == .Warning
+    assert all_skip.status_message == "Moved 0 of 2 tabs · 2 skipped"
+    assert all_skip.marked == ["tab-9", "tab-10"]
+
+    // Picker bulk selection spanning windows: tab3 moves to window-2 while
+    // tab9 already in window-2 is skipped and retained for inspection.
+    let t2 = ops_connected_transport()
+    let mixed = ops_standard_state(mut t2)
+    mixed.marked.push("tab-3")
+    mixed.marked.push("tab-9")
+    assert mp_press(mut mixed, 'm') == .Redraw
+    assert mixed.move_open
+    assert mixed.move_source_window == MOCK_WINDOW_PRIMARY
+    assert mixed.move_targets[0u64].window_id == MOCK_WINDOW_SECONDARY
+    assert mp_press(mut mixed, terminal.KEY_ENTER) == .Redraw
+    assert !mixed.move_open
+    assert mixed.move_sequences.len() == 1u64
+    assert mixed.outbound.len() == 1u64
+    ops_run_until_idle(mut mixed, mut t2)
+    assert mixed.move_sequences.len() == 0u64
+    assert mixed.status_kind == .Warning
+    assert mixed.status_message == "Moved 1 of 2 tabs · 1 skipped"
+    assert mixed.marked == ["tab-9"]
+    let i3 = match find_tab_index(mixed, "tab-3") { .Some(i) => i, .None => 0u64 }
+    assert mixed.tabs[i3].window_id == MOCK_WINDOW_SECONDARY
+    mp_assert_sections_consistent(mixed)
+}
+
+priv fn mp_assert_sections_consistent(state: AppState) {
+    assert state.display_rows.len() == state.visible.len() + state.window_sections.len()
+}
+
+test "move picker success partial failure total failure and duplicate confirmation" {
+    // Successful bulk move updates headers and consumes both marks.
+    let t = ops_connected_transport()
+    let ok = ops_standard_state(mut t)
+    ok.marked.push("tab-3")
+    ok.marked.push("tab-4")
+    assert mp_press(mut ok, 'm') == .Redraw
+    assert mp_press(mut ok, terminal.KEY_ENTER) == .Redraw
+    assert ok.outbound.len() == 1u64
+    assert mp_press(mut ok, terminal.KEY_ENTER) == .None
+    assert ok.outbound.len() == 1u64
+    assert mp_press(mut ok, 'm') == .Redraw
+    assert !ok.move_open
+    assert ok.status_message.contains("already pending")
+    ops_run_until_idle(mut ok, mut t)
+    assert ok.status_message == "Moved 2 tabs"
+    assert ok.marked.len() == 0u64
+    assert ok.window_sections.len() == 2u64
+    let w1_before = match ok.window_sections[0u64].window_id { id => id }
+    assert ok.window_sections[0u64].total_tabs == 6u64
+    assert ok.window_sections[1u64].total_tabs == 6u64
+    assert w1_before == MOCK_WINDOW_PRIMARY
+    assert ok.display_rows.len() == ok.visible.len() + ok.window_sections.len()
+
+    // Partial failure preserves failed mark and updates headers accurately.
+    let partial_t = MockTransport.new(MockOptions {
+        fail_tab_ids: ["tab-4"]
+        ..MockOptions.standard()
+    })
+    let _ = partial_t.connect()
+    let partial = ops_standard_state(mut partial_t)
+    partial.marked.push("tab-3")
+    partial.marked.push("tab-4")
+    assert mp_press(mut partial, 'm') == .Redraw
+    assert mp_press(mut partial, terminal.KEY_ENTER) == .Redraw
+    ops_run_until_idle(mut partial, mut partial_t)
+    assert partial.status_kind == .Error
+    assert partial.status_message.contains("Moved 1 of 2 tabs")
+    assert partial.status_message.contains("1 failed")
+    assert partial.marked == ["tab-4"]
+    assert partial.window_sections[0u64].total_tabs == 7u64
+    assert partial.window_sections[1u64].total_tabs == 5u64
+
+    // Total failure preserves both marks and leaves section counts unchanged.
+    let total_t = MockTransport.new(MockOptions {
+        fail_tab_ids: ["tab-3", "tab-4"]
+        ..MockOptions.standard()
+    })
+    let _ = total_t.connect()
+    let total = ops_standard_state(mut total_t)
+    total.marked.push("tab-3")
+    total.marked.push("tab-4")
+    assert mp_press(mut total, 'm') == .Redraw
+    assert mp_press(mut total, terminal.KEY_ENTER) == .Redraw
+    ops_run_until_idle(mut total, mut total_t)
+    assert total.status_kind == .Error
+    assert total.status_message.contains("Moved 0 of 2 tabs")
+    assert total.marked == ["tab-3", "tab-4"]
+    assert total.window_sections[0u64].total_tabs == 8u64
+    assert total.window_sections[1u64].total_tabs == 4u64
+}
+
+test "single tab picker move to new window keeps cursor and updates sections" {
+    let t = ops_connected_transport()
+    let state = ops_standard_state(mut t)
+    assert select_row(mut state, 2u64) // tab-3
+    assert state.selected_id == "tab-3"
+    assert mp_press(mut state, 'm') == .Redraw
+    assert mp_press_shift(mut state, 'G') == .Redraw
+    assert state.move_targets[state.move_selected].is_new_window
+    assert mp_press(mut state, terminal.KEY_ENTER) == .Redraw
+    assert !state.move_open
+    assert mp_press(mut state, terminal.KEY_ENTER) == .None
+    ops_run_until_idle(mut state, mut t)
+    assert state.status_message == "Moved to new window Hacker News"
+    assert state.selected_id == "tab-3"
+    assert state.window_sections.len() == 3u64
+    let i3 = match find_tab_index(state, "tab-3") { .Some(i) => i, .None => 0u64 }
+    assert state.tabs[i3].window_id == "window-3"
+    // New section has one tab and count updates.
+    let mut_section = 0u64
+    for s in 0..state.window_sections.len() {
+        if state.window_sections[s].window_id == "window-3" {
+            assert state.window_sections[s].total_tabs == 1u64
+            assert state.window_sections[s].count_text == "1 tab"
+            mut_section += 1u64
+        }
+    }
+    assert mut_section == 1u64
+}
+
+test "picker sequence disconnect preserves partial outcome selection and headers" {
+    let t = ops_connected_transport()
+    let state = ops_standard_state(mut t)
+    state.marked.push("tab-3")
+    state.marked.push("tab-4")
+    assert mp_press(mut state, 'm') == .Redraw
+    assert mp_press(mut state, terminal.KEY_ENTER) == .Redraw
+    let first_req = state.outbound[0u64].request_id ?? 0u64
+    let moved_first = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabMoved { tab_id: "tab-3", window_id: MOCK_WINDOW_SECONDARY, index: 4u64 }
+    }
+    assert apply_envelope(mut state, move moved_first)
+    let response = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .CommandResponse { ok: true, message: .None }
+        request_id: .Some(first_req)
+    }
+    assert apply_envelope(mut state, move response)
+    assert state.pending.len() == 1u64
+    assert state.pending[0u64].tab_id == "tab-4"
+    assert mark_adapter_disconnected(mut state)
+    assert state.pending.len() == 0u64
+    assert state.move_sequences.len() == 0u64
+    assert state.marked == ["tab-4"]
+    assert state.status_kind == .Error
+    assert state.status_message.contains("Moved 1 of 2 tabs")
+    assert state.status_message.contains("1 failed")
+    assert state.status_message.contains("browser disconnected")
+    let i3 = match find_tab_index(state, "tab-3") { .Some(i) => i, .None => 0u64 }
+    assert state.tabs[i3].window_id == MOCK_WINDOW_SECONDARY
+    assert state.window_sections[0u64].total_tabs == 7u64
+    assert state.window_sections[1u64].total_tabs == 5u64
+}
+
+test "large 5000-tab multi-window state opens and navigates picker using cached metadata" {
+    let tabs: Vec<Tab> = Vec.with_capacity<Tab>(5000u64)
+    for i in 0..5000u64 {
+        let id = "mp-large-"
+        std.text.push_u64(mut id, i)
+        let title = "Large Move Tab "
+        std.text.push_u64(mut title, i)
+        let window_index = i % 20u64
+        let window = "window-"
+        std.text.push_u64(mut window, window_index + 1u64)
+        tabs.push(mp_tab(id, window, i / 20u64, title, i % 13u64 == 0u64, i == 0u64))
+    }
+    let state = mp_state(move tabs)
+    let selected_id = state.selected_id.clone()
+    let visible_before = state.visible.clone()
+    let sections_before = state.window_sections.len()
+    assert mp_press(mut state, 'm') == .Redraw
+    assert state.move_open
+    assert state.move_targets.len() == 20u64
+    assert state.move_source_window == "window-1"
+    assert state.move_targets[0u64].window_id == "window-2"
+    assert state.move_targets[0u64].tab_count == 250u64
+    assert state.move_targets[0u64].count_text == "250 tabs"
+    assert state.move_targets[19u64].is_new_window
+    assert state.selected_id == selected_id
+    assert state.visible == visible_before
+    assert state.window_sections.len() == sections_before
+    assert mp_press(mut state, terminal.KEY_END) == .Redraw
+    assert state.move_targets[state.move_selected].is_new_window
+    assert mp_press(mut state, 'g') == .None
+    assert mp_press(mut state, 'g') == .Redraw
+    assert state.move_targets[state.move_selected].window_id == "window-2"
+    assert mp_press(mut state, terminal.KEY_END) == .Redraw
+    assert mp_press(mut state, terminal.KEY_PAGE_UP) == .Redraw
+    let app = tui.TestApp.new<Msg>(100u16, 30u16)
+    let _ = app.draw { mut v => draw(mut v, state) }
+    assert app.contains("New Window")
+    assert app.contains("WINDOW")
+    assert tui.lint_layout(app.rt.view.decl, app.rt.laid).len() == 0u64
+}

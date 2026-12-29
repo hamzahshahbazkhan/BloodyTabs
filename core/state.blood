@@ -617,7 +617,7 @@ priv fn update_tabs_label(mut state: AppState) {
     state.tabs_label = label
 }
 
-priv fn effective_active_window_id(state: AppState) -> str {
+pub fn active_window_id(state: AppState) -> str {
     match state.focused_window {
         .Some(window_id) => {
             if state.window_order.contains(window_id) {
@@ -678,7 +678,7 @@ pub fn rebuild_window_view(mut state: AppState) {
     for _ in 0..window_count {
         seen_window.push(false)
     }
-    let active_window = effective_active_window_id(state)
+    let active_window = active_window_id(state)
     let slot = 0u64
     while slot < state.visible.len() {
         let first_tab = state.visible[slot]
@@ -729,7 +729,7 @@ pub fn rebuild_window_view(mut state: AppState) {
 }
 
 pub fn refresh_window_section_activity(mut state: AppState) {
-    let active_window = effective_active_window_id(state)
+    let active_window = active_window_id(state)
     for section in mut state.window_sections {
         section.active = active_window.len() > 0u64 && section.window_id == active_window
     }

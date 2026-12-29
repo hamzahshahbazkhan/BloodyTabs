@@ -22,6 +22,7 @@ python3 tests/integration/native_host_pipe_smoke.py ./bloodytabs-host
 python3 tests/integration/tui_mock_pty_smoke.py
 python3 tests/integration/tui_navigation_mock_pty_smoke.py
 python3 tests/integration/tui_window_sections_mock_pty_smoke.py
+python3 tests/integration/tui_move_picker_mock_pty_smoke.py
 ```
 
 CI also runs `scripts/check-version.sh --toolchain "$BLOOD_VERSION"`, both
@@ -39,6 +40,7 @@ Chromium tests remain local/manual checks as described later in this guide.
 | `tests/unit/window_sections_tests.blood` | Window headers/counts/active markers, global-sort continuation, filtered/event updates, navigation and responsive rendering |
 | `tests/unit/operations_tests.blood` | Async commands, bulk operations, overlays, protocol confirmations |
 | `tests/unit/move_operations_tests.blood` | Bulk move/reorder, visual actions, move sequences |
+| `tests/unit/move_picker_tests.blood` | Move picker presentation/navigation, destination refresh/fallback, skips, bulk lifecycle, disconnect and 5000-tab cases |
 | `tests/unit/stabilization_tests.blood` | Visual mode, discard/wake, layout and lifecycle regressions |
 | `tests/unit/reconciliation_tests.blood` | Replacement/out-of-order events, snapshots, restore confirmation |
 | `tests/unit/metrics_tests.blood` | CPU deltas, metric freshness/units, `/proc` parsers, mock metrics, dashboard/sorting |
@@ -53,6 +55,7 @@ Benchmarks live in `tests/bench/`:
 blood test --release -k "search and sorting latency" --show-output
 blood test --release -k "chronological sorting latency" --show-output
 blood test --release -k "window sections rendering" --show-output
+blood test --release -k "move picker opening" --show-output
 blood test --release -k "snapshot and event" --show-output
 blood test --release -k "navigation latency" --show-output
 ```

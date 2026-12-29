@@ -174,6 +174,43 @@ order and the selected sort mode breaks equal-score ties.
   tabs/filter/sort/window membership change. Rendering walks only the visible
   display slice rather than rescanning all tabs per row or per frame.
 
+## Move picker
+
+- Pressing `m` opens the destination picker for the effective selection
+  (visual range, Space marks or current tab). Existing destination windows and
+  `New Window` use the same aligned row layout, selection marker, row height
+  and spacing: stable `WINDOW <short id>` label (never a fabricated title),
+  optional `ACTIVE` marker, cached tab count and pinned count. `New Window` has
+  a distinct stable identity and is shown only when the connected adapter
+  advertises `move_tab_to_new_window`; already-selected destinations (the
+  source window) are not offered. Narrow terminals drop secondary columns
+  while keeping labels, selection and `New Window` readable.
+- Header/source context names the source window and selected tab count, with
+  `ACTIVE` when the source is the active window. Existing targets come from
+  cached `window_order`/window metadata rather than scanning all tabs per
+  keypress; row rendering walks only the visible picker slice. Opening and
+  bulk initiation resolve stable selected IDs once; navigation and destination
+  switching perform no tab/window cache rebuilds or browser I/O.
+- `j`/`k`, arrows, `gg`/`G`, Home/End and PageUp/PageDown navigate picker rows;
+  PageUp/PageDown use the picker viewport with overlap. Enter confirms once,
+  Esc cancels without changing selection, and `q` retains its quit behavior;
+  picker keys never leak to underlying list actions. Rapid repeated Enter cannot
+  dispatch twice because the picker closes on confirm and in-flight pending state
+  guards duplicate sequences.
+- While the picker is open, browser focus, pin, tab move/creation/closure and
+  snapshot events refresh target labels/counts/active markers while preserving
+  the selected destination's stable identity. If the selected destination
+  disappears, the picker explicitly warns and selects the nearest surviving
+  real destination (or `New Window` when no real destination remains); if no
+  destination exists it cancels. It never silently retargets Enter. Tabs
+  already in the chosen destination are skipped and reported instead of sent.
+- Single and bulk moves execute sequentially through the existing
+  `MoveSequence` flow: stable IDs preserve physical relative order, moving to
+  a new window creates it once and appends the remaining tabs, partial/total
+  failures preserve failed selections per the selection lifecycle, disconnect
+  and late responses are handled safely, and reports show moved/skipped/failed
+  counts. Bulk moves are sequential, not falsely atomic.
+
 ## Navigation and presentation
 
 - `j`/Down and `k`/Up move exactly one visible row in the current filtered
@@ -201,8 +238,9 @@ order and the selected sort mode breaks equal-score ties.
 - `Esc` clears an active filter first, then multi-selection, and quits only
   when there is nothing left to cancel. Overlays (help, move picker, bulk close
   confirmation, search editing) consume their own keys before normal tab
-  actions; the move picker supports PageUp/PageDown/Home/End without touching
-  the list cursor.
+  actions; the move picker supports `j`/`k`, arrows, `gg`/`G`,
+  Home/End and picker-viewport PageUp/PageDown without touching the list cursor
+  or selection.
 - The summary shows `TABS N of M tabs`, the active `SORT` mode, window count,
   selection count, source, and link state.
 - Rows show cursor (`▸`), marker, pinned `★`, index, title, domain (wide),
@@ -276,4 +314,5 @@ results live in `docs/PERFORMANCE.md`. Run:
 ```sh
 blood test --release -k "search and sorting latency" --show-output
 blood test --release -k "chronological sorting latency" --show-output
+blood test --release -k "move picker opening" --show-output
 ```

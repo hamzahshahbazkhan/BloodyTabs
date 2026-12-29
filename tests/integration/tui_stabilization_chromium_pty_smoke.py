@@ -380,7 +380,7 @@ def main():
         search_select("TUI Delta")
         wait_until(lambda _t: "TUI Delta" in selected_line(), "TUI Delta selected")
         send(b"m")
-        wait_for("Move tab to window")
+        wait_for("MOVE 1 TAB TO")
         wait_for("New Window")
         send(b"\r")
         wait_for("Moved to new window TUI Delta")

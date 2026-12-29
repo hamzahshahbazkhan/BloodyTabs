@@ -681,6 +681,7 @@ pub fn apply_envelope(mut state: AppState, move envelope: Envelope) -> bool {
             refresh_rows(mut state)
             rebuild_visible(mut state)
             confirm_events(mut state)
+            refresh_move_targets(mut state)
             true
         }
         .TabDiscarded { tab_id, discarded } => {
@@ -702,6 +703,7 @@ pub fn apply_envelope(mut state: AppState, move envelope: Envelope) -> bool {
         .WindowFocused { window_id } => {
             state.focused_window = .Some(window_id)
             refresh_window_section_activity(mut state)
+            refresh_move_targets(mut state)
             true
         }
         .MetricsUpdated { tab_id, metrics } => {

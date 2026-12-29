@@ -26,11 +26,22 @@ pub struct MoveSequence {
     pub visual_session: u64
 }
 
+@derive(Copy, Eq, Show)
+pub struct MoveOverlayLayout {
+    pub panel_h: u16,
+    pub content_rows: u64,
+    pub list_rows: u64,
+}
+
 @derive(Eq, Show)
 pub struct MoveTarget {
     pub window_id: str
     pub label: str
+    pub count_text: str
+    pub pinned_text: str
     pub tab_count: u64,
+    pub pinned_count: u64,
+    pub active: bool,
     pub is_new_window: bool,
 }
 
@@ -123,23 +134,31 @@ pub fn has_active_move_sequence(state: AppState) -> bool {
     state.move_sequences.len() > 0u64
 }
 
-priv fn state_has_window(state: AppState, window_id: str) -> bool {
-    for tab in state.tabs {
-        if tab.window_id == window_id {
-            return true
+priv fn find_window_rank(state: AppState, window_id: str) -> Option<u64> {
+    for rank in 0..state.window_order.len() {
+        if state.window_order[rank] == window_id {
+            return .Some(rank)
         }
     }
-    false
+    .None
+}
+
+priv fn state_has_window(state: AppState, window_id: str) -> bool {
+    match find_window_rank(state, window_id) {
+        .Some(_) => true
+        .None => false
+    }
 }
 
 priv fn count_tabs_in_window(state: AppState, window_id: str) -> u64 {
-    let count = 0u64
-    for tab in state.tabs {
-        if tab.window_id == window_id {
-            count += 1u64
+    match find_window_rank(state, window_id) {
+        .Some(rank) => if rank < state.window_tab_counts.len() {
+            state.window_tab_counts[rank]
+        } else {
+            0u64
         }
+        .None => 0u64
     }
-    count
 }
 
 priv fn compare_selection_physical(
@@ -660,6 +679,17 @@ pub fn dispatch_move_tabs_existing(mut state: AppState, ids: Vec<str>, window_id
         return true
     }
     if ids.len() == 1u64 {
+        match find_tab_index(state, ids[0u64]) {
+            .Some(tab_index) => {
+                if state.tabs[tab_index].window_id == window_id {
+                    let window_label = "WINDOW "
+                    window_label.push(short_window_id(window_id))
+                    set_status(mut state, .Warning, "Move skipped: tab is already in ${window_label}")
+                    return true
+                }
+            }
+            .None => ()
+        }
         let dest_count = count_tabs_in_window(state, window_id)
         return dispatch_move(mut state, ids[0u64].clone(), window_id, dest_count)
     }
@@ -782,78 +812,80 @@ pub fn dispatch_reorder_selection(mut state: AppState, delta: i64) -> bool {
     start_move_sequence(mut state, .Reorder, selected, "", delta)
 }
 
-priv fn window_display_title(state: AppState, window_id: str) -> str {
-    let first = "Untitled"
-    let found = false
-    for i in 0..state.tabs.len() {
-        let tab = state.tabs[i]
-        if tab.window_id != window_id {
-            continue
-        }
-        let title = if i < state.rows.len() { state.rows[i].title.clone() } else { "Untitled" }
-        if !found {
-            first = title.clone()
-            found = true
-        }
-        if tab.active == .Some(true) {
-            return title
-        }
+priv fn format_target_count(count: u64) -> str {
+    let text = ""
+    std.text.push_u64(mut text, count)
+    if count == 1u64 {
+        text.push(" tab")
+    } else {
+        text.push(" tabs")
     }
-    first
+    text
 }
 
-priv fn format_window_label(window_id: str, count: u64, title: str) -> str {
-    let short = short_window_id(window_id)
-    let label = "Window ${short} · "
-    std.text.push_u64(mut label, count)
-    if count == 1u64 {
-        label.push(" tab · ")
-    } else {
-        label.push(" tabs · ")
-    }
-    label.push(title)
-    label
+priv fn format_target_pinned(count: u64) -> str {
+    let text = ""
+    std.text.push_u64(mut text, count)
+    text.push(" pinned")
+    text
 }
 
 pub fn build_move_targets(state: AppState, source_window: str) -> Vec<MoveTarget> {
-    let targets: Vec<MoveTarget> = Vec.with_capacity(4u64)
-    for i in 0..state.tabs.len() {
-        let tab = state.tabs[i]
-        if tab.window_id == source_window {
+    let targets: Vec<MoveTarget> = Vec.with_capacity(state.window_order.len() + 1u64)
+    let active_window = active_window_id(state)
+    for rank in 0..state.window_order.len() {
+        let window_id = state.window_order[rank]
+        if window_id == source_window {
             continue
         }
-        let found = 0u64
-        let is_new = true
-        for j in 0..targets.len() {
-            if targets[j].window_id == tab.window_id {
-                found = j
-                is_new = false
-            }
-        }
-        if is_new {
-            targets.push(MoveTarget {
-                window_id: tab.window_id.clone()
-                label: ""
-                tab_count: 1u64
-                is_new_window: false
-            })
-        } else {
-            targets[found].tab_count += 1u64
-        }
-    }
-    for target in mut targets {
-        let title = window_display_title(state, target.window_id)
-        target.label = format_window_label(target.window_id, target.tab_count, title)
+        let count = if rank < state.window_tab_counts.len() { state.window_tab_counts[rank] } else { 0u64 }
+        let pinned = if rank < state.window_pinned_counts.len() { state.window_pinned_counts[rank] } else { 0u64 }
+        let label = "WINDOW "
+        label.push(short_window_id(window_id))
+        let pinned_text = if pinned > 0u64 { format_target_pinned(pinned) } else { "" }
+        targets.push(MoveTarget {
+            window_id: window_id.clone()
+            label
+            count_text: format_target_count(count)
+            pinned_text
+            tab_count: count
+            pinned_count: pinned
+            active: active_window.len() > 0u64 && window_id == active_window
+            is_new_window: false
+        })
     }
     if operation_supported(state, .NewWindow) {
         targets.push(MoveTarget {
             window_id: ""
             label: "＋ New Window"
+            count_text: ""
+            pinned_text: ""
             tab_count: 0u64
+            pinned_count: 0u64
+            active: false
             is_new_window: true
         })
     }
     targets
+}
+
+pub fn move_overlay_layout(state: AppState, total_rows: u64) -> MoveOverlayLayout {
+    let desired_content = 3u64 + state.move_targets.len()
+    let max_content = if total_rows > 2u64 { total_rows - 2u64 } else { 0u64 }
+    let content_target = std.num.min<u64>(desired_content, max_content)
+    let panel_h = if content_target + 2u64 <= total_rows {
+        (content_target + 2u64).to_u16()
+    } else {
+        total_rows.to_u16()
+    }
+    let content_rows = if panel_h > 2u16 { (panel_h - 2u16).to_u64() } else { 0u64 }
+    let panel_h = std.num.max<u16>(panel_h, std.num.min<u16>(4u16, total_rows.to_u16()))
+    let list_rows = if content_rows > 3u64 { content_rows - 3u64 } else { 0u64 }
+    MoveOverlayLayout {
+        panel_h
+        content_rows
+        list_rows
+    }
 }
 
 pub fn open_move_overlay(mut state: AppState) -> bool {
@@ -973,7 +1005,9 @@ pub fn move_overlay_page(mut state: AppState, direction: i64) -> bool {
         return false
     }
     let n = state.move_targets.len()
-    let step = navigation_page_step(state)
+    let total_rows = if state.terminal_rows > 0u16 { state.terminal_rows.to_u64() } else { 24u64 }
+    let list_rows = move_overlay_layout(state, total_rows).list_rows
+    let step = if list_rows > 1u64 { list_rows - 1u64 } else { 1u64 }
     let pos = std.num.min<u64>(state.move_selected, n - 1u64)
     let target = if direction > 0i64 {
         let wanted = pos + step
@@ -1003,8 +1037,8 @@ pub fn refresh_move_targets(mut state: AppState) {
     }
     if find_tab_index(state, state.move_source_id).is_none() {
         state.move_source_id = state.move_selected_ids[0u64].clone()
-        state.move_source_title = tab_title(state, state.move_source_id)
     }
+    state.move_source_title = tab_title(state, state.move_source_id)
     let source_id = state.move_source_id.clone()
     let source_index = match find_tab_index(state, source_id) {
         .Some(index) => index
@@ -1017,8 +1051,9 @@ pub fn refresh_move_targets(mut state: AppState) {
     let source_window = state.tabs[source_index].window_id.clone()
     state.move_source_window = source_window.clone()
     let had_selection = state.move_selected < state.move_targets.len()
-    let selected_window = if had_selection { state.move_targets[state.move_selected].window_id.clone() } else { "" }
-    let selected_new = had_selection && state.move_targets[state.move_selected].is_new_window
+    let previous_selected = state.move_selected
+    let selected_window = if had_selection { state.move_targets[previous_selected].window_id.clone() } else { "" }
+    let selected_new = had_selection && state.move_targets[previous_selected].is_new_window
     let targets = build_move_targets(state, source_window)
     if targets.len() == 0u64 {
         close_move_overlay(mut state)
@@ -1044,9 +1079,45 @@ pub fn refresh_move_targets(mut state: AppState) {
         found_selection = true
     }
     if !found_selection {
-        close_move_overlay(mut state)
-        set_status(mut state, .Error, "Move cancelled: selected destination is no longer available")
-        return
+        // Preserve identity by window ID when possible; otherwise explicitly
+        // fall back to the nearest remaining real window (or New Window when
+        // no real destination remains) and announce the change rather than
+        // silently retargeting Enter.
+        if !selected_new {
+            let start = std.num.min<u64>(previous_selected, targets.len())
+            for i in start..targets.len() {
+                if !targets[i].is_new_window {
+                    next_selected = i
+                    found_selection = true
+                    break
+                }
+            }
+            if !found_selection {
+                let j = std.num.min<u64>(previous_selected, targets.len())
+                while j > 0u64 {
+                    j -= 1u64
+                    if !targets[j].is_new_window {
+                        next_selected = j
+                        found_selection = true
+                        break
+                    }
+                }
+            }
+        }
+        if !found_selection {
+            for i in 0..targets.len() {
+                if targets[i].is_new_window {
+                    next_selected = i
+                    found_selection = true
+                    break
+                }
+            }
+        }
+        if !found_selection {
+            next_selected = std.num.min<u64>(previous_selected, targets.len() - 1u64)
+            found_selection = true
+        }
+        set_status(mut state, .Warning, "Destination unavailable · selected ${targets[next_selected].label}")
     }
     state.move_targets = move targets
     state.move_selected = next_selected

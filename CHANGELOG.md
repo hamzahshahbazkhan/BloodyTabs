@@ -11,6 +11,13 @@ No tagged releases have been published yet. The application package is currently
 
 ### Added
 
+- Refined move-window picker with consistent aligned destination rows for
+  existing windows and `New Window`, stable destination identity, source/active
+  context, cached tab/pinned counts, responsive narrow layouts, full picker
+  keyboard navigation (`gg`/`G`, Home/End, viewport PageUp/PageDown), live
+  metadata refresh, explicit warned fallback when a selected destination
+  disappears, clear already-destination skip reporting, and dedicated unit,
+  mock-PTY and 1/5/20/100-window/100–5000-tab performance coverage.
 - Compact browser-window section headers in the flat tab list with stable
   `WINDOW <id>` fallback labels, visible/total tab counts, pinned counts,
   `continued` markers for interleaved global sorts and text `ACTIVE` markers;
@@ -53,6 +60,11 @@ No tagged releases have been published yet. The application package is currently
 
 ### Fixed
 
+- Move picker no longer silently retargets Enter after the selected destination
+  window disappears, no longer rebuilds window targets by scanning all tabs,
+  and now reports direct single-tab moves to a tab's current window as a clean
+  skip; sequential move ordering, duplicate-dispatch guards, partial-failure
+  selection preservation and capability-gated `New Window` remain intact.
 - Navigation clears and restores cursor identity predictably across
   filtering/sorting/events: original tabs are restored when a filter is
   cleared, page steps match the rendered viewport, and visual-mode navigation

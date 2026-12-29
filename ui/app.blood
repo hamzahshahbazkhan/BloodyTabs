@@ -569,16 +569,33 @@ priv fn draw_move_overlay(mut v: tui.View<Msg>, state: AppState) {
     } else {
         width
     }
-    let desired_content = 3u64 + state.move_targets.len()
-    let max_content = if total_rows > 2u16 { (total_rows - 2u16).to_u64() } else { 0u64 }
-    let content_target = std.num.min<u64>(desired_content, max_content)
-    let panel_h = if content_target + 2u64 <= total_rows.to_u64() {
-        (content_target + 2u64).to_u16()
+    let layout = move_overlay_layout(state, total_rows.to_u64())
+    let panel_h = layout.panel_h
+    let content_rows = layout.content_rows
+    let list_rows = layout.list_rows
+    let row_w = if panel_w > 6u16 { (panel_w - 6u16).to_u64() } else { panel_w.to_u64() }
+    let label_w: u16 = if row_w >= 43u64 {
+        16u16
+    } else if row_w >= 32u64 {
+        14u16
+    } else if row_w >= 19u64 {
+        (row_w - 9u64).to_u16()
+    } else if row_w > 1u64 {
+        (row_w - 1u64).to_u16()
     } else {
-        total_rows
+        1u16
     }
-    let content_rows = if panel_h > 2u16 { (panel_h - 2u16).to_u64() } else { 0u64 }
-    let panel_h = std.num.max<u16>(panel_h, std.num.min<u16>(4u16, total_rows))
+    let show_active = row_w >= 19u64
+    let show_count = row_w >= 32u64
+    let show_pinned = row_w >= 43u64
+    let heading = "MOVE "
+    let move_count = state.move_selected_ids.len()
+    std.text.push_u64(mut heading, move_count)
+    if move_count == 1u64 {
+        heading.push(" TAB TO")
+    } else {
+        heading.push(" TABS TO")
+    }
     v.overlay("move_picker", tui.Overlay {
         width: .fixed(panel_w)
         height: .fixed(panel_h)
@@ -590,32 +607,28 @@ priv fn draw_move_overlay(mut v: tui.View<Msg>, state: AppState) {
         backdrop_alpha: 120u8
     }) { mut v =>
         if content_rows >= 1u64 {
-            v.text("Move tab to window", foreground: th.accent.foreground, bold: true)
+            v.text(heading, foreground: th.accent.foreground, bold: true)
         }
         if content_rows >= 2u64 {
-            let move_count = state.move_selected_ids.len()
-            let window_short = short_window_id(state.move_source_window)
-            let source = if move_count > 1u64 {
-                let label = "Tabs: "
-                std.text.push_u64(mut label, move_count)
-                label.push(" selected · Source: Window ")
-                label.push(window_short)
-                label.push(" · ")
-                label.push(state.move_source_title)
-                label
-            } else {
-                let label = "Tab: "
-                label.push(state.move_source_title)
-                label.push(" · Source: Window ")
-                label.push(window_short)
-                label
+            let active_window = active_window_id(state)
+            let source_active = active_window.len() > 0u64 && state.move_source_window == active_window
+            let source = "FROM WINDOW "
+            source.push(short_window_id(state.move_source_window))
+            if source_active {
+                source.push(" · ACTIVE")
             }
+            if move_count > 1u64 {
+                source.push(" · ")
+                std.text.push_u64(mut source, move_count)
+                source.push(" tabs")
+            }
+            source.push(" · ")
+            source.push(state.move_source_title)
             v.text(source, width: .Fill, height: .fixed(1), cut: .Right, foreground: th.quiet.foreground)
         }
         if content_rows >= 3u64 {
             v.divider(foreground: th.border)
         }
-        let list_rows = if content_rows > 3u64 { content_rows - 3u64 } else { 0u64 }
         if list_rows > 0u64 {
             let n = state.move_targets.len()
             let start = scroll_start(state.move_selected, n, list_rows)
@@ -623,18 +636,22 @@ priv fn draw_move_overlay(mut v: tui.View<Msg>, state: AppState) {
             for pos in start..end {
                 let target = state.move_targets[pos]
                 let chosen = pos == state.move_selected
-                let move_count = state.move_selected_ids.len()
-                let label = if target.is_new_window && move_count > 1u64 {
-                    let l = "＋ New Window ("
-                    std.text.push_u64(mut l, move_count)
-                    l.push(" tabs)")
-                    l
-                } else {
-                    target.label.clone()
-                }
+                let label_fg = if target.is_new_window { th.accent.foreground } else { th.text.foreground }
+                let count_text = if target.count_text.len() > 0u64 { target.count_text } else { " " }
+                let pinned_text = if target.pinned_text.len() > 0u64 { target.pinned_text } else { " " }
                 v.row_keyed("move_target", width: .Fill, height: .fixed(1), padding: .x(1), gap: 1, background: if chosen { th.selected } else { th.overlay }) { mut v =>
                     v.text(if chosen { "▸" } else { " " }, width: .fixed(1), height: .fixed(1), foreground: th.accent.foreground, bold: true)
-                    v.text(label, width: .Fill, height: .fixed(1), cut: .Right, foreground: th.text.foreground, bold: chosen)
+                    v.text(target.label, width: .fixed(label_w), height: .fixed(1), cut: .Right, foreground: label_fg, bold: chosen)
+                    if show_active {
+                        let active_text = if target.active { "ACTIVE" } else { " " }
+                        v.text(active_text, width: .fixed(6), height: .fixed(1), foreground: th.ok.foreground, bold: target.active)
+                    }
+                    if show_count {
+                        v.text(count_text, width: .fixed(8), height: .fixed(1), cut: .Right, foreground: th.quiet.foreground, bold: chosen)
+                    }
+                    if show_pinned {
+                        v.text(pinned_text, width: .fixed(8), height: .fixed(1), cut: .Right, foreground: th.warn.foreground)
+                    }
                 }
             }
         }

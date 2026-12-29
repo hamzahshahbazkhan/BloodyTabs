@@ -232,9 +232,11 @@ test "move overlay lists other windows, navigates, confirms and preserves select
     assert state.move_open
     assert state.move_targets.len() == 2u64
     assert state.move_targets[0].window_id == MOCK_WINDOW_SECONDARY
-    assert state.move_targets[0].label.contains("Window 2")
-    assert state.move_targets[0].label.contains("4 tabs")
+    assert state.move_targets[0].label == "WINDOW 2"
+    assert state.move_targets[0].count_text == "4 tabs"
+    assert !state.move_targets[0].is_new_window
     assert state.move_targets[1].is_new_window
+    assert state.move_targets[1].window_id == ""
     assert state.move_targets[1].label.contains("New Window")
     // Existing window first, then New Window; j/k clamps at both ends.
     assert ops_press(mut state, 'j') == .Redraw
@@ -627,6 +629,8 @@ test "move overlay navigates multiple windows and handles destination disappeari
     let state = ops_standard_state(mut t)
     // Reassign one fixture tab to a third real window id.
     state.tabs[3].window_id = "window-3"
+    refresh_rows(mut state)
+    rebuild_visible(mut state)
     assert ops_press(mut state, 'm') == .Redraw
     assert state.move_open
     assert state.move_targets.len() == 3u64
@@ -663,19 +667,32 @@ test "move overlay navigates multiple windows and handles destination disappeari
         assert t.send_from_app(close) is .Ok(())
     }
     ops_pump_to_state(mut state, mut t)
-    // The selected destination disappeared; the picker must cancel rather than
-    // silently retargeting Enter to New Window.
-    assert !state.move_open
-    assert state.status_message.contains("Move cancelled")
-    assert state.status_message.contains("destination")
+    // The selected destination disappeared; explicitly fall back to the nearest
+    // remaining real window (never silently retargeting to New Window).
+    assert state.move_open
+    assert state.move_targets.len() == 2u64
+    assert state.move_targets[state.move_selected].window_id == "window-3"
+    assert !state.move_targets[state.move_selected].is_new_window
+    assert state.status_kind == .Warning
+    assert state.status_message.contains("Destination unavailable")
+    assert state.status_message.contains("WINDOW 3")
     assert state.outbound.len() == 0u64
     assert state.pending.len() == 0u64
+    // Confirming now moves to the explicitly selected surviving destination.
+    assert ops_press(mut state, terminal.KEY_ENTER) == .Redraw
+    assert !state.move_open
+    match state.outbound[0].payload {
+        .MoveTab { window_id, .. } => assert window_id == "window-3"
+        _ => assert false
+    }
 }
 
 test "move overlay preserves selected destination identity when another window closes" {
     let t = ops_connected_transport()
     let state = ops_standard_state(mut t)
     state.tabs[3].window_id = "window-3"
+    refresh_rows(mut state)
+    rebuild_visible(mut state)
     assert ops_press(mut state, 'm') == .Redraw
     assert state.move_targets.len() == 3u64
     let first_window = state.move_targets[0].window_id.clone()
@@ -765,8 +782,9 @@ test "move overlay and bulk confirmation render and lint cleanly" {
     let app = tui.TestApp.new<Msg>(100u16, 30u16)
     assert ops_press(mut state, 'm') == .Redraw
     let _ = app.draw { mut v => draw(mut v, state) }
-    assert app.contains("Move tab to window")
-    assert app.contains("Window 2")
+    assert app.contains("MOVE 1 TAB TO")
+    assert app.contains("FROM WINDOW 1")
+    assert app.contains("WINDOW 2")
     assert app.contains("4 tabs")
     assert app.contains("New Window")
     assert tui.lint_layout(app.rt.view.decl, app.rt.laid).len() == 0u64

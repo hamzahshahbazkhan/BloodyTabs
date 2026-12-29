@@ -321,8 +321,8 @@ def main():
         send(b"j")
         wait_until(lambda _t: len(dot_lines()) == 2, "two visual dots for move")
         send(b"m")
-        wait_for("Tabs: 2 selected")
-        wait_for("Source: Window")
+        wait_for("MOVE 2 TABS TO")
+        wait_for("FROM WINDOW")
         wait_for("Dest Anchor")
         send(b"\r")
         wait_for("Moved 2 tabs")
@@ -352,8 +352,8 @@ def main():
         send(b"j")
         wait_until(lambda _t: len(dot_lines()) == 2, "two visual dots for new window")
         send(b"m")
-        wait_for("Tabs: 2 selected")
-        wait_for("New Window (2 tabs)")
+        wait_for("MOVE 2 TABS TO")
+        wait_for("New Window")
         # Destination windows are listed first; navigate to New Window.
         for _ in range(8):
             line = next((l for l in screen.text().splitlines() if "▸" in l and "New Window" in l), "")

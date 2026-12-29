@@ -28,6 +28,7 @@ python3 tests/integration/sort_timestamps_chromium_smoke.py ./bloodytabs-host
 python3 tests/integration/chromium_metrics_smoke.py ./bloodytabs-host
 python3 tests/integration/tui_chromium_pty_smoke.py
 python3 tests/integration/tui_mock_pty_smoke.py
+python3 tests/integration/tui_move_picker_mock_pty_smoke.py
 python3 tests/integration/tui_operations_chromium_pty_smoke.py
 python3 tests/integration/tui_search_sort_chromium_pty_smoke.py
 python3 tests/integration/stabilization_chromium_smoke.py ./bloodytabs-host
@@ -195,6 +196,25 @@ and awaits correlated responses plus authoritative events or snapshots:
 - Moving a tab clamps the destination index to Chromium's actual window length
   and uses source index shifting in the core model so unaffected resets stay
   consistent without repeated full snapshots.
+- The move picker uses the same stable `WINDOW <short window id>` fallback
+  labels as window section headers (Chromium exposes no window title through
+  the current tab APIs), shows active state and cached tab/pinned counts,
+  supports `j`/`k`/arrows, `gg`/`G`, Home/End and picker-viewport
+  PageUp/PageDown, and hides `New Window` when `move_tab_to_new_window` is not
+  advertised. Existing-window and `New Window` moves remain sequential
+  `MoveSequence` operations (not falsely atomic): selected stable IDs preserve
+  relative order, the first tab creates the new window and later tabs append,
+  already-destination tabs are skipped/reported, and partial failures retain
+  failed selections. While the picker is open, focus/tab/closure/snapshot
+  events refresh counts and active markers; a vanished selected destination is
+  replaced only with an explicit warning (or cancels when none remain), never
+  silently retargeting Enter. See `docs/SEARCH.md` for the complete picker
+  behavior. Real Chromium verification covers single existing-window moves,
+  bulk moves, new-window moves and destination metadata through
+  `chromium_adapter_smoke.py`, `stabilization_chromium_smoke.py`,
+  `tui_stabilization_chromium_pty_smoke.py` and
+  `tui_multitab_chromium_pty_smoke.py`; deterministic mock PTY coverage is in
+  `tui_move_picker_mock_pty_smoke.py`.
 - Wake (`w`) uses `activate_tab`; Chromium has no separate background-wake API.
   Activation/focus normally reloads a discarded background tab; if the tab is
   already active/focused and still discarded, the extension explicitly calls

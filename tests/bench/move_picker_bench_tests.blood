@@ -1,0 +1,177 @@
+namespace bloodytabs
+
+priv fn mp_bench_tab(index: u64, windows: u64) -> Tab {
+    let id = "mp-bench-"
+    std.text.push_u64(mut id, index)
+    let title = "Move Picker Bench Tab "
+    std.text.push_u64(mut title, index)
+    let window_index = index % windows
+    let window = "window-"
+    std.text.push_u64(mut window, window_index + 1u64)
+    Tab {
+        id
+        browser_id: MOCK_BROWSER_ID
+        window_id: window
+        index: .Some(index / windows)
+        title: .Some(title)
+        url: .Some("https://mp-bench.example/${index}")
+        domain: .Some("mp-bench.example")
+        active: .Some(index == 0u64)
+        pinned: .Some(index % 11u64 == 0u64)
+        discarded: .Some(false)
+        audible: .Some(false)
+        loading: .Some(false)
+        last_accessed_ms: .Some(1_700_000_000_000u64 + index)
+    }
+}
+
+priv fn mp_bench_state(count: u64, windows: u64) -> AppState {
+    let tabs: Vec<Tab> = Vec.with_capacity<Tab>(count)
+    for i in 0..count {
+        tabs.push(mp_bench_tab(i, windows))
+    }
+    let state = AppState.new()
+    state.connected = true
+    state.connection_label = "connected"
+    state.browser_id = MOCK_BROWSER_ID
+    state.browser_label = MOCK_BROWSER_NAME
+    state.adapter_label = MOCK_ADAPTER_NAME
+    state.capabilities = .Some(Capabilities.full())
+    state.tabs = tabs
+    refresh_rows(mut state)
+    rebuild_visible(mut state)
+    state
+}
+
+priv fn mp_bench_now() -> u64 needs { std.sys.Clock } {
+    std.sys.Clock.now()
+}
+
+priv fn mp_bench_push(mut output: str, label: str, us: u64) {
+    output.push(" ")
+    output.push(label)
+    output.push("=")
+    std.text.push_u64(mut output, us)
+}
+
+/// Measures synchronous bulk-move initiation (confirm until the first pending
+/// request is queued) without any mock/browser response latency.
+priv fn mp_bench_bulk_init(
+    mut state: AppState,
+    select_new: bool,
+    iterations: u64,
+) -> u64 needs { std.sys.Clock } {
+    let total_ns = 0u64
+    for _ in 0..iterations {
+        let _ = open_move_overlay(mut state)
+        if select_new {
+            let n = state.move_targets.len()
+            let _ = move_overlay_to(mut state, n - 1u64)
+        }
+        let started = std.sys.Clock.now()
+        let _ = confirm_move_overlay(mut state)
+        total_ns += std.sys.Clock.now() - started
+        state.pending.clear()
+        state.outbound.clear()
+        state.move_sequences.clear()
+        state.tracker = request_tracker_new(DEFAULT_COMMAND_TIMEOUT_MS)
+        state.suppress_enter_until_event = false
+    }
+    total_ns / iterations
+}
+
+priv fn mp_bench_scenario(mut state: AppState, move label: str) needs { std.sys.Clock, std.sys.Stdio } {
+    let output = label
+    let window_count = state.window_order.len()
+    // Pick a tab near the middle of the first window (not index 0) so
+    // stable-ID lookups are representative of a large tab collection.
+    let source_slot = state.window_tab_counts[0u64] / 2u64
+    assert select_row(mut state, source_slot)
+    let source_id = state.selected_id.clone()
+    let source_tab_index = source_slot * window_count
+    let bulk_ids: Vec<str> = Vec.with_capacity<str>(3u64)
+    bulk_ids.push(source_id)
+    bulk_ids.push(state.tabs[source_tab_index + window_count].id.clone())
+    bulk_ids.push(state.tabs[source_tab_index + window_count * 2u64].id.clone())
+    assert state.tabs[source_tab_index].window_id == "window-1"
+    let open_iter = 200u64
+    let o0 = mp_bench_now()
+    for _ in 0..open_iter {
+        let _ = open_move_overlay(mut state)
+        close_move_overlay(mut state)
+    }
+    let open_ns = (mp_bench_now() - o0) / open_iter
+    assert !state.move_open
+
+    for id in bulk_ids {
+        state.marked.push(id.clone())
+    }
+    let ob0 = mp_bench_now()
+    for _ in 0..open_iter {
+        let _ = open_move_overlay(mut state)
+        assert state.move_open
+        close_move_overlay(mut state)
+    }
+    let open_bulk_ns = (mp_bench_now() - ob0) / open_iter
+    state.marked.clear()
+
+    let _ = open_move_overlay(mut state)
+    assert state.move_open
+    let nav_iter = 2000u64
+    let n0 = mp_bench_now()
+    for _ in 0..nav_iter {
+        let _ = move_overlay_move(mut state, 1i64)
+        let _ = move_overlay_move(mut state, -1i64)
+    }
+    let nav_ns = (mp_bench_now() - n0) / (nav_iter * 2u64)
+
+    let app = tui.TestApp.new<Msg>(120u16, 40u16)
+    let _ = app.draw { mut v => draw(mut v, state) }
+    let switch_iter = 100u64
+    let sw0 = mp_bench_now()
+    for _ in 0..switch_iter {
+        let _ = move_overlay_move(mut state, 1i64)
+        let _ = app.draw { mut v => draw(mut v, state) }
+        let _ = move_overlay_move(mut state, -1i64)
+        let _ = app.draw { mut v => draw(mut v, state) }
+    }
+    let switch_ns = (mp_bench_now() - sw0) / (switch_iter * 2u64)
+    close_move_overlay(mut state)
+
+    for id in bulk_ids {
+        state.marked.push(id.clone())
+    }
+    let existing_ns = mp_bench_bulk_init(mut state, false, 100u64)
+    let new_ns = mp_bench_bulk_init(mut state, true, 100u64)
+    assert state.pending.len() == 0u64
+
+    mp_bench_push(mut output, "open_us", open_ns / 1000u64)
+    mp_bench_push(mut output, "open_bulk_us", open_bulk_ns / 1000u64)
+    mp_bench_push(mut output, "nav_ns", nav_ns)
+    mp_bench_push(mut output, "switch_render_us", switch_ns / 1000u64)
+    mp_bench_push(mut output, "bulk_existing_ns", existing_ns)
+    mp_bench_push(mut output, "bulk_new_ns", new_ns)
+    std.sys.Stdio.eprintln(output)
+}
+
+@tag("bench")
+test "move picker opening navigation switching and bulk initiation latency" {
+    provide { std.sys.Clock.Live, std.sys.SystemStdio } {
+        let window_counts = [1u64, 5u64, 20u64, 100u64]
+        for windows in window_counts {
+            let state = mp_bench_state(5000u64, windows)
+            assert state.window_order.len() == windows
+            assert state.window_sections.len() == windows
+            let label = "BENCH move_picker_windows windows=${windows} tabs=5000"
+            mp_bench_scenario(mut state, move label)
+        }
+        let tab_counts = [100u64, 1000u64, 5000u64]
+        for tabs in tab_counts {
+            let state = mp_bench_state(tabs, 20u64)
+            assert state.window_order.len() == 20u64
+            assert state.visible.len() == tabs
+            let label = "BENCH move_picker_tabs windows=20 tabs=${tabs}"
+            mp_bench_scenario(mut state, move label)
+        }
+    }
+}

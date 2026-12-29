@@ -931,6 +931,57 @@ general bug-fixing pass.
   native tab groups or other grouping was added.
 - **Status:** fixed (Milestone 8.6)
 
+### BUG-037 — Move picker destination rows were inconsistent and selection could retarget
+
+- **Severity:** P2 — UX and interaction reliability
+- **Description:** The move picker built each event-target list by scanning all
+  tabs, showed existing windows and `New Window` through different ad-hoc row
+  formats, did not expose active/pinned destination metadata consistently, only
+  supported basic line/Page navigation, and could silently retarget a
+  destination whose window disappeared while the picker remained open. Direct
+  single-tab moves to a tab's current window also did not report a clean skip.
+- **Expected behavior:** Existing destinations and `New Window` share a
+  consistent aligned row layout with stable identity, clear active state,
+  cached tab/pinned counts where available and responsive narrow-width
+  degradation; navigation supports `j`/`k`, arrows, `gg`/`G`, Home/End and
+  viewport-derived PageUp/PageDown; Esc cancels without touching selection;
+  destination changes refresh counts/active markers, missing selected
+  destinations are resolved explicitly with a visible warning (or cancel when
+  no destination exists) rather than silently retargeting Enter; already-
+  destination tabs are skipped and reported; repeated Enter/pending guards and
+  sequential `MoveSequence` semantics remain intact.
+- **Reproduced/regression coverage:** `tests/unit/move_picker_tests.blood`
+  covers unified metadata/rows/New Window identity, full navigation and key
+  isolation, live refresh/count/pin/active/new-window updates, selected and
+  non-selected destination disappearance, single-window/unsupported capability
+  cases, single/bulk already-destination skips, success/partial/total failure
+  and duplicate confirmation, disconnect partial outcomes and 5000-tab cached
+  metadata. Existing move/operations/selection tests were updated for the new
+  labels. `tests/integration/tui_move_picker_mock_pty_smoke.py` verifies
+  rendered rows, navigation, Esc cancellation preserving visual selection,
+  single existing-window move, visual bulk move to a new window and narrow
+  layout through a real PTY. Real Chromium single/multi-window and new-window
+  move PTY/adapter suites were re-run. `tests/bench/move_picker_bench_tests.blood`
+  measures opening, navigation, destination switching/rendering and bulk
+  initiation across 1/5/20/100 windows and 100/1000/5000 tabs separately from
+  browser latency.
+- **Fix:** Added cached target metadata (`count_text`, `pinned_text`,
+  `tab_count`, `pinned_count`, `active`, stable `window_id`/`is_new_window`),
+  built existing targets from cached `window_order`/window counts and unified
+  overlay layout/rendering with responsive columns; reused `g`-prefix/navigation
+  helpers in picker mode and derived PageUp/PageDown step from the picker
+  viewport. `refresh_move_targets` now preserves selected identity on live
+  updates, explicitly selects the nearest surviving real window (or `New Window`
+  when none remain) with a warning, and cancels if no destination remains.
+  Move dispatch uses cached window metadata instead of full-tab scans and
+  reports single-tab already-destination skips clearly. Sequential non-atomic
+  sequence execution and partial-failure selection behavior are preserved.
+- **Design decision:** No fabricated Chromium window titles were added; the
+  stable `WINDOW <short id>` fallback is shared between section headers and
+  picker rows. Destination fallback is always explicit and visible rather than
+  silently keeping a stale index.
+- **Status:** fixed (Milestone 8.7)
+
 ## Known limitations observed in code and tests
 
 These are not confirmed defects; they are honest current limitations recorded

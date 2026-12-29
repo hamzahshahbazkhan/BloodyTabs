@@ -166,7 +166,10 @@ pub fn handle_key(mut state: AppState, ev: terminal.Event) -> tui.Action {
     if state.g_prefix {
         if key_is(ev, 'g') {
             state.g_prefix = false
-            if state.visual_active || (!state.help_visible && !state.searching && !state.move_open && !state.confirm_open && !state.resource_view) {
+            if state.move_open {
+                return move_action(move_overlay_to(mut state, 0u64))
+            }
+            if state.visual_active || (!state.help_visible && !state.searching && !state.confirm_open && !state.resource_view) {
                 return move_action(move_selection_first(mut state))
             }
         } else {
@@ -239,6 +242,12 @@ pub fn handle_key(mut state: AppState, ev: terminal.Event) -> tui.Action {
         } else if key_is(ev, terminal.KEY_END) {
             let n = state.move_targets.len()
             if n > 0u64 && move_overlay_to(mut state, n - 1u64) { .Redraw } else { .None }
+        } else if key_is(ev, 'G') {
+            let n = state.move_targets.len()
+            if n > 0u64 && move_overlay_to(mut state, n - 1u64) { .Redraw } else { .None }
+        } else if key_is(ev, 'g') {
+            state.g_prefix = true
+            .None
         } else if key_is(ev, terminal.KEY_ENTER) {
             confirm_move_overlay(mut state)
             .Redraw
