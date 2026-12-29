@@ -403,6 +403,43 @@ test "application metrics snapshot preserves tabs, selection, visual state and a
     assert state.marked == marked
 }
 
+test "metrics snapshots require a connected browser with metrics capability" {
+    let unsupported_caps = Capabilities.full()
+    unsupported_caps.resource_metrics = false
+    unsupported_caps.host_metrics = false
+    let state = metrics_state_from_options(MockOptions {
+        capabilities: unsupported_caps
+        ..MockOptions.standard()
+    })
+    let processes: Vec<ProcessMetrics> = Vec.with_capacity<ProcessMetrics>(0u64)
+    let snapshot = ResourceMetrics {
+        timestamp_ms: 50_000u64
+        browser_memory: .None
+        browser_cpu: .None
+        process_count: .Some(0u64)
+        processes
+    }
+    assert !metrics_apply_snapshot(mut state, move snapshot)
+    assert state.metrics is .None
+
+    let disconnected = metrics_state()
+    let disconnected_frame = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .Disconnected { reason: .TransportClosed, detail: .None }
+    }
+    assert apply_envelope(mut disconnected, move disconnected_frame)
+    let late_processes: Vec<ProcessMetrics> = Vec.with_capacity<ProcessMetrics>(0u64)
+    let late_snapshot = ResourceMetrics {
+        timestamp_ms: 50_000u64
+        browser_memory: .None
+        browser_cpu: .None
+        process_count: .Some(0u64)
+        processes: late_processes
+    }
+    assert !metrics_apply_snapshot(mut disconnected, move late_snapshot)
+    assert disconnected.metrics is .None
+}
+
 test "process sorting uses fresh values, puts missing/stale last and supports pid/memory/cpu keys" {
     let state = metrics_state()
     state.now_ms = 100_000u64

@@ -512,6 +512,108 @@ test "disconnection is delivered, blocks new commands, and leaves TUI responsive
     assert !mock_disconnect(mut t, .BrowserClosed, .None)
 }
 
+test "mock disconnect drops queued delayed commands events and metrics" {
+    let options = MockOptions {
+        response_delay_ms: 500u64
+        event_delay_ms: 750u64
+        metrics_delay_ms: 1000u64
+        metrics_interval_ms: 1000u64
+        ..MockOptions.standard()
+    }
+    let t = MockTransport.new(options)
+    assert t.connect()
+    let state = mock_state_from_transport(mut t)
+    let close = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .CloseTab { tab_id: "tab-3" }
+        request_id: .Some(77u64)
+    }
+    assert t.send_from_app(move close) is .Ok(())
+    let metrics = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .SetMetricsSampling { enabled: true }
+        request_id: .Some(78u64)
+    }
+    assert t.send_from_app(move metrics) is .Ok(())
+    let pending_before = mock_pending_count(t)
+    assert pending_before >= 4u64
+    assert mock_disconnect(mut t, .TransportClosed, .None)
+    assert mock_pending_count(t) == 1u64
+    let disconnected = mock_take(mut t)
+    assert disconnected.payload is .Disconnected { .. }
+    t.advance_to(5000u64)
+    assert t.poll_to_app() is .None
+    assert mock_pending_count(t) == 0u64
+    assert apply_envelope(mut state, move disconnected)
+    assert !state.connected
+    let processes: Vec<ProcessMetrics> = Vec.with_capacity<ProcessMetrics>(0u64)
+    let stale_snapshot = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .MetricsSnapshot {
+            metrics: ResourceMetrics {
+                timestamp_ms: 5000u64
+                browser_memory: .Some(MetricSample {
+                    value: 1024u64
+                    unit: .Bytes
+                    scope: .Browser
+                    timestamp_ms: 5000u64
+                    estimated: false
+                    shared: true
+                })
+                browser_cpu: .None
+                process_count: .Some(0u64)
+                processes
+            }
+        }
+    }
+    assert !apply_envelope(mut state, move stale_snapshot)
+    assert state.metrics is .None
+}
+
+test "mock set_discarded false wakes, activates and focuses window" {
+    let t = mock_connected()
+    let state = mock_state_from_transport(mut t)
+    assert state.focused_window is .None
+    let wake = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .SetDiscarded { tab_id: "tab-7", discarded: false }
+        request_id: .Some(40u64)
+    }
+    assert t.send_from_app(move wake) is .Ok(())
+    let activated = mock_take(mut t)
+    let discarded = mock_take(mut t)
+    let focused = mock_take(mut t)
+    let response = mock_take(mut t)
+    assert response.request_id == .Some(40u64)
+    match activated.payload {
+        .TabActivated { tab_id, window_id } => {
+            assert tab_id == "tab-7"
+            assert window_id == MOCK_WINDOW_PRIMARY
+        }
+        _ => assert false
+    }
+    match discarded.payload {
+        .TabDiscarded { tab_id, discarded } => {
+            assert tab_id == "tab-7"
+            assert !discarded
+        }
+        _ => assert false
+    }
+    assert focused.payload is .WindowFocused { .. }
+    assert mock_find_tab(t, "tab-7") is .Some(6u64)
+    assert t.tabs[6u64].discarded == .Some(false)
+    assert t.tabs[6u64].active == .Some(true)
+    assert t.tabs[0u64].active == .Some(false)
+    assert t.focused_window == .Some(MOCK_WINDOW_PRIMARY)
+    assert apply_envelope(mut state, move activated)
+    assert apply_envelope(mut state, move discarded)
+    assert apply_envelope(mut state, move focused)
+    assert apply_envelope(mut state, move response)
+    assert state.tabs[6u64].discarded == .Some(false)
+    assert state.tabs[6u64].active == .Some(true)
+    assert state.focused_window == .Some(MOCK_WINDOW_PRIMARY)
+}
+
 test "mock pin and unpin reorder physical tabs with matching events" {
     let t = mock_connected()
     let state = mock_state_from_transport(mut t)

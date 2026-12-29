@@ -351,6 +351,10 @@ priv fn MockTransport.disconnect(mut t: MockTransport, reason: DisconnectReason,
     t.connected = false
     t.metrics_enabled = false
     t.next_metrics_ms = 0u64
+    // Real transports discard queued frames when the connection closes;
+    // delayed responses, events and metrics from before disconnect must not
+    // be delivered after the Disconnected notification.
+    t.queue.clear()
     queue_event(mut t, .Disconnected { reason, detail: detail.clone() })
     true
 }
@@ -821,6 +825,7 @@ pub fn MockTransport.send_from_app(mut t: MockTransport, move envelope: Envelope
                     return .Ok(())
                 }
             }
+            let events: Vec<MessagePayload> = Vec.with_capacity<MessagePayload>(3u64)
             if discarded {
                 if t.tabs[found].active == .Some(true) || t.tabs[found].audible == .Some(true) || t.tabs[found].loading == .Some(true) {
                     error_response(mut t, request_id, .CommandFailed, "tab cannot be discarded while active, audible, or loading", .Some(tab_id.clone()))
@@ -830,10 +835,24 @@ pub fn MockTransport.send_from_app(mut t: MockTransport, move envelope: Envelope
                     error_response(mut t, request_id, .CommandFailed, "tab is already discarded", .Some(tab_id.clone()))
                     return .Ok(())
                 }
+                t.tabs[found].discarded = .Some(true)
+                events.push(.TabDiscarded { tab_id: tab_id.clone(), discarded: true })
+            } else {
+                // Chromium's set_discarded(false) wakes via activation/focus
+                // (and reload if still discarded), rather than only clearing
+                // the discarded flag.
+                let target_window = t.tabs[found].window_id.clone()
+                for i in 0..t.tabs.len() {
+                    if t.tabs[i].window_id == target_window {
+                        t.tabs[i].active = .Some(t.tabs[i].id == tab_id)
+                    }
+                }
+                t.tabs[found].discarded = .Some(false)
+                t.focused_window = .Some(target_window.clone())
+                events.push(.TabActivated { tab_id: tab_id.clone(), window_id: target_window.clone() })
+                events.push(.TabDiscarded { tab_id: tab_id.clone(), discarded: false })
+                events.push(.WindowFocused { window_id: target_window })
             }
-            t.tabs[found].discarded = .Some(discarded)
-            let events: Vec<MessagePayload> = Vec.with_capacity<MessagePayload>(1u64)
-            events.push(.TabDiscarded { tab_id: tab_id.clone(), discarded })
             {
                 command_succeeds(mut t, move events, request_id)
                 .Ok(())

@@ -360,6 +360,9 @@ pub fn apply_metrics_snapshot_for(
     move metrics: ResourceMetrics,
 ) -> bool {
     if state.browsers.len() == 0u64 {
+        if !state.connected || !metrics_supported(state) {
+            return false
+        }
         state.metrics = .Some(metrics)
         rebuild_process_order(mut state)
         return true
@@ -371,6 +374,9 @@ pub fn apply_metrics_snapshot_for(
     }
     match browser_find_index(state, target) {
         .Some(index) => {
+            if !state.browsers[index].connected || !browser_metrics_supported(state, target) {
+                return false
+            }
             state.browsers[index].metrics = .Some(metrics.clone())
             if state.browsers.len() == 1u64 || target == state.browser_id {
                 state.metrics = .Some(metrics)
@@ -380,14 +386,6 @@ pub fn apply_metrics_snapshot_for(
             }
             true
         }
-        .None => {
-            if state.browsers.len() == 0u64 {
-                state.metrics = .Some(metrics)
-                rebuild_process_order(mut state)
-                true
-            } else {
-                false
-            }
-        }
+        .None => false,
     }
 }
