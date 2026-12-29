@@ -438,6 +438,16 @@ the socket is now the shared bridge for Chromium, Firefox and Zen native hosts.
 The TUI checks peer effective UID and the host refuses malformed frames or
 disconnects cleanly. This local socket is not a network listener.
 
+Each native host keeps its browser native-messaging port alive when the TUI is
+not running yet or exits. It waits event-driven for the socket (Linux inotify
+directory watch integrated with its readiness poller; bounded 100 ms poll
+fallback where native watching is unavailable), caches and replays the latest
+`browser_connected`/`capabilities_report` to the next TUI, drops transient
+events during the disconnected interval, and relies on the fresh snapshot
+triggered by the TUI's `client_hello` for authoritative state. This avoids the
+extension's reconnect timer on normal TUI start/restart without changing any
+v1 wire message.
+
 The worker multiplexes multiple concurrent native-host connections with one
 readiness poller. Each connection has independent input/output byte buffers and
 partial-write offsets, detects its `browser_id` from `browser_connected`, and

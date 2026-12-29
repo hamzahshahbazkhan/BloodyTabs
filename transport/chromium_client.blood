@@ -77,6 +77,16 @@ priv fn browser_id_from_body(body: str) -> str {
     }
 }
 
+priv fn body_is_tab_snapshot(body: str) -> bool {
+    match decode_message(body) {
+        .Ok(envelope) => match envelope.payload {
+            .TabSnapshot { .. } => true,
+            _ => false
+        }
+        .Err(_) => false
+    }
+}
+
 priv struct ClientConnection {
     fd_raw: i32
     token_id: u64
@@ -201,6 +211,18 @@ priv fn find_connection_for_target(connections: Vec<ClientConnection>, target: s
     .Some(only)
 }
 
+priv fn record_worker_trace(
+    sink: std.sync.Sink<Msg>,
+    waker: terminal.Waker,
+    enabled: bool,
+    event: str,
+) needs { terminal.TermWakeSys, std.sys.Clock } {
+    if enabled {
+        let now = std.sys.Clock.now()
+        let _ = emit_worker_message(sink, waker, .StartupTrace { event: event.clone(), now_ns: now })
+    }
+}
+
 pub fn chromium_worker(
     listener: std.os.Fd,
     out_ch: std.sync.Channel<str>,
@@ -208,7 +230,9 @@ pub fn chromium_worker(
     waker: terminal.Waker,
     stop_flag: std.sync.Atomic<bool>,
     wake_rx: std.os.Fd,
+    trace_enabled: bool,
 ) -> u8 needs { std.sys.Unix, std.sys.Net, std.sys.Poll, terminal.TermWakeSys, std.os.Libc, std.sys.Clock } {
+    record_worker_trace(sink, waker, trace_enabled, "transport_worker_started")
     let nonblocking = try {
         std.sys.Net.set_nonblocking(listener, true)?
         true
@@ -314,7 +338,10 @@ pub fn chromium_worker(
                         let entry = ClientConnection.new(raw_fd, token_id)
                         // Server-side greeting matches the previous bridge behavior.
                         match client_hello_frame() {
-                            .Ok(frame) => entry.outgoing.push_bytes(frame.view_of()),
+                            .Ok(frame) => {
+                                entry.outgoing.push_bytes(frame.view_of())
+                                record_worker_trace(sink, waker, trace_enabled, "native_host_connection_accepted")
+                            }
                             .Err(_) => entry.dead = true
                         }
                         connections.push(entry)
@@ -361,9 +388,17 @@ pub fn chromium_worker(
                                 .Message { body } => {
                                     let detected = browser_id_from_body(body)
                                     if detected.len() > 0u64 {
+                                        if trace_enabled {
+                                            let event = "browser_connected_worker ${detected}"
+                                            record_worker_trace(sink, waker, true, event)
+                                        }
                                         connections[ci].browser_id = detected
                                     }
                                     let source = connections[ci].browser_id.clone()
+                                    if trace_enabled && source.len() > 0u64 && body_is_tab_snapshot(body) {
+                                        let event = "snapshot_received_worker ${source}"
+                                        record_worker_trace(sink, waker, true, event)
+                                    }
                                     let sent = if source.len() > 0u64 {
                                         emit_worker_message(sink, waker, .AdapterFrameFrom(source, body))
                                     } else {

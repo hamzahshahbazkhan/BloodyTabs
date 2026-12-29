@@ -403,9 +403,12 @@ Blood TUI process: bloodytabs --chromium
   messaging directly; no bridge in another runtime is used.
 - The extension is event-driven (`chrome.tabs.*`, `chrome.windows.onFocusChanged`)
   and requests a fresh snapshot only on connection/hello or explicit
-  `request_snapshot`. It uses a 1-second reconnect timer plus a 30-second alarm
-  fallback so MV3 service-worker restarts and interrupted host connections
-  recover without continuous polling.
+  `request_snapshot`. The native host now keeps the browser port alive while
+  the TUI is absent, waits for the TUI socket event-driven and replays cached
+  connection state; normal TUI start/restart therefore does not wait for the
+  extension's 1-second reconnect timer. The timer plus 30-second alarm remain
+  only as fallback for an unexpected host crash/disconnect or MV3 service-worker
+  restart, without continuous polling.
 - Tab state is keyed by browser-instance-scoped IDs. A browser restart gets a
   new `browser_id` from `chrome.storage.session`; stale events/IDs cannot mutate
   the new session's state.

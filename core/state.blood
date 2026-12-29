@@ -27,6 +27,7 @@ pub enum Msg {
     AdapterDisconnectedFor(str)
     AdapterError(str)
     AdapterErrorFor(str, str)
+    StartupTrace { event: str, now_ns: u64 }
     Tick(u64)
 }
 
@@ -135,6 +136,7 @@ pub struct AppState {
     pub browsers: Vec<BrowserInstance>,
     pub browser_filter_id: str,
     pub browser_active_windows: Map<str, str>,
+    pub startup_trace_flags: u64,
     pub connected: bool,
     pub connection_label: str,
     pub browser_id: str,
@@ -223,6 +225,7 @@ pub fn AppState.new() -> AppState {
         browsers: Vec.with_capacity<BrowserInstance>(4u64)
         browser_filter_id: ""
         browser_active_windows: Map.new<str, str>()
+        startup_trace_flags: 0u64
         connected: false
         connection_label: "offline"
         browser_id: ""

@@ -216,6 +216,7 @@ python3 tests/integration/protocol_compat_smoke.py
 python3 tests/integration/native_host_pipe_smoke.py ./bloodytabs-host
 python3 tests/integration/transport_resilience_smoke.py
 python3 tests/integration/multi_browser_worker_smoke.py
+python3 tests/integration/startup_reconnect_smoke.py
 python3 tests/integration/tui_mock_pty_smoke.py
 python3 tests/integration/tui_domain_tree_mock_pty_smoke.py
 python3 tests/integration/tui_move_picker_mock_pty_smoke.py

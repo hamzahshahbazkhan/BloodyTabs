@@ -1709,3 +1709,228 @@ Reproduce with:
 blood test --release -k "multi browser snapshot event filter and tree latency" --show-output
 python3 tests/integration/performance_baseline.py
 ```
+
+## Startup and first-snapshot latency investigation
+
+### Instrumentation methodology
+
+Measurements use three monotonic-clock sources (all `CLOCK_MONOTONIC`, so
+timestamps from the harness, Blood TUI/host and Python line-arrival reader are
+directly comparable):
+
+1. `tests/integration/startup_latency_audit.py` records process launch (PTY
+   fork/Popen), PTY first `BLOODYTABS` frame and first populated tab text, and
+   real browser/extension events.
+2. Production Blood code has an opt-in, environment-gated startup trace:
+   `BLOODYTABS_STARTUP_TRACE=<path>` appends `<monotonic_ns> <event>` lines from
+   the TUI, transport worker and native host. When unset, only one environment
+   lookup at process startup occurs; normal execution is unchanged.
+   Trace points include TUI process start, transport worker start, initial
+   frame drawn, native-host start/socket connect/accept, browser-connected
+   frame receipt, snapshot request forward, snapshot receipt/forward (host),
+   snapshot receipt (worker), snapshot entry/decode/reconcile (UI), and first
+   populated/snapshot frame drawn.
+3. The Chromium adapter is copied to a temporary directory and instrumented
+   there (never modifying the repository extension) with `console.log`
+   `BT_TRACE` markers for extension script start, `connectNative`, native port
+   creation, `sendConnected`, `client_hello`, `tabs.query`, and snapshot post.
+   Chromium `--enable-logging=stderr --v=1` lines are timestamped on arrival by
+   the audit harness.
+
+Definitions used below:
+
+- **Warm launch:** Chromium is already running with the extension/native host
+  and tabs loaded; the TUI is then launched. This is the reported user
+  scenario.
+- **Repeated warm launch / reconnect:** the TUI exits and is launched again
+  against the same running browser.
+- **Cold launch (`cold_tui_first`):** the TUI starts first, then a fresh
+  Chromium process/profile is launched (includes Chromium startup and
+  extension load).
+- **Empty real Chromium:** Chromium always creates an `about:blank` startup
+  tab; synthetic 0-tab snapshots cover a genuinely empty snapshot.
+- **Multi-instance synthetic:** tab count is per instance (2 instances × N
+  tabs = 2N total).
+
+### Baseline (commit `8abccea`, before optimization)
+
+Harness: real headless Chromium 159.0.8154.112, temporary profiles, Linux
+x86-64. Values are ms from TUI launch unless noted. Warm repeated reports
+median [min, max] over 3 launches against the same browser.
+
+| Scenario | Instances | Tabs/instance | Initial TUI frame (ms) | First populated frame (ms) |
+| --- | ---: | ---: | ---: | ---: |
+| Cold TUI-first (also launches Chromium) | 1 | 0 (`about:blank`) | 7.0 median [5.1, 10.4] | 438.0 median [435.2, 468.0] |
+| Warm browser-first | 1 | 0 | 13.7 | 1016.3 |
+| Warm browser-first | 1 | 10 | 14.7 | 857.0 |
+| Warm browser-first | 1 | 100 | 5.0 | 876.5 |
+| Warm repeated TUI launch | 1 | 0 | 13.2 median [12.8, 13.6] | 765.4 median [618.1, 1022.1] |
+| Warm repeated TUI launch | 1 | 10 | 14.6 median [10.9, 14.7] | 753.2 median [619.3, 853.0] |
+| Warm repeated TUI launch | 1 | 100 | 14.0 median [6.1, 14.4] | 801.4 median [659.1, 882.8] |
+| Warm multi Chromium | 2 | 10 | 13.7 | first 856.6 / all 963.8 |
+
+Representative baseline warm 0-tab timeline (ms after TUI launch):
+initial TUI frame 13.7; extension `connectNative` 989.1; native port created
+989.8; client hello received 1012.9; tabs query done 1014.9; snapshot posted
+1015.4; first populated frame 1016.3. Baseline warm 100-tab timeline:
+extension `connectNative` 826.1; client hello 870.7; tabs query done 873.4;
+snapshot posted 874.4; first populated frame 876.5. The extension reconnect
+timer delay varies with timer phase, which explains the ~0.6–1.0 s spread.
+
+### Identified bottleneck
+
+The native host attempted `connect()` to the TUI socket once and exited with
+status 1 when the TUI was not running. The Chromium extension's
+`onDisconnect` handler then scheduled `connectNative()` after a fixed 1000 ms
+timer. When a browser was already running and the user launched the TUI later,
+no host was attached; tabs could only appear on the extension's next 1-second
+retry tick (observed 600–1022 ms after TUI launch). This also applied on every
+TUI restart.
+
+The measured post-connect pipeline itself was already small: host acceptance
+to decoded/reconciled state was sub-millisecond for small snapshots, and
+decode + reconcile + frame scheduling were ~0.3–1 ms total for 0–100 tabs. In
+cold TUI-first launches the dominant cost was Chromium's own process/extension
+initialization (~420 ms before the extension script ran), not TUI work.
+
+### Optimization
+
+`transport/native_host.blood` now keeps the browser native-messaging port alive
+when the TUI is absent or disconnects:
+
+- Host startup attempts the TUI socket immediately; if absent it enters an
+  event-driven wait instead of exiting.
+- On Linux it registers an `inotify` watch on the nearest existing parent
+  directory (via the existing `std.sys.pal_watch_linux_*` APIs) and watches it
+  with the existing poller (no timer polling, no busy loop). If the runtime
+  subdirectory is created later, it re-arms on the new nearest parent and
+  retries once to close the directory-creation race.
+- Non-Linux/fallback paths use a bounded 100 ms poll timeout only while
+  disconnected; connected operation remains fully blocking.
+- The host caches the latest rewritten `browser_connected` and
+  `capabilities_report` frames (including host metrics capability) and replays
+  them to each newly connected TUI. Events arriving while no TUI is attached
+  are validated but not queued unboundedly; the fresh snapshot requested by the
+  TUI's `client_hello` restores authoritative state.
+- When the TUI socket closes/errors, or a send fails, the host closes only that
+  bridge socket, clears sampling/metrics state, re-arms the watch, and waits
+  for the next TUI; the browser port and extension stay connected. TUI restart
+  thus reconnects to the existing host and receives a fresh snapshot without the
+  extension reconnect timer.
+- Snapshot/initial request behavior is unchanged: the TUI worker sends
+  `client_hello` immediately on accepting each host; the extension responds
+  with a fresh `tab_snapshot` as before. Protocol v1 is unchanged.
+
+### Before/after results
+
+Warm browser-first / repeated launch, real Chromium (ms from TUI launch):
+
+| Scenario | Instances | Tabs | Baseline initial | After initial | Baseline first populated | After first populated |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Warm browser-first | 1 | 0 | 13.7 | 13.5 | 1016.3 | 20.2 |
+| Warm browser-first | 1 | 10 | 14.7 | 14.7 | 857.0 | 23.5 |
+| Warm browser-first | 1 | 100 | 5.0 | 8.7 | 876.5 | 28.1 |
+| Warm repeated (median 3) | 1 | 0 | 13.2 | 15.1 | 765.4 | 21.1 |
+| Warm repeated (median 3) | 1 | 10 | 14.6 | 15.0 | 753.2 | 25.3 |
+| Warm repeated (median 3) | 1 | 100 | 14.0 | 11.4 | 801.4 | 31.7 |
+| Warm multi Chromium | 2 | 10 each | 13.7 | 13.5 | first 856.6 / all 963.8 | first 21.9 / all 21.9 |
+
+Cold TUI-first launch (TUI first, then fresh Chromium process; ms from TUI
+launch, median 3 trials):
+
+| Metric | Baseline | After |
+| --- | ---: | ---: |
+| Initial TUI frame | 7.0 | 5.9 |
+| Extension script starts | — | 423.1 |
+| Native host starts | — | 439.2 |
+| Snapshot received host | — | 443.8 |
+| Snapshot received worker | — | 444.1 |
+| Snapshot decoded | — | 444.3 |
+| Snapshot reconciled | — | 444.3 |
+| First populated frame | 438.0 | 444.9 |
+| First populated frame (PTY observed) | 438.0 | 444.9 |
+
+Cold launch remains dominated by Chromium process/extension startup
+(~420 ms), not TUI host/transport work (~5 ms after extension startup). The
+optimization does not add cold-launch latency; values are within normal
+shared-host variance.
+
+Representative after-optimization warm 10-tab breakdown (ms from TUI launch):
+- TUI process start: 8.4; transport worker started: 11.1; initial TUI frame:
+  13.5.
+- Native-host socket connected: ~13–15; connection accepted: ~13–15.
+- Extension received client hello: 17.6; `tabs.query` start: ~19.9; query
+  done: 21.0; snapshot posted: 21.8.
+- Snapshot received host: 22.0; received worker: 22.3; entered UI: ~22.4;
+  decoded: 22.6; reconciled: 22.7; first populated frame drawn: 22.8; PTY
+  first populated text: 23.5.
+- First populated frame relative to initial TUI frame is ~9 ms for 10 tabs;
+  decode/reconcile/render after receipt is ~1 ms.
+
+Warm multi Chromium (2 profiles, 10 tabs each) after optimization:
+first populated frame 21.9 ms (both instances arrived by 21.9 ms in this
+trial), vs baseline first 856.6 ms / all 963.8 ms.
+
+### Synthetic large-snapshot and multi-instance pipeline
+
+The synthetic suite drives real `bloodytabs` TUI + real `bloodytabs-host`
+processes with a fake browser pipe (prebuilt valid `tab_snapshot` frames; frame
+serialization time excluded). Each instance has N tabs; `first populated`
+uses the first rendered frame after snapshot reconciliation. Values are ms from
+TUI launch.
+
+| Tabs/instance | Instances | Total tabs | Initial TUI frame | Snapshot received worker | Decoded | Reconciled | First populated frame |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 0 | 1 | 0 | 5.9 | 9.5 | 9.6 | 9.6 | 9.7 (`first_snapshot_frame`) |
+| 0 | 2 | 0 | 8.8 | 12.8 | 12.8 | 12.9 | 13.0 (`first_snapshot_frame`) |
+| 10 | 1 | 10 | 13.9 | 17.0 | 17.3 | 17.4 | 17.5 |
+| 10 | 2 | 20 | 15.6 | 18.0 | 18.3 | 18.4 | 18.8 |
+| 100 | 1 | 100 | 13.4 | 18.3 | 18.7 | 19.0 | 19.2 |
+| 100 | 2 | 200 | 13.0 | 21.7 | 22.1 | 22.6 | 24.0 |
+| 1,000 | 1 | 1,000 | 5.9 | 14.0 | 15.3 | 16.2 | 16.2 |
+| 1,000 | 2 | 2,000 | 6.4 | 14.6 (second 16.7) | 16.3 | 17.8 (second 22.5) | 22.6 |
+| 5,000 | 1 | 5,000 | 5.0 | 22.7 | 27.6 | 30.9 | 31.0 |
+| 5,000 | 2 | 10,000 | 5.9 | 30.4 (second 40.2) | 39.2 | 45.6 (second 65.5) | 65.6 |
+
+Large snapshots remain linear; 5,000 tabs reconcile in ~31 ms single-instance
+and two simultaneous 5,000-tab instances in ~66 ms total. The 100 ms fallback
+polling path was not used on Linux (inotify active, so waiting hosts block with
+no timeout).
+
+Asymmetric synchronization check (two instances; second snapshot delayed
+400 ms): first populated frame appeared at **8.9 ms**, while the delayed
+second snapshot reconciled at **409.7 ms** — one slow browser does not delay
+the other.
+
+### Resource and regression verification
+
+`tests/integration/startup_reconnect_smoke.py` (real TUI + real native host):
+- first snapshot populated frame 4–8 ms; TUI restart reconnect fresh snapshot
+  7–14 ms;
+- idle 0.5 s CPU deltas: TUI **0 ticks**, connected host **0 ticks**, host
+  waiting with no TUI **0 ticks**;
+- host fds stay at 5 and threads at 1 across TUI restart (no leaks); TUI fd
+  count stable while idle;
+- host stays alive after TUI close and replays cached `browser_connected` on
+  reconnect, then requests a fresh snapshot on `client_hello`.
+
+`tests/integration/native_host_pipe_smoke.py` additionally asserts host waits
+for a missing TUI socket (including non-existent parent directory), reconnects
+in <1 ms locally after socket creation/recreation, replays cached browser
+state and keeps forwarding protocol frames bidirectionally.
+
+### Remaining limitations
+
+- Cold browser launch still waits for Chromium process/extension startup
+  (~420 ms in this environment); this is browser-owned rather than TUI/host
+  work.
+- If the native-host process itself crashes or is killed unexpectedly, the
+  extension still uses its 1-second reconnect timer as a failure fallback
+  (normal TUI startup/restart no longer uses it).
+- Non-Linux platforms without native filesystem watch support fall back to a
+  100 ms wait poll while the TUI is absent; Linux uses event-driven inotify
+  with zero idle wakeups.
+- Browser events between TUI disconnect and reconnect are intentionally
+  validated but dropped rather than buffered; the fresh snapshot triggered by
+  `client_hello` is authoritative. Events after reconnect and during snapshot
+  delivery continue through the normal protocol/correlation rules.

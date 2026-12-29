@@ -18,7 +18,19 @@ profile and unpacked extension; never use a personal profile.
 
 ```sh
 python3 tests/integration/multi_browser_worker_smoke.py
+python3 tests/integration/startup_reconnect_smoke.py
 ```
+
+## Startup latency audit
+
+```sh
+python3 tests/integration/startup_latency_audit.py --suite all \
+  --real-tabs 0,10,100 --repeats 3 --sizes 0,10,100,1000,5000
+```
+
+Uses `BLOODYTABS_STARTUP_TRACE` and temporary extension instrumentation; no
+personal browser data is touched. Results/methodology are recorded in
+`docs/PERFORMANCE.md`.
 
 ## Local Linux + multi-Chromium profiles
 

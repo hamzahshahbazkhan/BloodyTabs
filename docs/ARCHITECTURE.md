@@ -298,6 +298,11 @@ specifics stay in adapters.
 - `transport/native_host.blood` remains one per browser native-messaging
   session and forwards frames over the shared socket. Upstream/downstream frame
   limits, validation, metrics interception and metrics injection are unchanged.
+  The host stays attached to the browser when the TUI is absent/disconnects,
+  waits event-driven for the TUI socket (Linux inotify plus poller; bounded
+  fallback elsewhere), caches/replays browser-connected/capability state, and
+  requests a fresh snapshot when the TUI sends `client_hello`;
+  `BLOODYTABS_STARTUP_TRACE` optionally records monotonic startup milestones.
 - `main.blood` accepts `--multi` (and legacy `--chromium`) for bridge mode and
   routes outbound envelopes to the local worker; mock mode remains `--mock`.
 

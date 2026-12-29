@@ -21,6 +21,7 @@ python3 tests/integration/protocol_compat_smoke.py
 python3 tests/integration/native_host_pipe_smoke.py ./bloodytabs-host
 python3 tests/integration/transport_resilience_smoke.py
 python3 tests/integration/multi_browser_worker_smoke.py
+python3 tests/integration/startup_reconnect_smoke.py
 python3 tests/integration/tui_mock_pty_smoke.py
 python3 tests/integration/tui_navigation_mock_pty_smoke.py
 python3 tests/integration/tui_window_sections_mock_pty_smoke.py
@@ -116,6 +117,23 @@ python3 tests/integration/tui_metrics_chromium_pty_smoke.py
 
 If hosted CI cannot reliably provide Chromium, these remain local/manual browser
 integration checks and CI runs the deterministic/CI-safe suite above.
+
+## Startup latency audit (local real Chromium + synthetic large snapshots)
+
+```sh
+python3 tests/integration/startup_latency_audit.py \
+  --suite all --real-tabs 0,10,100 --repeats 3 --sizes 0,10,100,1000,5000 \
+  --json-out /tmp/startup-audit.json
+```
+
+The audit sets `BLOODYTABS_STARTUP_TRACE` for Blood TUI/native-host monotonic
+timestamps, injects `console.log` trace markers into a temporary copy of
+`adapters/chromium` (captured from Chromium `--enable-logging=stderr`), and uses
+temporary profiles/HOME only. It records launch→initial TUI frame separately
+from launch→first populated frame, cold/warm/repeated/multi-instance cases and
+synthetic 0–5,000 tab host/TUI pipelines. `startup_reconnect_smoke.py` is the
+faster CI-safe regression for first snapshot, persistent host reconnect, idle
+CPU and fd/thread stability.
 
 ## Local real-Firefox/Zen integration tests (Linux)
 

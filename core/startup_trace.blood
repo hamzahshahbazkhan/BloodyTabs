@@ -1,0 +1,50 @@
+namespace bloodytabs
+
+/// Optional startup diagnostics controlled by BLOODYTABS_STARTUP_TRACE=<path>.
+/// Disabled (a single env lookup at caller startup) in normal runs; when set,
+/// each process appends one monotonic-nanosecond line per milestone.
+pub fn startup_trace_path() -> str needs { std.sys.Env } {
+    match std.sys.Env.var("BLOODYTABS_STARTUP_TRACE") {
+        .Some(path) => if path.len() > 0u64 { path } else { "" }
+        .None => ""
+    }
+}
+
+pub fn startup_trace_to(path: str, event: str) needs { std.sys.Fs, std.sys.Clock } {
+    startup_trace_at(path, std.sys.Clock.now(), event)
+}
+
+pub fn startup_trace_at(path: str, now: u64, event: str) needs { std.sys.Fs } {
+    if path.len() == 0u64 {
+        return
+    }
+    let line = "${now} ${event}\n"
+    let opened: Result<std.os.Fd, std.sys.IoError> = try {
+        .Ok(std.sys.Fs.open(path, std.sys.OpenHow.Append)?)
+    } catch {
+        error => .Err(error)
+    }
+    match opened {
+        .Ok(fd) => {
+            let bytes: [u8] = line
+            let _ = try {
+                std.sys.Fs.write_all(fd, bytes)?
+                true
+            } catch {
+                std.sys.IoError { .. } => false
+            }
+            let _ = try {
+                std.sys.Fs.close(move fd)?
+                true
+            } catch {
+                std.sys.IoError { .. } => false
+            }
+        }
+        .Err(_) => ()
+    }
+}
+
+pub fn startup_trace(event: str) needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
+    let path = startup_trace_path()
+    startup_trace_to(path, event)
+}

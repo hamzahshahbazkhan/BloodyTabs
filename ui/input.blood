@@ -58,6 +58,7 @@ pub fn handle_msg(mut state: AppState, msg: Msg) -> tui.Action {
             set_status(mut state, .Error, "Adapter error: ${detail}")
             .Redraw
         }
+        .StartupTrace { event: _, now_ns: _ } => .None
         .Tick(now_ms) => {
             let changed = tick_operations(mut state, now_ms)
             let metrics_changed = tick_resource_view(mut state, now_ms)

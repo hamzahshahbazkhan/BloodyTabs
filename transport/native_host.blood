@@ -21,6 +21,207 @@ struct HostMetricsState {
     collector: LinuxMetricsCollector
 }
 
+struct HostWatchState {
+    ifd: i32
+    ep: i32
+    wd: i32
+    active: bool
+    dir: str
+}
+
+priv fn HostWatchState.empty() -> HostWatchState {
+    HostWatchState { ifd: -1i32, ep: -1i32, wd: -1i32, active: false, dir: "" }
+}
+
+priv fn send_all_socket_raw(socket_raw: i32, frame: std.bytes.Bytes) -> bool needs { std.sys.Net } {
+    if socket_raw < 0i32 {
+        return false
+    }
+    let fd = std.os.from_raw(socket_raw)
+    let ok = send_all_socket(fd, frame)
+    let _ = std.os.into_raw(move fd)
+    ok
+}
+
+priv fn connect_bridge_raw(socket_path: str) -> i32 needs { std.sys.Unix, std.os.Libc } {
+    let result: Result<std.os.Fd, std.sys.IoError> = try {
+        .Ok(std.sys.Unix.connect(socket_path)?)
+    } catch {
+        error => .Err(error)
+    }
+    match result {
+        .Ok(fd) => std.os.into_raw(move fd)
+        .Err(_) => -1i32
+    }
+}
+
+priv fn register_socket_fd(
+    mut poller: std.sys.Poller,
+    socket_raw: i32,
+    token: std.sys.Token,
+    readable: std.sys.Interest,
+) -> bool needs { std.sys.Poll, std.os.Libc } {
+    if socket_raw < 0i32 {
+        return false
+    }
+    let fd = std.os.from_raw(socket_raw)
+    let ok = try {
+        std.sys.Poll.register_fd(mut poller, fd.borrow(), token, readable)?
+        true
+    } catch {
+        std.sys.IoError { .. } => false
+    }
+    let _ = std.os.into_raw(move fd)
+    ok
+}
+
+priv fn unregister_socket_fd(
+    mut poller: std.sys.Poller,
+    socket_raw: i32,
+) -> bool needs { std.sys.Poll, std.os.Libc } {
+    if socket_raw < 0i32 {
+        return true
+    }
+    let fd = std.os.from_raw(socket_raw)
+    let ok = try {
+        std.sys.Poll.deregister_fd(mut poller, fd.borrow())?
+        true
+    } catch {
+        std.sys.IoError { .. } => false
+    }
+    let _ = std.os.into_raw(move fd)
+    ok
+}
+
+priv fn close_raw_fd(fd_raw: i32) needs { std.os.Libc } {
+    if fd_raw >= 0i32 {
+        std.os.close_quiet(std.os.from_raw(fd_raw))
+    }
+}
+
+priv fn nearest_existing_dir(path: str) -> str needs { std.sys.Fs } {
+    let dir = std.path.parent(path) ?? ""
+    while dir.len() > 0u64 {
+        let exists = try {
+            std.sys.Fs.exists(dir)?
+        } catch {
+            std.sys.IoError { .. } => false
+        }
+        if exists {
+            return dir
+        }
+        let next = std.path.parent(dir) ?? ""
+        if next.len() == 0u64 || next == dir {
+            break
+        }
+        dir = next
+    }
+    ""
+}
+
+priv fn close_watch(
+    mut poller: std.sys.Poller,
+    mut watch: HostWatchState,
+) needs { std.sys.Poll, std.sys.Fs, std.os.Libc } {
+    if !watch.active {
+        return
+    }
+    let fd = std.os.from_raw(watch.ifd)
+    let _ = try {
+        std.sys.Poll.deregister_fd(mut poller, fd.borrow())?
+        true
+    } catch {
+        std.sys.IoError { .. } => false
+    }
+    let _ = std.os.into_raw(move fd)
+    std.sys.pal_watch_linux_close(watch.ifd, watch.ep)
+    watch.ifd = -1i32
+    watch.ep = -1i32
+    watch.wd = -1i32
+    watch.active = false
+    watch.dir = ""
+}
+
+priv fn arm_watch(
+    mut poller: std.sys.Poller,
+    watch_token: std.sys.Token,
+    readable: std.sys.Interest,
+    socket_path: str,
+    mut watch: HostWatchState,
+) -> bool needs { std.sys.Poll, std.sys.Fs, std.os.Libc } {
+    close_watch(mut poller, mut watch)
+    let dir = nearest_existing_dir(socket_path)
+    if dir.len() == 0u64 {
+        return false
+    }
+    let opened: Result<std.sys.LinuxWatchHandles, std.sys.IoError> = try {
+        .Ok(std.sys.pal_watch_linux_open()?)
+    } catch {
+        error => .Err(error)
+    }
+    let handles = match opened {
+        .Ok(value) => value
+        .Err(_) => return false
+    }
+    // Parent directory now exists: watch create/move/attribute/delete events.
+    let dir_bytes: [u8] = dir
+    let wd = std.sys.pal_watch_linux_add_watch(handles.ifd, dir_bytes, 0x00000f84u32)
+    if wd < 0i32 {
+        std.sys.pal_watch_linux_close(handles.ifd, handles.ep)
+        return false
+    }
+    let fd = std.os.from_raw(handles.ifd)
+    let reg = try {
+        std.sys.Poll.register_fd(mut poller, fd.borrow(), watch_token, readable)?
+        true
+    } catch {
+        std.sys.IoError { .. } => false
+    }
+    let _ = std.os.into_raw(move fd)
+    if !reg {
+        std.sys.pal_watch_linux_close(handles.ifd, handles.ep)
+        return false
+    }
+    watch.ifd = handles.ifd
+    watch.ep = handles.ep
+    watch.wd = wd
+    watch.active = true
+    watch.dir = dir
+    true
+}
+
+priv fn connect_now(
+    mut poller: std.sys.Poller,
+    socket_path: str,
+    socket_token: std.sys.Token,
+    readable: std.sys.Interest,
+    mut watch: HostWatchState,
+) -> i32 needs { std.sys.Poll, std.sys.Fs, std.os.Libc, std.sys.Unix } {
+    close_watch(mut poller, mut watch)
+    let candidate = connect_bridge_raw(socket_path)
+    if candidate < 0i32 {
+        return -1i32
+    }
+    if !register_socket_fd(mut poller, candidate, socket_token, readable) {
+        close_raw_fd(candidate)
+        return -1i32
+    }
+    candidate
+}
+
+priv fn drain_watch(watch: HostWatchState) needs { std.sys.Fs } {
+    if !watch.active {
+        return
+    }
+    let buf: [u8; 4096] = [0u8; 4096]
+    while true {
+        let got = std.sys.pal_watch_linux_read(watch.ifd, mut buf)
+        if got <= 0i64 {
+            break
+        }
+    }
+}
+
 priv fn send_all_socket(socket: std.os.Fd, frame: std.bytes.Bytes) -> bool needs { std.sys.Net } {
     let offset = 0u64
     while offset < frame.len() {
@@ -78,14 +279,19 @@ priv fn send_error_to_tui(socket: std.os.Fd, move error: ProtocolError) -> bool 
     send_all_socket(socket, frame)
 }
 
-priv fn reject_browser_issue(socket: std.os.Fd, move issue: DecodeError) -> bool needs { std.sys.Stdio, std.sys.Net } {
+priv fn reject_browser_issue(socket_raw: i32, move issue: DecodeError) -> bool needs { std.sys.Stdio, std.sys.Net, std.os.Libc } {
     let error = decode_error_to_protocol(move issue)
     host_log("bloodytabs-host: rejected browser protocol message")
     let browser_ok = send_error_to_browser(error.clone())
     if !browser_ok {
         return false
     }
-    send_error_to_tui(socket, move error)
+    if socket_raw >= 0i32 {
+        let fd = std.os.from_raw(socket_raw)
+        let _ = send_error_to_tui(fd, move error)
+        let _ = std.os.into_raw(move fd)
+    }
+    true
 }
 
 priv fn send_issue_to_tui(socket: std.os.Fd, move issue: DecodeError) -> bool needs { std.sys.Stdio, std.sys.Net } {
@@ -96,15 +302,24 @@ priv fn send_issue_to_tui(socket: std.os.Fd, move issue: DecodeError) -> bool ne
 
 priv fn process_browser_frames(
     mut buffer: std.bytes.Bytes,
-    socket: std.os.Fd,
-) -> bool needs { std.sys.Stdio, std.sys.Net, std.sys.Fs } {
+    socket_raw: i32,
+    mut cached_tui_state: std.bytes.Bytes,
+    mut bridge_failed: bool,
+    trace_path: str,
+) -> bool needs { std.sys.Stdio, std.sys.Net, std.sys.Fs, std.sys.Clock, std.os.Libc } {
     while true {
         match pop_frame(mut buffer, NATIVE_INCOMING_LIMIT) {
             .NeedMore => return true
             .Message { body } => {
                 match decode_message(body) {
                     .Ok(envelope) => {
+                        let is_snapshot = envelope.payload is .TabSnapshot { .. }
+                        if is_snapshot {
+                            startup_trace_to(trace_path, "snapshot_received_host")
+                        }
                         let Envelope { version, payload, request_id, sequence, error } = envelope
+                        let is_browser_connected = payload is .BrowserConnected { .. }
+                        let is_capabilities = payload is .CapabilitiesReport { .. }
                         let rewritten: Option<Envelope> = match payload {
                             .BrowserConnected { browser_id, browser_name, adapter_name, browser_family, capabilities } => .Some(Envelope {
                                 version
@@ -150,12 +365,24 @@ priv fn process_browser_frames(
                                 return false
                             }
                         }
-                        if !send_all_socket(socket, frame) {
-                            return false
+                        if is_browser_connected {
+                            cached_tui_state.clear()
+                            cached_tui_state.push_bytes(frame.view_of())
+                        } else if is_capabilities {
+                            if cached_tui_state.len() + frame.len() <= 65536u64 {
+                                cached_tui_state.push_bytes(frame.view_of())
+                            }
+                        }
+                        if socket_raw >= 0i32 && !bridge_failed {
+                            if !send_all_socket_raw(socket_raw, frame) {
+                                bridge_failed = true
+                            } else if is_snapshot {
+                                startup_trace_to(trace_path, "snapshot_forwarded_host")
+                            }
                         }
                     }
                     .Err(issue) => {
-                        if !reject_browser_issue(socket, move issue) {
+                        if !reject_browser_issue(socket_raw, move issue) {
                             return false
                         }
                     }
@@ -168,7 +395,7 @@ priv fn process_browser_frames(
             }
             .InvalidUtf8 => {
                 let issue = DecodeError.InvalidJson { detail: "frame payload is not valid UTF-8" }
-                if !reject_browser_issue(socket, move issue) {
+                if !reject_browser_issue(socket_raw, move issue) {
                     return false
                 }
             }
@@ -181,6 +408,7 @@ priv fn process_tui_frames(
     mut buffer: std.bytes.Bytes,
     socket: std.os.Fd,
     mut metrics: HostMetricsState,
+    trace_path: str,
 ) -> bool needs { std.sys.Stdio, std.sys.Net, std.sys.Fs, std.sys.Clock } {
     while true {
         match pop_frame(mut buffer, NATIVE_INCOMING_LIMIT) {
@@ -189,6 +417,9 @@ priv fn process_tui_frames(
                 match decode_message(body) {
                     .Ok(envelope) => {
                         let Envelope { payload, request_id, .. } = envelope
+                        if body.contains("client_hello") {
+                            startup_trace_to(trace_path, "snapshot_request_forwarded_host")
+                        }
                         match payload {
                             .SetMetricsSampling { enabled } => {
                                 let now_ms = std.sys.Clock.now() / 1_000_000u64
@@ -263,10 +494,12 @@ priv fn process_tui_frames(
     true
 }
 
-/// Native Messaging host entry. It reads framed v1 protocol JSON from Chromium
-/// on stdin, validates it, forwards it over the local Unix socket to the TUI,
-/// and does the same in reverse for messages emitted by the TUI. All diagnostics
-/// go to stderr; stdout carries only framed JSON protocol messages.
+/// Native Messaging host entry. It reads framed v1 protocol JSON from browser
+/// stdin, validates it, forwards it over the local Unix socket to the TUI, and
+/// does the same in reverse. If the TUI is not running yet (or restarts), the
+/// host stays attached to the browser extension, caches the latest
+/// browser_connected/capabilities frames, and waits event-driven for the TUI
+/// socket to appear instead of forcing a 1-second extension reconnect delay.
 pub fn run_native_host() -> u8 needs {
     std.sys.Env,
     std.sys.Fs,
@@ -279,27 +512,8 @@ pub fn run_native_host() -> u8 needs {
 } {
     let args = std.os.args()
     let socket_path = resolved_socket_path(args)
-    let socket_result: Result<std.os.Fd, std.sys.IoError> = try {
-        .Ok(std.sys.Unix.connect(socket_path)?)
-    } catch {
-        error => .Err(error)
-    }
-    let socket = match socket_result {
-        .Ok(fd) => fd
-        .Err(error) => {
-            let reason = match error.kind {
-                .NotFound => "not_found"
-                .Denied => "denied"
-                .WouldBlock => "would_block"
-                .Other { code: _ } => "refused_or_other"
-                _ => "io_error"
-            }
-            host_log("bloodytabs-host: cannot connect to BloodyTabs TUI socket ${socket_path} (${reason})")
-            return 1u8
-        }
-    }
-    defer std.os.close_quiet(move socket)
-
+    let trace_path = startup_trace_path()
+    startup_trace_to(trace_path, "native_host_started")
     let poller_result: Result<std.sys.Poller, std.sys.IoError> = try {
         .Ok(std.sys.Poll.open()?)
     } catch {
@@ -316,6 +530,7 @@ pub fn run_native_host() -> u8 needs {
 
     let stdin_token = std.sys.timer_token(0u64)
     let socket_token = std.sys.timer_token(1u64)
+    let watch_token = std.sys.timer_token(2u64)
     let readable = std.sys.Interest.of(.Readable)
     let stdin_ok = try {
         std.sys.Poll.register(mut poller, 0i32, stdin_token, readable)?
@@ -327,33 +542,52 @@ pub fn run_native_host() -> u8 needs {
         host_log("bloodytabs-host: cannot watch stdin")
         return 1u8
     }
-    let socket_ok = try {
-        std.sys.Poll.register_fd(mut poller, socket.borrow(), socket_token, readable)?
-        true
-    } catch {
-        std.sys.IoError { .. } => false
-    }
-    if !socket_ok {
-        host_log("bloodytabs-host: cannot watch TUI socket")
-        return 1u8
-    }
 
     let events = Vec.with_capacity<std.sys.PollEvent>(8u64)
     let browser_in = std.bytes.Bytes.with_capacity(4096u64)
     let tui_in = std.bytes.Bytes.with_capacity(4096u64)
+    let cached_tui_state = std.bytes.Bytes.with_capacity(4096u64)
     let metrics = HostMetricsState {
         enabled: false
         interval_ms: configured_metrics_interval_ms()
         next_due_ms: 0u64
         collector: LinuxMetricsCollector.new()
     }
+    let watch = HostWatchState.empty()
     let status: u8 = 0u8
     let running = true
+    let bridge_connects = 0u64
+    let bridge_failed = false
+    let socket_raw = connect_bridge_raw(socket_path)
+    if socket_raw >= 0i32 {
+        if register_socket_fd(mut poller, socket_raw, socket_token, readable) {
+            bridge_connects = 1u64
+            startup_trace_to(trace_path, "native_host_socket_connected")
+        } else {
+            close_raw_fd(socket_raw)
+            socket_raw = -1i32
+        }
+    }
+    if socket_raw < 0i32 {
+        startup_trace_to(trace_path, "native_host_waiting_for_tui")
+        let _ = arm_watch(mut poller, watch_token, readable, socket_path, mut watch)
+    }
+    defer {
+        if socket_raw >= 0i32 {
+            let _ = unregister_socket_fd(mut poller, socket_raw)
+            close_raw_fd(socket_raw)
+        }
+        close_watch(mut poller, mut watch)
+    }
+
     while running {
-        let wait_ns: Option<u64> = if metrics.enabled {
+        let wait_ns: Option<u64> = if socket_raw >= 0i32 && metrics.enabled {
             let now_ms = std.sys.Clock.now() / 1_000_000u64
             let remaining_ms = if metrics.next_due_ms > now_ms { metrics.next_due_ms - now_ms } else { 0u64 }
             .Some(remaining_ms * 1_000_000u64)
+        } else if socket_raw < 0i32 && !watch.active {
+            // Non-Linux fallback when filesystem watching is unavailable.
+            .Some(100_000_000u64)
         } else {
             .None
         }
@@ -384,10 +618,43 @@ pub fn run_native_host() -> u8 needs {
                             running = false
                             break
                         }
-                        if !process_browser_frames(mut browser_in, socket) {
+                        if !process_browser_frames(mut browser_in, socket_raw, mut cached_tui_state, mut bridge_failed, trace_path) {
                             status = 1u8
                             running = false
                             break
+                        }
+                        if bridge_failed {
+                            bridge_failed = false
+                            if socket_raw >= 0i32 {
+                                let _ = unregister_socket_fd(mut poller, socket_raw)
+                                close_raw_fd(socket_raw)
+                                socket_raw = -1i32
+                                tui_in.clear()
+                                metrics.enabled = false
+                                metrics.collector.set_enabled(false)
+                                metrics.next_due_ms = 0u64
+                                startup_trace_to(trace_path, "tui_bridge_disconnected")
+                                let candidate = connect_now(mut poller, socket_path, socket_token, readable, mut watch)
+                                if candidate >= 0i32 {
+                                    socket_raw = candidate
+                                    bridge_connects += 1u64
+                                    if bridge_connects == 1u64 {
+                                        startup_trace_to(trace_path, "native_host_socket_connected")
+                                    } else {
+                                        startup_trace_to(trace_path, "native_host_socket_reconnected")
+                                    }
+                                    if cached_tui_state.len() > 0u64 {
+                                        if !send_all_socket_raw(socket_raw, cached_tui_state) {
+                                            let _ = unregister_socket_fd(mut poller, socket_raw)
+                                            close_raw_fd(socket_raw)
+                                            socket_raw = -1i32
+                                            let _ = arm_watch(mut poller, watch_token, readable, socket_path, mut watch)
+                                        }
+                                    }
+                                } else {
+                                    let _ = arm_watch(mut poller, watch_token, readable, socket_path, mut watch)
+                                }
+                            }
                         }
                     } else if event.error {
                         status = 1u8
@@ -395,34 +662,204 @@ pub fn run_native_host() -> u8 needs {
                         break
                     }
                 } else if event.token == socket_token {
+                    if socket_raw < 0i32 {
+                        continue
+                    }
                     if event.readable || event.hangup {
-                        let got = try {
-                            std.sys.Net.recv(socket, mut tui_in)?
+                        let fd = std.os.from_raw(socket_raw)
+                        let recv_res: Result<u64, std.sys.IoError> = try {
+                            .Ok(std.sys.Net.recv(fd, mut tui_in)?)
                         } catch {
-                            std.sys.IoError { .. } => {
-                                host_log("bloodytabs-host: TUI socket read failed")
-                                status = 1u8
-                                0u64
-                            }
+                            error => .Err(error)
                         }
+                        let got = match recv_res {
+                            .Ok(value) => value
+                            .Err(_) => 0u64
+                        }
+                        socket_raw = std.os.into_raw(move fd)
                         if got == 0u64 {
-                            running = false
-                            break
+                            // TUI exited/closed: keep browser connection alive
+                            // and wait for the next TUI bridge.
+                            let _ = unregister_socket_fd(mut poller, socket_raw)
+                            close_raw_fd(socket_raw)
+                            socket_raw = -1i32
+                            tui_in.clear()
+                            metrics.enabled = false
+                            metrics.collector.set_enabled(false)
+                            metrics.next_due_ms = 0u64
+                            startup_trace_to(trace_path, "tui_bridge_disconnected")
+                            let candidate = connect_now(mut poller, socket_path, socket_token, readable, mut watch)
+                            if candidate >= 0i32 {
+                                socket_raw = candidate
+                                bridge_connects += 1u64
+                                if bridge_connects == 1u64 {
+                                    startup_trace_to(trace_path, "native_host_socket_connected")
+                                } else {
+                                    startup_trace_to(trace_path, "native_host_socket_reconnected")
+                                }
+                                if cached_tui_state.len() > 0u64 {
+                                    if !send_all_socket_raw(socket_raw, cached_tui_state) {
+                                        let _ = unregister_socket_fd(mut poller, socket_raw)
+                                        close_raw_fd(socket_raw)
+                                        socket_raw = -1i32
+                                        let _ = arm_watch(mut poller, watch_token, readable, socket_path, mut watch)
+                                    }
+                                }
+                            } else {
+                                let _ = arm_watch(mut poller, watch_token, readable, socket_path, mut watch)
+                            }
+                            continue
                         }
-                        if !process_tui_frames(mut tui_in, socket, mut metrics) {
+                        let fd_use = std.os.from_raw(socket_raw)
+                        let ok = process_tui_frames(mut tui_in, fd_use, mut metrics, trace_path)
+                        socket_raw = std.os.into_raw(move fd_use)
+                        if !ok {
                             status = 1u8
                             running = false
                             break
                         }
                     } else if event.error {
-                        status = 1u8
-                        running = false
-                        break
+                        let _ = unregister_socket_fd(mut poller, socket_raw)
+                        close_raw_fd(socket_raw)
+                        socket_raw = -1i32
+                        tui_in.clear()
+                        metrics.enabled = false
+                        metrics.collector.set_enabled(false)
+                        metrics.next_due_ms = 0u64
+                        startup_trace_to(trace_path, "tui_bridge_disconnected")
+                        let candidate = connect_now(mut poller, socket_path, socket_token, readable, mut watch)
+                        if candidate >= 0i32 {
+                            socket_raw = candidate
+                            bridge_connects += 1u64
+                            if bridge_connects == 1u64 {
+                                startup_trace_to(trace_path, "native_host_socket_connected")
+                            } else {
+                                startup_trace_to(trace_path, "native_host_socket_reconnected")
+                            }
+                            if cached_tui_state.len() > 0u64 {
+                                if !send_all_socket_raw(socket_raw, cached_tui_state) {
+                                    let _ = unregister_socket_fd(mut poller, socket_raw)
+                                    close_raw_fd(socket_raw)
+                                    socket_raw = -1i32
+                                    let _ = arm_watch(mut poller, watch_token, readable, socket_path, mut watch)
+                                }
+                            }
+                        } else {
+                            let _ = arm_watch(mut poller, watch_token, readable, socket_path, mut watch)
+                        }
+                    }
+                } else if event.token == watch_token {
+                    if event.readable || event.hangup || event.error {
+                        drain_watch(watch)
+                        let candidate = connect_bridge_raw(socket_path)
+                        if candidate >= 0i32 {
+                            if register_socket_fd(mut poller, candidate, socket_token, readable) {
+                                socket_raw = candidate
+                                close_watch(mut poller, mut watch)
+                                tui_in.clear()
+                                bridge_connects += 1u64
+                                if bridge_connects == 1u64 {
+                                    startup_trace_to(trace_path, "native_host_socket_connected")
+                                } else {
+                                    startup_trace_to(trace_path, "native_host_socket_reconnected")
+                                }
+                                if cached_tui_state.len() > 0u64 {
+                                    if !send_all_socket_raw(socket_raw, cached_tui_state) {
+                                        let _ = unregister_socket_fd(mut poller, socket_raw)
+                                        close_raw_fd(socket_raw)
+                                        socket_raw = -1i32
+                                        let _ = arm_watch(mut poller, watch_token, readable, socket_path, mut watch)
+                                    }
+                                }
+                            } else {
+                                close_raw_fd(candidate)
+                                let _ = arm_watch(mut poller, watch_token, readable, socket_path, mut watch)
+                                let retry = connect_bridge_raw(socket_path)
+                                if retry >= 0i32 && register_socket_fd(mut poller, retry, socket_token, readable) {
+                                    socket_raw = retry
+                                    close_watch(mut poller, mut watch)
+                                    tui_in.clear()
+                                    bridge_connects += 1u64
+                                    startup_trace_to(trace_path, "native_host_socket_reconnected")
+                                    if cached_tui_state.len() > 0u64 {
+                                        if !send_all_socket_raw(socket_raw, cached_tui_state) {
+                                            let _ = unregister_socket_fd(mut poller, socket_raw)
+                                            close_raw_fd(socket_raw)
+                                            socket_raw = -1i32
+                                            let _ = arm_watch(mut poller, watch_token, readable, socket_path, mut watch)
+                                        }
+                                    }
+                                } else if retry >= 0i32 {
+                                    close_raw_fd(retry)
+                                }
+                            }
+                        } else {
+                            // The watched ancestor may have changed (e.g. runtime
+                            // subdirectory created). Re-arm only in that case so
+                            // unrelated events on a busy parent directory do not
+                            // repeatedly recreate the inotify watch.
+                            let current_dir = nearest_existing_dir(socket_path)
+                            if !watch.active || watch.dir != current_dir {
+                                let _ = arm_watch(mut poller, watch_token, readable, socket_path, mut watch)
+                                let retry = connect_bridge_raw(socket_path)
+                                if retry >= 0i32 {
+                                    if register_socket_fd(mut poller, retry, socket_token, readable) {
+                                        socket_raw = retry
+                                        close_watch(mut poller, mut watch)
+                                        tui_in.clear()
+                                        bridge_connects += 1u64
+                                        if bridge_connects == 1u64 {
+                                            startup_trace_to(trace_path, "native_host_socket_connected")
+                                        } else {
+                                            startup_trace_to(trace_path, "native_host_socket_reconnected")
+                                        }
+                                        if cached_tui_state.len() > 0u64 {
+                                            if !send_all_socket_raw(socket_raw, cached_tui_state) {
+                                                let _ = unregister_socket_fd(mut poller, socket_raw)
+                                                close_raw_fd(socket_raw)
+                                                socket_raw = -1i32
+                                                let _ = arm_watch(mut poller, watch_token, readable, socket_path, mut watch)
+                                            }
+                                        }
+                                    } else {
+                                        close_raw_fd(retry)
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
         }
-        if running && metrics.enabled {
+        if !running {
+            break
+        }
+        // Fallback polling only when no native filesystem watch is available.
+        if socket_raw < 0i32 && !watch.active {
+            let candidate = connect_bridge_raw(socket_path)
+            if candidate >= 0i32 {
+                if register_socket_fd(mut poller, candidate, socket_token, readable) {
+                    socket_raw = candidate
+                    tui_in.clear()
+                    bridge_connects += 1u64
+                    if bridge_connects == 1u64 {
+                        startup_trace_to(trace_path, "native_host_socket_connected")
+                    } else {
+                        startup_trace_to(trace_path, "native_host_socket_reconnected")
+                    }
+                    if cached_tui_state.len() > 0u64 {
+                        if !send_all_socket_raw(socket_raw, cached_tui_state) {
+                            let _ = unregister_socket_fd(mut poller, socket_raw)
+                            close_raw_fd(socket_raw)
+                            socket_raw = -1i32
+                        }
+                    }
+                } else {
+                    close_raw_fd(candidate)
+                }
+            }
+        }
+        if running && metrics.enabled && socket_raw >= 0i32 {
             let now_ms = std.sys.Clock.now() / 1_000_000u64
             if now_ms >= metrics.next_due_ms {
                 let snapshot = metrics.collector.collect(now_ms)
@@ -430,12 +867,37 @@ pub fn run_native_host() -> u8 needs {
                     version: PROTOCOL_VERSION
                     payload: .MetricsSnapshot { metrics: snapshot }
                 }
-                if !send_envelope_to_tui(socket, move envelope) {
-                    status = 1u8
-                    running = false
-                    break
+                let fd_metrics = std.os.from_raw(socket_raw)
+                let sent = send_envelope_to_tui(fd_metrics, move envelope)
+                socket_raw = std.os.into_raw(move fd_metrics)
+                if !sent {
+                    let _ = unregister_socket_fd(mut poller, socket_raw)
+                    close_raw_fd(socket_raw)
+                    socket_raw = -1i32
+                    tui_in.clear()
+                    metrics.enabled = false
+                    metrics.collector.set_enabled(false)
+                    metrics.next_due_ms = 0u64
+                    startup_trace_to(trace_path, "tui_bridge_disconnected")
+                    let candidate = connect_now(mut poller, socket_path, socket_token, readable, mut watch)
+                    if candidate >= 0i32 {
+                        socket_raw = candidate
+                        bridge_connects += 1u64
+                        startup_trace_to(trace_path, "native_host_socket_reconnected")
+                        if cached_tui_state.len() > 0u64 {
+                            if !send_all_socket_raw(socket_raw, cached_tui_state) {
+                                let _ = unregister_socket_fd(mut poller, socket_raw)
+                                close_raw_fd(socket_raw)
+                                socket_raw = -1i32
+                                let _ = arm_watch(mut poller, watch_token, readable, socket_path, mut watch)
+                            }
+                        }
+                    } else {
+                        let _ = arm_watch(mut poller, watch_token, readable, socket_path, mut watch)
+                    }
+                } else {
+                    metrics.next_due_ms = now_ms + metrics.interval_ms
                 }
-                metrics.next_due_ms = now_ms + metrics.interval_ms
             }
         }
     }

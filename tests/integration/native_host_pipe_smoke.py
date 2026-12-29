@@ -277,6 +277,122 @@ def test_invalid_frame_length():
         server.close()
         shutil.rmtree(root, ignore_errors=True)
 
+def spawn_host_without_server(path, extra_env=None):
+    env = os.environ.copy()
+    if extra_env:
+        env.update(extra_env)
+    proc = subprocess.Popen(
+        [HOST_BIN, "--socket", path],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        env=env,
+    )
+    return proc
+
+
+def test_host_waits_for_tui_and_reconnects():
+    root = tempfile.mkdtemp(prefix="bt-host-persist-")
+    path = os.path.join(root, "nested", "bridge.sock")
+    proc = None
+    server = None
+    conn = None
+    try:
+        # Socket parent does not exist yet: host must stay attached to the
+        # browser and wait event-driven rather than exiting/relying on the
+        # extension's reconnect timer.
+        proc = spawn_host_without_server(path)
+        connected_payload = {
+            "version": 1,
+            "payload": {
+                "type": "browser_connected",
+                "browser_id": "wait-test",
+                "browser_name": "Chromium",
+                "adapter_name": "test-adapter",
+                "capabilities": {
+                    "tab_events": True,
+                    "tab_snapshot": True,
+                    "activate_tab": True,
+                    "close_tab": True,
+                    "move_tab": True,
+                    "pin_tab": True,
+                    "discard_tab": True,
+                    "focus_window": True,
+                    "restore_closed": False,
+                    "resource_metrics": False,
+                    "host_metrics": False,
+                    "favicon_metadata": True,
+                    "last_accessed": True,
+                },
+            },
+        }
+        proc.stdin.write(frame(connected_payload))
+        proc.stdin.flush()
+        time.sleep(0.15)
+        assert proc.poll() is None, "host exited while TUI socket was absent"
+
+        os.makedirs(os.path.dirname(path))
+        server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        server.bind(path)
+        server.listen(2)
+        server.settimeout(1.5)
+        started = time.monotonic()
+        conn, _ = server.accept()
+        connect_ms = (time.monotonic() - started) * 1000.0
+        assert connect_ms < 700.0, f"host took too long to connect after socket appeared: {connect_ms:.1f} ms"
+        conn.settimeout(2)
+        replayed = recv_frame(conn)
+        assert replayed["payload"]["type"] == "browser_connected", replayed
+        assert replayed["payload"]["browser_id"] == "wait-test", replayed
+
+        # TUI greeting still reaches the browser and browser frames flow back.
+        hello = {"version": 1, "payload": {"type": "client_hello", "client_name": "test", "client_version": "1"}}
+        conn.sendall(frame(hello))
+        assert recv_stdout_frame(proc.stdout) == hello
+
+        # TUI disappears: host stays alive waiting for a replacement TUI.
+        conn.close()
+        conn = None
+        server.close()
+        server = None
+        os.unlink(path)
+        time.sleep(0.15)
+        assert proc.poll() is None, "host exited instead of waiting for TUI reconnect"
+
+        server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        server.bind(path)
+        server.listen(2)
+        server.settimeout(1.5)
+        started = time.monotonic()
+        conn, _ = server.accept()
+        reconnect_ms = (time.monotonic() - started) * 1000.0
+        assert reconnect_ms < 700.0, f"host took too long to reconnect: {reconnect_ms:.1f} ms"
+        conn.settimeout(2)
+        replayed2 = recv_frame(conn)
+        assert replayed2["payload"]["type"] == "browser_connected", replayed2
+        assert replayed2["payload"]["browser_id"] == "wait-test", replayed2
+
+        proc.stdin.close()
+        rc = proc.wait(timeout=5)
+        assert rc == 0, f"host exited {rc}: {proc.stderr.read().decode()}"
+        print(f"native host wait/reconnect test: ok (connect {connect_ms:.1f} ms, reconnect {reconnect_ms:.1f} ms)")
+    finally:
+        if conn:
+            try:
+                conn.close()
+            except OSError:
+                pass
+        if server:
+            try:
+                server.close()
+            except OSError:
+                pass
+        if proc and proc.poll() is None:
+            proc.kill()
+            proc.wait()
+        shutil.rmtree(root, ignore_errors=True)
+
+
 def main():
     if not os.path.isfile(HOST_BIN) or not os.access(HOST_BIN, os.X_OK):
         print(f"error: native host binary not executable: {HOST_BIN}", file=sys.stderr)
@@ -284,6 +400,7 @@ def main():
     test_bridge()
     test_host_metrics_interception()
     test_invalid_frame_length()
+    test_host_waits_for_tui_and_reconnects()
     print("all native host integration tests passed")
     return 0
 

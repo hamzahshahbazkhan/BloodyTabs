@@ -11,6 +11,20 @@ No tagged releases have been published yet. The application package is currently
 
 ### Added
 
+- Startup/first-snapshot latency optimization and instrumentation: persistent
+  native hosts now stay attached to the browser across TUI absence/restart,
+  wait event-driven for the TUI Unix socket (Linux inotify + existing poller;
+  bounded fallback polling elsewhere), cache/replay browser-connected and
+  capabilities state, and avoid the extension's 1-second reconnect timer on
+  normal TUI launch/restart. Added opt-in `BLOODYTABS_STARTUP_TRACE` monotonic
+  phase tracing in TUI/worker/host, `tests/integration/startup_latency_audit.py`
+  (real cold/warm/repeated/multi-instance Chromium + synthetic 0–5,000 tab
+  single/multi and slow-instance independence measurements), CI-safe
+  `startup_reconnect_smoke.py`, native-host waits/reconnect regression tests,
+  and before/after methodology/results/limitations in `docs/PERFORMANCE.md`.
+  Warm browser-first TUI launch to first populated frame dropped from
+  ~0.6–1.0 s (timer-phase dependent) to ~20–32 ms for 0–100 tabs and ~22 ms for
+  two simultaneous Chromium profiles; idle CPU/fd/thread counts remained flat.
 - Milestone 11 Multi-Browser Architecture: `BrowserInstance` state and helpers
   separating browser family from stable instance identity; multiple concurrent
   Chromium/Firefox/Zen instances with independent snapshots, events, ownership,
