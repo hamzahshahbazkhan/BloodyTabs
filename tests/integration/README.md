@@ -5,7 +5,7 @@ profile and unpacked extension; never use a personal profile.
 
 ## CI-safe (Blood build + host binary + mock PTY)
 
-- `protocol_compat_smoke.py` — static protocol/capability compatibility
+- `protocol_compat_smoke.py` — protocol/capability and strict extension-validator compatibility
 - `native_host_pipe_smoke.py` — native host framing/bridge + metrics control
 - `transport_resilience_smoke.py` — socket path safety and worker reconnect after malformed frame
 - `tui_mock_pty_smoke.py` — mock TUI operations through a real PTY

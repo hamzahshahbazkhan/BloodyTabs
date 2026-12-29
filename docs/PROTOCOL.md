@@ -482,8 +482,10 @@ with the token persisted in `browser.storage.local`; `browser_family` is
 The v1 message union is shared by the Blood TUI, the Blood native host, the mock
 adapter, and the Chromium MV3 extension. This table lists every payload type in
 `protocol/protocol.blood` and where it is handled. `tests/integration/protocol_compat_smoke.py`
-algorithmically checks the Blood/extension type and capability sets, while
-`stabilization_chromium_smoke.py` checks runtime behavior against real Chromium.
+algorithmically checks the Blood/extension type and capability sets plus strict
+envelope/payload/error validation in both Chromium and Firefox/Zen validators,
+while `stabilization_chromium_smoke.py` checks runtime behavior against real
+Chromium.
 
 | Payload type | Direction | Blood TUI / host | Chromium extension 0.4.1 | Notes |
 | --- | --- | --- | --- | --- |

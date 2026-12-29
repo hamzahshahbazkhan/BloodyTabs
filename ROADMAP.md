@@ -2152,5 +2152,9 @@ behavior, honest resource monitoring and the flat list's default behavior.
 Milestone 11 is complete as well: BloodyTabs now supports multiple concurrent
 Chromium/Firefox/Zen instances through browser-neutral core contracts, source-
 aware concurrent bridge transport, capability-aware mixed operations and a
-shared verified Firefox/Zen adapter. **Milestone 12 — Native Browser Tab Groups**
-is next; do not begin it as part of Milestone 11 completion.
+shared verified Firefox/Zen adapter. The subsequent post-M11 reliability audit
+closed confirmed issues BUG-040, BUG-041, BUG-044, BUG-051, BUG-052, BUG-054
+and BUG-055 with regression tests; BUG-056 (Zen window-sync) and BUG-057
+(cross-instance move/reorder skips) remain documented limitations. **Milestone
+12 — Native Browser Tab Groups** is next; do not begin it as part of Milestone
+11 completion.

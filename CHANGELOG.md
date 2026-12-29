@@ -158,6 +158,19 @@ No tagged releases have been published yet. The application package is currently
 
 ### Fixed
 
+- Post-M11 reliability audit: delayed restore responses now resolve replacement
+  aliases so successful restores confirm the replacement tab instead of timing
+  out (BUG-044); mock disconnects drop queued delayed commands/events/metrics
+  and metrics snapshots require a connected, metrics-capable browser
+  (BUG-051); mock `set_discarded(false)` now wakes/activates/focuses like
+  Chromium (BUG-052); Chromium and Firefox/Zen extension validators reject
+  unknown envelope/payload/`ProtocolError` fields and invalid error codes like
+  the Blood host (BUG-055); zero-tab online/offline empty states show honest
+  waiting/quit guidance instead of filter-miss text (BUG-040); the wide summary
+  no longer shows the stale Milestone 6 label (BUG-041); and the active search
+  caret renders at the editable cursor position (BUG-054). Zen window-sync
+  (BUG-056) and cross-instance move/reorder (BUG-057) remain documented
+  limitations.
 - Milestone 11: browser metadata changes refresh per-tab cached search text;
   targeted snapshot replacement preserves other instances; source-attributed
   events reject wrong-owner mutations; duplicate raw tab/window IDs across

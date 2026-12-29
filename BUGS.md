@@ -1078,7 +1078,14 @@ general bug-fixing pass.
 - **Regression test required:** render zero-tab connected/disconnected/offline
   states and assert no filter-miss/`Esc clear search` wording; keep existing
   filtered-no-match and invalid-filter empty states unchanged.
-- **Status:** open — post-M9 product audit finding (first pass audit-only)
+- **Resolution (post-M11 stabilization):** `draw_empty_state` now branches on
+  zero tabs with an empty query, showing connected `No open tabs` or
+  disconnected `Browser not connected` waiting text and an `Esc / q quit` hint.
+  Filtered-no-match and invalid-filter empty states retain their existing
+  wording and clear-search hint.
+- **Regression test:** `tests/unit/app_tests.blood` —
+  `zero-tab connected and disconnected empty states avoid filter guidance`.
+- **Status:** fixed — post-M11 stabilization
 
 ### BUG-041 — Wide-terminal summary still displays “Milestone 6”
 
@@ -1095,7 +1102,11 @@ general bug-fixing pass.
   version/product label.
 - **Regression test required:** render a 140-column summary and assert no
   stale milestone text (or assert the maintained label).
-- **Status:** open — post-M9 product audit finding (first pass audit-only)
+- **Resolution (post-M11 stabilization):** replaced the hardcoded milestone
+  literal with the maintained `BloodyTabs · tab manager` product label.
+- **Regression test:** `tests/unit/app_tests.blood` —
+  `wide summary uses maintained product label instead of stale milestone`.
+- **Status:** fixed — post-M11 stabilization
 
 ### BUG-042 — Bulk operations silently dropped work past the pending-operation cap
 
@@ -1182,7 +1193,13 @@ general bug-fixing pass.
   response metadata before confirmation.
 - **Regression test required:** delayed restore response with created→replaced
   tab ID confirms success for the replacement tab and does not time out.
-- **Status:** open — post-M9 product audit finding (first pass audit-only)
+- **Resolution (post-M11 stabilization):** restore response metadata now
+  resolves each expected tab ID through `resolve_tab_alias` before storing it,
+  so a delayed response carrying the pre-replacement ID confirms the live
+  replacement tab instead of waiting until timeout.
+- **Regression test:** `tests/unit/reconciliation_tests.blood` —
+  `delayed restore response resolves replacement aliases`.
+- **Status:** fixed — post-M11 stabilization
 
 ### BUG-045 — Kitty key-release events corrupt `g` prefix and confirmation suppression
 
@@ -1349,7 +1366,15 @@ general bug-fixing pass.
   gate accepting metrics snapshots on `state.connected`/metrics capability.
 - **Regression test required:** delayed command + disconnect produces no later
   events; delayed metrics snapshot after disconnect does not repopulate.
-- **Status:** open — post-M9 product audit finding (first pass audit-only)
+- **Resolution (post-M11 stabilization):** `MockTransport.disconnect` clears
+  queued delayed frames before queueing `Disconnected`, matching real transport
+  close semantics. `apply_metrics_snapshot_for` now rejects snapshots unless
+  the target browser is connected and advertises metrics capability.
+- **Regression test:** `tests/mock/mock_adapter_tests.blood` —
+  `mock disconnect drops queued delayed commands events and metrics`;
+  `tests/unit/metrics_tests.blood` —
+  `metrics snapshots require a connected browser with metrics capability`.
+- **Status:** fixed — post-M11 stabilization
 
 ### BUG-052 — Mock `set_discarded false` diverges from Chromium wake/focus behavior
 
@@ -1364,7 +1389,12 @@ general bug-fixing pass.
   Chromium observe different active/focused state.
 - **Recommended fix:** mirror Chromium wake semantics in mock (discarded clear,
   activation/window focus events, active state) and add parity assertions.
-- **Status:** open — post-M9 product audit finding (first pass audit-only)
+- **Resolution (post-M11 stabilization):** mock `set_discarded(false)` now
+  clears discarded, activates the tab inside its window, focuses that window,
+  and emits `tab_activated`, `tab_discarded(false)` and `window_focused`.
+- **Regression test:** `tests/mock/mock_adapter_tests.blood` —
+  `mock set_discarded false wakes, activates and focuses window`.
+- **Status:** fixed — post-M11 stabilization
 
 ### BUG-053 — Long process-type rows over-padded with ten spaces
 
@@ -1389,7 +1419,12 @@ general bug-fixing pass.
   appears in the middle while the drawn caret remains at the end.
 - **Recommended fix:** render the query with caret at the input caret offset
   (splitting before/after spans), preserving sanitization and width.
-- **Status:** open — post-M9 product audit finding (first pass audit-only)
+- **Resolution (post-M11 stabilization):** active search rendering now clamps
+  the `TextInputState` caret offset to the query, splits the query at that UTF-8
+  boundary, and renders sanitized before/after spans around the caret.
+- **Regression test:** `tests/unit/app_tests.blood` —
+  `search caret renders at the edited cursor offset`.
+- **Status:** fixed — post-M11 stabilization
 
 ### BUG-055 — Chromium background extension validator accepts shapes host rejects
 
@@ -1403,7 +1438,15 @@ general bug-fixing pass.
   from the same frame through the host.
 - **Recommended fix:** align extension validation (or document intentional
   permissiveness) and extend `protocol_compat_smoke.py` static checks.
-- **Status:** open — post-M9 product audit finding (first pass audit-only)
+- **Resolution (post-M11 stabilization):** Chromium and shared Firefox/Zen
+  validators now reject unknown envelope/payload/`ProtocolError` fields,
+  non-integer `sequence`, and unknown error codes; they also validate optional
+  error `tab_id`/`field` types. `protocol_compat_smoke.py` checks the error-code
+  set and strict field checks statically and exercises both validators with
+  Node when available.
+- **Regression test:** `tests/integration/protocol_compat_smoke.py` — strict
+  validator acceptance/rejection checks.
+- **Status:** fixed — post-M11 stabilization
 
 ### BUG-056 — Zen default window-sync conflicts with normal per-window move semantics
 
@@ -1425,6 +1468,9 @@ general bug-fixing pass.
   snapshots; docs/ZEN.md documents the verified path and gaps and recommends
   `zen.window-sync.enabled=false` for predictable cross-window moves. No
   fabricated dedupe/logical-tab model is used.
+- **Revalidated (post-M11 stabilization):** still applies on real Zen 1.28b;
+  no dedupe/logical-tab change or claim of full window-sync support. Keep
+  documented as experimental with `zen.window-sync.enabled=false` mitigation.
 - **Status:** open — documented compatibility limitation (Milestone 11)
 
 ### BUG-057 — Cross-instance move/reorder targets skip tabs in other browsers
@@ -1437,6 +1483,8 @@ general bug-fixing pass.
   browsers or silently dropping selection.
 - **User-visible impact:** None beyond explicit skipped reporting; cross-browser
   tab migration is not a v1 protocol capability.
+- **Revalidated (post-M11 stabilization):** still the intended limitation; no
+  cross-browser tab migration added.
 - **Status:** by design / documented limitation (Milestone 11)
 
 ## Known limitations observed in code and tests
