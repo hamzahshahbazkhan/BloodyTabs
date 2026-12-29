@@ -137,6 +137,19 @@ order and the selected sort mode breaks equal-score ties.
   is view-only and never changes pinned flags or physical browser order.
   Separate window section headers are described below.
 
+## Domain Tree Mode interaction
+
+Domain Tree Mode (`t`) reuses the existing query syntax, fuzzy scoring, filters
+and sort modes without adding new query operators. Filtering is applied to tabs
+through the same visible result set; domain parents stay visible only when they
+have matching tabs, and group rows show `visible of total tabs` when the filter
+hides some tabs. Existing `domain:`/plain-text/URL matching searches the full
+host (including subdomains), while Tree Mode displays the browser-scoped
+registrable domain as the folder and keeps the full host on leaf rows. `n`
+cycles the same sort modes for tabs inside expanded domain groups; groups
+themselves remain in deterministic domain-category/key order. See
+`docs/DOMAIN_TREE.md` for complete tree semantics.
+
 ## Window sections and visual hierarchy
 
 - The flat tab list renders a compact one-line header before each contiguous

@@ -37,10 +37,10 @@ The application must manage real browser tabs, not just display information.
 | 6         | Stabilization, bug fixes and visual selection    | COMPLETE |
 | 6.4       | Multi-tab operations and visual mode             | COMPLETE |
 | 7         | Resource monitoring and performance dashboard     | COMPLETE |
-| 8         | Reliability, navigation and UX refinement        | NEXT     |
-| 9         | Performance engineering                          | PLANNED  |
-| 10        | Domain tree and group operations                 | PLANNED  |
-| 11        | Multi-browser architecture                       | PLANNED  |
+| 8         | Reliability, navigation and UX refinement        | COMPLETE |
+| 9         | Performance engineering                          | COMPLETE |
+| 10        | Domain tree and group operations                 | COMPLETE |
+| 11        | Multi-browser architecture                       | NEXT     |
 | 12        | Native browser tab groups                        | PLANNED  |
 | 13        | Action history and undo                          | PLANNED  |
 | 14        | Platform support and distribution                | PLANNED  |
@@ -1504,7 +1504,7 @@ honest metric scoping.
 
 # Milestone 10 — Domain Tree and Group Operations
 
-**Status: PLANNED**
+**Status: COMPLETE**
 
 ### Objective
 
@@ -1541,15 +1541,51 @@ Flat Mode.
 
 ### Completion criteria
 
-- [ ] Flat Mode and Tree Mode switchable with existing flat behavior preserved.
-- [ ] Registrable-domain grouping implemented with edge-case handling.
-- [ ] Expand/collapse and tree navigation work.
-- [ ] Group selection and group-level close/pin/discard/move implemented safely.
-- [ ] Stable selection/filtering across mode changes and live updates.
-- [ ] Incremental updates/caching keep large collections responsive.
-- [ ] Help/docs updated and tests cover mock + real Chromium.
-- [ ] Performance measured against Milestone 8/9 baselines.
-- [ ] Git commit(s) created.
+- [x] Flat Mode and Tree Mode switchable with existing flat behavior preserved.
+- [x] Registrable-domain grouping implemented with edge-case handling.
+- [x] Expand/collapse and tree navigation work.
+- [x] Group selection and group-level close/pin/discard/move implemented safely.
+- [x] Stable selection/filtering across mode changes and live updates.
+- [x] Incremental updates/caching keep large collections responsive.
+- [x] Help/docs updated and tests cover mock + real Chromium.
+- [x] Performance measured against Milestone 8/9 baselines.
+- [x] Git commit(s) created.
+
+### Implemented
+
+- **Prerequisite fixes:** BUG-038 (browser metadata search invalidation) and
+  BUG-039 (optional-index structural reconciliation) fixed with regression
+  tests before building the tree; BUG-044 remains documented unchanged.
+- **Domain identity (`domain/domain.blood`):** `std.url` URL/IDNA host
+  normalization, curated multi-label public/private suffix table with
+  deterministic fallback, explicit `localhost`, IPv4/IPv6, non-HTTP scheme, and
+  `(no domain)` handling.
+- **Derived model (`core/domain_tree.blood`):** browser-scoped stable group
+  identities, groups for all tabs with visible filtered counts, flattened node
+  cache, stable selection keys with filter restoration, collapsed set, and
+  explicit invalidation. Pin/discard/active events update counts in place; URL
+  changes within the same registrable domain do not rebuild groups; structural
+  and domain changes rebuild lazily/while active; expand/collapse splices only
+  the affected nodes.
+- **Separate view (`ui/domain_tree_view.blood`, `ui/input.blood`):** file-
+  explorer style domain folders with indented tab leaves, expand/collapse,
+  group counts/pinned/sleeping/ACTIVE metadata, tree header/badge, responsive
+  narrow rendering, tree-specific help/footer, isolated key dispatch, flat
+  mode selection/marks preserved across `t`/`Esc` switching.
+- **Group operations:** close, pin/unpin, discard and move reuse existing
+  batch/confirmation/pending/move-sequence systems; 256-cap and partial
+  failures are reported; `Space` marks all tabs in a domain (or one leaf) for
+  existing bulk operations. Group actions operate on all tabs in the domain.
+- **Search/sort integration:** existing query syntax/scoring/filtering rebuilds
+  filtered tree membership; empty parent groups disappear; visible/total counts
+  are shown; tabs inside groups follow existing sort modes; flat search/sort
+  behavior is unchanged.
+- **Coverage:** `tests/unit/domain_tree_tests.blood` (normalization, grouping,
+  navigation, rendering, filtering, cache invalidation, group ops, 300-tab cap,
+  randomized 160-step invariants), mock and real Chromium PTY smoke tests,
+  `tests/bench/domain_tree_bench_tests.blood`, and docs including
+  `docs/DOMAIN_TREE.md`. Actual measurements are recorded in
+  `docs/PERFORMANCE.md`.
 
 ---
 
@@ -2034,9 +2070,13 @@ contains the explicit placeholder
 confirmation before the license is finalized.
 
 Milestone 9 is complete; review the cumulative M9 results and limitations in
-`docs/PERFORMANCE.md` before starting a new feature milestone. **Milestone 10 —
-Domain Tree and Group Operations** remains planned and was not started.
-Preserve all completed Milestone 1–9 behavior, including stabilized
-mock/Chromium operations, visual/multi-tab actions, move picker, search/sorting,
-navigation, window sections, performance/memory behavior and honest resource
-monitoring.
+`docs/PERFORMANCE.md`. **Milestone 10 — Domain Tree and Group Operations** is
+now complete with domain grouping, separate Tree Mode, group operations,
+search/sort integration, incremental cache updates, mock/real Chromium coverage
+and recorded performance measurements (see `docs/DOMAIN_TREE.md` and
+`docs/PERFORMANCE.md`). Preserve all completed Milestone 1–10 behavior,
+including stabilized mock/Chromium operations, visual/multi-tab actions, move
+picker, search/sorting, navigation, window sections, performance/memory
+behavior, honest resource monitoring and the flat list's default behavior.
+Next is **Milestone 11 — Multi-Browser Architecture**; do not begin it as part
+of Milestone 10 completion.

@@ -97,8 +97,10 @@ core/
   move.blood           # Bulk move/reorder sequences + move picker/refresh/confirmation
   search.blood         # Fuzzy parsing/matching/ranking
   metrics.blood        # Metric model helpers, freshness, formatting, process view logic
+  domain_tree.blood    # Derived Domain Tree cache, navigation, group action IDs, incremental invalidation
 domain/
   tab.blood            # Tabs, metrics model, capabilities
+  domain.blood         # URL/host normalization, registrable-domain heuristic and special-host classification
 protocol/
   protocol.blood       # v1 envelope/message schema, validation, codec, request tracker
 transport/
@@ -118,6 +120,7 @@ platform/
 ui/
   app.blood            # Retained TUI draw composition, base panels and overlays
   input.blood          # Message/key dispatch and TUI actions
+  domain_tree_view.blood # Domain Tree Mode hierarchy/count rendering and empty states
   resource_view.blood  # Resource dashboard draw/format helpers
 main.blood             # TUI entrypoint
 host_main.blood        # Native host entrypoint
@@ -139,7 +142,9 @@ docs/                  # ARCHITECTURE, CHROMIUM, PROTOCOL, SEARCH, PERFORMANCE, 
   implementation dependencies; `core/events` reconciles protocol events into
   state and invokes operation confirmation hooks.
 - `ui` depends on core/domain/metrics; `input` dispatches commands to core and
-  `app`/`resource_view` render state.
+  `app`/`domain_tree_view`/`resource_view` render state. `domain_tree` derives
+  browser-scoped domain groups and flattened visible nodes from the existing
+  authoritative tab/row/visible caches; it never mutates tab state directly.
 - `transport` depends on protocol/framing/ipc and platform collectors; host
   timer/platform collection remains outside TUI.
 - `adapters/mock` implements the protocol transport for deterministic tests;
@@ -179,6 +184,30 @@ placeholder requiring maintainer confirmation before the license is considered
 finalized. Source redistribution currently requires no bundled third-party
 notice file; binary-release notice requirements are documented in
 `docs/LICENSING.md`.
+
+## Milestone 10 Domain Tree (implemented)
+
+Domain Tree Mode is a separate `ViewMode` derived from the existing tab model;
+there is no second source of truth and no protocol v1 change. `domain/domain.blood`
+normalizes `Tab.url`/`Tab.domain` through `std.url` and classifies browser-scoped
+registrable domains, localhost, IPv4/IPv6, non-HTTP schemes and an explicit
+unknown group. Public/private suffix matching uses a compact curated table with
+a documented deterministic fallback (no new dependency).
+
+`core/domain_tree.blood` caches groups, flattened visible nodes, per-tab group
+mapping, collapse state and stable selected keys in `AppState.domain_tree`.
+Structural/domain changes mark it dirty; active search/sort rebuilds update
+visible membership/counts; expand/collapse splices only the affected group's
+nodes; pin/discard/active events adjust the affected group counts in place; and
+unrelated title/metrics updates do not rebuild the tree. Flat Mode keeps its
+existing visible/row/search/sort caches and behavior.
+
+`ui/domain_tree_view.blood` renders only the viewport slice with hierarchy,
+indentation, group counts/metadata, marks/pin/status indicators and responsive
+columns. `ui/input.blood` isolates tree keys (`t`, `j/k`, `h/l`, `Enter`,
+`gg/G`, `PageUp/PageDown`, `x/p/s/m`, `Space`, `w`, `n`, `Esc`, `?`) from flat
+list, overlay, search and terminal-protocol handling. Group operations reuse
+existing batch/pending/move-sequence infrastructure and selection lifecycle.
 
 ## Migration plan (incremental, behavior-preserving)
 

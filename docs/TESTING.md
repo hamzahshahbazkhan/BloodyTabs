@@ -24,6 +24,7 @@ python3 tests/integration/tui_mock_pty_smoke.py
 python3 tests/integration/tui_navigation_mock_pty_smoke.py
 python3 tests/integration/tui_window_sections_mock_pty_smoke.py
 python3 tests/integration/tui_move_picker_mock_pty_smoke.py
+python3 tests/integration/tui_domain_tree_mock_pty_smoke.py
 ```
 
 CI also runs `scripts/check-version.sh --toolchain "$BLOOD_VERSION"`, both
@@ -49,6 +50,7 @@ Chromium tests remain local/manual checks as described later in this guide.
 | `tests/unit/search_sort_optimization_tests.blood` | Search scoring/prepared-filter equivalence against reference, all sort-mode cache invalidation and active-search event relevance |
 | `tests/unit/protocol_lifecycle_optimization_tests.blood` | Snapshot capacity/shrink/clear release, selection storage release and mock wake deadlines |
 | `tests/unit/product_regression_audit_tests.blood` | Deterministic randomized mixed events/search/sort cache and ordering invariants across 400 operations |
+| `tests/unit/domain_tree_tests.blood` | Domain normalization/edge hosts, grouping, navigation/collapse, rendering/empty states, search counts, incremental cache invalidation, group operations, pending-cap skips and randomized tree invariants |
 | `tests/unit/metrics_tests.blood` | CPU deltas, metric freshness/units, `/proc` parsers, mock metrics, dashboard/sorting |
 | `tests/unit/app_tests.blood` | TUI rendering, key handling and layout |
 | `tests/protocol/protocol_tests.blood` | Protocol round-trips, validation, request tracker |
@@ -73,6 +75,7 @@ blood test --release -k "performance audit protocol memory footprint" --show-out
 blood test --release -k "performance audit reconnect recovery" --show-output
 blood test --release -k "snapshot and event" --show-output
 blood test --release -k "navigation latency" --show-output
+blood test --release -k "domain tree construction updates" --show-output
 ```
 
 Interactive and IPC audit harnesses (measurement-only; built binary required):
@@ -103,6 +106,7 @@ python3 tests/integration/tui_search_sort_chromium_pty_smoke.py
 python3 tests/integration/tui_operations_chromium_pty_smoke.py
 python3 tests/integration/tui_stabilization_chromium_pty_smoke.py
 python3 tests/integration/tui_multitab_chromium_pty_smoke.py
+python3 tests/integration/tui_domain_tree_chromium_pty_smoke.py
 python3 tests/integration/tui_metrics_chromium_pty_smoke.py
 ```
 

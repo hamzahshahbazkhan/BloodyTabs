@@ -1,0 +1,147 @@
+# Domain Tree and Group Operations
+
+Milestone 10 adds Domain Tree Mode as a separate keyboard-driven view. The
+existing flat tab list remains the default and retains its search, sort,
+selection, visual mode and operation behavior.
+
+## Design summary
+
+- **Grouping:** tabs are grouped by browser-scoped normalized domain identity.
+  Domain nodes are folders; tabs are leaves. Groups are derived from the
+  authoritative tab list and never mutate or replace it.
+- **Normalization:** `domain/domain.blood` uses the standard library WHATWG URL
+  parser (`std.url`) for case/IDNA normalization and extracts a host from
+  `tab.url`, with a validated `tab.domain` fallback for snapshots whose URL is
+  missing or invalid.
+- **Registrable domain:** web hosts group by eTLD+1 where practical. A compact
+  built-in multi-label suffix table covers common public/private suffixes
+  (`co.uk`, `com.au`, `co.jp`, `github.io`, `pages.dev`, etc.); other hosts use
+  the deterministic last-two-label fallback. A full Public Suffix List is not
+  bundled as a new dependency, so uncommon multi-label suffixes fall back to the
+  last two labels. This limitation is explicit.
+- **Special hosts:**
+  - `localhost` and `*.localhost` group under the explicit `localhost` node.
+  - IPv4 and IPv6 literals group under a canonical IP node (`127.0.0.1`,
+    `[::1]`); ports and URL schemes are not part of the group key.
+  - Non-HTTP(S) schemes (`file:`, `about:`, `chrome:`, `data:`, etc.) group
+    under an explicit scheme node (e.g. `file:`).
+  - Missing or invalid URLs with no usable domain fall back to one explicit
+    `(no domain)` group per browser.
+- **Browser scoping:** node identity includes `browser_id`, so identical domains
+  in different browser instances never merge. This prepares for Milestone 11
+  while keeping current Chromium/mock behavior unchanged.
+- **Windows and subdomains:** tabs from multiple windows with the same
+  registrable domain share one domain group. Subdomain hosts remain visible on
+  each leaf row (for example `docs.example.com` under `example.com`), while the
+  group key is the registrable domain.
+- **Pinned/discarded representation:** leaf rows retain pin and display status
+  (`Active`, `Idle`, `Sleeping`, `Audible`, `Loading`) plus independent selection
+  dots. Group rows show visible/total tab counts and a compact metadata summary
+  (`ACTIVE`, pinned count, sleeping count).
+
+## Data model and cache
+
+`core/domain_tree.blood` defines the derived cache in `AppState`:
+
+- `DomainGroup`: stable browser-scoped group ID, key, label, kind, all tab
+  indices, visible tab indices, total/visible/pinned/discarded/active counts and
+  cached count/meta text.
+- `DomainTreeNode`: flattened visible row reference (`Group` or `Tab`) with
+  depth, group index and tab index.
+- `DomainTreeCache`: dirty flag, groups, flattened nodes, per-tab group mapping,
+  collapsed group IDs, stable selected node key, filter-return key, visible
+  group count/label and a rebuild counter for tests/benchmarks.
+
+The tree is rebuilt lazily when dirty and only while Tree Mode is active.
+`refresh_rows` marks structural/domain changes dirty; search/sort changes rebuild
+visible tree membership while active; domain changes mark the cache dirty;
+same-domain URL/title changes do not. Pin, discard and active-flag events update
+the affected group counts/text in place without rebuilding groups. Expand and
+collapse splice only the affected group's leaf nodes; navigation and selected
+row maintenance operate on cached node references. Rendering walks only the
+visible viewport slice.
+
+Search and sort reuse the existing flat search plan/scoring and sort modes:
+tree filtering is derived from `state.visible`, so domain names remain
+searchable through existing domain/URL matching and syntax stays unchanged.
+Empty parent groups disappear from filtered results; group counts show
+`visible of total tabs` while filtered. Domain groups sort deterministically by
+category (registrable domains, localhost, IP, scheme, unknown), then normalized
+key, then browser ID. Tabs inside each expanded group follow the current flat
+sort/search order.
+
+## Keyboard model
+
+| Key | Behavior in Domain Tree Mode |
+| --- | --- |
+| `j` / `k` or Down / Up | Move between visible tree nodes |
+| `h` / Left | Collapse selected group, or move from a leaf to its parent domain |
+| `l` / Right | Expand selected group, or move from an expanded group to its first leaf |
+| `Enter` | Toggle selected domain group; activate selected tab leaf |
+| `gg` / `G` or Home / End | First / last visible tree node |
+| `PageUp` / `PageDown` | Move one tree viewport with overlap |
+| `/` | Existing search/filter editor; filters domains and tabs together |
+| `n` | Cycle the existing sort mode for tabs inside domains |
+| `x` | Close all tabs in selected domain group (confirmation for multiple tabs) |
+| `p` | Pin/unpin all tabs in selected domain group |
+| `s` | Discard eligible tabs in selected domain group (ineligible tabs skipped) |
+| `m` | Open existing move picker for all tabs in selected domain group |
+| `Space` | On a group: toggle marks for all tabs; on a leaf: toggle that tab's mark |
+| `w` | Wake discarded selected leaf tab |
+| `Esc` | Clear search filter first; otherwise return to Flat Mode |
+| `t` | Toggle between Tree Mode and Flat Mode |
+| `?` | Tree-specific help overlay |
+| `q` | Quit |
+
+Mode switching preserves Flat Mode selection, Space marks, visual selection
+state and search query. Entering Tree Mode is disabled while visual mode is
+active; exit visual mode first. Marks set from either view remain independent
+from tree node selection and survive mode switches. Tree selection is keyed by
+stable group or tab ID and survives events/filtering where possible; a hidden
+selection is restored when the filter clears.
+
+## Group operations and safety
+
+Group operations collect all tabs in the selected domain group and delegate to
+the existing operation systems (`dispatch_close_tabs`, `dispatch_pin_tabs`,
+`dispatch_discard_tabs`, `open_move_overlay_for_ids` and `MoveSequence`). There
+is no separate bulk engine.
+
+- Group actions cover **all tabs in the group**, even when a filter hides some
+  leaves; the group row shows visible/total counts.
+- Closing multiple tabs opens the existing confirmation overlay listing the
+  batch count.
+- Pin target follows existing bulk semantics (`bulk_pin_target`): pin all when
+  any tab is unpinned, otherwise unpin all.
+- Discard skips active/audible/loading/already-discarded tabs and reports
+  aggregate skipped counts.
+- Move reuses the existing picker and sequential move confirmation, preserving
+  pinned boundaries, stale-destination handling, physical ordering and partial
+  failure semantics.
+- The 256-pending-operation cap is honored through the shared batch code; work
+  beyond the cap is counted as skipped and reported, never silently dropped.
+- Pending responses/events, disconnect/reconnect, external closure/replacement,
+  and selection consumption follow the existing operation lifecycle.
+
+## Testing and performance
+
+- Unit/parser/tree tests: `tests/unit/domain_tree_tests.blood` cover
+  normalization, edge hosts, grouping, browser/window identity, navigation,
+  rendering, search/filtering/sorting, incremental invalidation, group
+  operations, pending-cap skips and randomized state-transition invariants.
+- Mock/real integration: `tests/integration/tui_domain_tree_mock_pty_smoke.py`
+  and `tests/integration/tui_domain_tree_chromium_pty_smoke.py`.
+- Benchmarks: `tests/bench/domain_tree_bench_tests.blood` measure cold/warm
+  construction, incremental pin update, filter rebuild, navigation, group
+  toggle and viewport rendering at 100–10,000 tabs; actual results are recorded
+  in `docs/PERFORMANCE.md`.
+
+## Known limitations
+
+- The suffix table is curated rather than the full Public Suffix List; uncommon
+  multi-label public suffixes may use the last-two-label fallback.
+- Domain grouping ignores port and preserves browser identity; it is not a
+  full-origin/Punycode-display UI (IDNA hosts display in canonical ASCII form).
+- No persistence of collapsed groups or selection across process restarts.
+- Native browser tab groups are a separate Milestone 12 feature and are not
+  modeled by the Domain Tree.

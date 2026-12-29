@@ -1008,10 +1008,14 @@ general bug-fixing pass.
   `BrowserConnected` and rebuild visible results (at least when an active text
   plan depends on browser text), while keeping existing browser-changed
   clear-tabs + snapshot flow.
-- **Regression test required:** same-ID browser-name change invalidates
-  old-name matches and makes new-name matches visible/ranked correctly, plus
-  normal reconnect with unchanged metadata does not regress.
-- **Status:** open — post-M9 product audit finding (first pass audit-only)
+- **Resolution (Milestone 10 prerequisite):** `BrowserConnected` now detects
+  changed browser ID/label metadata and rebuilds active filtered/ranked results
+  when tabs are present; browser-ID change still clears tabs and pending work
+  first.
+- **Regression test:** `tests/unit/search_tests.blood` — same-ID browser-name
+  change invalidates old-name matches and makes new-name matches visible/ranked
+  in both directions.
+- **Status:** fixed — Milestone 10 prerequisite
 
 ### BUG-039 — Structural `tab_updated` with missing index leaves peer indices stale or duplicated
 
@@ -1042,11 +1046,15 @@ general bug-fixing pass.
   indices: treat insertion into a known slot as shifting peers, removal/missing
   slot as compacting peers, and invoke reconciliation whenever a structural
   window/index change occurs; preserve authoritative snapshot indices.
-- **Regression test required:** same-window `None -> Some` insertion shifts
-  peers and manual order; cross-window `Some -> None` compacts old window;
-  same-window `Some -> None` and cross-window `None -> Some` keep unique
-  contiguous indices.
-- **Status:** open — post-M9 product audit finding (first pass audit-only)
+- **Resolution (Milestone 10 prerequisite):** `reconcile_move_indices` now takes
+  optional old/new indices and handles same-window and cross-window
+  `None -> Some`, `Some -> None` and `None -> None` transitions; structural
+  `TabUpdated` invokes reconciliation whenever window or index changes.
+- **Regression test:** `tests/unit/reconciliation_tests.blood` covers same-window
+  `None -> Some` insertion/manual order, same-window `Some -> None` compaction,
+  cross-window `Some -> None` old-window compaction and cross-window
+  `None -> Some` insertion.
+- **Status:** fixed — Milestone 10 prerequisite
 
 ### BUG-040 — Zero-tab/offline empty state shows filter-miss guidance and wrong Esc hint
 
@@ -1410,6 +1418,10 @@ for follow-up planning.
   than estimated. Milestone 7 adds real browser/process-tree metrics on Linux
   through the native host resource dashboard (`r`).
 - Native host installation automation targets Linux/Chromium.
+- Domain Tree registrable-domain grouping uses a curated built-in multi-label
+  public/private suffix table rather than a full Public Suffix List dependency;
+  uncommon multi-label suffixes may use deterministic last-two-label fallback,
+  and IDNA hosts display in canonical ASCII form. See `docs/DOMAIN_TREE.md`.
 
 ## Audit inventory — potential issues requiring reproduction
 

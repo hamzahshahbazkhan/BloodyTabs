@@ -11,6 +11,20 @@ No tagged releases have been published yet. The application package is currently
 
 ### Added
 
+- Milestone 10 Domain Tree Mode: separate file-explorer-style view (`t`)
+  grouping tabs by browser-scoped registrable domain with `std.url` host/IDNA
+  normalization, curated multi-label public/private suffix heuristic, explicit
+  localhost/IPv4/IPv6/non-HTTP-scheme/unknown handling, expandable/collapsible
+  groups, hierarchy navigation (`j/k`, `h/l`, `Enter`, `gg/G`, PageUp/PageDown),
+  group counts/metadata, responsive rendering, search/filter-aware visible vs
+  total counts, tab sort integration inside groups and stable selection across
+  mode/filter changes. Group-level close, pin/unpin, discard and move reuse the
+  existing batch/confirmation/move-sequence infrastructure (including the
+  256-pending cap, eligibility skips, partial failures and authoritative
+  confirmation), with `Space` marking all tabs in a domain or a leaf tab.
+  Added domain parser/unit/randomized cache-invariant tests, mock and real
+  Chromium PTY coverage, domain tree benchmarks, and
+  `docs/DOMAIN_TREE.md`/architecture/performance/README documentation.
 - Lifecycle, protocol and memory performance optimization: strict single-pass
   `std.json.Pull` fast path for validated `tab_snapshot` decoding with exact
   generic fallback, byte-preserving validated native-host forwarding,
@@ -106,6 +120,10 @@ No tagged releases have been published yet. The application package is currently
 
 ### Fixed
 
+- Milestone 10 prerequisites: `BrowserConnected` metadata changes rebuild
+  active browser-text search results, and structural `tab_updated` events with
+  optional/missing indices reconcile peer indices consistently (BUG-038,
+  BUG-039). BUG-044 remains documented unchanged.
 - Post-M9 product audit fixes: bulk close/pin/discard now count IDs beyond the
   256-pending-operation cap as skipped and report partial warning status
   instead of silently dropping work under a success message; bulk pin skips a

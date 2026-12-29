@@ -1591,6 +1591,59 @@ passed all existing and new tests.
 compatibility/native-host/mock PTY shells, all 11 real Chromium suites, and
 `git diff --check`.
 
+## Milestone 10 Domain Tree benchmarks
+
+Measured on the same Arch Linux x86-64 / Blood 0.0.23 environment with
+`blood test --release -k "domain tree construction updates" --show-output`
+after Milestone 10 implementation. The benchmark uses synthetic tabs across
+multiple subdomains/windows, realistic mixed pin/discard/active state, and
+time includes the requested operation only (cold build includes first-time URL /
+domain classification; rebuild reuses cached row identities; pin events use
+the real protocol `TabPinned` path and assert the group cache was not rebuilt).
+Values are one release run on the shared host and are measurements, not
+targets.
+
+| Tabs | Domains | Cold build (µs) | Cached rebuild (µs) | Pin event (µs) | Filter rebuild (µs) | Node move (ns) | Page move (ns) | Group toggle (ns) | Viewport render (µs) |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 100 | 25 | 121 | 47 | 2 | 59 | 36 | 42 | 262 | 135 |
+| 1,000 | 250 | 904 | 479 | 12 | 515 | 36 | 38 | 1,795 | 130 |
+| 5,000 | 1,250 | 4,441 | 2,580 | 49 | 2,480 | 35 | 35 | 8,453 | 126 |
+| 10,000 | 2,500 | 9,852 | 5,303 | 134 | 5,896 | 42 | 36 | 16,707 | 127 |
+
+Heavy-group case (10,000 tabs in 10 domains): cold build 8,012 µs, filter
+rebuild 4,375 µs, viewport render 223 µs, visible groups 1.
+
+Observations:
+
+- Tree construction and filter rebuilds scale roughly linearly with tabs and
+  domains; no quadratic grouping path or per-render full-tab scan was observed.
+- Navigation is constant-time across the tested range (cached flattened nodes).
+- Pin/active/discard state changes update group counts in place without full
+  tree rebuilds; the measured event path includes existing row/window view work.
+- Collapse/expand splices only affected leaf nodes without re-sorting groups.
+- Rendering walks only the viewport slice (100–217 µs for 100–10,000 tabs at
+  120×40), with group count/meta strings cached at rebuild/update time.
+
+Flat Mode sanity after Milestone 10 (same host, release):
+
+| Measurement | Result |
+| --- | ---: |
+| Mock baseline startup / idle CPU / idle RSS | 11.4 ms / 0.00% / 4.58 MB |
+| Mock input-to-render avg / p95 | 2.80 / 3.12 ms |
+| 5,000-tab navigation search / keypress+render | 1,247 µs / 214 µs |
+| 5,000-tab fuzzy search / filter / average sort | 610 µs / 55 µs / 1,662 µs |
+
+These flat-view values remain within the existing shared-host variance ranges
+recorded above; Domain Tree work did not replace or slow the flat visible/row
+pipeline while Tree Mode is inactive. Domain Tree benchmarks and integration
+coverage are reproducible with:
+
+```sh
+blood test --release -k "domain tree construction updates" --show-output
+python3 tests/integration/tui_domain_tree_mock_pty_smoke.py
+python3 tests/integration/tui_domain_tree_chromium_pty_smoke.py
+```
+
 ## Scope notes
 
 - This baseline covers startup, idle resource usage, input-to-render latency,

@@ -33,6 +33,13 @@ safe asynchronous operations and minimal runtime overhead.
 - **Visual selection and Space marks:** Vim-style `v` range selection with
   stable tab-ID tracking across sorting, filtering and tab replacement, plus
   direct visual actions and bulk close/pin/discard/move/reorder.
+- **Domain Tree Mode (`t`):** a separate file-explorer-style view grouping tabs
+  by browser-scoped registrable domain, with `localhost`/IP/scheme/unknown
+  handling, expand/collapse, hierarchy navigation, search/filter-aware counts,
+  domain marks and safe group close/pin/unpin/discard/move using the existing
+  operation batch/confirmation system. Flat Mode remains the default and keeps
+  its own selection/marks across mode switches. See
+  [docs/DOMAIN_TREE.md](docs/DOMAIN_TREE.md).
 - **Resource monitor (`r`):** Linux browser-process-tree CPU/memory/process
   count via the native host and `/proc`, process sorting, freshness and explicit
   unavailable/estimated/shared labels. Per-tab CPU/memory is not fabricated and
@@ -48,7 +55,8 @@ safe asynchronous operations and minimal runtime overhead.
 | Chromium other versions/platforms | May work, but not currently verified; native-host installation automation is Linux/Chromium only |
 | Mock adapter | Cross-platform development/testing mode |
 | Firefox / Zen Browser | Planned in Milestone 11 — not implemented yet |
-| Domain Tree / native browser tab groups / action-history popup | Planned in Milestones 10, 12 and 13 — not implemented yet |
+| Domain Tree Mode | Implemented in Milestone 10 |
+| Native browser tab groups / action-history popup | Planned in Milestones 12 and 13 — not implemented yet |
 
 ## Installation
 
@@ -134,7 +142,8 @@ connects when the extension/native host connects.
 | `n` | Cycle sort mode (manual/name/domain/recent ↓/oldest ↑/pinned/active) |
 | `u` | Undo last closed tab/window (Chromium `sessions.restore`) |
 | `r` | Toggle resource monitor dashboard (`m`/`c`/`t` sort processes) |
-| `?` | Toggle help overlay |
+| `t` | Toggle Domain Tree Mode (tree: `j/k` move, `h/l` collapse/expand or parent/child, `Enter` toggle/open, `gg/G` first/last, `x/p/s/m` group actions, `Space` mark group/leaf, `w` wake leaf, `n` sort, `Esc` clear search or return to flat) |
+| `?` | Toggle help overlay (tree-specific help inside Tree Mode) |
 | `Esc` | Cancel overlay/visual/search or clear selection; quit when nothing to cancel |
 | `q` / `Ctrl-C` | Quit cleanly and restore terminal |
 
@@ -167,7 +176,8 @@ adapters, platform metrics and TUI rendering in separated modules:
 
 See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the audit, module
 dependency direction and rationale. Protocol details are in
-[docs/PROTOCOL.md](docs/PROTOCOL.md); search/sorting in
+[docs/PROTOCOL.md](docs/PROTOCOL.md); domain grouping and tree semantics in
+[docs/DOMAIN_TREE.md](docs/DOMAIN_TREE.md); search/sorting in
 [docs/SEARCH.md](docs/SEARCH.md); Chromium setup in
 [docs/CHROMIUM.md](docs/CHROMIUM.md); performance baseline in
 [docs/PERFORMANCE.md](docs/PERFORMANCE.md).
@@ -185,7 +195,9 @@ blood build
 blood build bloodytabs.host.main -o bloodytabs-host
 python3 tests/integration/protocol_compat_smoke.py
 python3 tests/integration/native_host_pipe_smoke.py ./bloodytabs-host
+python3 tests/integration/transport_resilience_smoke.py
 python3 tests/integration/tui_mock_pty_smoke.py
+python3 tests/integration/tui_domain_tree_mock_pty_smoke.py
 python3 tests/integration/tui_move_picker_mock_pty_smoke.py
 ```
 
