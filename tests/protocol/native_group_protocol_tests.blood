@@ -1,0 +1,508 @@
+namespace bloodytabs
+
+priv fn ng_decode_error(text: str) -> DecodeError {
+    match decode_message(text) {
+        .Err(issue) => issue
+        .Ok(_) => DecodeError.InvalidMessage { detail: "unexpected decode success" }
+    }
+}
+
+priv fn ng_assert_invalid_message(text: str) {
+    match ng_decode_error(text) {
+        .InvalidMessage { .. } => ()
+        _ => assert false
+    }
+}
+
+priv fn ng_roundtrip(envelope: Envelope) -> Envelope {
+    match decode_message(encode_message(envelope)) {
+        .Ok(decoded) => decoded
+        .Err(_) => Envelope { version: 0u16, payload: .RequestSnapshot }
+    }
+}
+
+priv fn ng_group() -> NativeTabGroup {
+    NativeTabGroup {
+        id: "b1:grp:1"
+        browser_id: "b1"
+        window_id: "b1:win:1"
+        title: .Some("Work")
+        color: .Some(.Purple)
+        collapsed: .Some(true)
+    }
+}
+
+test "native tab group type round-trips optional metadata and preserves known empty title" {
+    let full = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabGroupCreated { group: ng_group() }
+        sequence: .Some(4u64)
+    }
+    let encoded = encode_message(full)
+    assert encoded.contains("\"type\":\"tab_group_created\"")
+    assert encoded.contains("\"id\":\"b1:grp:1\"")
+    assert encoded.contains("\"browser_id\":\"b1\"")
+    assert encoded.contains("\"window_id\":\"b1:win:1\"")
+    assert encoded.contains("\"title\":\"Work\"")
+    assert encoded.contains("\"color\":\"purple\"")
+    assert encoded.contains("\"collapsed\":true")
+    assert ng_roundtrip(full) == full
+
+    let minimal_group = NativeTabGroup {
+        id: "b1:grp:2"
+        browser_id: "b1"
+        window_id: "b1:win:1"
+    }
+    let minimal = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabGroupUpdated { group: minimal_group }
+        sequence: .Some(5u64)
+    }
+    let encoded_minimal = encode_message(minimal)
+    assert !encoded_minimal.contains("\"title\"")
+    assert !encoded_minimal.contains("\"color\"")
+    assert !encoded_minimal.contains("\"collapsed\"")
+    let decoded_minimal = ng_roundtrip(minimal)
+    assert decoded_minimal == minimal
+    match decoded_minimal.payload {
+        .TabGroupUpdated { group } => {
+            assert group.title is .None
+            assert group.color is .None
+            assert group.collapsed is .None
+        }
+        _ => assert false
+    }
+
+    let empty_title_group = NativeTabGroup {
+        id: "b1:grp:3"
+        browser_id: "b1"
+        window_id: "b1:win:1"
+        title: .Some("")
+        color: .Some(.Orange)
+        collapsed: .Some(false)
+    }
+    let update = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabGroupUpdated { group: empty_title_group }
+    }
+    let decoded_empty_title = ng_roundtrip(update)
+    match decoded_empty_title.payload {
+        .TabGroupUpdated { group } => {
+            assert group.title == .Some("")
+            assert group.color == .Some(.Orange)
+            assert group.collapsed == .Some(false)
+        }
+        _ => assert false
+    }
+}
+
+test "tab group palette serializes all verified colors and rejects invalid colors" {
+    let colors: [TabGroupColor] = [
+        TabGroupColor.Grey,
+        TabGroupColor.Blue,
+        TabGroupColor.Red,
+        TabGroupColor.Yellow,
+        TabGroupColor.Green,
+        TabGroupColor.Pink,
+        TabGroupColor.Purple,
+        TabGroupColor.Cyan,
+        TabGroupColor.Orange,
+    ]
+    let labels: [str] = ["grey", "blue", "red", "yellow", "green", "pink", "purple", "cyan", "orange"]
+    for i in 0..colors.len() {
+        let command = Envelope {
+            version: PROTOCOL_VERSION
+            payload: .CreateTabGroup {
+                tab_ids: ["b1:tab:1"]
+                color: .Some(colors[i])
+            }
+            request_id: .Some(10u64)
+        }
+        let encoded = encode_message(command)
+        assert encoded.contains("\"color\":\"${labels[i]}\"")
+        assert ng_roundtrip(command) == command
+    }
+    ng_assert_invalid_message("{\"version\":1,\"request_id\":1,\"payload\":{\"type\":\"create_tab_group\",\"tab_ids\":[\"t1\"],\"color\":\"magenta\"}}")
+    ng_assert_invalid_message("{\"version\":1,\"request_id\":1,\"payload\":{\"type\":\"update_tab_group\",\"group_id\":\"g1\",\"color\":\"magenta\"}}")
+    ng_assert_invalid_message("{\"version\":1,\"payload\":{\"type\":\"tab_group_created\",\"group\":{\"id\":\"g1\",\"browser_id\":\"b1\",\"window_id\":\"w1\",\"color\":\"magenta\"}}}")
+}
+
+test "old tab payload without group_id remains valid and new membership round-trips" {
+    let old_snapshot = "{\"version\":1,\"payload\":{\"type\":\"tab_snapshot\",\"tabs\":[{\"id\":\"t1\",\"browser_id\":\"b1\",\"window_id\":\"w1\"}]}}"
+    let decoded_old = match decode_message(old_snapshot) {
+        .Ok(envelope) => envelope
+        .Err(_) => Envelope { version: 0u16, payload: .RequestSnapshot }
+    }
+    match decoded_old.payload {
+        .TabSnapshot { tabs, groups } => {
+            assert groups is .None
+            assert tabs.len() == 1u64
+            assert tabs[0u64].group_id is .None
+        }
+        _ => assert false
+    }
+
+    let tab = Tab {
+        id: "b1:tab:1"
+        browser_id: "b1"
+        window_id: "b1:win:1"
+        group_id: .Some("b1:grp:1")
+    }
+    let updated = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabUpdated { tab }
+    }
+    let decoded = ng_roundtrip(updated)
+    assert decoded == updated
+    match decoded.payload {
+        .TabUpdated { tab } => assert tab.group_id == .Some("b1:grp:1")
+        _ => assert false
+    }
+}
+
+test "legacy capabilities default all native group flags to false" {
+    let legacy = "{\"version\":1,\"payload\":{\"type\":\"browser_connected\",\"browser_id\":\"legacy\",\"browser_name\":\"Legacy\",\"adapter_name\":\"old-adapter\",\"capabilities\":{\"tab_events\":true,\"tab_snapshot\":true,\"activate_tab\":true,\"close_tab\":true,\"move_tab\":true,\"pin_tab\":true,\"discard_tab\":true,\"focus_window\":true,\"resource_metrics\":false,\"favicon_metadata\":true,\"last_accessed\":true}}}"
+    let decoded = match decode_message(legacy) {
+        .Ok(envelope) => envelope
+        .Err(_) => Envelope { version: 0u16, payload: .RequestSnapshot }
+    }
+    match decoded.payload {
+        .BrowserConnected { capabilities, .. } => {
+            assert !capabilities.tab_group_membership
+            assert !capabilities.tab_group_metadata
+            assert !capabilities.tab_group_create
+            assert !capabilities.tab_group_remove
+            assert !capabilities.tab_group_add_tabs
+            assert !capabilities.tab_group_remove_tabs
+            assert !capabilities.tab_group_update_title
+            assert !capabilities.tab_group_update_color
+            assert !capabilities.tab_group_collapse
+            assert !capabilities.tab_group_expand
+        }
+        _ => assert false
+    }
+    let full = Capabilities.full()
+    assert full.tab_group_membership
+    assert full.tab_group_metadata
+    assert full.tab_group_create
+    assert full.tab_group_remove
+    assert full.tab_group_add_tabs
+    assert full.tab_group_remove_tabs
+    assert full.tab_group_update_title
+    assert full.tab_group_update_color
+    assert full.tab_group_collapse
+    assert full.tab_group_expand
+}
+
+test "snapshot distinguishes absent empty and populated native groups" {
+    let absent = "{\"version\":1,\"payload\":{\"type\":\"tab_snapshot\",\"tabs\":[]}}"
+    let decoded_absent = match decode_message(absent) {
+        .Ok(envelope) => envelope
+        .Err(_) => Envelope { version: 0u16, payload: .RequestSnapshot }
+    }
+    match decoded_absent.payload {
+        .TabSnapshot { tabs, groups } => {
+            assert tabs.len() == 0u64
+            assert groups is .None
+        }
+        _ => assert false
+    }
+
+    let empty = "{\"version\":1,\"payload\":{\"type\":\"tab_snapshot\",\"tabs\":[],\"groups\":[]}}"
+    let decoded_empty = match decode_message(empty) {
+        .Ok(envelope) => envelope
+        .Err(_) => Envelope { version: 0u16, payload: .RequestSnapshot }
+    }
+    match decoded_empty.payload {
+        .TabSnapshot { groups, .. } => assert groups is .Some(_)
+        _ => assert false
+    }
+    match decoded_empty.payload {
+        .TabSnapshot { groups: .Some(groups), .. } => assert groups.len() == 0u64
+        _ => assert false
+    }
+
+    let populated = "{\"version\":1,\"payload\":{\"type\":\"tab_snapshot\",\"tabs\":[{\"id\":\"b1:tab:1\",\"browser_id\":\"b1\",\"window_id\":\"b1:win:1\",\"group_id\":\"b1:grp:1\"}],\"groups\":[{\"id\":\"b1:grp:1\",\"browser_id\":\"b1\",\"window_id\":\"b1:win:1\",\"title\":\"Work\",\"color\":\"purple\",\"collapsed\":true}]}}"
+    let decoded_populated = match decode_message(populated) {
+        .Ok(envelope) => envelope
+        .Err(_) => Envelope { version: 0u16, payload: .RequestSnapshot }
+    }
+    match decoded_populated.payload {
+        .TabSnapshot { tabs, groups } => {
+            assert tabs[0u64].group_id == .Some("b1:grp:1")
+            match groups {
+                .Some(groups) => {
+                    assert groups.len() == 1u64
+                    assert groups[0u64].id == "b1:grp:1"
+                    assert groups[0u64].title == .Some("Work")
+                    assert groups[0u64].color == .Some(.Purple)
+                    assert groups[0u64].collapsed == .Some(true)
+                }
+                .None => assert false
+            }
+        }
+        _ => assert false
+    }
+
+    let full = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabSnapshot {
+            tabs: [Tab { id: "b1:tab:1", browser_id: "b1", window_id: "b1:win:1", group_id: .Some("b1:grp:1") }]
+            groups: .Some([ng_group()])
+        }
+        request_id: .Some(3u64)
+    }
+    let encoded = encode_message(full)
+    assert encoded.contains("\"groups\"")
+    assert ng_roundtrip(full) == full
+
+    let empty_groups = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabSnapshot {
+            tabs: []
+            groups: .Some(Vec.with_capacity<NativeTabGroup>(0u64))
+        }
+    }
+    assert encode_message(empty_groups).contains("\"groups\":[]")
+    let absent_groups = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabSnapshot { tabs: [] }
+    }
+    assert !encode_message(absent_groups).contains("\"groups\"")
+}
+
+test "all native group events round-trip and validate required ids" {
+    let created = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabGroupCreated { group: ng_group() }
+    }
+    let updated = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabGroupUpdated { group: ng_group() }
+    }
+    let removed = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabGroupRemoved { group_id: "b1:grp:1" }
+    }
+    assert ng_roundtrip(created) == created
+    assert ng_roundtrip(updated) == updated
+    assert ng_roundtrip(removed) == removed
+
+    ng_assert_invalid_message("{\"version\":1,\"payload\":{\"type\":\"tab_group_created\",\"group\":{\"id\":\"\",\"browser_id\":\"b1\",\"window_id\":\"w1\"}}}")
+    ng_assert_invalid_message("{\"version\":1,\"payload\":{\"type\":\"tab_group_created\",\"group\":{\"id\":\"g1\",\"browser_id\":\"\",\"window_id\":\"w1\"}}}")
+    ng_assert_invalid_message("{\"version\":1,\"payload\":{\"type\":\"tab_group_updated\",\"group\":{\"id\":\"g1\",\"browser_id\":\"b1\",\"window_id\":\"\"}}}")
+    ng_assert_invalid_message("{\"version\":1,\"payload\":{\"type\":\"tab_group_removed\",\"group_id\":\"\"}}")
+    match ng_decode_error("{\"version\":1,\"payload\":{\"type\":\"tab_group_removed\"}}") {
+        .MissingField { field } => assert field == "group_id"
+        _ => assert false
+    }
+}
+
+test "all native group commands round-trip and require request ids" {
+    let create = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .CreateTabGroup {
+            tab_ids: ["b1:tab:1", "b1:tab:2"]
+            title: .Some("Work")
+            color: .Some(.Purple)
+            collapsed: .Some(false)
+        }
+        request_id: .Some(20u64)
+    }
+    let create_minimal = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .CreateTabGroup { tab_ids: ["b1:tab:1"] }
+        request_id: .Some(21u64)
+    }
+    let update_title = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .UpdateTabGroup {
+            group_id: "b1:grp:1"
+            title: .Some("")
+        }
+        request_id: .Some(22u64)
+    }
+    let update_color = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .UpdateTabGroup {
+            group_id: "b1:grp:1"
+            color: .Some(.Blue)
+        }
+        request_id: .Some(23u64)
+    }
+    let update_collapsed = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .UpdateTabGroup {
+            group_id: "b1:grp:1"
+            collapsed: .Some(true)
+        }
+        request_id: .Some(24u64)
+    }
+    let remove = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .RemoveTabGroup { group_id: "b1:grp:1" }
+        request_id: .Some(25u64)
+    }
+    let add = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .AddTabsToGroup {
+            group_id: "b1:grp:1"
+            tab_ids: ["b1:tab:1", "b1:tab:2"]
+        }
+        request_id: .Some(26u64)
+    }
+    let remove_tabs = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .RemoveTabsFromGroup { tab_ids: ["b1:tab:1"] }
+        request_id: .Some(27u64)
+    }
+    assert ng_roundtrip(create) == create
+    assert ng_roundtrip(create_minimal) == create_minimal
+    assert ng_roundtrip(update_title) == update_title
+    assert ng_roundtrip(update_color) == update_color
+    assert ng_roundtrip(update_collapsed) == update_collapsed
+    assert ng_roundtrip(remove) == remove
+    assert ng_roundtrip(add) == add
+    assert ng_roundtrip(remove_tabs) == remove_tabs
+
+    let missing_request_cases: [str] = [
+        "{\"version\":1,\"payload\":{\"type\":\"create_tab_group\",\"tab_ids\":[\"t1\"]}}",
+        "{\"version\":1,\"payload\":{\"type\":\"update_tab_group\",\"group_id\":\"g1\",\"title\":\"x\"}}",
+        "{\"version\":1,\"payload\":{\"type\":\"remove_tab_group\",\"group_id\":\"g1\"}}",
+        "{\"version\":1,\"payload\":{\"type\":\"add_tabs_to_group\",\"group_id\":\"g1\",\"tab_ids\":[\"t1\"]}}",
+        "{\"version\":1,\"payload\":{\"type\":\"remove_tabs_from_group\",\"tab_ids\":[\"t1\"]}}",
+    ]
+    for text in missing_request_cases {
+        match ng_decode_error(text) {
+            .MissingField { field } => assert field == "request_id"
+            _ => assert false
+        }
+    }
+}
+
+test "native group commands reject invalid ids empty arrays and missing update fields" {
+    let invalid_cases: [str] = [
+        "{\"version\":1,\"request_id\":1,\"payload\":{\"type\":\"create_tab_group\",\"tab_ids\":[]}}",
+        "{\"version\":1,\"request_id\":1,\"payload\":{\"type\":\"create_tab_group\",\"tab_ids\":[\"\"]}}",
+        "{\"version\":1,\"request_id\":1,\"payload\":{\"type\":\"update_tab_group\",\"group_id\":\"g1\"}}",
+        "{\"version\":1,\"request_id\":1,\"payload\":{\"type\":\"update_tab_group\",\"group_id\":\"\",\"title\":\"x\"}}",
+        "{\"version\":1,\"request_id\":1,\"payload\":{\"type\":\"update_tab_group\",\"group_id\":\"g1\",\"title\":null}}",
+        "{\"version\":1,\"request_id\":1,\"payload\":{\"type\":\"remove_tab_group\",\"group_id\":\"\"}}",
+        "{\"version\":1,\"request_id\":1,\"payload\":{\"type\":\"add_tabs_to_group\",\"group_id\":\"\",\"tab_ids\":[\"t1\"]}}",
+        "{\"version\":1,\"request_id\":1,\"payload\":{\"type\":\"add_tabs_to_group\",\"group_id\":\"g1\",\"tab_ids\":[]}}",
+        "{\"version\":1,\"request_id\":1,\"payload\":{\"type\":\"add_tabs_to_group\",\"group_id\":\"g1\",\"tab_ids\":[\"\"]}}",
+        "{\"version\":1,\"request_id\":1,\"payload\":{\"type\":\"remove_tabs_from_group\",\"tab_ids\":[]}}",
+        "{\"version\":1,\"request_id\":1,\"payload\":{\"type\":\"remove_tabs_from_group\",\"tab_ids\":[\"\"]}}",
+        "{\"version\":1,\"request_id\":1,\"payload\":{\"type\":\"tab_group_removed\",\"group_id\":\"\"}}",
+        "{\"version\":1,\"payload\":{\"type\":\"tab_created\",\"tab\":{\"id\":\"t1\",\"browser_id\":\"b1\",\"window_id\":\"w1\",\"group_id\":\"\"}}}",
+        "{\"version\":1,\"request_id\":1,\"payload\":{\"type\":\"command_response\",\"ok\":true,\"tab_group_id\":\"\"}}",
+    ]
+    for text in invalid_cases {
+        ng_assert_invalid_message(text)
+    }
+    let missing_cases: [(str, str)] = [
+        ("{\"version\":1,\"request_id\":1,\"payload\":{\"type\":\"create_tab_group\"}}", "tab_ids"),
+        ("{\"version\":1,\"request_id\":1,\"payload\":{\"type\":\"update_tab_group\",\"title\":\"x\"}}", "group_id"),
+        ("{\"version\":1,\"request_id\":1,\"payload\":{\"type\":\"remove_tab_group\"}}", "group_id"),
+        ("{\"version\":1,\"request_id\":1,\"payload\":{\"type\":\"add_tabs_to_group\",\"group_id\":\"g1\"}}", "tab_ids"),
+        ("{\"version\":1,\"request_id\":1,\"payload\":{\"type\":\"remove_tabs_from_group\"}}", "tab_ids"),
+    ]
+    for item in missing_cases {
+        match ng_decode_error(item.0) {
+            .MissingField { field } => assert field == item.1
+            _ => assert false
+        }
+    }
+}
+
+test "native group protocol rejects unknown fields at every nesting level" {
+    let unknown_cases: [str] = [
+        "{\"version\":1,\"extra\":true,\"payload\":{\"type\":\"request_snapshot\"},\"request_id\":1}",
+        "{\"version\":1,\"request_id\":1,\"payload\":{\"type\":\"create_tab_group\",\"tab_ids\":[\"t1\"],\"extra\":true}}",
+        "{\"version\":1,\"request_id\":1,\"payload\":{\"type\":\"update_tab_group\",\"group_id\":\"g1\",\"title\":\"x\",\"extra\":true}}",
+        "{\"version\":1,\"request_id\":1,\"payload\":{\"type\":\"remove_tab_group\",\"group_id\":\"g1\",\"extra\":true}}",
+        "{\"version\":1,\"request_id\":1,\"payload\":{\"type\":\"add_tabs_to_group\",\"group_id\":\"g1\",\"tab_ids\":[\"t1\"],\"extra\":true}}",
+        "{\"version\":1,\"request_id\":1,\"payload\":{\"type\":\"remove_tabs_from_group\",\"tab_ids\":[\"t1\"],\"extra\":true}}",
+        "{\"version\":1,\"payload\":{\"type\":\"tab_group_created\",\"group\":{\"id\":\"g1\",\"browser_id\":\"b1\",\"window_id\":\"w1\",\"extra\":true}}}",
+        "{\"version\":1,\"payload\":{\"type\":\"tab_group_updated\",\"group\":{\"id\":\"g1\",\"browser_id\":\"b1\",\"window_id\":\"w1\",\"extra\":true}}}",
+        "{\"version\":1,\"payload\":{\"type\":\"tab_snapshot\",\"tabs\":[],\"groups\":[{\"id\":\"g1\",\"browser_id\":\"b1\",\"window_id\":\"w1\",\"extra\":true}]}}",
+        "{\"version\":1,\"payload\":{\"type\":\"tab_snapshot\",\"tabs\":[{\"id\":\"t1\",\"browser_id\":\"b1\",\"window_id\":\"w1\",\"extra\":true}]}}",
+        "{\"version\":1,\"payload\":{\"type\":\"error\",\"error\":{\"code\":\"stale_group_id\",\"message\":\"gone\",\"group_id\":\"g1\",\"extra\":true}}}",
+        "{\"version\":1,\"request_id\":1,\"payload\":{\"type\":\"command_response\",\"ok\":true,\"tab_group_id\":\"g1\",\"extra\":true}}",
+        "{\"version\":1,\"error\":{\"code\":\"stale_group_id\",\"message\":\"gone\",\"group_id\":\"g1\",\"extra\":true},\"payload\":{\"type\":\"request_snapshot\"},\"request_id\":1}",
+    ]
+    for text in unknown_cases {
+        ng_assert_invalid_message(text)
+    }
+}
+
+test "protocol error supports stale_group_id and optional group_id" {
+    let failure = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .CommandResponse { ok: false, message: .None }
+        request_id: .Some(31u64)
+        error: .Some(ProtocolError {
+            code: .StaleGroupId
+            message: "group no longer exists"
+            group_id: .Some("b1:grp:9")
+        })
+    }
+    let encoded = encode_message(failure)
+    assert encoded.contains("\"code\":\"stale_group_id\"")
+    assert encoded.contains("\"group_id\":\"b1:grp:9\"")
+    assert ng_roundtrip(failure) == failure
+    let error_envelope = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .Error { error: ProtocolError {
+            code: .StaleGroupId
+            message: "group no longer exists"
+            group_id: .Some("b1:grp:9")
+        } }
+    }
+    assert ng_roundtrip(error_envelope) == error_envelope
+    ng_assert_invalid_message("{\"version\":1,\"payload\":{\"type\":\"error\",\"error\":{\"code\":\"made_up\",\"message\":\"x\"}}}")
+    ng_assert_invalid_message("{\"version\":1,\"payload\":{\"type\":\"error\",\"error\":{\"code\":\"stale_group_id\",\"message\":\"x\",\"group_id\":\"\"}}}")
+    ng_assert_invalid_message("{\"version\":1,\"error\":{\"code\":\"made_up\",\"message\":\"x\"},\"payload\":{\"type\":\"request_snapshot\"},\"request_id\":1}")
+}
+
+test "command_response supports optional tab_group_id and preserves legacy omission" {
+    let response = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .CommandResponse {
+            ok: true
+            message: .None
+            tab_group_id: .Some("b1:grp:1")
+        }
+        request_id: .Some(40u64)
+    }
+    let encoded = encode_message(response)
+    assert encoded.contains("\"tab_group_id\":\"b1:grp:1\"")
+    assert ng_roundtrip(response) == response
+    let legacy = "{\"version\":1,\"request_id\":41,\"payload\":{\"type\":\"command_response\",\"ok\":true}}"
+    let decoded_legacy = match decode_message(legacy) {
+        .Ok(envelope) => envelope
+        .Err(_) => Envelope { version: 0u16, payload: .RequestSnapshot }
+    }
+    match decoded_legacy.payload {
+        .CommandResponse { ok, tab_group_id, .. } => {
+            assert ok
+            assert tab_group_id is .None
+        }
+        _ => assert false
+    }
+    ng_assert_invalid_message("{\"version\":1,\"request_id\":42,\"payload\":{\"type\":\"command_response\",\"ok\":true,\"tab_group_id\":\"\"}}")
+}
+
+test "snapshot fast-path fallback preserves exact behavior for group payloads" {
+    let cases: [str] = [
+        "{\"version\":1,\"payload\":{\"type\":\"tab_snapshot\",\"tabs\":[],\"groups\":[]}}",
+        "{\"version\":1,\"payload\":{\"type\":\"tab_snapshot\",\"tabs\":[],\"groups\":[{\"id\":\"g1\",\"browser_id\":\"b1\",\"window_id\":\"w1\"}]}}",
+        "{\"version\":1,\"payload\":{\"type\":\"tab_snapshot\",\"tabs\":[{\"id\":\"t1\",\"browser_id\":\"b1\",\"window_id\":\"w1\",\"group_id\":\"g1\"}]}}",
+        "{\"version\":1,\"payload\":{\"type\":\"tab_snapshot\",\"tabs\":[{\"id\":\"t1\",\"browser_id\":\"b1\",\"window_id\":\"w1\",\"group_id\":\"\"}]}}",
+        "{\"version\":1,\"payload\":{\"type\":\"tab_snapshot\",\"tabs\":[],\"groups\":[{\"id\":\"g1\",\"browser_id\":\"b1\",\"window_id\":\"w1\",\"extra\":1}]}}",
+        "{\"version\":1,\"payload\":{\"type\":\"tab_snapshot\",\"tabs\":[{\"id\":\"t1\",\"browser_id\":\"b1\",\"window_id\":\"w1\",\"group_id\":\"g1\"}]},\"extra\":true}",
+    ]
+    for text in cases {
+        assert decode_message(text) == decode_message_generic(text)
+    }
+}

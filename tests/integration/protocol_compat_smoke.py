@@ -31,7 +31,7 @@ def main():
         camel_to_snake(match.group(1))
         for match in re.finditer(r"^\s{4}([A-Z][A-Za-z0-9]+)", enum_body, re.M)
     }
-    assert len(protocol_types) == 29, sorted(protocol_types)
+    assert len(protocol_types) == 37, sorted(protocol_types)
 
     accepts_match = re.search(r"const APP_MESSAGE_TYPES = new Set\(\[(.*?)\]\);", background, re.S)
     accepts = set(re.findall(r"'([a-z_]+)'", accepts_match.group(1)))
@@ -39,7 +39,14 @@ def main():
     assert accepts <= protocol_types, sorted(accepts - protocol_types)
     assert emits <= protocol_types, sorted(emits - protocol_types)
     unused = protocol_types - (accepts | emits)
-    assert unused == {"disconnected", "metrics_updated", "metrics_snapshot"}, sorted(unused)
+    assert unused == {
+        "disconnected",
+        "metrics_updated",
+        "metrics_snapshot",
+        "tab_group_created",
+        "tab_group_updated",
+        "tab_group_removed",
+    }, sorted(unused)
 
     cap_body = re.search(r"pub struct Capabilities \{(.*?)\n\}", tab, re.S).group(1)
     cap_fields = {
@@ -94,6 +101,21 @@ def main():
         camel_to_snake(match.group(1))
         for match in re.finditer(r"^\s{4}([A-Z][A-Za-z0-9]+)", error_body, re.M)
     }
+    color_body = re.search(r"pub enum TabGroupColor \{(.*?)\n\}", tab, re.S).group(1)
+    tab_group_colors = {
+        camel_to_snake(match.group(1))
+        for match in re.finditer(r"^\s{4}([A-Z][A-Za-z0-9]+)", color_body, re.M)
+    }
+    assert tab_group_colors == {"grey", "blue", "red", "yellow", "green", "pink", "purple", "cyan", "orange"}, sorted(tab_group_colors)
+    new_group_commands = {
+        "create_tab_group",
+        "update_tab_group",
+        "remove_tab_group",
+        "add_tabs_to_group",
+        "remove_tabs_from_group",
+    }
+    assert new_group_commands <= accepts, sorted(new_group_commands - accepts)
+    assert new_group_commands <= geo_accepts, sorted(new_group_commands - geo_accepts)
     node = shutil.which("node")
     node_script = r"""
 const fs = require('fs');
@@ -106,6 +128,16 @@ const valid = [
   {version: 1, payload: {type: 'client_hello', client_name: 'tui', client_version: '0.1'}},
   {version: 1, sequence: 2, payload: {type: 'error', error: {code: 'stale_tab_id', message: 'gone', tab_id: 't'}}},
   {version: 1, payload: {type: 'error', error: {code: 'command_failed', message: 'fail', field: 'x'}}},
+  {version: 1, payload: {type: 'error', error: {code: 'stale_group_id', message: 'gone', group_id: 'g1'}}},
+  {version: 1, request_id: 1, error: {code: 'stale_group_id', message: 'gone', group_id: 'g1'}, payload: {type: 'request_snapshot'}},
+  {version: 1, request_id: 2, payload: {type: 'create_tab_group', tab_ids: ['t1', 't2'], title: 'Work', color: 'purple', collapsed: false}},
+  {version: 1, request_id: 3, payload: {type: 'create_tab_group', tab_ids: ['t1'], title: null, color: null, collapsed: null}},
+  {version: 1, request_id: 4, payload: {type: 'update_tab_group', group_id: 'g1', title: ''}},
+  {version: 1, request_id: 5, payload: {type: 'update_tab_group', group_id: 'g1', color: 'orange'}},
+  {version: 1, request_id: 6, payload: {type: 'update_tab_group', group_id: 'g1', collapsed: false}},
+  {version: 1, request_id: 7, payload: {type: 'remove_tab_group', group_id: 'g1'}},
+  {version: 1, request_id: 8, payload: {type: 'add_tabs_to_group', group_id: 'g1', tab_ids: ['t1']}},
+  {version: 1, request_id: 9, payload: {type: 'remove_tabs_from_group', tab_ids: ['t1']}},
 ];
 const invalid = [
   {version: 1, extra: true, request_id: 1, payload: {type: 'request_snapshot'}},
@@ -113,8 +145,31 @@ const invalid = [
   {version: 1, request_id: 1, payload: {type: 'close_tab', tab_id: 't', extra: true}},
   {version: 1, payload: {type: 'error', error: {code: 'made_up', message: 'x'}}},
   {version: 1, payload: {type: 'error', error: {code: 'command_failed', message: 'x', extra: 1}}},
+  {version: 1, payload: {type: 'error', error: {code: 'stale_group_id', message: 'x', group_id: ''}}},
+  {version: 1, payload: {type: 'error', error: {code: 'stale_group_id', message: 'x', group_id: 4}}},
   {version: 1, request_id: 1, sequence: -1, payload: {type: 'request_snapshot'}},
   {version: 1, request_id: 1, error: {code: 'made_up', message: 'x'}, payload: {type: 'request_snapshot'}},
+  {version: 1, request_id: 2, payload: {type: 'create_tab_group'}},
+  {version: 1, request_id: 2, payload: {type: 'create_tab_group', tab_ids: []}},
+  {version: 1, request_id: 2, payload: {type: 'create_tab_group', tab_ids: ['']}},
+  {version: 1, request_id: 2, payload: {type: 'create_tab_group', tab_ids: null}},
+  {version: 1, request_id: 2, payload: {type: 'create_tab_group', tab_ids: ['t1'], color: 'magenta'}},
+  {version: 1, request_id: 2, payload: {type: 'create_tab_group', tab_ids: ['t1'], collapsed: 'no'}},
+  {version: 1, request_id: 2, payload: {type: 'create_tab_group', tab_ids: ['t1'], extra: true}},
+  {version: 1, request_id: 3, payload: {type: 'update_tab_group', title: 'x'}},
+  {version: 1, request_id: 3, payload: {type: 'update_tab_group', group_id: ''}},
+  {version: 1, request_id: 3, payload: {type: 'update_tab_group', group_id: 'g1'}},
+  {version: 1, request_id: 3, payload: {type: 'update_tab_group', group_id: 'g1', title: null}},
+  {version: 1, request_id: 3, payload: {type: 'update_tab_group', group_id: 'g1', title: 5}},
+  {version: 1, request_id: 3, payload: {type: 'update_tab_group', group_id: 'g1', color: 'magenta'}},
+  {version: 1, request_id: 3, payload: {type: 'update_tab_group', group_id: 'g1', title: 'x', extra: true}},
+  {version: 1, request_id: 4, payload: {type: 'remove_tab_group', group_id: ''}},
+  {version: 1, request_id: 4, payload: {type: 'remove_tab_group'}},
+  {version: 1, request_id: 5, payload: {type: 'add_tabs_to_group', group_id: 'g1', tab_ids: []}},
+  {version: 1, request_id: 5, payload: {type: 'add_tabs_to_group', group_id: '', tab_ids: ['t1']}},
+  {version: 1, request_id: 5, payload: {type: 'add_tabs_to_group', group_id: 'g1'}},
+  {version: 1, request_id: 6, payload: {type: 'remove_tabs_from_group', tab_ids: []}},
+  {version: 1, request_id: 6, payload: {type: 'remove_tabs_from_group', tab_ids: ['']}},
 ];
 for (const message of valid) {
   const result = validateIncoming(message);
@@ -133,9 +188,21 @@ for (const message of invalid) {
         assert codes_match, label
         adapter_error_codes = set(re.findall(r"'([a-z_]+)'", codes_match.group(1)))
         assert adapter_error_codes == error_codes, (label, sorted(error_codes - adapter_error_codes), sorted(adapter_error_codes - error_codes))
+        colors_match = re.search(r"const TAB_GROUP_COLORS = new Set\(\[(.*?)\]\);", source, re.S)
+        assert colors_match, label
+        adapter_colors = set(re.findall(r"'([a-z_]+)'", colors_match.group(1)))
+        assert adapter_colors == tab_group_colors, (label, sorted(tab_group_colors - adapter_colors), sorted(adapter_colors - tab_group_colors))
         assert "ALLOWED_PAYLOAD_FIELDS = new Map" in source, label
         assert "rejectUnknownFields(message, ENVELOPE_FIELDS" in source, label
         assert "rejectUnknownFields(payload, ALLOWED_PAYLOAD_FIELDS.get(type)" in source, label
+        assert "error.group_id" in source, label
+        for cap in (
+            "tab_group_membership", "tab_group_metadata", "tab_group_create",
+            "tab_group_remove", "tab_group_add_tabs", "tab_group_remove_tabs",
+            "tab_group_update_title", "tab_group_update_color", "tab_group_collapse",
+            "tab_group_expand",
+        ):
+            assert f"{cap}: false" in source, (label, cap)
         if node:
             subprocess.run([node, "-e", node_script, path], check=True)
 

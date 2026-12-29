@@ -13,6 +13,36 @@ pub struct FaviconMetadata {
 
 @derive(std.Json, std.Eq, std.Show, Copy)
 @std.Json(rename_all: "snake_case")
+pub enum TabGroupColor {
+    Grey,
+    Blue,
+    Red,
+    Yellow,
+    Green,
+    Pink,
+    Purple,
+    Cyan,
+    Orange,
+}
+
+/// Browser-native tab group metadata. Membership is derived from `Tab.group_id`
+/// and the authoritative tab ordering; do not store a separate member list here.
+@derive(std.Json, std.Eq, std.Show)
+@std.Json(deny_unknown_fields, rename_all: "snake_case")
+pub struct NativeTabGroup {
+    pub id: str
+    pub browser_id: str
+    pub window_id: str
+    @std.Json(omit_empty)
+    pub title: Option<str> = .None
+    @std.Json(omit_empty)
+    pub color: Option<TabGroupColor> = .None
+    @std.Json(omit_empty)
+    pub collapsed: Option<bool> = .None
+}
+
+@derive(std.Json, std.Eq, std.Show, Copy)
+@std.Json(rename_all: "snake_case")
 pub enum MetricUnit {
     Bytes,
     Permille,
@@ -93,6 +123,8 @@ pub struct Tab {
     pub loading: Option<bool> = .None
     pub last_accessed_ms: Option<u64> = .None
     pub metrics: Option<TabMetrics> = .None
+    @std.Json(omit_empty)
+    pub group_id: Option<str> = .None
 }
 
 /// Browser capabilities reported during connection and capability discovery.
@@ -114,6 +146,16 @@ pub struct Capabilities {
     pub host_metrics: bool = false
     pub favicon_metadata: bool
     pub last_accessed: bool
+    pub tab_group_membership: bool = false
+    pub tab_group_metadata: bool = false
+    pub tab_group_create: bool = false
+    pub tab_group_remove: bool = false
+    pub tab_group_add_tabs: bool = false
+    pub tab_group_remove_tabs: bool = false
+    pub tab_group_update_title: bool = false
+    pub tab_group_update_color: bool = false
+    pub tab_group_collapse: bool = false
+    pub tab_group_expand: bool = false
 }
 
 pub fn Capabilities.full() -> Capabilities {
@@ -132,6 +174,16 @@ pub fn Capabilities.full() -> Capabilities {
         host_metrics: true
         favicon_metadata: true
         last_accessed: true
+        tab_group_membership: true
+        tab_group_metadata: true
+        tab_group_create: true
+        tab_group_remove: true
+        tab_group_add_tabs: true
+        tab_group_remove_tabs: true
+        tab_group_update_title: true
+        tab_group_update_color: true
+        tab_group_collapse: true
+        tab_group_expand: true
     }
 }
 
@@ -151,5 +203,15 @@ pub fn Capabilities.none() -> Capabilities {
         host_metrics: false
         favicon_metadata: false
         last_accessed: false
+        tab_group_membership: false
+        tab_group_metadata: false
+        tab_group_create: false
+        tab_group_remove: false
+        tab_group_add_tabs: false
+        tab_group_remove_tabs: false
+        tab_group_update_title: false
+        tab_group_update_color: false
+        tab_group_collapse: false
+        tab_group_expand: false
     }
 }

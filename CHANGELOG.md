@@ -11,6 +11,16 @@ No tagged releases have been published yet. The application package is currently
 
 ### Added
 
+- Milestone 12 Phase 1 native tab group protocol contracts: `NativeTabGroup`,
+  strict `TabGroupColor` palette, optional `Tab.group_id`, optional
+  `tab_snapshot.groups` distinguishing absent/empty/populated metadata,
+  `tab_group_created`/`tab_group_updated`/`tab_group_removed` events,
+  `create_tab_group`/`update_tab_group`/`remove_tab_group`/`add_tabs_to_group`/
+  `remove_tabs_from_group` commands, `command_response.tab_group_id`,
+  `stale_group_id` plus optional `ProtocolError.group_id`, and ten independent
+  group capability flags defaulting false. Chromium and Firefox/Zen strict
+  validators and protocol compatibility checks are aligned; browser/mock
+  behavior remains unimplemented in this phase.
 - Startup/first-snapshot latency optimization and instrumentation: persistent
   native hosts now stay attached to the browser across TUI absence/restart,
   wait event-driven for the TUI Unix socket (Linux inotify + existing poller;

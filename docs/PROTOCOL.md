@@ -61,9 +61,12 @@ Message types are snake_case values in `payload.type`.
 | Type | Payload fields | Purpose |
 | --- | --- | --- |
 | `request_snapshot` | none | Request a full tab snapshot. |
-| `tab_snapshot` | `tabs` | Full replacement snapshot; commonly also the response to `request_snapshot`. |
+| `tab_snapshot` | `tabs`, optional `groups` | Full replacement snapshot; commonly also the response to `request_snapshot`. Optional `groups` carries native group metadata; `Tab.group_id` carries membership. |
 | `tab_created` | `tab` | A new tab exists. |
-| `tab_updated` | `tab` | Full updated tab record. |
+| `tab_updated` | `tab` | Full updated tab record, including native group membership (`group_id`) changes. |
+| `tab_group_created` | `group` | A native browser group was created. |
+| `tab_group_updated` | `group` | Native group metadata or window changed. |
+| `tab_group_removed` | `group_id` | A native group disappeared. |
 | `tab_activated` | `tab_id`, `window_id` | Tab became active in a window. |
 | `tab_closed` | `tab_id` | Tab was closed. |
 | `tab_replaced` | `old_tab_id`, `new_tab_id` | Browser remapped a tab identifier while preserving the same tab (for example Chromium discarding a tab in Chrome 159). |
@@ -89,7 +92,12 @@ Commands require `request_id`.
 | `set_pinned` | `tab_id`, `pinned` | Pin or unpin a tab. |
 | `set_discarded` | `tab_id`, `discarded` | Discard or wake a tab. |
 | `focus_window` | `window_id` | Focus a browser window. |
-| `command_response` | `ok`, optional `message`, optional `restored` | Correlated response to a command; failures also carry `error`. `restored` identifies tabs/window returned by `restore_closed_tab`. |
+| `create_tab_group` | `tab_ids`, optional `title`, `color`, `collapsed` | Create a native browser group from tabs in one window. |
+| `update_tab_group` | `group_id`, at least one of optional `title`, `color`, `collapsed` | Update native group metadata or collapsed state. |
+| `remove_tab_group` | `group_id` | Remove/ungroup a native group while keeping its tabs open. |
+| `add_tabs_to_group` | `group_id`, `tab_ids` | Add tabs to an existing native group. |
+| `remove_tabs_from_group` | `tab_ids` | Remove tabs from their native group. |
+| `command_response` | `ok`, optional `message`, optional `restored`, optional `tab_group_id` | Correlated response to a command; failures also carry `error`. `restored` identifies tabs/window returned by `restore_closed_tab`; `tab_group_id` identifies a group created by `create_tab_group`. |
 | `error` | `error` | Adapter-originated error notification. |
 
 ### Restore result metadata
@@ -125,6 +133,34 @@ the shape returned by `chrome.sessions.restore(sessionId)`. Chromium does not
 expose a reliable separate closed-tab-group kind through this API in the tested
 version; a multi-tab window-shaped entry is reported as a window with its tab
 count rather than claimed to be a single tab.
+
+### Native tab group contracts (Milestone 12 Phase 1)
+
+Native browser groups use the existing protocol v1 with additive optional
+fields, events, commands and capability flags. No protocol version bump is
+required; older adapters omit the new group capabilities (all default `false`),
+and strict decoders remain synchronized with Blood.
+
+- `NativeTabGroup`: required `id`, `browser_id`, `window_id`; optional `title`,
+  `color`, `collapsed`. `id` is a browser-instance-scoped opaque string.
+  Membership is not duplicated in this record; it is derived from `Tab.group_id`
+  and authoritative tab ordering.
+- `Tab.group_id`: optional browser-scoped group identifier. Absent/`null` means
+  ungrouped when group membership capability is supported; old tab payloads
+  without it remain valid.
+- Group colors: `grey`, `blue`, `red`, `yellow`, `green`, `pink`, `purple`,
+  `cyan`, `orange`.
+- `tab_snapshot.groups`: absent/`null` means the adapter did not report native
+  group metadata; explicit `[]` means an authoritative empty group list;
+  populated list means authoritative group metadata for that snapshot.
+- Group membership changes reuse `tab_updated` with the updated `Tab.group_id`.
+- `ProtocolError` adds optional `group_id`; `ErrorCode` adds `stale_group_id`.
+- Structural validation requires non-empty IDs/arrays, valid colors, at least
+  one field on `update_tab_group`, and rejects unknown fields at every level.
+
+The Phase 1 contracts are present in Blood and both JavaScript validators;
+browser adapter group capabilities remain `false` until later Milestone 12
+phases implement group operations.
 
 ## 3. Browser-independent tab model
 
@@ -297,9 +333,28 @@ connected at the same time and may share the same family.
   "resource_metrics": true,
   "host_metrics": true,
   "favicon_metadata": true,
-  "last_accessed": true
+  "last_accessed": true,
+  "tab_group_membership": true,
+  "tab_group_metadata": true,
+  "tab_group_create": true,
+  "tab_group_remove": true,
+  "tab_group_add_tabs": true,
+  "tab_group_remove_tabs": true,
+  "tab_group_update_title": true,
+  "tab_group_update_color": true,
+  "tab_group_collapse": true,
+  "tab_group_expand": true
 }
 ```
+
+Native tab group capability flags (`tab_group_membership`,
+`tab_group_metadata`, `tab_group_create`, `tab_group_remove`,
+`tab_group_add_tabs`, `tab_group_remove_tabs`, `tab_group_update_title`,
+`tab_group_update_color`, `tab_group_collapse`, `tab_group_expand`) are
+independent booleans that default to `false` when omitted by older adapters.
+No single flag implies full native group support. Browser adapters report these
+flags as `false` until group operations are implemented in later Milestone 12
+phases.
 
 A command for a capability reported as `false` fails with
 `unsupported_capability`; it is not silently ignored. `restore_closed` and
@@ -328,6 +383,7 @@ Error codes:
 - `request_timeout`
 - `command_failed`
 - `stale_tab_id`
+- `stale_group_id`
 - `unsupported_capability`
 - `internal_error`
 

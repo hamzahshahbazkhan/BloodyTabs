@@ -16,6 +16,7 @@ pub enum ErrorCode {
     RequestTimeout,
     CommandFailed,
     StaleTabId,
+    StaleGroupId,
     UnsupportedCapability,
     InternalError,
 }
@@ -27,6 +28,8 @@ pub struct ProtocolError {
     pub message: str
     @std.Json(omit_empty)
     pub tab_id: Option<str> = .None
+    @std.Json(omit_empty)
+    pub group_id: Option<str> = .None
     @std.Json(omit_empty)
     pub field: Option<str> = .None
 }
@@ -76,9 +79,16 @@ pub enum MessagePayload {
     RequestCapabilities,
     CapabilitiesReport { capabilities: Capabilities },
     RequestSnapshot,
-    TabSnapshot { tabs: Vec<Tab> },
+    TabSnapshot {
+        tabs: Vec<Tab>
+        @std.Json(omit_empty)
+        groups: Option<Vec<NativeTabGroup>> = .None
+    },
     TabCreated { tab: Tab },
     TabUpdated { tab: Tab },
+    TabGroupCreated { group: NativeTabGroup },
+    TabGroupUpdated { group: NativeTabGroup },
+    TabGroupRemoved { group_id: str },
     TabActivated { tab_id: str, window_id: str },
     TabClosed { tab_id: str },
     TabReplaced { old_tab_id: str, new_tab_id: str },
@@ -97,12 +107,35 @@ pub enum MessagePayload {
     SetPinned { tab_id: str, pinned: bool },
     SetDiscarded { tab_id: str, discarded: bool },
     FocusWindow { window_id: str },
+    CreateTabGroup {
+        tab_ids: Vec<str>
+        @std.Json(omit_empty)
+        title: Option<str> = .None
+        @std.Json(omit_empty)
+        color: Option<TabGroupColor> = .None
+        @std.Json(omit_empty)
+        collapsed: Option<bool> = .None
+    },
+    UpdateTabGroup {
+        group_id: str
+        @std.Json(omit_empty)
+        title: Option<str> = .None
+        @std.Json(omit_empty)
+        color: Option<TabGroupColor> = .None
+        @std.Json(omit_empty)
+        collapsed: Option<bool> = .None
+    },
+    RemoveTabGroup { group_id: str },
+    AddTabsToGroup { group_id: str, tab_ids: Vec<str> },
+    RemoveTabsFromGroup { tab_ids: Vec<str> },
     CommandResponse {
         ok: bool
         @std.Json(omit_empty)
         message: Option<str> = .None
         @std.Json(omit_empty)
         restored: Option<RestoreResult> = .None
+        @std.Json(omit_empty)
+        tab_group_id: Option<str> = .None
     },
     Error { error: ProtocolError },
     Disconnected {
@@ -150,6 +183,9 @@ priv fn is_known_message_type(kind: str) -> bool {
         || kind == "tab_snapshot"
         || kind == "tab_created"
         || kind == "tab_updated"
+        || kind == "tab_group_created"
+        || kind == "tab_group_updated"
+        || kind == "tab_group_removed"
         || kind == "tab_activated"
         || kind == "tab_closed"
         || kind == "tab_replaced"
@@ -168,6 +204,11 @@ priv fn is_known_message_type(kind: str) -> bool {
         || kind == "set_pinned"
         || kind == "set_discarded"
         || kind == "focus_window"
+        || kind == "create_tab_group"
+        || kind == "update_tab_group"
+        || kind == "remove_tab_group"
+        || kind == "add_tabs_to_group"
+        || kind == "remove_tabs_from_group"
         || kind == "command_response"
         || kind == "error"
         || kind == "disconnected"
@@ -186,6 +227,11 @@ priv fn requires_request_id(payload: MessagePayload) -> bool {
         .SetDiscarded { .. } => true
         .FocusWindow { .. } => true
         .SetMetricsSampling { .. } => true
+        .CreateTabGroup { .. } => true
+        .UpdateTabGroup { .. } => true
+        .RemoveTabGroup { .. } => true
+        .AddTabsToGroup { .. } => true
+        .RemoveTabsFromGroup { .. } => true
         .CommandResponse { .. } => true
         .ClientHello { .. } => false
         .BrowserConnected { .. } => false
@@ -193,6 +239,9 @@ priv fn requires_request_id(payload: MessagePayload) -> bool {
         .TabSnapshot { .. } => false
         .TabCreated { .. } => false
         .TabUpdated { .. } => false
+        .TabGroupCreated { .. } => false
+        .TabGroupUpdated { .. } => false
+        .TabGroupRemoved { .. } => false
         .TabActivated { .. } => false
         .TabClosed { .. } => false
         .TabReplaced { .. } => false
@@ -207,9 +256,110 @@ priv fn requires_request_id(payload: MessagePayload) -> bool {
     }
 }
 
+priv fn validate_non_empty_id(value: str, label: str) -> Result<(), DecodeError> {
+    if value.len() == 0u64 {
+        return .Err(.InvalidMessage { detail: "${label} must not be empty" })
+    }
+    .Ok(())
+}
+
+priv fn validate_tab_id_list(ids: Vec<str>, label: str) -> Result<(), DecodeError> {
+    if ids.len() == 0u64 {
+        return .Err(.InvalidMessage { detail: "${label} must contain at least one tab" })
+    }
+    for id in ids {
+        match validate_non_empty_id(id, label) {
+            .Ok(()) => ()
+            .Err(issue) => return .Err(issue)
+        }
+    }
+    .Ok(())
+}
+
+priv fn validate_native_group(group: NativeTabGroup) -> Result<(), DecodeError> {
+    match validate_non_empty_id(group.id, "group.id") {
+        .Ok(()) => ()
+        .Err(issue) => return .Err(issue)
+    }
+    match validate_non_empty_id(group.browser_id, "group.browser_id") {
+        .Ok(()) => ()
+        .Err(issue) => return .Err(issue)
+    }
+    match validate_non_empty_id(group.window_id, "group.window_id") {
+        .Ok(()) => ()
+        .Err(issue) => return .Err(issue)
+    }
+    .Ok(())
+}
+
+priv fn validate_tab_group_ref(tab: Tab) -> Result<(), DecodeError> {
+    match tab.group_id {
+        .Some(group_id) => validate_non_empty_id(group_id, "tab.group_id")
+        .None => .Ok(())
+    }
+}
+
+priv fn validate_payload_structure(payload: MessagePayload) -> Result<(), DecodeError> {
+    match payload {
+        .TabSnapshot { tabs, groups } => {
+            for tab in tabs {
+                match validate_tab_group_ref(tab) {
+                    .Ok(()) => ()
+                    .Err(issue) => return .Err(issue)
+                }
+            }
+            match groups {
+                .Some(group_list) => for group in group_list {
+                    match validate_native_group(group) {
+                        .Ok(()) => ()
+                        .Err(issue) => return .Err(issue)
+                    }
+                }
+                .None => ()
+            }
+            .Ok(())
+        }
+        .TabCreated { tab } => validate_tab_group_ref(tab)
+        .TabUpdated { tab } => validate_tab_group_ref(tab)
+        .TabGroupCreated { group } => validate_native_group(group)
+        .TabGroupUpdated { group } => validate_native_group(group)
+        .TabGroupRemoved { group_id } => validate_non_empty_id(group_id, "group_id")
+        .CreateTabGroup { tab_ids, .. } => validate_tab_id_list(tab_ids, "tab_ids")
+        .UpdateTabGroup { group_id, title, color, collapsed } => {
+            match validate_non_empty_id(group_id, "group_id") {
+                .Ok(()) => ()
+                .Err(issue) => return .Err(issue)
+            }
+            if title.is_none() && color.is_none() && collapsed.is_none() {
+                return .Err(.InvalidMessage { detail: "update_tab_group requires at least one field" })
+            }
+            .Ok(())
+        }
+        .RemoveTabGroup { group_id } => validate_non_empty_id(group_id, "group_id")
+        .AddTabsToGroup { group_id, tab_ids } => {
+            match validate_non_empty_id(group_id, "group_id") {
+                .Ok(()) => ()
+                .Err(issue) => return .Err(issue)
+            }
+            validate_tab_id_list(tab_ids, "tab_ids")
+        }
+        .RemoveTabsFromGroup { tab_ids } => validate_tab_id_list(tab_ids, "tab_ids"),
+        .CommandResponse { tab_group_id: .Some(group_id), .. } => validate_non_empty_id(group_id, "tab_group_id"),
+        .Error { error } => match error.group_id {
+            .Some(group_id) => validate_non_empty_id(group_id, "error.group_id")
+            .None => .Ok(())
+        },
+        _ => .Ok(()),
+    }
+}
+
 pub fn validate_envelope(envelope: Envelope) -> Result<(), DecodeError> {
     if !is_supported_version(envelope.version) {
         return .Err(.UnsupportedVersion { version: envelope.version })
+    }
+    match validate_payload_structure(envelope.payload) {
+        .Ok(()) => ()
+        .Err(issue) => return .Err(issue)
     }
     if requires_request_id(envelope.payload) && envelope.request_id.is_none() {
         return .Err(.MissingField { field: "request_id" })
@@ -465,6 +615,7 @@ priv fn fast_tab(mut p: std.json.Pull) -> Tab fails { std.json.Bad, SnapshotFast
         loading
         last_accessed_ms
         metrics: .None
+        group_id: .None
     }
 }
 
@@ -602,7 +753,7 @@ priv fn fast_snapshot_envelope(text: str) -> Option<Envelope> {
         }
         .Ok(Envelope {
             version: PROTOCOL_VERSION
-            payload: .TabSnapshot { tabs }
+            payload: .TabSnapshot { tabs, groups: .None }
             request_id
             sequence
             error: .None

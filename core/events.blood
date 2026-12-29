@@ -1408,6 +1408,9 @@ priv fn apply_envelope_inner(
         .ClientHello { .. }
         | .RequestCapabilities
         | .RequestSnapshot
+        | .TabGroupCreated { .. }
+        | .TabGroupUpdated { .. }
+        | .TabGroupRemoved { .. }
         | .ActivateTab { .. }
         | .CloseTab { .. }
         | .MoveTab { .. }
@@ -1416,6 +1419,11 @@ priv fn apply_envelope_inner(
         | .SetPinned { .. }
         | .SetDiscarded { .. }
         | .FocusWindow { .. }
-        | .SetMetricsSampling { .. } => false,
+        | .SetMetricsSampling { .. }
+        | .CreateTabGroup { .. }
+        | .UpdateTabGroup { .. }
+        | .RemoveTabGroup { .. }
+        | .AddTabsToGroup { .. }
+        | .RemoveTabsFromGroup { .. } => false,
     }
 }

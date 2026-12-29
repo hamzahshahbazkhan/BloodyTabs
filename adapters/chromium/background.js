@@ -46,6 +46,16 @@ function capabilities() {
     host_metrics: false,
     favicon_metadata: true,
     last_accessed: true,
+    tab_group_membership: false,
+    tab_group_metadata: false,
+    tab_group_create: false,
+    tab_group_remove: false,
+    tab_group_add_tabs: false,
+    tab_group_remove_tabs: false,
+    tab_group_update_title: false,
+    tab_group_update_color: false,
+    tab_group_collapse: false,
+    tab_group_expand: false,
   };
 }
 
@@ -340,6 +350,11 @@ const APP_MESSAGE_TYPES = new Set([
   'set_discarded',
   'focus_window',
   'set_metrics_sampling',
+  'create_tab_group',
+  'update_tab_group',
+  'remove_tab_group',
+  'add_tabs_to_group',
+  'remove_tabs_from_group',
   'error',
 ]);
 
@@ -353,12 +368,25 @@ const ERROR_CODES = new Set([
   'request_timeout',
   'command_failed',
   'stale_tab_id',
+  'stale_group_id',
   'unsupported_capability',
   'internal_error',
 ]);
 
+const TAB_GROUP_COLORS = new Set([
+  'grey',
+  'blue',
+  'red',
+  'yellow',
+  'green',
+  'pink',
+  'purple',
+  'cyan',
+  'orange',
+]);
+
 const ENVELOPE_FIELDS = new Set(['version', 'payload', 'request_id', 'sequence', 'error']);
-const ERROR_FIELDS = new Set(['code', 'message', 'tab_id', 'field']);
+const ERROR_FIELDS = new Set(['code', 'message', 'tab_id', 'group_id', 'field']);
 const ALLOWED_PAYLOAD_FIELDS = new Map([
   ['client_hello', new Set(['type', 'client_name', 'client_version'])],
   ['request_capabilities', new Set(['type'])],
@@ -372,6 +400,11 @@ const ALLOWED_PAYLOAD_FIELDS = new Map([
   ['set_discarded', new Set(['type', 'tab_id', 'discarded'])],
   ['focus_window', new Set(['type', 'window_id'])],
   ['set_metrics_sampling', new Set(['type', 'enabled'])],
+  ['create_tab_group', new Set(['type', 'tab_ids', 'title', 'color', 'collapsed'])],
+  ['update_tab_group', new Set(['type', 'group_id', 'title', 'color', 'collapsed'])],
+  ['remove_tab_group', new Set(['type', 'group_id'])],
+  ['add_tabs_to_group', new Set(['type', 'group_id', 'tab_ids'])],
+  ['remove_tabs_from_group', new Set(['type', 'tab_ids'])],
   ['error', new Set(['type', 'error'])],
 ]);
 
@@ -404,8 +437,56 @@ function validateProtocolError(error, prefix) {
   if (error.tab_id !== undefined && error.tab_id !== null && typeof error.tab_id !== 'string') {
     return invalid('invalid_message', 'invalid error tab_id', `${prefix}.tab_id`);
   }
+  if (error.group_id !== undefined && error.group_id !== null
+      && (typeof error.group_id !== 'string' || error.group_id.length === 0)) {
+    return invalid('invalid_message', 'invalid error group_id', `${prefix}.group_id`);
+  }
   if (error.field !== undefined && error.field !== null && typeof error.field !== 'string') {
     return invalid('invalid_message', 'invalid error field', `${prefix}.field`);
+  }
+  return null;
+}
+
+function validateRequiredId(value, field) {
+  if (value === undefined) {
+    return { error: invalid('missing_field', 'required field is missing', field) };
+  }
+  if (typeof value !== 'string' || value.length === 0) {
+    return { error: invalid('invalid_message', `${field} must be a non-empty string`, field) };
+  }
+  return null;
+}
+
+function validateRequiredTabIds(value) {
+  if (value === undefined) {
+    return { error: invalid('missing_field', 'required field is missing', 'tab_ids') };
+  }
+  if (!Array.isArray(value) || value.length === 0) {
+    return { error: invalid('invalid_message', 'tab_ids must contain at least one tab', 'tab_ids') };
+  }
+  for (const tabId of value) {
+    if (typeof tabId !== 'string' || tabId.length === 0) {
+      return { error: invalid('invalid_message', 'tab_ids must contain non-empty strings', 'tab_ids') };
+    }
+  }
+  return null;
+}
+
+function validateOptionalGroupFields(payload, requireAny) {
+  const hasTitle = payload.title !== undefined && payload.title !== null;
+  const hasColor = payload.color !== undefined && payload.color !== null;
+  const hasCollapsed = payload.collapsed !== undefined && payload.collapsed !== null;
+  if (requireAny && !hasTitle && !hasColor && !hasCollapsed) {
+    return invalid('invalid_message', 'at least one group update field is required', 'payload');
+  }
+  if (hasTitle && typeof payload.title !== 'string') {
+    return invalid('invalid_message', 'title must be a string', 'title');
+  }
+  if (hasColor && (typeof payload.color !== 'string' || !TAB_GROUP_COLORS.has(payload.color))) {
+    return invalid('invalid_message', 'invalid group color', 'color');
+  }
+  if (hasCollapsed && typeof payload.collapsed !== 'boolean') {
+    return invalid('invalid_message', 'collapsed must be a boolean', 'collapsed');
   }
   return null;
 }
@@ -523,6 +604,37 @@ function validateIncoming(message) {
     if (typeof payload.window_id !== 'string' || payload.window_id.length === 0) {
       return invalid('missing_field', 'required field is missing', 'window_id');
     }
+    return { ok: true, type };
+  }
+  if (type === 'create_tab_group') {
+    const tabIssue = validateRequiredTabIds(payload.tab_ids);
+    if (tabIssue) return tabIssue.error;
+    const fieldsIssue = validateOptionalGroupFields(payload, false);
+    if (fieldsIssue) return fieldsIssue;
+    return { ok: true, type };
+  }
+  if (type === 'update_tab_group') {
+    const idIssue = validateRequiredId(payload.group_id, 'group_id');
+    if (idIssue) return idIssue.error;
+    const fieldsIssue = validateOptionalGroupFields(payload, true);
+    if (fieldsIssue) return fieldsIssue;
+    return { ok: true, type };
+  }
+  if (type === 'remove_tab_group') {
+    const idIssue = validateRequiredId(payload.group_id, 'group_id');
+    if (idIssue) return idIssue.error;
+    return { ok: true, type };
+  }
+  if (type === 'add_tabs_to_group') {
+    const idIssue = validateRequiredId(payload.group_id, 'group_id');
+    if (idIssue) return idIssue.error;
+    const tabIssue = validateRequiredTabIds(payload.tab_ids);
+    if (tabIssue) return tabIssue.error;
+    return { ok: true, type };
+  }
+  if (type === 'remove_tabs_from_group') {
+    const tabIssue = validateRequiredTabIds(payload.tab_ids);
+    if (tabIssue) return tabIssue.error;
     return { ok: true, type };
   }
   return invalid('invalid_message', 'invalid message');
