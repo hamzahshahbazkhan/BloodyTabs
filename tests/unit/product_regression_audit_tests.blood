@@ -1,0 +1,412 @@
+namespace bloodytabs
+
+priv fn pra_tab(id: str, window: str, index: u64, title: str, domain: str, timestamp: Option<u64>) -> Tab {
+    Tab {
+        id: id.clone()
+        browser_id: MOCK_BROWSER_ID
+        window_id: window.clone()
+        index: .Some(index)
+        title: .Some(title.clone())
+        url: .Some("https://${domain}/resource/${id}")
+        domain: .Some(domain.clone())
+        active: .Some(false)
+        pinned: .Some(false)
+        discarded: .Some(false)
+        audible: .Some(false)
+        loading: .Some(false)
+        last_accessed_ms: timestamp
+    }
+}
+
+priv fn pra_state() -> AppState {
+    let state = AppState.new()
+    state.connected = true
+    state.connection_label = "connected"
+    state.browser_id = MOCK_BROWSER_ID
+    state.browser_label = MOCK_BROWSER_NAME
+    state.adapter_label = MOCK_ADAPTER_NAME
+    state.capabilities = .Some(Capabilities.full())
+    let tabs: Vec<Tab> = Vec.with_capacity<Tab>(32u64)
+    for i in 0..32u64 {
+        let id = "pra-"
+        std.text.push_u64(mut id, i)
+        let window = "window-"
+        std.text.push_u64(mut window, (i % 4u64) + 1u64)
+        let title = if i % 3u64 == 0u64 { "GitHub Pull Requests " } else if i % 3u64 == 1u64 { "Rust Standard Library " } else { "News Discussion " }
+        std.text.push_u64(mut title, i)
+        let domain = if i % 2u64 == 0u64 { "github.com" } else { "example.org" }
+        let timestamp: Option<u64> = if i % 7u64 == 0u64 { .None } else if i % 5u64 == 0u64 { .Some(0u64) } else { .Some(100u64 + (i % 6u64) * 50u64) }
+        tabs.push(pra_tab(id, window, i / 4u64, title, domain, timestamp))
+    }
+    state.tabs = move tabs
+    refresh_rows(mut state)
+    rebuild_visible(mut state)
+    state
+}
+
+priv fn pra_browser_lower(state: AppState) -> str {
+    let text = std.text.lower(state.browser_label)
+    if state.browser_id.len() > 0u64 {
+        if text.len() > 0u64 {
+            text.push(" ")
+        }
+        text.push(std.text.lower(state.browser_id))
+    }
+    text
+}
+
+priv fn pra_lower_cmp(left: str, right: str) -> Ordering {
+    let a: [u8] = left
+    let b: [u8] = right
+    let common = std.num.min<u64>(a.len(), b.len())
+    for i in 0..common {
+        if a[i] < b[i] {
+            return .Less
+        }
+        if a[i] > b[i] {
+            return .Greater
+        }
+    }
+    if a.len() < b.len() {
+        .Less
+    } else if a.len() > b.len() {
+        .Greater
+    } else {
+        .Equal
+    }
+}
+
+priv fn pra_manual_cmp(rows: [TabRow], tabs: [Tab], left: u64, right: u64) -> Ordering {
+    let lr = rows[left].window_rank
+    let rr = rows[right].window_rank
+    if lr < rr {
+        return .Less
+    }
+    if lr > rr {
+        return .Greater
+    }
+    match (tabs[left].index, tabs[right].index) {
+        (.Some(li), .Some(ri)) => if li < ri {
+            .Less
+        } else if li > ri {
+            .Greater
+        } else if left < right {
+            .Less
+        } else if left > right {
+            .Greater
+        } else {
+            .Equal
+        }
+        (.Some(_), .None) => .Less
+        (.None, .Some(_)) => .Greater
+        (.None, .None) => if left < right { .Less } else if left > right { .Greater } else { .Equal }
+    }
+}
+
+priv fn pra_ref_compare(rows: [TabRow], tabs: [Tab], mode: SortMode, left: u64, right: u64) -> Ordering {
+    match mode {
+        .Manual => pra_manual_cmp(rows, tabs, left, right)
+        .NameAsc => {
+            let c = pra_lower_cmp(rows[left].title_lower, rows[right].title_lower)
+            if c is .Equal { pra_manual_cmp(rows, tabs, left, right) } else { c }
+        }
+        .NameDesc => {
+            let c = pra_lower_cmp(rows[left].title_lower, rows[right].title_lower)
+            match c {
+                .Less => .Greater
+                .Greater => .Less
+                .Equal => pra_manual_cmp(rows, tabs, left, right)
+            }
+        }
+        .Domain => {
+            let al = rows[left].domain_lower
+            let bl = rows[right].domain_lower
+            let a_missing = al.len() == 0u64
+            let b_missing = bl.len() == 0u64
+            if a_missing && !b_missing { return .Greater }
+            if !a_missing && b_missing { return .Less }
+            let dc = pra_lower_cmp(al, bl)
+            if dc != .Equal { return dc }
+            let tc = pra_lower_cmp(rows[left].title_lower, rows[right].title_lower)
+            if tc != .Equal { return tc }
+            pra_manual_cmp(rows, tabs, left, right)
+        }
+        .Recent => match (tabs[left].last_accessed_ms, tabs[right].last_accessed_ms) {
+            (.Some(a), .Some(b)) => if a > b { .Less } else if a < b { .Greater } else { pra_manual_cmp(rows, tabs, left, right) }
+            (.Some(_), .None) => .Less
+            (.None, .Some(_)) => .Greater
+            (.None, .None) => pra_manual_cmp(rows, tabs, left, right)
+        }
+        .Oldest => match (tabs[left].last_accessed_ms, tabs[right].last_accessed_ms) {
+            (.Some(a), .Some(b)) => if a < b { .Less } else if a > b { .Greater } else { pra_manual_cmp(rows, tabs, left, right) }
+            (.Some(_), .None) => .Less
+            (.None, .Some(_)) => .Greater
+            (.None, .None) => pra_manual_cmp(rows, tabs, left, right)
+        }
+        .Pinned => {
+            let lp = tabs[left].pinned == .Some(true)
+            let rp = tabs[right].pinned == .Some(true)
+            if lp && !rp { .Less } else if !lp && rp { .Greater } else { pra_manual_cmp(rows, tabs, left, right) }
+        }
+        .Active => {
+            let la = tabs[left].active == .Some(true)
+            let ra = tabs[right].active == .Some(true)
+            if la && !ra { .Less } else if !la && ra { .Greater } else { pra_manual_cmp(rows, tabs, left, right) }
+        }
+    }
+}
+
+priv fn pra_assert_rows_match_tabs(state: AppState) {
+    assert state.rows.len() == state.tabs.len()
+    assert state.tab_indices.len() <= state.tabs.len()
+    for i in 0..state.tabs.len() {
+        let tab = state.tabs[i]
+        let row = state.rows[i]
+        let expected_title = match tab.title {
+            .Some(text) => if text.len() > 0u64 { text.clone() } else { "Untitled" }
+            .None => "Untitled"
+        }
+        let expected_domain = match tab.domain {
+            .Some(text) => if text.len() > 0u64 { text.clone() } else { "—" }
+            .None => "—"
+        }
+        let expected_domain_lower = match tab.domain {
+            .Some(text) => if text.len() > 0u64 { std.text.lower(text) } else { "" }
+            .None => ""
+        }
+        assert row.title == expected_title
+        assert row.title_lower == std.text.lower(expected_title)
+        assert row.domain == expected_domain
+        assert row.domain_lower == expected_domain_lower
+        assert row.url_lower == match tab.url {
+            .Some(text) => std.text.lower(text)
+            .None => ""
+        }
+        assert find_tab_index(state, tab.id) == .Some(i)
+    }
+    assert state.window_tab_counts.len() == state.window_order.len()
+    assert state.window_pinned_counts.len() == state.window_order.len()
+    assert state.display_rows.len() == state.visible.len() + state.window_sections.len()
+}
+
+priv fn pra_assert_visible_matches_reference(state: AppState) {
+    let plan = parse_search(state.query)
+    if plan.error.len() > 0u64 {
+        assert state.search_error == plan.error
+        assert state.visible.len() == 0u64
+        return
+    }
+    assert state.search_error.len() == 0u64
+    let rows: [TabRow] = state.rows.view_of()
+    let tabs: [Tab] = state.tabs.view_of()
+    let browser_lower = pra_browser_lower(state)
+    let has_text = plan_has_text(plan)
+    let hits: Vec<SearchHit> = Vec.with_capacity<SearchHit>(state.tabs.len())
+    if has_text {
+        for i in 0..state.tabs.len() {
+            if !plan_matches_tab(plan, state.tabs[i], state.rows[i]) {
+                continue
+            }
+            let score = score_tab_text(plan, state.rows[i], browser_lower)
+            if score > 0u64 {
+                hits.push(SearchHit { tab_index: i, score })
+            }
+        }
+        hits.sort_by { (a: SearchHit, b: SearchHit) -> Ordering =>
+            if a.score > b.score {
+                .Less
+            } else if a.score < b.score {
+                .Greater
+            } else {
+                pra_ref_compare(rows, tabs, state.sort, a.tab_index, b.tab_index)
+            }
+        }
+        assert state.visible.len() == hits.len()
+        for i in 0..hits.len() {
+            assert state.visible[i] == hits[i].tab_index
+        }
+    } else {
+        for i in 0..state.tabs.len() {
+            if plan_matches_tab(plan, state.tabs[i], state.rows[i]) {
+                hits.push(SearchHit { tab_index: i, score: 0u64 })
+            }
+        }
+        hits.sort_by { (a: SearchHit, b: SearchHit) -> Ordering =>
+            pra_ref_compare(rows, tabs, state.sort, a.tab_index, b.tab_index)
+        }
+        assert state.visible.len() == hits.len()
+        for i in 0..hits.len() {
+            assert state.visible[i] == hits[i].tab_index
+        }
+    }
+    if state.visible.len() > 0u64 {
+        assert find_tab_index(state, state.selected_id) is .Some(_)
+        let slot = state.selected_slot
+        assert state.selected == state.visible[slot]
+        assert state.tabs[state.selected].id == state.selected_id
+    }
+}
+
+test "randomized mixed events search and sorting keep caches and ordering exact" {
+    let state = pra_state()
+    let seed = 1234567u64
+    for step in 0..400u64 {
+        seed = (seed * 1103515245u64 + 12345u64) % 2147483648u64
+        let op = (seed / 65536u64) % 18u64
+        if op < 4u64 && state.tabs.len() > 0u64 {
+            let idx = (seed / 17u64) % state.tabs.len()
+            let updated = state.tabs[idx].clone()
+            if op == 0u64 {
+                let title = "Updated Title "
+                std.text.push_u64(mut title, step)
+                updated.title = .Some(title)
+            } else if op == 1u64 {
+                updated.domain = .Some(if step % 2u64 == 0u64 { "updated.example" } else { "github.com" })
+                updated.url = .Some("https://updated.example/${step}")
+            } else if op == 2u64 {
+                updated.active = .Some(step % 3u64 == 0u64)
+                updated.discarded = .Some(step % 5u64 == 0u64)
+                updated.audible = .Some(step % 7u64 == 0u64)
+                updated.loading = .Some(step % 11u64 == 0u64)
+            } else {
+                updated.pinned = .Some(step % 2u64 == 0u64)
+                updated.last_accessed_ms = if step % 4u64 == 0u64 { .None } else { .Some((step % 5u64) * 100u64) }
+            }
+            let _ = apply_envelope(mut state, Envelope {
+                version: PROTOCOL_VERSION
+                payload: .TabUpdated { tab: updated }
+            })
+        } else if op == 5u64 && state.tabs.len() > 0u64 {
+            let idx = (seed / 31u64) % state.tabs.len()
+            let tab_id = state.tabs[idx].id.clone()
+            let _ = apply_envelope(mut state, Envelope {
+                version: PROTOCOL_VERSION
+                payload: .TabPinned { tab_id, pinned: step % 2u64 == 0u64 }
+            })
+        } else if op == 6u64 && state.tabs.len() > 0u64 {
+            let idx = (seed / 29u64) % state.tabs.len()
+            let tab_id = state.tabs[idx].id.clone()
+            let _ = apply_envelope(mut state, Envelope {
+                version: PROTOCOL_VERSION
+                payload: .TabDiscarded { tab_id, discarded: step % 2u64 == 0u64 }
+            })
+        } else if op == 7u64 && state.tabs.len() > 0u64 {
+            let idx = (seed / 23u64) % state.tabs.len()
+            let tab_id = state.tabs[idx].id.clone()
+            let window_id = state.tabs[idx].window_id.clone()
+            let _ = apply_envelope(mut state, Envelope {
+                version: PROTOCOL_VERSION
+                payload: .TabActivated { tab_id, window_id }
+            })
+        } else if op == 8u64 && state.tabs.len() > 0u64 {
+            let idx = (seed / 19u64) % state.tabs.len()
+            let tab_id = state.tabs[idx].id.clone()
+            let window_id = state.window_order[(seed / 13u64) % state.window_order.len()].clone()
+            let index = (seed / 7u64) % (state.tabs.len() + 1u64)
+            let _ = apply_envelope(mut state, Envelope {
+                version: PROTOCOL_VERSION
+                payload: .TabMoved { tab_id, window_id, index }
+            })
+        } else if op == 9u64 && state.tabs.len() < 64u64 {
+            let id = "pra-new-"
+            std.text.push_u64(mut id, step)
+            let window = state.window_order[(seed / 11u64) % state.window_order.len()].clone()
+            let tab = pra_tab(id, window, 0u64, "Created Random Tab", "created.example", .Some(step * 10u64))
+            let _ = apply_envelope(mut state, Envelope {
+                version: PROTOCOL_VERSION
+                payload: .TabCreated { tab }
+            })
+        } else if op == 10u64 && state.tabs.len() > 8u64 {
+            let idx = (seed / 43u64) % state.tabs.len()
+            let tab_id = state.tabs[idx].id.clone()
+            let _ = apply_envelope(mut state, Envelope {
+                version: PROTOCOL_VERSION
+                payload: .TabClosed { tab_id }
+            })
+        } else if op == 11u64 && state.tabs.len() > 0u64 {
+            let idx = (seed / 47u64) % state.tabs.len()
+            let old_id = state.tabs[idx].id.clone()
+            let new_id = "pra-replaced-"
+            std.text.push_u64(mut new_id, step)
+            let _ = apply_envelope(mut state, Envelope {
+                version: PROTOCOL_VERSION
+                payload: .TabReplaced { old_tab_id: old_id, new_tab_id: new_id }
+            })
+        } else if op == 12u64 {
+            let tabs: Vec<Tab> = Vec.with_capacity<Tab>(state.tabs.len())
+            for tab in state.tabs {
+                tabs.push(tab.clone())
+            }
+            if tabs.len() > 0u64 {
+                let idx = (seed / 53u64) % tabs.len()
+                let title = "Snapshot Random Title "
+                std.text.push_u64(mut title, step)
+                tabs[idx].title = .Some(title)
+            }
+            let _ = apply_envelope(mut state, Envelope {
+                version: PROTOCOL_VERSION
+                payload: .TabSnapshot { tabs }
+            })
+        } else if op == 13u64 {
+            let tabs: Vec<Tab> = Vec.with_capacity<Tab>(state.tabs.len())
+            for tab in state.tabs {
+                tabs.push(tab.clone())
+            }
+            let _ = apply_envelope(mut state, Envelope {
+                version: PROTOCOL_VERSION
+                payload: .TabSnapshot { tabs }
+            })
+        } else if op == 14u64 {
+            let _ = apply_envelope(mut state, Envelope {
+                version: PROTOCOL_VERSION
+                payload: .BrowserConnected {
+                    browser_id: MOCK_BROWSER_ID
+                    browser_name: MOCK_BROWSER_NAME
+                    adapter_name: MOCK_ADAPTER_NAME
+                    capabilities: Capabilities.full()
+                }
+            })
+            let _ = apply_envelope(mut state, Envelope {
+                version: PROTOCOL_VERSION
+                payload: .Disconnected { reason: .TransportClosed, detail: .None }
+            })
+            let _ = apply_envelope(mut state, Envelope {
+                version: PROTOCOL_VERSION
+                payload: .BrowserConnected {
+                    browser_id: MOCK_BROWSER_ID
+                    browser_name: MOCK_BROWSER_NAME
+                    adapter_name: MOCK_ADAPTER_NAME
+                    capabilities: Capabilities.full()
+                }
+            })
+        } else if op == 15u64 {
+            let queries = ["", "github", "updated", "example", "rust", "ghpr", "is:pinned", "is:active", "is:discarded", "is:audible", "domain:github.com", "window:2", "window-3", "github rust", "zzzz", "is:nope"]
+            state.query = queries[(seed / 59u64) % queries.len()].clone()
+            rebuild_visible(mut state)
+        } else if op == 16u64 {
+            let next: SortMode = match state.sort {
+                .Manual => .NameAsc
+                .NameAsc => .NameDesc
+                .NameDesc => .Domain
+                .Domain => .Recent
+                .Recent => .Oldest
+                .Oldest => .Pinned
+                .Pinned => .Active
+                .Active => .Manual
+            }
+            set_sort(mut state, next)
+        } else {
+            let queries = ["", "github", "domain:github.com", "is:pinned", "window:2"]
+            state.query = queries[(seed / 61u64) % queries.len()].clone()
+            rebuild_visible(mut state)
+        }
+        pra_assert_rows_match_tabs(state)
+        pra_assert_visible_matches_reference(state)
+    }
+    // Leave the state in a clean normal search/sort state for the final
+    // sanity check as well.
+    state.query = ""
+    set_sort(mut state, .Manual)
+    pra_assert_rows_match_tabs(state)
+    pra_assert_visible_matches_reference(state)
+}
