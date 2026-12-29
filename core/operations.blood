@@ -606,9 +606,12 @@ priv fn state_confirms_op(state: AppState, op: PendingOp) -> bool {
 
 pub fn confirm_new_window_snapshot(
     mut state: AppState,
-    old_tabs: [Tab],
     new_tabs: [Tab],
 ) {
+    let old_windows: Set<str> = Set.new<str>()
+    for tab in state.tabs {
+        old_windows.insert(tab.window_id.clone())
+    }
     for i in 0..state.pending.len() {
         if !(state.pending[i].kind is .NewWindow) {
             continue
@@ -622,13 +625,7 @@ pub fn confirm_new_window_snapshot(
             if tab.id != tab_id || tab.window_id == source_window {
                 continue
             }
-            let existed_before = false
-            for previous in old_tabs {
-                if previous.window_id == tab.window_id {
-                    existed_before = true
-                }
-            }
-            if !existed_before {
+            if !old_windows.contains(tab.window_id) {
                 state.pending[i].expected_window = tab.window_id.clone()
                 state.pending[i].desired_index = tab.index ?? 0u64
                 state.pending[i].event_confirmed = true

@@ -1248,7 +1248,7 @@ records an honest performance baseline for Milestone 9.
 
 # Milestone 9 — Performance Engineering
 
-**Status: IN PROGRESS — Milestone 9.1 audit complete; M9.2–M9.5 planned**
+**Status: IN PROGRESS — Milestones 9.1–9.2 complete; M9.3–M9.5 planned**
 
 ### Objective
 
@@ -1307,7 +1307,7 @@ honest metric scoping.
 
 - [x] Performance baseline from Milestone 8 reproduced and compared (M9.1).
 - [x] Major bottlenecks profiled (M9.1).
-- [ ] Measured optimizations implemented (M9.2–M9.5).
+- [ ] Measured optimizations implemented (M9.2 complete; M9.3–M9.5 remaining).
 - [ ] Before-and-after benchmarks recorded for every optimization.
 - [ ] No regressions in correctness, async confirmation or UI behavior.
 - [x] Large tab collections tested (100/500/1000/5000/10000-tab M9.1 baseline;
@@ -1349,25 +1349,43 @@ honest metric scoping.
 - **Evidence-backed priorities:** See M9.2–M9.5 below and the detailed ranking,
   evidence, complexity/risk and validation matrix in `docs/PERFORMANCE.md`.
 
-#### Milestone 9.2 — Snapshot/event reconciliation and row-cache pipeline (planned)
+#### Milestone 9.2 — Snapshot/event reconciliation and row-cache pipeline
 
-**Status: PLANNED — highest priority after M9.1 review**
+**Status: COMPLETE**
 
-- Make snapshot replacement inference linear (one ID index/set pass; avoid
-  O(n²) scans on unchanged snapshots).
-- Cache tab id→index and window rank; update non-structural `TabUpdated`/
-  pinned/discarded/activated events incrementally instead of rebuilding every
-  row, label and visible/window cache from scratch.
-- Avoid repeated per-tab lowercase/label allocations in `refresh_rows` and
-  nested tab×window rank scans.
-- Validate with audit data/window/stress benchmarks, reconciliation/
-  selection/stabilization tests, fake-bridge IPC snapshot/event/burst runs and
-  real Chromium integration suites. Preserve replacement/discard alias and
-  authoritative confirmation semantics.
+- **Completed:** Replaced quadratic snapshot replacement detection with linear
+  temporary ID sets + collision-free replacement candidate map; removed the
+  full old-tab snapshot clone; added an unchanged-snapshot fast path that
+  still preserves deferred cleanup/pending reconciliation; optimized
+  `refresh_rows` with presence/rank maps and per-window label/lowercase
+  computation; added incremental changed-field row updates and direct
+  pin/discard/metrics/activation cache updates; avoided redundant mark pruning
+  on non-removal events. Structural create/close/move/replace still use full
+  reconciliation by design.
+- **Measured results (preserved M9.1 baseline vs M9.2):** Snapshot reapply
+  5000 tabs 79.1 ms → 2.36 ms (-97.0%), 10000 tabs 326.0 ms → 6.88 ms (-97.9%);
+  changed snapshot 5000 68.8 → 6.17 ms, 10000 372.3 → 18.4 ms; 16-replacement
+  snapshot 5000 1,093 ms → 10.7 ms (-99.0%), 10000 6,067 ms → 16.1 ms
+  (-99.7%); row-cache 5000 4.59 → 2.60 ms, 10000 7.96 → 5.45 ms; changed-title
+  `TabUpdated` 5000 4.93 ms → 16 µs and 10000 11.7 ms → 39 µs; pin/discard/
+  metrics/activation events ~99%+ faster at 5000/10000; 100-event/5000-tab
+  burst 561 ms → 0.27 ms (-99.95%), 1000-event burst 5.97 s → 11.9 ms
+  (-99.80%); real fake-bridge 101-event burst 335.3 ms → 1.41 ms and event
+  delivery 4.04 → 0.68 ms. Structural create/close/move remain ~3.8–10.9 ms at
+  5k–10k and are documented as deferred. No event batching/coalescing added;
+  protocol event decode was not the bottleneck and FIFO/confirmation semantics
+  remain intact. Idle/input/memory tests show no regressions; snapshot ingest/
+  protocol decode remains for M9.5.
+- **Validation:** `tests/bench/reconciliation_bench_tests.blood`,
+  `tests/unit/snapshot_reconciliation_tests.blood`, full existing unit/mock/
+  protocol/move/selection/stabilization suites, all mock PTY suites, release
+  audit benchmarks, real IPC/PTY audit harnesses and all real Chromium
+  integration suites. See `docs/PERFORMANCE.md` M9.2 section for tables,
+  commands, complexity changes, trade-offs and residual risks.
 
 #### Milestone 9.3 — Stable-ID index, selection and visual membership (planned)
 
-**Status: PLANNED**
+**Status: PLANNED — next after M9.2 review**
 
 - Use a maintained id→index index or single-pass index build for selection
   pruning/removal, move-picker open/refresh and bulk physical ordering instead
@@ -1375,6 +1393,8 @@ honest metric scoping.
 - Replace per-row `visual_selected.contains`/`marked.contains` scans in draw
   with set/bitset or row membership flags while preserving visual-vs-Space mark
   semantics.
+- Revisit structural event row/index splicing (create/close/move) once the
+  id→index map is available if it remains a measured bottleneck.
 - Validate selection/reconciliation/move/visual tests, audit selection/stress
   benchmarks, PTY picker behavior and real Chromium move suites. Target
   selection cleanup independent of tab count per mark and full-list visual draw
@@ -1932,16 +1952,16 @@ implementation (project foundations, modularization, open-source documentation,
 CI, versioning policy and licensing audit), Milestone 8.3 (selection lifecycle
 correctness), Milestone 8.4 (navigation improvements), Milestone 8.5
 (chronological sorting in both directions), Milestone 8.6 (window sections) and
-Milestone 8.7 (move window picker consistency) and Milestone 9.1
-(comprehensive performance audit/profile) are complete. The MIT `LICENSE`
-still contains the explicit placeholder
+Milestone 8.7 (move window picker consistency), Milestone 9.1
+(comprehensive performance audit/profile) and Milestone 9.2 (snapshot/event
+reconciliation and row-cache pipeline) are complete. The MIT `LICENSE` still
+contains the explicit placeholder
 `[COPYRIGHT HOLDER — MAINTAINER CONFIRMATION REQUIRED]` awaiting maintainer
 confirmation before the license is finalized.
 
-Review the M9.1 findings in `docs/PERFORMANCE.md` and the M9.2–M9.5 plan in
-`ROADMAP.md`, then implement **Milestone 9.2 — Snapshot/event reconciliation
-and row-cache pipeline** before proceeding through M9.3–M9.5 with before/after
-measurements.
+Review the M9.2 results in `docs/PERFORMANCE.md` and the M9.3–M9.5 plan in
+`ROADMAP.md`, then implement **Milestone 9.3 — Stable-ID index, selection and
+visual membership** with before/after measurements.
 Preserve all completed Milestone 1–8 behavior, including stabilized
 mock/Chromium operations, visual/multi-tab actions, move picker, search/sorting,
 navigation, window sections and honest resource monitoring.

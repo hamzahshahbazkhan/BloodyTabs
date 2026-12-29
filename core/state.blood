@@ -347,11 +347,19 @@ priv fn display_status(tab: Tab) -> TabStatus {
     }
 }
 
-priv fn build_row(tab: Tab, position: u64, window_rank: u64) -> TabRow {
+priv fn build_row(
+    tab: Tab,
+    position: u64,
+    window_rank: u64,
+    window_label: str,
+    window_lower: str,
+    window_short_lower: str,
+) -> TabRow {
     let title = match tab.title {
         .Some(text) => if text.len() > 0 { text.clone() } else { "Untitled" }
         .None => "Untitled"
     }
+    let title_lower = std.text.lower(title)
     let domain = match tab.domain {
         .Some(text) => if text.len() > 0 { text.clone() } else { "—" }
         .None => "—"
@@ -364,7 +372,6 @@ priv fn build_row(tab: Tab, position: u64, window_rank: u64) -> TabRow {
         .Some(text) => std.text.lower(text)
         .None => ""
     }
-    let window_short = short_window_id(tab.window_id)
     let index_value = match tab.index {
         .Some(index) => index + 1u64
         .None => position + 1u64
@@ -372,14 +379,14 @@ priv fn build_row(tab: Tab, position: u64, window_rank: u64) -> TabRow {
     let status = display_status(tab)
     TabRow {
         index_label: format_index(index_value)
-        title: title.clone()
-        title_lower: std.text.lower(title)
+        title
+        title_lower
         domain
         domain_lower
         url_lower
-        window_lower: std.text.lower(tab.window_id)
-        window_short_lower: std.text.lower(window_short)
-        window_label: window_short
+        window_lower: window_lower.clone()
+        window_short_lower: window_short_lower.clone()
+        window_label: window_label.clone()
         window_rank
         pinned: tab.pinned == .Some(true)
         memory_label: format_memory(tab)
@@ -392,9 +399,11 @@ priv fn build_row(tab: Tab, position: u64, window_rank: u64) -> TabRow {
 pub fn refresh_rows(mut state: AppState) {
     let present: Map<str, bool> = Map.new<str, bool>()
     for tab in state.tabs {
-        present.insert(tab.window_id.clone(), true)
-        if !state.window_order.contains(tab.window_id) {
-            state.window_order.push(tab.window_id.clone())
+        if !present.contains(tab.window_id) {
+            present.insert(tab.window_id.clone(), true)
+            if !state.window_order.contains(tab.window_id) {
+                state.window_order.push(tab.window_id.clone())
+            }
         }
     }
     let w = 0u64
@@ -411,16 +420,25 @@ pub fn refresh_rows(mut state: AppState) {
         state.window_tab_counts.push(0u64)
         state.window_pinned_counts.push(0u64)
     }
+    let rank_map: Map<str, u64> = Map.new<str, u64>()
+    let window_labels: Vec<str> = Vec.with_capacity<str>(state.window_order.len())
+    let window_lowers: Vec<str> = Vec.with_capacity<str>(state.window_order.len())
+    let window_short_lowers: Vec<str> = Vec.with_capacity<str>(state.window_order.len())
+    for rank in 0..state.window_order.len() {
+        let window_id = state.window_order[rank]
+        rank_map.insert(window_id.clone(), rank)
+        let short = short_window_id(window_id)
+        window_labels.push(short.clone())
+        window_lowers.push(std.text.lower(window_id))
+        window_short_lowers.push(std.text.lower(short))
+    }
     state.rows.clear()
     state.active_tab_window_id = ""
     for i in 0..state.tabs.len() {
         let tab = state.tabs[i]
-        let rank = 0u64
-        for j in 0..state.window_order.len() {
-            if state.window_order[j] == tab.window_id {
-                rank = j
-                break
-            }
+        let rank = match rank_map.lookup(tab.window_id) {
+            .Some(value) => value
+            .None => 0u64
         }
         if rank < state.window_tab_counts.len() {
             state.window_tab_counts[rank] += 1u64
@@ -431,7 +449,14 @@ pub fn refresh_rows(mut state: AppState) {
         if state.active_tab_window_id.len() == 0u64 && tab.active == .Some(true) {
             state.active_tab_window_id = tab.window_id.clone()
         }
-        let row = build_row(tab, i, rank)
+        let row = build_row(
+            tab,
+            i,
+            rank,
+            window_labels[rank],
+            window_lowers[rank],
+            window_short_lowers[rank],
+        )
         state.rows.push(row)
     }
     let count = state.window_order.len()
@@ -442,6 +467,144 @@ pub fn refresh_rows(mut state: AppState) {
         std.text.push_u64(mut label, count)
         label.push(" windows")
         state.windows_label = label
+    }
+}
+
+/// Rebuild only one cached row after a non-structural tab change.
+pub fn refresh_row_only(mut state: AppState, index: u64) {
+    if index >= state.tabs.len() || index >= state.rows.len() {
+        return
+    }
+    let tab = state.tabs[index]
+    let rank = 0u64
+    let found = for r in 0..state.window_order.len() {
+        if state.window_order[r] == tab.window_id {
+            rank = r
+            break true
+        }
+    } else {
+        false
+    }
+    if !found {
+        refresh_rows(mut state)
+        return
+    }
+    let short = short_window_id(tab.window_id)
+    let row = build_row(
+        tab,
+        index,
+        rank,
+        short,
+        std.text.lower(tab.window_id),
+        std.text.lower(short),
+    )
+    state.rows[index] = row
+}
+
+/// Update only displayed row fields affected by a same-window/same-index
+/// TabUpdated event, reusing cached unchanged title/domain/URL/window values.
+pub fn refresh_row_fields(mut state: AppState, index: u64, old_tab: Tab) {
+    if index >= state.tabs.len() || index >= state.rows.len() {
+        return
+    }
+    let new_tab = state.tabs[index]
+    if old_tab.window_id != new_tab.window_id || old_tab.index != new_tab.index {
+        refresh_row_only(mut state, index)
+        return
+    }
+    if old_tab.title != new_tab.title {
+        let title = match new_tab.title {
+            .Some(text) => if text.len() > 0 { text.clone() } else { "Untitled" }
+            .None => "Untitled"
+        }
+        let title_lower = std.text.lower(title)
+        state.rows[index].title = title
+        state.rows[index].title_lower = title_lower
+    }
+    if old_tab.domain != new_tab.domain {
+        let domain = match new_tab.domain {
+            .Some(text) => if text.len() > 0 { text.clone() } else { "—" }
+            .None => "—"
+        }
+        let domain_lower = match new_tab.domain {
+            .Some(text) => if text.len() > 0 { std.text.lower(text) } else { "" }
+            .None => ""
+        }
+        state.rows[index].domain = domain
+        state.rows[index].domain_lower = domain_lower
+    }
+    if old_tab.url != new_tab.url {
+        state.rows[index].url_lower = match new_tab.url {
+            .Some(text) => std.text.lower(text)
+            .None => ""
+        }
+    }
+    let pinned = new_tab.pinned == .Some(true)
+    if state.rows[index].pinned != pinned {
+        state.rows[index].pinned = pinned
+    }
+    let status = display_status(new_tab)
+    if state.rows[index].status != status {
+        state.rows[index].status = status
+    }
+    if old_tab.metrics != new_tab.metrics {
+        state.rows[index].memory_label = format_memory(new_tab)
+        state.rows[index].cpu_label = format_cpu(new_tab)
+        state.rows[index].cpu_high = cpu_is_high(new_tab)
+    }
+}
+
+pub fn refresh_row_pin(mut state: AppState, index: u64) {
+    if index < state.rows.len() && index < state.tabs.len() {
+        state.rows[index].pinned = state.tabs[index].pinned == .Some(true)
+    }
+}
+
+pub fn refresh_row_status(mut state: AppState, index: u64) {
+    if index < state.rows.len() && index < state.tabs.len() {
+        state.rows[index].status = display_status(state.tabs[index])
+    }
+}
+
+pub fn refresh_row_metrics(mut state: AppState, index: u64) {
+    if index < state.rows.len() && index < state.tabs.len() {
+        let tab = state.tabs[index]
+        state.rows[index].memory_label = format_memory(tab)
+        state.rows[index].cpu_label = format_cpu(tab)
+        state.rows[index].cpu_high = cpu_is_high(tab)
+    }
+}
+
+pub fn refresh_active_tab_window_fallback(mut state: AppState) {
+    state.active_tab_window_id = ""
+    for tab in state.tabs {
+        if tab.active == .Some(true) {
+            state.active_tab_window_id = tab.window_id.clone()
+            return
+        }
+    }
+}
+
+priv fn adjust_window_pinned_count(
+    mut state: AppState,
+    window_id: str,
+    old_pinned: bool,
+    new_pinned: bool,
+) {
+    if old_pinned == new_pinned {
+        return
+    }
+    for rank in 0..state.window_order.len() {
+        if state.window_order[rank] == window_id {
+            if rank < state.window_pinned_counts.len() {
+                if new_pinned {
+                    state.window_pinned_counts[rank] += 1u64
+                } else if state.window_pinned_counts[rank] > 0u64 {
+                    state.window_pinned_counts[rank] -= 1u64
+                }
+            }
+            return
+        }
     }
 }
 

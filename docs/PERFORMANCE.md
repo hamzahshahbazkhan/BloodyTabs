@@ -725,6 +725,237 @@ baseline numbers.
   burst/reconnect runs), not a multi-hour leak soak; correctness races remain
   covered by deterministic unit/integration tests.
 
+## Milestone 9.2 snapshot reconciliation and event/row pipeline optimization
+
+### What changed and why
+
+The M9.1 audit showed that snapshot re-application was quadratic and that every
+non-structural tab event rebuilt all cached rows and the full visible/window
+view. M9.2 changes only those measured hot paths while preserving protocol v1,
+event ordering, authoritative event/pending confirmation, replacement aliases,
+selection/move semantics and the existing architecture.
+
+- **Linear snapshot replacement inference (`core/events.blood`):**
+  `infer_snapshot_replacements` now builds temporary `Set<str>` indexes for old
+  and new tab IDs and a `Map<str, SnapshotReplacementCandidate>` keyed by a
+  collision-free length-prefixed browser/window/index/URL key. Candidate counts
+  preserve the existing "exactly one matching discarded replacement" rule;
+  replacement pairs are collected first and then remapped/aliased in one pass.
+  No persistent index was added. The old full `Vec<Tab>` clone and repeated
+  linear `tab_id_in_list`/nested membership scans were removed.
+- **Fast unchanged snapshot path:** `TabSnapshot` compares incoming tabs with
+  the current tabs; when identical it still runs snapshot snapshot-pending
+  reconciliation, deferred-event cleanup, selection/confirmation pruning and
+  move-target refresh, but skips replacement inference and full row/visible/
+  window rebuilds.
+- **Window-aware row-cache builder (`core/state.blood`):** `refresh_rows` now
+  uses set/map presence and rank maps instead of scanning `window_order` per
+  tab, and computes window labels/lowercase strings once per window rather than
+  once per tab. Row construction avoids redundant title/domain clones. For
+  non-structural `TabUpdated`, `refresh_row_fields` updates only changed row
+  fields (title/domain/URL only when those strings change; pin/status/metrics
+  independently), reusing all unchanged cached values.
+- **Incremental non-structural event paths (`core/events.blood`):**
+  `TabUpdated` with unchanged window/index updates only the affected row and
+  rebuilds visible/window caches only when the active query or current sort
+  key depends on changed fields; identical updates skip row/cache work.
+  `TabPinned`, `TabDiscarded`, `MetricsUpdated` and `TabActivated` update
+  affected row/window metadata directly (pin counts, status/active markers,
+  metric labels) and trigger visible/section rebuilds only when needed.
+  Non-removal events no longer redundantly run `prune_marked`; `TabSnapshot`,
+  `TabClosed`/replacement and other removal paths retain pruning.
+- **Structural events remain broader by design:** `TabCreated`, `TabClosed`,
+  `TabMoved`, `TabReplaced` and changed snapshots still rebuild rows/visible
+  order where required. Incremental structural row splicing is deferred until
+  the stable-ID indexing work (M9.3) so it can use a maintained index safely.
+- **No event batching/coalescing was introduced:** measured breakdown showed
+  the M9.1 burst was dominated by per-event core row/visible/window rebuilds
+  (~4–5 ms/event at 5000 tabs), while protocol event decode was ~4–7 µs and
+  event encode was tens of microseconds at most (including harness cloning).
+  Incremental updates remove the dominant work while preserving FIFO event
+  ordering, pending confirmation and replacement semantics. No events are
+  dropped, delayed or reordered.
+
+Complexity changes (established by the algorithms and scale measurements):
+
+- Snapshot replacement detection: repeated linear membership scans / nested
+  old×new scans (quadratic, and worse with missing replacement IDs) → expected
+  O(n) temporary-set/map passes plus linear remapping.
+- Window/row cache rebuild: O(tabs × windows) rank scans plus per-tab window
+  string normalization → O(tabs + windows) presence/rank metadata with window
+  normalization once per window.
+- Non-structural tab event: O(tabs) rows + O(tabs) visible/sort/window rebuild
+  and repeated string normalization → O(1) changed row fields plus only needed
+  window/section updates (or visible rebuild when query/sort ordering actually
+  depends on changed fields).
+
+### Reproduction commands
+
+```sh
+blood build
+blood build bloodytabs.host.main -o bloodytabs-host
+blood test --release -k "performance audit reconciliation" --show-output
+blood test --release -k "performance audit" --show-output
+python3 tests/integration/performance_ipc_audit.py
+python3 tests/integration/performance_audit.py
+python3 tests/integration/performance_baseline.py
+```
+
+M9.2 focused benchmark file: `tests/bench/reconciliation_bench_tests.blood`
+(same 20-window mixed workload, 100/1000/5000/10000 tabs). Before numbers were
+measured at M9.1 commit `19bbefa`; after numbers below are a clean sequential
+run of the optimized tree. Shared-host noise remains; values are one clean run
+and repeated runs showed the same order-of-magnitude changes.
+
+### Before/after: snapshot reconciliation and caches (µs)
+
+| Tabs | Initial before/after | Reapply identical before/after | Changed snapshot before/after | Replace 16 before/after | Rows before/after | Visible rebuild before/after |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 100 | 186 / 184 | 166 / 26 | 145 / 101 | 367 / 104 | 61 / 40 | 20 / 14 |
+| 1000 | 1373 / 1117 | 3758 / 302 | 3065 / 1086 | 33,319 / 841 | 645 / 388 | 152 / 196 |
+| 5000 | 8294 / 6860 | 79,081 / 2363 | 68,824 / 6167 | 1,093,101 / 10,716 | 4591 / 2600 | 1203 / 1174 |
+| 10000 | 14,377 / 15,997 | 325,984 / 6882 | 372,260 / 18,422 | 6,066,782 / 16,050 | 7963 / 5448 | 4142 / 3996 |
+
+Key changes:
+
+- Snapshot reapply identical: **-97.0%** at 5000 tabs (33.5× faster) and
+  **-97.9%** at 10000 tabs (47.4× faster); now linear-ish (0.30 ms → 2.36 ms →
+  6.88 ms for 1000/5000/10000).
+- Changed snapshot (non-identical titles): **-91.0%** at 5000 and **-95.1%**
+  at 10000; still linear row/visible rebuild work.
+- Replacement snapshot (16 replacements + full apply): **-99.0%** at 5000 and
+  **-99.7%** at 10000; 100/1000/5000/10000 after = 0.10/0.84/10.7/16.1 ms
+  (approximately linear in tab count with fixed 16 replacements).
+- Row-cache rebuild: **-43.4%** at 5000 and **-31.6%** at 10000.
+- Visible rebuild and initial empty-state snapshot are unchanged within noise
+  (initial snapshot at 10000 was 14.4 ms before / 16.0 ms after; no reduction
+  claimed). Accumulated decode/visible/sort work remains for later milestones.
+- Window-view direct rebuild after/before: 8/8 µs at 100, 62/69 µs at 1000,
+  403/505 µs at 5000, 1656/1140 µs at 10000 (implementation unchanged; noise,
+  no claim).
+- Search and sorting after snapshot update remained unchanged in algorithm and
+  noisy in measurement (5000-tab post-snapshot fuzzy 3028 → 2476 µs, Name sort
+  4444 → 4901 µs; 10000-tab fuzzy 4989 → 4901 µs, Name sort 9085 → 15,009 µs
+  within shared-host variance). These remain M9.4 targets.
+
+### Before/after: individual event pipeline (µs per event)
+
+| Tabs | Event | Before | After | Change |
+| ---: | --- | ---: | ---: | ---: |
+| 5000 | TabUpdated (changed title) | 4926 | 16 | -99.7% |
+| 5000 | TabPinned (toggle) | 5236 | 86 | -98.4% |
+| 5000 | TabDiscarded (toggle) | 4903 | 14 | -99.7% |
+| 5000 | MetricsUpdated | 5370 | 13 | -99.8% |
+| 5000 | TabActivated | 5004 | 32 | -99.4% |
+| 5000 | TabCreated | 4929 | 3906 | -20.8% |
+| 5000 | TabClosed | 5141 | 3840 | -25.3% |
+| 5000 | TabMoved | 5091 | 4378 | -14.0% |
+| 10000 | TabUpdated (changed title) | 11,681 | 39 | -99.7% |
+| 10000 | TabPinned (toggle) | 11,018 | 350 | -96.8% |
+| 10000 | TabDiscarded (toggle) | 10,762 | 34 | -99.7% |
+| 10000 | MetricsUpdated | 12,951 | 38 | -99.7% |
+| 10000 | TabActivated | 12,132 | 88 | -99.3% |
+| 10000 | TabCreated | 11,561 | 10,873 | -6.0% |
+| 10000 | TabClosed | 12,072 | 9655 | -20.0% |
+| 10000 | TabMoved | 12,436 | 10,079 | -19.0% |
+
+At 1000 tabs the same non-structural events dropped from ~807–922 µs before to
+2–19 µs after; structural create/close/move dropped from ~861–934 µs to
+~523–655 µs. Structural events still perform full row/visible reconciliation
+and remain future work (not claimed as fully optimized).
+
+### Before/after: event bursts (total µs, per-event ns)
+
+| Tabs | Events | Before total / per event | After total / per event | Total reduction |
+| ---: | ---: | ---: | ---: | ---: |
+| 1000 | 10 | 7859 µs / 785,920 ns | 12 µs / 1280 ns | -99.8% |
+| 1000 | 100 | 86,994 µs / 869,946 ns | 232 µs / 2329 ns | -99.7% |
+| 1000 | 1000 | 850,485 µs / 850,485 ns | 3346 µs / 3346 ns | -99.6% |
+| 5000 | 10 | 51,541 µs / 5,154,191 ns | 16 µs / 1669 ns | -99.97% |
+| 5000 | 100 | 560,992 µs / 5,609,926 ns | 270 µs / 2709 ns | -99.95% |
+| 5000 | 1000 | 5,974,918 µs / 5,974,918 ns | 11,881 µs / 11,881 ns | -99.80% |
+
+Every burst test verifies all updated tab titles match their ordered event
+stream after the burst and verifies cache consistency. No event batching was
+needed; the measured bottleneck was core cache rebuilding, and the burst path
+now remains FIFO-correct while avoiding repeated full rebuilds. Repeated clean
+post-change runs for 5000-tab/1000-event bursts ranged ~11.4–17.5 ms total vs
+5.97–6.77 s before; 100-event/5000-tab bursts ranged ~0.27–0.36 ms vs
+0.56–0.65 s before.
+
+### IPC, memory and responsiveness comparison
+
+Real built TUI + fake bridge (`performance_ipc_audit.py`; M9.1 before vs M9.2
+after):
+
+| Measurement | Before | After |
+| --- | ---: | ---: |
+| 5000-tab tab-updated event delivery avg / p95 | 4.04 / 5.52 ms | 0.68 / 1.02 ms |
+| 5000-tab 101-event burst total / per event | 335.29 ms / 3.32 ms | 1.41 ms / 0.014 ms |
+| Activation round trip total | 4.24 ms | 0.76 ms |
+| Delayed response total (fixed 200 ms delay) / confirm after response | 215.59 / 14.22 ms | 201.86 / 1.74 ms |
+| Same-browser reconnect + 1000-tab snapshot avg | 7.38 ms | 6.66 ms (noise; unchanged) |
+| Snapshot ingest 100 / 1000 / 5000 / 10000 tabs | 2.24 / 4.77 / 18.42 / 37.96 ms | 1.95 / 5.93 / 21.27 / 37.93 ms (noise; unchanged) |
+| RSS after snapshot 100 / 1000 / 5000 / 10000 tabs | 4.38 / 5.43 / 13.06 / 25.68 MB | 4.37 / 5.44 / 13.92 / 27.09 MB (within ~1.4 MB / ~5% run variance; no memory reduction claimed) |
+| Idle connected bridge CPU / RSS (5 s, 1000 tabs) | 0.20% / 30.12 MB | 0.20% / 29.11 MB |
+| Bridge shutdown | 8.21 ms | 7.35 ms (noise; unchanged) |
+
+The 101-event IPC burst is now ~238× faster and event delivery ~6× faster.
+Snapshot ingest and reconnect remain dominated by protocol decode/validation,
+full snapshot row construction and render; snapshot wire size and JSON decode
+are unchanged (deferred to M9.5). Memory is effectively unchanged within
+host/allocator variance, with no material regression.
+
+Interactive/PTY comparison (`performance_audit.py` /
+`performance_baseline.py`):
+
+| Measurement | Before | After |
+| --- | ---: | ---: |
+| Mock idle 10 s RSS / CPU / threads / fds / idle output | 4.25 MB / 0.20% / 3 / 9 / 0 B | 4.26 MB / 0.20% / 3 / 9 / 0 B |
+| Line move latency avg / p95 / max | 2.10 / 3.23 / 3.26 ms | 2.10 / 2.72 / 2.95 ms |
+| Search typing avg per char | 1.09 ms | 1.17 ms |
+| Move-picker open / nav / close | 4.43 / 1.15 / 28.43 ms | 5.77 / 1.24 / 29.24 ms |
+| Resource open / close | 3.90 / 4.04 ms | 4.54 / 3.42 ms |
+| Baseline startup / idle RSS / input avg | 13.1 ms / 4.21 MB / 2.84 ms | 11.3 ms / 4.24 MB / 2.10 ms |
+| Stress RSS delta / fds / threads / post-response | +0.05 MB / 9 / 3 / 0.95 ms | +0.05 MB / 9 / 3 / 1.04 ms |
+
+No input responsiveness, idle CPU/memory, fd/thread or lifecycle regression
+was observed; small differences are within shared-host variance. The known
+lone-Esc ~26–29 ms terminal disambiguation and mock 34–50 ms shutdown findings
+remain unchanged (M9.5).
+
+Stress event churn also improved: activation 100 events 75.9 → 0.74 ms,
+discard 100 events 85.7 → 0.211 ms, 100-event update burst 82.9 → 0.300 ms,
+reconnect 5 cycles 20.6 → 1.49 ms; structural create/close 60.3 → 45.3 ms and
+move 32.4 → 28.3 ms; search/sort/visual/picker/resource timings were unchanged
+within noise.
+
+### Remaining bottlenecks, trade-offs and deferred M9.3 work
+
+- Structural `TabCreated`/`TabClosed`/`TabMoved`/`TabReplaced` still rebuild
+  rows and visible order; at 5000/10000 tabs they remain ~3.8–10.9 ms. Defer
+  structural row/index splicing until the stable-ID index work in M9.3.
+- Search/filter/sort costs are unchanged (M9.4): fuzzy ~2–5 ms, sorting
+  ~4–19 ms at large scales depending on mode/shape.
+- Stable-ID cleanup, move-picker lookup and visual membership in draw remain
+  O(k×n)/O(viewport×selection) (M9.3); M9.2 net/pin/update gains do not change
+  those.
+- Large snapshot protocol decode (~14–30 ms at 5k–10k), snapshot memory growth
+  and reconnect ingest remain for M9.5; snapshot initial/reconnect latency was
+  not reduced significantly.
+- Trade-offs/risks: snapshot replacement now allocates temporary `Set`/`Map`
+  structures per changed snapshot (linear transient memory, released after
+  apply); keys are length-prefixed to avoid delimiter collisions. Identical
+  snapshots pay one linear equality scan but skip row/visible rebuild while
+  still running deferred cleanup/pending reconciliation. Incremental event
+  paths update only exact changed row fields and rebuild visible order only
+  when query/sort semantics depend on changed fields; the fallback is
+  conservative. Correctness coverage includes existing snapshot/
+  reconciliation/selection/stabilization tests plus new
+  `tests/unit/snapshot_reconciliation_tests.blood` (empty/identical/reordered/
+  complete snapshots, ambiguous replacements, visual/mark/pending remapping,
+  and incremental row/window/search/sort cache checks).
+
 ## Scope notes
 
 - This baseline covers startup, idle resource usage, input-to-render latency,

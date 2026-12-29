@@ -1,0 +1,466 @@
+namespace bloodytabs
+
+priv fn rec_tab(index: u64, windows: u64) -> Tab {
+    let id = "rec-tab-"
+    std.text.push_u64(mut id, index)
+    let window_index = index % windows
+    let window = "window-"
+    std.text.push_u64(mut window, window_index + 1u64)
+    let title = ""
+    match index % 4u64 {
+        0u64 => title.push("GitHub Pull Requests")
+        1u64 => title.push("Rust Standard Library Collections")
+        2u64 => title.push("News and Discussion Thread")
+        _ => title.push("Documentation Reference Page")
+    }
+    title.push(" ")
+    std.text.push_u64(mut title, index)
+    let domain = ""
+    match index % 5u64 {
+        0u64 => domain.push("github.com")
+        1u64 => domain.push("docs.rust-lang.org")
+        2u64 => domain.push("news.ycombinator.com")
+        3u64 => domain.push("performance.example.org")
+        _ => domain.push("developer.mozilla.org")
+    }
+    let url = "https://"
+    url.push(domain)
+    url.push("/resource/")
+    std.text.push_u64(mut url, index)
+    url.push("?tab=details")
+    let timestamp: Option<u64> = if index % 13u64 == 0u64 {
+        .None
+    } else {
+        .Some(1_700_000_000_000u64 + index * 1000u64)
+    }
+    Tab {
+        id
+        browser_id: MOCK_BROWSER_ID
+        window_id: window
+        index: .Some(index / windows)
+        title: .Some(title)
+        url: .Some(url)
+        domain: .Some(domain)
+        active: .Some(index == 0u64)
+        pinned: .Some(index % 11u64 == 0u64)
+        discarded: .Some(index % 13u64 == 0u64)
+        audible: .Some(false)
+        loading: .Some(false)
+        last_accessed_ms: timestamp
+    }
+}
+
+priv fn rec_state(count: u64, windows: u64) -> AppState {
+    let tabs: Vec<Tab> = Vec.with_capacity<Tab>(count)
+    for i in 0..count {
+        tabs.push(rec_tab(i, windows))
+    }
+    let state = AppState.new()
+    state.connected = true
+    state.connection_label = "connected"
+    state.browser_id = MOCK_BROWSER_ID
+    state.browser_label = MOCK_BROWSER_NAME
+    state.adapter_label = MOCK_ADAPTER_NAME
+    state.capabilities = .Some(Capabilities.full())
+    state.tabs = tabs
+    refresh_rows(mut state)
+    rebuild_visible(mut state)
+    state
+}
+
+priv fn rec_empty_connected() -> AppState {
+    let state = AppState.new()
+    state.connected = true
+    state.connection_label = "connected"
+    state.browser_id = MOCK_BROWSER_ID
+    state.browser_label = MOCK_BROWSER_NAME
+    state.adapter_label = MOCK_ADAPTER_NAME
+    state.capabilities = .Some(Capabilities.full())
+    state
+}
+
+priv fn rec_assert(state: AppState) {
+    assert state.rows.len() == state.tabs.len()
+    assert state.window_tab_counts.len() == state.window_order.len()
+    assert state.window_pinned_counts.len() == state.window_order.len()
+    assert state.display_rows.len() == state.visible.len() + state.window_sections.len()
+    if state.tabs.len() > 0u64 {
+        assert find_tab_index(state, state.selected_id) is .Some(_)
+    }
+}
+
+priv fn rec_title(tab: Tab, label: str, suffix: u64) -> Tab {
+    let updated = tab.clone()
+    let title = "${label} "
+    std.text.push_u64(mut title, suffix)
+    updated.title = .Some(title)
+    updated
+}
+
+priv fn rec_push(mut output: str, label: str, value: u64) {
+    output.push(" ")
+    output.push(label)
+    output.push("=")
+    std.text.push_u64(mut output, value)
+}
+
+@tag("bench")
+test "performance audit reconciliation snapshot and cache pipeline" {
+    provide { std.sys.Clock.Live, std.sys.SystemStdio } {
+        let sizes = [100u64, 1000u64, 5000u64, 10000u64]
+        for n in sizes {
+            let source_tabs: Vec<Tab> = Vec.with_capacity<Tab>(n)
+            for i in 0..n {
+                source_tabs.push(rec_tab(i, 20u64))
+            }
+            let iter = if n >= 10000u64 { 1u64 } else if n >= 5000u64 { 2u64 } else { 3u64 }
+
+            let initial_state = rec_empty_connected()
+            let i0 = std.sys.Clock.now()
+            let _ = apply_envelope(mut initial_state, Envelope {
+                version: PROTOCOL_VERSION
+                payload: .TabSnapshot { tabs: source_tabs.clone() }
+            })
+            let initial_ns = std.sys.Clock.now() - i0
+            rec_assert(initial_state)
+
+            let reapply_state = rec_state(n, 20u64)
+            let r0 = std.sys.Clock.now()
+            for _ in 0..iter {
+                let _ = apply_envelope(mut reapply_state, Envelope {
+                    version: PROTOCOL_VERSION
+                    payload: .TabSnapshot { tabs: source_tabs.clone() }
+                })
+            }
+            let reapply_ns = (std.sys.Clock.now() - r0) / iter
+            rec_assert(reapply_state)
+
+            let changed_tabs: Vec<Tab> = Vec.with_capacity<Tab>(n)
+            for i in 0..n {
+                let changed = source_tabs[i].clone()
+                let title = ""
+                match changed.title {
+                    .Some(text) => {
+                        title.push(text)
+                        title.push(" Changed ")
+                    }
+                    .None => title.push("Changed ")
+                }
+                std.text.push_u64(mut title, i)
+                changed.title = .Some(title)
+                changed_tabs.push(changed)
+            }
+            let changed_state = rec_state(n, 20u64)
+            let c0 = std.sys.Clock.now()
+            for i in 0..iter {
+                if i % 2u64 == 0u64 {
+                    let _ = apply_envelope(mut changed_state, Envelope {
+                        version: PROTOCOL_VERSION
+                        payload: .TabSnapshot { tabs: changed_tabs.clone() }
+                    })
+                } else {
+                    let _ = apply_envelope(mut changed_state, Envelope {
+                        version: PROTOCOL_VERSION
+                        payload: .TabSnapshot { tabs: source_tabs.clone() }
+                    })
+                }
+            }
+            let changed_ns = (std.sys.Clock.now() - c0) / iter
+            rec_assert(changed_state)
+
+            // Replacement inference: replace 16 eligible old tabs with new
+            // discarded IDs matching browser/window/index/url. Selection/mark
+            // remapping is verified after the timed snapshot apply.
+            let replace_count = std.num.min<u64>(16u64, n / 10u64)
+            let replaced_old_ids: Vec<str> = Vec.with_capacity<str>(replace_count)
+            let replace_state = rec_state(n, 20u64)
+            let replace_tabs: Vec<Tab> = Vec.with_capacity<Tab>(n)
+            let picked = 0u64
+            for i in 0..n {
+                let old = source_tabs[i].clone()
+                if picked < replace_count && i > 0u64 && i % 13u64 != 0u64 {
+                    replaced_old_ids.push(old.id.clone())
+                    let replacement = old.clone()
+                    let new_id = "rec-replacement-"
+                    std.text.push_u64(mut new_id, picked)
+                    replacement.id = new_id
+                    replacement.discarded = .Some(true)
+                    replacement.title = .Some("Replaced Snapshot Tab")
+                    replace_tabs.push(replacement)
+                    picked += 1u64
+                } else {
+                    replace_tabs.push(old)
+                }
+            }
+            assert replaced_old_ids.len() == replace_count
+            replace_state.selected_id = replaced_old_ids[0u64].clone()
+            replace_state.selected = 1u64
+            replace_state.marked.push(replaced_old_ids[0u64].clone())
+            let rp0 = std.sys.Clock.now()
+            let _ = apply_envelope(mut replace_state, Envelope {
+                version: PROTOCOL_VERSION
+                payload: .TabSnapshot { tabs: replace_tabs.clone() }
+            })
+            let replace_ns = std.sys.Clock.now() - rp0
+            rec_assert(replace_state)
+            assert replace_state.selected_id.len() > 0u64
+            assert replace_state.selected_id.starts_with("rec-replacement-")
+            assert replace_state.marked.len() == 1u64
+            assert replace_state.marked[0u64].starts_with("rec-replacement-")
+
+            let row_state = rec_state(n, 20u64)
+            let row_iter = if n >= 10000u64 { 2u64 } else { 3u64 }
+            let rows0 = std.sys.Clock.now()
+            for _ in 0..row_iter {
+                refresh_rows(mut row_state)
+            }
+            let rows_ns = (std.sys.Clock.now() - rows0) / row_iter
+            let vis0 = std.sys.Clock.now()
+            for _ in 0..row_iter {
+                rebuild_visible(mut row_state)
+            }
+            let visible_ns = (std.sys.Clock.now() - vis0) / row_iter
+            let wv0 = std.sys.Clock.now()
+            for _ in 0..row_iter {
+                rebuild_window_view(mut row_state)
+            }
+            let window_view_ns = (std.sys.Clock.now() - wv0) / row_iter
+
+            // Search and sorting after a snapshot update (changed titles).
+            let post_state = rec_state(n, 20u64)
+            let _ = apply_envelope(mut post_state, Envelope {
+                version: PROTOCOL_VERSION
+                payload: .TabSnapshot { tabs: changed_tabs.clone() }
+            })
+            post_state.query = "ghpr"
+            rebuild_visible(mut post_state)
+            let post_hits = post_state.visible.len()
+            let f0 = std.sys.Clock.now()
+            for _ in 0..row_iter {
+                rebuild_visible(mut post_state)
+            }
+            let fuzzy_ns = (std.sys.Clock.now() - f0) / row_iter
+            post_state.query = ""
+            let _ = set_sort(mut post_state, .NameAsc)
+            let sn0 = std.sys.Clock.now()
+            for _ in 0..row_iter {
+                set_sort(mut post_state, .NameAsc)
+            }
+            let sort_name_ns = (std.sys.Clock.now() - sn0) / row_iter
+            let _ = set_sort(mut post_state, .Recent)
+            let sr0 = std.sys.Clock.now()
+            for _ in 0..row_iter {
+                set_sort(mut post_state, .Recent)
+            }
+            let sort_recent_ns = (std.sys.Clock.now() - sr0) / row_iter
+            rec_assert(post_state)
+
+            let line = "BENCH rec_snapshot tabs=${n} windows=20"
+            rec_push(mut line, "initial_us", initial_ns / 1000u64)
+            rec_push(mut line, "reapply_us", reapply_ns / 1000u64)
+            rec_push(mut line, "changed_us", changed_ns / 1000u64)
+            rec_push(mut line, "replace16_us", replace_ns / 1000u64)
+            rec_push(mut line, "rows_us", rows_ns / 1000u64)
+            rec_push(mut line, "visible_us", visible_ns / 1000u64)
+            rec_push(mut line, "window_view_us", window_view_ns / 1000u64)
+            rec_push(mut line, "post_fuzzy_us", fuzzy_ns / 1000u64)
+            rec_push(mut line, "post_sort_name_us", sort_name_ns / 1000u64)
+            rec_push(mut line, "post_sort_recent_us", sort_recent_ns / 1000u64)
+            rec_push(mut line, "post_fuzzy_hits", post_hits)
+            std.sys.Stdio.eprintln(line)
+            assert post_hits > 0u64
+        }
+    }
+}
+
+@tag("bench")
+test "performance audit reconciliation individual event pipeline" {
+    provide { std.sys.Clock.Live, std.sys.SystemStdio } {
+        let sizes = [100u64, 1000u64, 5000u64, 10000u64]
+        for n in sizes {
+            let event_count = if n >= 10000u64 { 8u64 } else if n >= 5000u64 { 12u64 } else { 20u64 }
+            let state = rec_state(n, 20u64)
+            let target = n / 2u64
+            let base_tab = state.tabs[target].clone()
+
+            // TabUpdated: change displayed title on every event.
+            let updated_events: Vec<Tab> = Vec.with_capacity<Tab>(event_count)
+            for i in 0..event_count {
+                updated_events.push(rec_title(base_tab, "Event Updated", i))
+            }
+            let u0 = std.sys.Clock.now()
+            for i in 0..event_count {
+                let _ = apply_envelope(mut state, Envelope {
+                    version: PROTOCOL_VERSION
+                    payload: .TabUpdated { tab: updated_events[i].clone() }
+                })
+            }
+            let updated_ns = (std.sys.Clock.now() - u0) / event_count
+            rec_assert(state)
+
+            // TabPinned toggle.
+            let p0 = std.sys.Clock.now()
+            for i in 0..event_count {
+                let _ = apply_envelope(mut state, Envelope {
+                    version: PROTOCOL_VERSION
+                    payload: .TabPinned { tab_id: base_tab.id.clone(), pinned: i % 2u64 == 0u64 }
+                })
+            }
+            let pinned_ns = (std.sys.Clock.now() - p0) / event_count
+            rec_assert(state)
+
+            // TabDiscarded toggle.
+            let d0 = std.sys.Clock.now()
+            for i in 0..event_count {
+                let _ = apply_envelope(mut state, Envelope {
+                    version: PROTOCOL_VERSION
+                    payload: .TabDiscarded { tab_id: base_tab.id.clone(), discarded: i % 2u64 == 0u64 }
+                })
+            }
+            let discarded_ns = (std.sys.Clock.now() - d0) / event_count
+            rec_assert(state)
+
+            // MetricsUpdated.
+            let m0 = std.sys.Clock.now()
+            for i in 0..event_count {
+                let _ = apply_envelope(mut state, Envelope {
+                    version: PROTOCOL_VERSION
+                    payload: .MetricsUpdated {
+                        tab_id: base_tab.id.clone()
+                        metrics: TabMetrics {
+                            memory: .Some(MetricSample {
+                                value: 50u64 * 1024u64 * 1024u64 + i * 1024u64
+                                unit: .Bytes
+                                scope: .Tab
+                                timestamp_ms: 1_700_000_000_000u64
+                                estimated: false
+                                shared: false
+                            })
+                            cpu: .Some(MetricSample {
+                                value: i * 10u64
+                                unit: .Permille
+                                scope: .Tab
+                                timestamp_ms: 1_700_000_000_000u64
+                                estimated: false
+                                shared: false
+                            })
+                        }
+                    }
+                })
+            }
+            let metrics_ns = (std.sys.Clock.now() - m0) / event_count
+            rec_assert(state)
+
+            // TabActivated alternating windows.
+            let a0 = std.sys.Clock.now()
+            for i in 0..event_count {
+                let window = "window-"
+                std.text.push_u64(mut window, (i % 20u64) + 1u64)
+                let active_idx = (i * 17u64) % n
+                let _ = apply_envelope(mut state, Envelope {
+                    version: PROTOCOL_VERSION
+                    payload: .TabActivated { tab_id: state.tabs[active_idx].id.clone(), window_id: window }
+                })
+            }
+            let activated_ns = (std.sys.Clock.now() - a0) / event_count
+            rec_assert(state)
+
+            // Structural events: created then closed in pairs.
+            let created_state = rec_state(n, 20u64)
+            let create_tabs: Vec<Tab> = Vec.with_capacity<Tab>(event_count)
+            for i in 0..event_count {
+                let tab = rec_tab(i + 1u64, 20u64)
+                let id = "rec-created-"
+                std.text.push_u64(mut id, i)
+                tab.id = id
+                tab.browser_id = MOCK_BROWSER_ID
+                tab.window_id = "window-1"
+                tab.index = .Some(0u64)
+                tab.active = .Some(false)
+                create_tabs.push(tab)
+            }
+            let created_total_ns = 0u64
+            let closed_total_ns = 0u64
+            for i in 0..event_count {
+                let tab = create_tabs[i]
+                let ct0 = std.sys.Clock.now()
+                let _ = apply_envelope(mut created_state, Envelope {
+                    version: PROTOCOL_VERSION
+                    payload: .TabCreated { tab: tab.clone() }
+                })
+                created_total_ns += std.sys.Clock.now() - ct0
+                let cl0 = std.sys.Clock.now()
+                let _ = apply_envelope(mut created_state, Envelope {
+                    version: PROTOCOL_VERSION
+                    payload: .TabClosed { tab_id: tab.id.clone() }
+                })
+                closed_total_ns += std.sys.Clock.now() - cl0
+            }
+            let created_ns = created_total_ns / event_count
+            let closed_ns = closed_total_ns / event_count
+            assert created_state.tabs.len() == n
+            rec_assert(created_state)
+
+            // TabMoved between windows 1 and 2.
+            let moved_state = rec_state(n, 20u64)
+            let move_id = moved_state.tabs[0u64].id.clone()
+            let mv0 = std.sys.Clock.now()
+            for i in 0..event_count {
+                let window = if i % 2u64 == 0u64 { "window-2" } else { "window-1" }
+                let _ = apply_envelope(mut moved_state, Envelope {
+                    version: PROTOCOL_VERSION
+                    payload: .TabMoved { tab_id: move_id.clone(), window_id: window.clone(), index: 0u64 }
+                })
+            }
+            let moved_ns = (std.sys.Clock.now() - mv0) / event_count
+            rec_assert(moved_state)
+
+            let line = "BENCH rec_event tabs=${n} windows=20"
+            rec_push(mut line, "updated_us", updated_ns / 1000u64)
+            rec_push(mut line, "pin_us", pinned_ns / 1000u64)
+            rec_push(mut line, "discard_us", discarded_ns / 1000u64)
+            rec_push(mut line, "metrics_us", metrics_ns / 1000u64)
+            rec_push(mut line, "activate_us", activated_ns / 1000u64)
+            rec_push(mut line, "created_us", created_ns / 1000u64)
+            rec_push(mut line, "closed_us", closed_ns / 1000u64)
+            rec_push(mut line, "moved_us", moved_ns / 1000u64)
+            std.sys.Stdio.eprintln(line)
+        }
+    }
+}
+
+@tag("bench")
+test "performance audit reconciliation burst pipeline" {
+    provide { std.sys.Clock.Live, std.sys.SystemStdio } {
+        let sizes = [1000u64, 5000u64]
+        let burst_counts = [10u64, 100u64, 1000u64]
+        for n in sizes {
+            for count in burst_counts {
+                let state = rec_state(n, 20u64)
+                let base_tabs: Vec<Tab> = state.tabs.clone()
+                let events: Vec<Tab> = Vec.with_capacity<Tab>(count)
+                for i in 0..count {
+                    let idx = (i * 7u64) % n
+                    events.push(rec_title(base_tabs[idx], "Burst Updated", i))
+                }
+                let t0 = std.sys.Clock.now()
+                for i in 0..count {
+                    let _ = apply_envelope(mut state, Envelope {
+                        version: PROTOCOL_VERSION
+                        payload: .TabUpdated { tab: events[i].clone() }
+                    })
+                }
+                let total_ns = std.sys.Clock.now() - t0
+                rec_assert(state)
+                for i in 0..count {
+                    let idx = (i * 7u64) % n
+                    assert state.tabs[idx].title == events[i].title
+                }
+                let line = "BENCH rec_burst tabs=${n} events=${count}"
+                rec_push(mut line, "total_us", total_ns / 1000u64)
+                rec_push(mut line, "avg_ns", total_ns / count)
+                std.sys.Stdio.eprintln(line)
+            }
+        }
+    }
+}

@@ -57,6 +57,7 @@ blood test --release -k "chronological sorting latency" --show-output
 blood test --release -k "window sections rendering" --show-output
 blood test --release -k "move picker opening" --show-output
 blood test --release -k "performance audit" --show-output
+blood test --release -k "performance audit reconciliation" --show-output
 blood test --release -k "snapshot and event" --show-output
 blood test --release -k "navigation latency" --show-output
 ```

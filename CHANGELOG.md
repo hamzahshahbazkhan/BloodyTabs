@@ -11,6 +11,14 @@ No tagged releases have been published yet. The application package is currently
 
 ### Added
 
+- Deep snapshot/event performance optimization: linear temporary-set/map
+  snapshot replacement detection (no quadratic ID scans or full old-snapshot
+  clone), unchanged-snapshot fast path that preserves pending reconciliation,
+  faster window-aware row cache construction, and incremental field/window
+  updates for non-structural tab events. Preserves protocol v1, event ordering,
+  replacement aliases, selection/move semantics and authoritative confirmations.
+  Added focused reconciliation benchmarks/tests and updated performance/roadmap
+  documentation with before/after measurements.
 - Comprehensive Milestone 9.1 performance audit harnesses: release Blood
   benchmarks across 100–10000 tabs, 1–100 windows, workload shapes, rendering,
   selection, metrics, protocol and deterministic churn; a built-binary PTY

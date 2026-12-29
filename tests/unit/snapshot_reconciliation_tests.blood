@@ -1,0 +1,277 @@
+namespace bloodytabs
+
+priv fn sr_tab(
+    id: str,
+    window_id: str,
+    index: u64,
+    title: str,
+    url: str,
+    active: bool,
+    pinned: bool,
+    discarded: bool,
+) -> Tab {
+    Tab {
+        id: id.clone()
+        browser_id: MOCK_BROWSER_ID
+        window_id: window_id.clone()
+        index: .Some(index)
+        title: .Some(title.clone())
+        url: .Some(url.clone())
+        domain: .Some("sr.example")
+        active: .Some(active)
+        pinned: .Some(pinned)
+        discarded: .Some(discarded)
+        audible: .Some(false)
+        loading: .Some(false)
+        last_accessed_ms: .Some(1_700_000_000_000u64 + index * 1000u64)
+    }
+}
+
+priv fn sr_custom_state(tabs: Vec<Tab>) -> AppState {
+    let state = AppState.new()
+    state.connected = true
+    state.connection_label = "connected"
+    state.browser_id = MOCK_BROWSER_ID
+    state.browser_label = MOCK_BROWSER_NAME
+    state.adapter_label = MOCK_ADAPTER_NAME
+    state.capabilities = .Some(Capabilities.full())
+    state.tabs = tabs.clone()
+    refresh_rows(mut state)
+    rebuild_visible(mut state)
+    state
+}
+
+priv fn sr_snapshot(tabs: Vec<Tab>) -> Envelope {
+    Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabSnapshot { tabs: tabs.clone() }
+    }
+}
+
+priv fn sr_assert_caches(state: AppState) {
+    assert state.rows.len() == state.tabs.len()
+    assert state.window_order.len() == state.window_tab_counts.len()
+    assert state.window_order.len() == state.window_pinned_counts.len()
+    assert state.display_rows.len() == state.visible.len() + state.window_sections.len()
+    if state.tabs.len() > 0u64 {
+        assert find_tab_index(state, state.selected_id) is .Some(_)
+    }
+}
+
+test "snapshot reconciliation handles empty identical complete and reordered snapshots" {
+    let tabs: Vec<Tab> = Vec.with_capacity<Tab>(3u64)
+    tabs.push(sr_tab("a", "window-1", 0u64, "Alpha", "https://sr.example/a", true, false, false))
+    tabs.push(sr_tab("b", "window-1", 1u64, "Beta", "https://sr.example/b", false, true, false))
+    tabs.push(sr_tab("c", "window-2", 0u64, "Gamma", "https://sr.example/c", false, false, true))
+
+    // Empty -> populated snapshot.
+    let state = AppState.new()
+    state.connected = true
+    state.browser_id = MOCK_BROWSER_ID
+    state.capabilities = .Some(Capabilities.full())
+    assert apply_envelope(mut state, sr_snapshot(tabs))
+    sr_assert_caches(state)
+    assert state.tabs.len() == 3u64
+    assert state.selected_id == "a"
+    assert state.window_order == ["window-1", "window-2"]
+    assert state.window_tab_counts == [2u64, 1u64]
+    assert state.window_pinned_counts == [1u64, 0u64]
+
+    // Identical snapshot must preserve selection, marks, visual range and
+    // filter/search result state without stale cache changes.
+    assert select_row(mut state, 1u64)
+    state.marked.push("b")
+    state.query = "beta"
+    rebuild_visible(mut state)
+    let visible_before = state.visible.clone()
+    let selected_before = state.selected_id.clone()
+    assert apply_envelope(mut state, sr_snapshot(tabs))
+    assert state.visible == visible_before
+    assert state.selected_id == selected_before
+    assert state.marked == ["b"]
+    assert state.query == "beta"
+    sr_assert_caches(state)
+    state.query = ""
+    rebuild_visible(mut state)
+
+    // Reordered snapshot preserves stable IDs while rebuilding row/window
+    // ordering from the authoritative physical indices.
+    let reordered: Vec<Tab> = Vec.with_capacity<Tab>(3u64)
+    reordered.push(tabs[2].clone())
+    reordered.push(tabs[1].clone())
+    reordered.push(tabs[0].clone())
+    assert apply_envelope(mut state, sr_snapshot(reordered))
+    assert state.selected_id == "b"
+    assert state.marked == ["b"]
+    assert state.tabs.len() == 3u64
+    sr_assert_caches(state)
+
+    // Complete replacement with unrelated IDs should not invent aliases.
+    let replaced: Vec<Tab> = Vec.with_capacity<Tab>(2u64)
+    replaced.push(sr_tab("x", "window-3", 0u64, "Xray", "https://sr.example/x", true, false, false))
+    replaced.push(sr_tab("y", "window-3", 1u64, "Yankee", "https://sr.example/y", false, false, true))
+    assert apply_envelope(mut state, sr_snapshot(replaced))
+    assert state.tabs.len() == 2u64
+    assert find_tab_index(state, "x") is .Some(_)
+    assert find_tab_index(state, "y") is .Some(_)
+    assert find_tab_index(state, "a") is .None
+    assert state.marked.len() == 0u64
+    sr_assert_caches(state)
+}
+
+test "snapshot replacement remaps visual, marked and pending references" {
+    let tabs: Vec<Tab> = Vec.with_capacity<Tab>(3u64)
+    tabs.push(sr_tab("a", "window-1", 0u64, "Alpha", "https://sr.example/a", true, false, false))
+    tabs.push(sr_tab("b", "window-1", 1u64, "Beta", "https://sr.example/b", false, false, false))
+    tabs.push(sr_tab("c", "window-1", 2u64, "Gamma", "https://sr.example/c", false, false, false))
+    let state = sr_custom_state(tabs)
+    assert select_row(mut state, 1u64)
+    state.marked.push("b")
+    state.visual_active = true
+    state.visual_anchor_id = "b"
+    state.visual_selected.push("b")
+    state.visual_selected.push("c")
+    assert dispatch_pin_tabs(mut state, ["b"], .Some(true))
+    assert state.pending.len() == 1u64
+    assert state.pending[0u64].tab_id == "b"
+
+    let new_tabs: Vec<Tab> = Vec.with_capacity<Tab>(3u64)
+    new_tabs.push(sr_tab("a", "window-1", 0u64, "Alpha", "https://sr.example/a", true, false, false))
+    new_tabs.push(sr_tab("b-new", "window-1", 1u64, "Beta", "https://sr.example/b", false, false, true))
+    new_tabs.push(sr_tab("c", "window-1", 2u64, "Gamma", "https://sr.example/c", false, false, false))
+    assert apply_envelope(mut state, sr_snapshot(new_tabs))
+    assert find_tab_index(state, "b").is_none()
+    assert find_tab_index(state, "b-new") is .Some(_)
+    assert state.selected_id == "b-new"
+    assert state.marked == ["b-new"]
+    assert state.visual_anchor_id == "b-new"
+    assert state.visual_selected == ["b-new", "c"]
+    assert state.pending.len() == 1u64
+    assert state.pending[0u64].tab_id == "b-new"
+    sr_assert_caches(state)
+}
+
+test "snapshot replacement requires a unique matching discarded candidate" {
+    let tabs: Vec<Tab> = Vec.with_capacity<Tab>(2u64)
+    tabs.push(sr_tab("a", "window-1", 0u64, "Alpha", "https://sr.example/a", true, false, false))
+    tabs.push(sr_tab("b", "window-1", 1u64, "Beta", "https://sr.example/b", false, false, false))
+    let state = sr_custom_state(tabs)
+    assert select_row(mut state, 1u64)
+    state.marked.push("b")
+    let new_tabs: Vec<Tab> = Vec.with_capacity<Tab>(3u64)
+    new_tabs.push(sr_tab("a", "window-1", 0u64, "Alpha", "https://sr.example/a", true, false, false))
+    new_tabs.push(sr_tab("b-one", "window-1", 1u64, "Beta", "https://sr.example/b", false, false, true))
+    new_tabs.push(sr_tab("b-two", "window-1", 1u64, "Beta", "https://sr.example/b", false, false, true))
+    assert apply_envelope(mut state, sr_snapshot(new_tabs))
+    // Ambiguous candidates must not remap the old ID or marked selection.
+    assert state.marked.len() == 0u64
+    assert find_tab_index(state, "b-one") is .Some(_)
+    assert find_tab_index(state, "b-two") is .Some(_)
+    sr_assert_caches(state)
+}
+
+test "incremental nonstructural events keep row, window, search and sort caches current" {
+    let tabs: Vec<Tab> = Vec.with_capacity<Tab>(4u64)
+    tabs.push(sr_tab("a", "window-1", 0u64, "Alpha", "https://sr.example/a", true, false, false))
+    tabs.push(sr_tab("b", "window-1", 1u64, "Beta", "https://sr.example/b", false, false, false))
+    tabs.push(sr_tab("c", "window-2", 0u64, "Gamma", "https://sr.example/c", false, false, false))
+    tabs.push(sr_tab("d", "window-2", 1u64, "Delta", "https://sr.example/d", false, false, false))
+    let state = sr_custom_state(tabs)
+
+    // Pin updates row, window pinned count and section text.
+    assert apply_envelope(mut state, Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabPinned { tab_id: "b", pinned: true }
+    })
+    assert state.rows[1u64].pinned
+    assert state.window_pinned_counts == [1u64, 0u64]
+    assert state.window_sections[0u64].pinned_text == "1 pinned"
+    assert state.rows[1u64].title == "Beta"
+    sr_assert_caches(state)
+
+    // Search query sees pin changes only when rebuild_visible runs.
+    state.query = "is:pinned"
+    rebuild_visible(mut state)
+    assert state.visible == [1u64]
+    assert apply_envelope(mut state, Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabPinned { tab_id: "b", pinned: false }
+    })
+    assert !state.rows[1u64].pinned
+    assert state.window_pinned_counts == [0u64, 0u64]
+    assert state.visible.len() == 0u64
+    state.query = ""
+    rebuild_visible(mut state)
+
+    // Discard changes row status and active/discarded query visibility.
+    assert apply_envelope(mut state, Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabDiscarded { tab_id: "c", discarded: true }
+    })
+    assert state.rows[2u64].status == .Sleeping
+    state.query = "is:discarded"
+    rebuild_visible(mut state)
+    assert state.visible == [2u64]
+    state.query = ""
+    rebuild_visible(mut state)
+
+    // Metrics update touches only display labels, not ordering/filtering.
+    let metrics = TabMetrics {
+        memory: .Some(MetricSample {
+            value: 128u64 * 1024u64 * 1024u64
+            unit: .Bytes
+            scope: .Tab
+            timestamp_ms: 1_700_000_000_000u64
+        })
+        cpu: .Some(MetricSample {
+            value: 45u64
+            unit: .Permille
+            scope: .Tab
+            timestamp_ms: 1_700_000_000_000u64
+        })
+    }
+    assert apply_envelope(mut state, Envelope {
+        version: PROTOCOL_VERSION
+        payload: .MetricsUpdated { tab_id: "d", metrics }
+    })
+    assert state.rows[3u64].memory_label == "128 MB"
+    assert state.rows[3u64].cpu_label == "4.5%"
+    assert state.rows[3u64].cpu_high
+    assert state.visible.len() == 4u64
+    sr_assert_caches(state)
+
+    // TabUpdated title under Name sort must reorder and update lowercase cache.
+    let _ = set_sort(mut state, .NameAsc)
+    let moved = state.tabs[1u64].clone()
+    moved.title = .Some("Zulu")
+    assert apply_envelope(mut state, Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabUpdated { tab: moved }
+    })
+    assert state.rows[1u64].title == "Zulu"
+    assert state.rows[1u64].title_lower == "zulu"
+    assert state.visible[3u64] == 1u64
+    state.query = "zulu"
+    rebuild_visible(mut state)
+    assert state.visible == [1u64]
+    state.query = ""
+    let _ = set_sort(mut state, .Manual)
+    rebuild_visible(mut state)
+
+    // Activation updates every affected row status and active sorting.
+    assert apply_envelope(mut state, Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabDiscarded { tab_id: "c", discarded: false }
+    })
+    assert state.rows[2u64].status == .Idle
+    assert apply_envelope(mut state, Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabActivated { tab_id: "c", window_id: "window-2" }
+    })
+    assert state.rows[0u64].status == .Active
+    assert state.rows[2u64].status == .Active
+    assert state.rows[3u64].status == .Idle
+    assert state.window_sections[1u64].active
+    assert !state.window_sections[0u64].active
+    sr_assert_caches(state)
+}
