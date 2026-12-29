@@ -531,3 +531,66 @@ test "external active discard replacement confirms pending wake after browser re
     assert state.tabs[0].discarded == .Some(false)
     assert state.selected_id == "ext-new"
 }
+
+test "optional tab_updated index transitions reconcile peer indices" {
+    // None -> Some in the same window inserts at the requested slot.
+    let tabs: Vec<Tab> = Vec.with_capacity<Tab>(3u64)
+    tabs.push(stab_tab("b", "window-1", 0u64, "Beta", false, false))
+    tabs.push(stab_tab("c", "window-1", 1u64, "Gamma", false, false))
+    let missing = stab_tab("a", "window-1", 2u64, "Alpha", false, false)
+    missing.index = .None
+    tabs.push(missing)
+    let state = stab_custom_state(move tabs)
+    let inserted = stab_tab("a", "window-1", 0u64, "Alpha", false, false)
+    let updated = Envelope { version: PROTOCOL_VERSION, payload: .TabUpdated { tab: inserted } }
+    assert apply_envelope(mut state, move updated)
+    assert state.tabs[find_tab_index(state, "a") ?? 0u64].index == .Some(0u64)
+    assert state.tabs[find_tab_index(state, "b") ?? 0u64].index == .Some(1u64)
+    assert state.tabs[find_tab_index(state, "c") ?? 0u64].index == .Some(2u64)
+    assert state.visible[0u64] == (find_tab_index(state, "a") ?? 99u64)
+    assert state.visible[1u64] == (find_tab_index(state, "b") ?? 99u64)
+    assert state.visible[2u64] == (find_tab_index(state, "c") ?? 99u64)
+
+    // Some -> None in the same window compacts later peers and keeps the tab unindexed.
+    let tabs2: Vec<Tab> = Vec.with_capacity<Tab>(3u64)
+    tabs2.push(stab_tab("a", "window-1", 0u64, "Alpha", false, false))
+    tabs2.push(stab_tab("b", "window-1", 1u64, "Beta", false, false))
+    tabs2.push(stab_tab("c", "window-1", 2u64, "Gamma", false, false))
+    let state2 = stab_custom_state(move tabs2)
+    let removed = stab_tab("a", "window-1", 0u64, "Alpha", false, false)
+    removed.index = .None
+    let update2 = Envelope { version: PROTOCOL_VERSION, payload: .TabUpdated { tab: removed } }
+    assert apply_envelope(mut state2, move update2)
+    assert state2.tabs[find_tab_index(state2, "a") ?? 0u64].index is .None
+    assert state2.tabs[find_tab_index(state2, "b") ?? 0u64].index == .Some(0u64)
+    assert state2.tabs[find_tab_index(state2, "c") ?? 0u64].index == .Some(1u64)
+
+    // Cross-window Some -> None compacts the old window.
+    let tabs3: Vec<Tab> = Vec.with_capacity<Tab>(3u64)
+    tabs3.push(stab_tab("a", "window-1", 0u64, "Alpha", false, false))
+    tabs3.push(stab_tab("b", "window-1", 1u64, "Beta", false, false))
+    tabs3.push(stab_tab("c", "window-2", 0u64, "Gamma", false, false))
+    let state3 = stab_custom_state(move tabs3)
+    let moved_missing = stab_tab("a", "window-2", 0u64, "Alpha", false, false)
+    moved_missing.index = .None
+    let update3 = Envelope { version: PROTOCOL_VERSION, payload: .TabUpdated { tab: moved_missing } }
+    assert apply_envelope(mut state3, move update3)
+    assert state3.tabs[find_tab_index(state3, "b") ?? 0u64].index == .Some(0u64)
+    assert state3.tabs[find_tab_index(state3, "c") ?? 0u64].index == .Some(0u64)
+    assert state3.tabs[find_tab_index(state3, "a") ?? 0u64].index is .None
+
+    // Cross-window None -> Some inserts in the new window without touching the old window.
+    let tabs4: Vec<Tab> = Vec.with_capacity<Tab>(3u64)
+    let missing4 = stab_tab("a", "window-1", 0u64, "Alpha", false, false)
+    missing4.index = .None
+    tabs4.push(missing4)
+    tabs4.push(stab_tab("b", "window-1", 0u64, "Beta", false, false))
+    tabs4.push(stab_tab("c", "window-2", 0u64, "Gamma", false, false))
+    let state4 = stab_custom_state(move tabs4)
+    let inserted4 = stab_tab("a", "window-2", 0u64, "Alpha", false, false)
+    let update4 = Envelope { version: PROTOCOL_VERSION, payload: .TabUpdated { tab: inserted4 } }
+    assert apply_envelope(mut state4, move update4)
+    assert state4.tabs[find_tab_index(state4, "b") ?? 0u64].index == .Some(0u64)
+    assert state4.tabs[find_tab_index(state4, "c") ?? 0u64].index == .Some(1u64)
+    assert state4.tabs[find_tab_index(state4, "a") ?? 0u64].index == .Some(0u64)
+}

@@ -477,7 +477,7 @@ priv fn reconcile_move_indices(
     old_window: str,
     old_index: Option<u64>,
     new_window: str,
-    new_index: u64,
+    new_index: Option<u64>,
 ) {
     if old_window != new_window {
         match old_index {
@@ -495,35 +495,40 @@ priv fn reconcile_move_indices(
             }
             .None => ()
         }
-        for i in 0..state.tabs.len() {
-            if i != moved_index && state.tabs[i].window_id == new_window {
-                match state.tabs[i].index {
-                    .Some(pos) => if pos >= new_index {
-                        state.tabs[i].index = .Some(pos + 1u64)
+        match new_index {
+            .Some(new_i) => {
+                for i in 0..state.tabs.len() {
+                    if i != moved_index && state.tabs[i].window_id == new_window {
+                        match state.tabs[i].index {
+                            .Some(pos) => if pos >= new_i {
+                                state.tabs[i].index = .Some(pos + 1u64)
+                            }
+                            .None => ()
+                        }
                     }
-                    .None => ()
                 }
             }
+            .None => ()
         }
     } else {
-        match old_index {
-            .Some(old_i) => {
-                if new_index > old_i {
+        match (old_index, new_index) {
+            (.Some(old_i), .Some(new_i)) => {
+                if new_i > old_i {
                     for i in 0..state.tabs.len() {
                         if i != moved_index && state.tabs[i].window_id == new_window {
                             match state.tabs[i].index {
-                                .Some(pos) => if pos > old_i && pos <= new_index {
+                                .Some(pos) => if pos > old_i && pos <= new_i {
                                     state.tabs[i].index = .Some(pos - 1u64)
                                 }
                                 .None => ()
                             }
                         }
                     }
-                } else if new_index < old_i {
+                } else if new_i < old_i {
                     for i in 0..state.tabs.len() {
                         if i != moved_index && state.tabs[i].window_id == new_window {
                             match state.tabs[i].index {
-                                .Some(pos) => if pos >= new_index && pos < old_i {
+                                .Some(pos) => if pos >= new_i && pos < old_i {
                                     state.tabs[i].index = .Some(pos + 1u64)
                                 }
                                 .None => ()
@@ -532,7 +537,35 @@ priv fn reconcile_move_indices(
                     }
                 }
             }
-            .None => ()
+            (.Some(old_i), .None) => {
+                // Losing an index removes the tab from its known slot; compact
+                // later peers while the moved tab stays explicitly unindexed.
+                for i in 0..state.tabs.len() {
+                    if i != moved_index && state.tabs[i].window_id == old_window {
+                        match state.tabs[i].index {
+                            .Some(pos) => if pos > old_i {
+                                state.tabs[i].index = .Some(pos - 1u64)
+                            }
+                            .None => ()
+                        }
+                    }
+                }
+            }
+            (.None, .Some(new_i)) => {
+                // Gaining an index inserts the previously unindexed tab into
+                // the known slot and shifts peers at/after it.
+                for i in 0..state.tabs.len() {
+                    if i != moved_index && state.tabs[i].window_id == new_window {
+                        match state.tabs[i].index {
+                            .Some(pos) => if pos >= new_i {
+                                state.tabs[i].index = .Some(pos + 1u64)
+                            }
+                            .None => ()
+                        }
+                    }
+                }
+            }
+            (.None, .None) => ()
         }
     }
 }
@@ -565,6 +598,7 @@ pub fn apply_envelope(mut state: AppState, move envelope: Envelope) -> bool {
                 }
                 clear_tabs(mut state)
             }
+            let metadata_changed = state.browser_id != browser_id || state.browser_label != browser_name
             state.connected = true
             state.connection_label = "connected"
             state.browser_id = browser_id
@@ -578,6 +612,11 @@ pub fn apply_envelope(mut state: AppState, move envelope: Envelope) -> bool {
                 set_status(mut state, .Info, "Browser reconnected")
             }
             let _ = sync_metrics_subscription(mut state)
+            // Browser name/id are part of plain-text search scoring. Rebuild
+            // filtered results when metadata changes while tabs remain present.
+            if metadata_changed && state.tabs.len() > 0u64 {
+                rebuild_visible(mut state)
+            }
             true
         }
         .CapabilitiesReport { capabilities } => {
@@ -722,14 +761,12 @@ pub fn apply_envelope(mut state: AppState, move envelope: Envelope) -> bool {
             }
             let target_is_new_window = new_window != old_window && !target_has_other
             state.tabs[index] = tab
-            match new_index {
-                .Some(ni) => {
-                    if new_window != old_window || old_index != .Some(ni) {
-                        reconcile_move_indices(mut state, index, old_window, old_index, new_window.clone(), ni)
-                        confirm_move_event(mut state, tab_id, new_window, ni, target_is_new_window)
-                    }
+            if new_window != old_window || old_index != new_index {
+                reconcile_move_indices(mut state, index, old_window, old_index, new_window.clone(), new_index)
+                match new_index {
+                    .Some(ni) => confirm_move_event(mut state, tab_id, new_window, ni, target_is_new_window)
+                    .None => ()
                 }
-                .None => ()
             }
             refresh_rows(mut state)
             rebuild_visible(mut state)
@@ -831,7 +868,7 @@ pub fn apply_envelope(mut state: AppState, move envelope: Envelope) -> bool {
                 }
             }
             let target_is_new_window = window_id != old_window && !target_has_other
-            reconcile_move_indices(mut state, found, old_window, old_index, window_id.clone(), index)
+            reconcile_move_indices(mut state, found, old_window, old_index, window_id.clone(), .Some(index))
             state.tabs[found].window_id = window_id.clone()
             state.tabs[found].index = .Some(index)
             confirm_move_event(mut state, moved_id, window_id, index, target_is_new_window)

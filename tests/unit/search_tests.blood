@@ -564,3 +564,56 @@ test "sort tie-breakers follow physical manual order after tab moves" {
     assert state.sort == .NameDesc
     assert_visible_order(state, [1u64, 0u64])
 }
+
+test "browser metadata changes invalidate active browser-text search results" {
+    let tabs: Vec<Tab> = Vec.with_capacity<Tab>(1u64)
+    tabs.push(search_tab(
+        "meta-1",
+        "window-1",
+        "Metadata Tab",
+        "example.test",
+        "https://example.test/meta",
+        .Some(1u64),
+    ))
+    let state = search_state_with_tabs(move tabs, "Old Browser", "stable-id")
+    search_query(mut state, "oldbrowser")
+    assert state.visible.len() == 1u64
+    let renamed = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .BrowserConnected {
+            browser_id: "stable-id"
+            browser_name: "New Browser"
+            adapter_name: MOCK_ADAPTER_NAME
+            capabilities: Capabilities.full()
+        }
+    }
+    assert apply_envelope(mut state, move renamed)
+    assert state.tabs.len() == 1u64
+    assert state.visible.len() == 0u64
+    assert state.rows[0u64].title == "Metadata Tab"
+
+    let tabs2: Vec<Tab> = Vec.with_capacity<Tab>(1u64)
+    tabs2.push(search_tab(
+        "meta-2",
+        "window-1",
+        "Second Metadata Tab",
+        "example.test",
+        "https://example.test/meta2",
+        .Some(2u64),
+    ))
+    let reverse = search_state_with_tabs(move tabs2, "Old Browser", "stable-id")
+    search_query(mut reverse, "newbrowser")
+    assert reverse.visible.len() == 0u64
+    let renamed2 = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .BrowserConnected {
+            browser_id: "stable-id"
+            browser_name: "New Browser"
+            adapter_name: MOCK_ADAPTER_NAME
+            capabilities: Capabilities.full()
+        }
+    }
+    assert apply_envelope(mut reverse, move renamed2)
+    assert reverse.visible.len() == 1u64
+    assert reverse.tabs[reverse.visible[0]].id == "meta-2"
+}
