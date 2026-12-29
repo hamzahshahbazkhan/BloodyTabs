@@ -66,6 +66,78 @@ priv fn tab_event_allowed(state: AppState, source_browser_id: str, tab_browser_i
     state.browser_id.len() == 0u64 || tab_browser_id == state.browser_id
 }
 
+priv fn group_event_allowed(state: AppState, source_browser_id: str, group_browser_id: str) -> bool {
+    if group_browser_id.len() == 0u64 {
+        return false
+    }
+    if source_browser_id.len() > 0u64 {
+        return group_browser_id == source_browser_id
+    }
+    if browser_find_index(state, group_browser_id).is_some() {
+        return true
+    }
+    if state.browsers.len() > 0u64 {
+        return false
+    }
+    state.browser_id.len() == 0u64 || group_browser_id == state.browser_id
+}
+
+priv fn apply_snapshot_groups_for_browser(
+    mut state: AppState,
+    browser_id: str,
+    groups: Option<Vec<NativeTabGroup>>,
+) -> bool {
+    match groups {
+        .Some(group_list) => {
+            let old: Vec<NativeTabGroup> = Vec.with_capacity<NativeTabGroup>(state.native_groups.len())
+            for group in state.native_groups {
+                if group.browser_id == browser_id {
+                    old.push(group.clone())
+                }
+            }
+            let incoming: Vec<NativeTabGroup> = Vec.with_capacity<NativeTabGroup>(group_list.len())
+            for group in group_list {
+                if group.browser_id == browser_id {
+                    incoming.push(group.clone())
+                }
+            }
+            let changed = replace_native_groups_for_browser(mut state, browser_id, incoming)
+            for old_group in old {
+                if !native_group_list_contains(incoming, old_group.browser_id, old_group.id) {
+                    mark_native_group_removed_key(mut state, old_group.browser_id, old_group.id)
+                }
+            }
+            for new_group in incoming {
+                clear_native_group_removed_key(mut state, new_group.browser_id, new_group.id)
+            }
+            changed
+        }
+        .None => false
+    }
+}
+
+priv fn apply_snapshot_groups_all(
+    mut state: AppState,
+    groups: Option<Vec<NativeTabGroup>>,
+) -> bool {
+    match groups {
+        .Some(group_list) => {
+            let old = state.native_groups.clone()
+            let changed = replace_all_native_groups(mut state, group_list)
+            for old_group in old {
+                if !native_group_list_contains(group_list, old_group.browser_id, old_group.id) {
+                    mark_native_group_removed_key(mut state, old_group.browser_id, old_group.id)
+                }
+            }
+            for new_group in group_list {
+                clear_native_group_removed_key(mut state, new_group.browser_id, new_group.id)
+            }
+            changed
+        }
+        .None => false
+    }
+}
+
 priv fn event_tab_index(state: AppState, source_browser_id: str, tab_id: str) -> Option<u64> {
     if source_browser_id.len() > 0u64 {
         match find_tab_index_scoped(state, source_browser_id, tab_id) {
@@ -321,6 +393,7 @@ priv fn clear_tabs(mut state: AppState) {
     state.metrics_sampling_active = false
     clear_resource_metrics(mut state)
     clear_reconciliation_caches(mut state)
+    clear_all_native_group_state(mut state)
     reset_domain_tree_cache(mut state)
     close_interaction_overlays(mut state)
     if previous_tabs >= 1024u64 {
@@ -420,6 +493,16 @@ priv fn remap_tab_references(mut state: AppState, old_tab_id: str, new_tab_id: s
         for j in 0..state.pending[i].restore_observed_ids.len() {
             if state.pending[i].restore_observed_ids[j] == old_tab_id {
                 state.pending[i].restore_observed_ids[j] = new_tab_id.clone()
+            }
+        }
+        for j in 0..state.pending[i].group_tab_ids.len() {
+            if state.pending[i].group_tab_ids[j] == old_tab_id {
+                state.pending[i].group_tab_ids[j] = new_tab_id.clone()
+            }
+        }
+        for j in 0..state.pending[i].selection_ids.len() {
+            if state.pending[i].selection_ids[j] == old_tab_id {
+                state.pending[i].selection_ids[j] = new_tab_id.clone()
             }
         }
     }
@@ -951,7 +1034,7 @@ priv fn apply_envelope_inner(
             let _ = sync_metrics_subscription(mut state)
             true
         }
-        .TabSnapshot { tabs } => {
+        .TabSnapshot { tabs, groups } => {
             // Determine snapshot owner. Source-attributed snapshots replace only
             // that instance; untargeted legacy snapshots keep full replacement.
             let snapshot_browser = if source_browser_id.len() > 0u64 {
@@ -977,6 +1060,11 @@ priv fn apply_envelope_inner(
                 snapshot_tabs_equal(old_view.view_of(), new_view)
             } else {
                 snapshot_tabs_equal(state.tabs.view_of(), new_view)
+            }
+            let groups_changed = if targeted {
+                apply_snapshot_groups_for_browser(mut state, snapshot_browser, groups)
+            } else {
+                apply_snapshot_groups_all(mut state, groups)
             }
             if !unchanged {
                 infer_snapshot_replacements(mut state, new_view)
@@ -1004,6 +1092,11 @@ priv fn apply_envelope_inner(
             if !unchanged {
                 refresh_rows(mut state)
                 rebuild_visible(mut state)
+            } else if groups_changed {
+                refresh_all_row_group_fields(mut state)
+                if query_relevant_for_group_metadata_change(state, true) {
+                    rebuild_visible(mut state)
+                }
             }
             prune_marked(mut state)
             prune_confirm_ids(mut state)
@@ -1076,6 +1169,7 @@ priv fn apply_envelope_inner(
                 let discarded_changed = old_tab.discarded != tab.discarded
                 let audible_changed = old_tab.audible != tab.audible
                 let loading_changed = old_tab.loading != tab.loading
+                let group_membership_changed = old_tab.group_id != tab.group_id
                 let status_changed = active_changed || discarded_changed || audible_changed || loading_changed
                 let sort_relevant = match state.sort {
                     .Manual => false
@@ -1097,7 +1191,7 @@ priv fn apply_envelope_inner(
                     audible_changed,
                     loading_changed,
                     false,
-                )
+                ) || query_relevant_for_group_membership_change(state, group_membership_changed)
                 let needs_visible_rebuild = sort_relevant || query_relevant
                 let unchanged = old_tab == tab
                 if !unchanged {
@@ -1398,19 +1492,75 @@ priv fn apply_envelope_inner(
             apply_protocol_error(mut state, request_id, error)
             true
         }
-        .CommandResponse { ok, message, restored } => {
+        .CommandResponse { ok, message, restored, tab_group_id } => {
             match request_id {
-                .Some(id) => apply_command_response_for(mut state, source_browser_id, id, ok, message, envelope_error, restored)
+                .Some(id) => apply_command_response_with_group(mut state, source_browser_id, id, ok, message, envelope_error, restored, tab_group_id)
                 .None => ()
             }
+            true
+        }
+        .TabGroupCreated { group } => {
+            if !group_event_allowed(state, source_browser_id, group.browser_id) {
+                return false
+            }
+            clear_native_group_removed_key(mut state, group.browser_id, group.id)
+            let changed = upsert_native_group(mut state, group.clone())
+            if changed {
+                let _ = refresh_rows_for_group(mut state, group.browser_id, group.id)
+                if query_relevant_for_group_metadata_change(state, true) {
+                    rebuild_visible(mut state)
+                }
+            }
+            confirm_events(mut state)
+            true
+        }
+        .TabGroupUpdated { group } => {
+            if !group_event_allowed(state, source_browser_id, group.browser_id) {
+                return false
+            }
+            if is_native_group_removed_key(state, group.browser_id, group.id) {
+                return false
+            }
+            let changed = upsert_native_group(mut state, group.clone())
+            if changed {
+                let _ = refresh_rows_for_group(mut state, group.browser_id, group.id)
+                if query_relevant_for_group_metadata_change(state, true) {
+                    rebuild_visible(mut state)
+                }
+            }
+            confirm_events(mut state)
+            true
+        }
+        .TabGroupRemoved { group_id } => {
+            let owner = if source_browser_id.len() > 0u64 {
+                let exists_in_source = find_native_group_index(state, source_browser_id, group_id).is_some()
+                if !exists_in_source {
+                    for existing in state.native_groups {
+                        if existing.id == group_id && existing.browser_id != source_browser_id {
+                            return false
+                        }
+                    }
+                }
+                source_browser_id.clone()
+            } else {
+                match unique_native_group_owner(state, group_id) {
+                    .Some(value) => value
+                    .None => return false
+                }
+            }
+            let _ = remove_native_group_record(mut state, owner, group_id)
+            mark_native_group_removed_key(mut state, owner, group_id)
+            let _ = refresh_rows_for_group(mut state, owner, group_id)
+            if query_relevant_for_group_metadata_change(state, true) {
+                rebuild_visible(mut state)
+            }
+            let _ = fail_pending_for_removed_group(mut state, owner, group_id)
+            confirm_events(mut state)
             true
         }
         .ClientHello { .. }
         | .RequestCapabilities
         | .RequestSnapshot
-        | .TabGroupCreated { .. }
-        | .TabGroupUpdated { .. }
-        | .TabGroupRemoved { .. }
         | .ActivateTab { .. }
         | .CloseTab { .. }
         | .MoveTab { .. }

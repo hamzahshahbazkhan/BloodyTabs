@@ -386,6 +386,11 @@ pub fn operation_supported_for_browser(
             .NewWindow => caps.move_tab_to_new_window
             .Discard => caps.discard_tab
             .Restore => caps.restore_closed
+            .CreateGroup => caps.tab_group_create
+            .UpdateGroup => caps.tab_group_metadata && (caps.tab_group_update_title || caps.tab_group_update_color || caps.tab_group_collapse || caps.tab_group_expand)
+            .RemoveGroup => caps.tab_group_remove && caps.tab_group_metadata && caps.tab_group_membership
+            .AddGroupTabs => caps.tab_group_add_tabs && caps.tab_group_membership
+            .RemoveGroupTabs => caps.tab_group_remove_tabs && caps.tab_group_membership
         }
         .None => false
     }
@@ -400,6 +405,11 @@ pub fn operation_unsupported_label(kind: OperationKind) -> str {
         .NewWindow => "moving tabs to new windows"
         .Discard => "discarding tabs"
         .Restore => "restoring closed tabs"
+        .CreateGroup => "creating tab groups"
+        .UpdateGroup => "updating tab groups"
+        .RemoveGroup => "removing tab groups"
+        .AddGroupTabs => "adding tabs to groups"
+        .RemoveGroupTabs => "removing tabs from groups"
     }
 }
 

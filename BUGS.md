@@ -1502,6 +1502,10 @@ for follow-up planning.
 - Native host installation automation targets Linux (Chromium profile manifest
   plus shared Firefox/Zen `~/.mozilla` manifest); macOS/Windows installers are
   not implemented.
+- Milestone 12 native groups currently implement protocol contracts and
+  core/mock behavior only (Phases 1–2). Real Chromium/Firefox/Zen group adapter
+  API calls, runtime capability detection/permissions, and the Native Groups
+  TUI remain Phase 3–4 work and are not claimed as supported yet.
 - Zen Browser 1.28b basic adapter path is verified, but default window-sync/
   workspace behavior is experimental (BUG-056); Firefox/Zen permanent unsigned
   installation is not supported in release Firefox.

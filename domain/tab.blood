@@ -27,6 +27,16 @@ pub enum TabGroupColor {
 
 /// Browser-native tab group metadata. Membership is derived from `Tab.group_id`
 /// and the authoritative tab ordering; do not store a separate member list here.
+/// Authoritative membership state for a tab when native group reporting is
+/// supported by its browser instance. Unknown means the adapter does not report
+/// membership, not that the tab is ungrouped.
+@derive(Copy, Eq, Show)
+pub enum TabGroupMembership {
+    Unknown,
+    Ungrouped,
+    Grouped,
+}
+
 @derive(std.Json, std.Eq, std.Show)
 @std.Json(deny_unknown_fields, rename_all: "snake_case")
 pub struct NativeTabGroup {

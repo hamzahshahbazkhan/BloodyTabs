@@ -20,11 +20,14 @@ pub struct SearchPlan {
     pub text: Vec<str>,
     pub domains: Vec<str>,
     pub windows: Vec<str>,
+    pub groups: Vec<str>,
     pub require_pinned: bool,
     pub require_active: bool,
     pub require_discarded: bool,
     pub require_audible: bool,
     pub require_loading: bool,
+    pub require_grouped: bool,
+    pub require_ungrouped: bool,
     pub error: str,
 }
 
@@ -33,11 +36,14 @@ pub fn SearchPlan.empty() -> SearchPlan {
         text: Vec.new<str>()
         domains: Vec.new<str>()
         windows: Vec.new<str>()
+        groups: Vec.new<str>()
         require_pinned: false
         require_active: false
         require_discarded: false
         require_audible: false
         require_loading: false
+        require_grouped: false
+        require_ungrouped: false
         error: ""
     }
 }
@@ -50,11 +56,14 @@ pub fn plan_matches_everything(plan: SearchPlan) -> bool {
     plan.text.len() == 0u64
         && plan.domains.len() == 0u64
         && plan.windows.len() == 0u64
+        && plan.groups.len() == 0u64
         && !plan.require_pinned
         && !plan.require_active
         && !plan.require_discarded
         && !plan.require_audible
         && !plan.require_loading
+        && !plan.require_grouped
+        && !plan.require_ungrouped
         && plan.error.len() == 0u64
 }
 
@@ -144,6 +153,10 @@ pub fn parse_search(query: str) -> SearchPlan {
                 plan.require_audible = true
             } else if value == "loading" {
                 plan.require_loading = true
+            } else if value == "grouped" {
+                plan.require_grouped = true
+            } else if value == "ungrouped" {
+                plan.require_ungrouped = true
             } else {
                 plan.error = "Unknown filter: ${token}"
                 break
@@ -164,6 +177,14 @@ pub fn parse_search(query: str) -> SearchPlan {
                 break
             }
             plan.windows.push(value)
+        } else if starts_with_ci(token, "group:") {
+            let raw = token[6u64..token.len()]
+            let value = std.text.lower(raw)
+            if value.len() == 0u64 {
+                plan.error = "group: requires a value"
+                break
+            }
+            plan.groups.push(value)
         } else {
             plan.text.push(std.text.lower(token))
         }
@@ -225,6 +246,17 @@ pub fn plan_matches_tab_prepared(
     if plan.require_loading && tab.loading != .Some(true) {
         return false
     }
+    if plan.require_grouped && !(row.group_membership is .Grouped) {
+        return false
+    }
+    if plan.require_ungrouped && !(row.group_membership is .Ungrouped) {
+        return false
+    }
+    for group_filter in plan.groups {
+        if !(row.group_membership is .Grouped) || !row.group_search_text.contains(group_filter) {
+            return false
+        }
+    }
     for domain in plan.domains {
         if row.domain_lower.len() == 0u64 || !row.domain_lower.contains(domain) {
             return false
@@ -253,6 +285,17 @@ pub fn plan_matches_tab(plan: SearchPlan, tab: Tab, row: TabRow) -> bool {
     }
     if plan.require_loading && tab.loading != .Some(true) {
         return false
+    }
+    if plan.require_grouped && !(row.group_membership is .Grouped) {
+        return false
+    }
+    if plan.require_ungrouped && !(row.group_membership is .Ungrouped) {
+        return false
+    }
+    for group_filter in plan.groups {
+        if !(row.group_membership is .Grouped) || !row.group_search_text.contains(group_filter) {
+            return false
+        }
     }
     for domain in plan.domains {
         if row.domain_lower.len() == 0u64 || !row.domain_lower.contains(domain) {
@@ -661,6 +704,36 @@ pub fn plan_matches_status_text(plan: SearchPlan) -> bool {
         }
     }
     false
+}
+
+pub fn plan_uses_group_membership(plan: SearchPlan) -> bool {
+    plan.require_grouped || plan.require_ungrouped || plan.groups.len() > 0u64
+}
+
+pub fn plan_uses_group_metadata(plan: SearchPlan) -> bool {
+    plan.groups.len() > 0u64
+}
+
+pub fn query_relevant_for_group_membership_change(state: AppState, changed: bool) -> bool {
+    if !changed {
+        return false
+    }
+    let plan = search_plan_for_state(state)
+    if plan.error.len() > 0u64 {
+        return false
+    }
+    plan_uses_group_membership(plan)
+}
+
+pub fn query_relevant_for_group_metadata_change(state: AppState, changed: bool) -> bool {
+    if !changed {
+        return false
+    }
+    let plan = search_plan_for_state(state)
+    if plan.error.len() > 0u64 {
+        return false
+    }
+    plan_uses_group_metadata(plan)
 }
 
 priv fn query_relevant_for_changes(

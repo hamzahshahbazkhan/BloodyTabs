@@ -69,6 +69,8 @@ pub struct TabRow {
     pub browser_id: str
     pub browser_rank: u64
     pub browser_text_lower: str
+    pub group_membership: TabGroupMembership
+    pub group_search_text: str
     pub title: str
     pub title_lower: str
     pub title_key: u64,
@@ -117,6 +119,9 @@ pub struct AppState {
     pub tab_indices: Map<str, u64>,
     pub scoped_tab_indices: Map<str, u64>,
     pub ambiguous_tab_ids: Set<str>,
+    pub native_groups: Vec<NativeTabGroup>,
+    pub native_group_indices: Map<str, u64>,
+    pub removed_native_group_keys: Vec<str>,
     pub rows: Vec<TabRow>,
     pub visible: Vec<u64>,
     pub selected: u64,
@@ -206,6 +211,9 @@ pub fn AppState.new() -> AppState {
         tab_indices: Map.new<str, u64>()
         scoped_tab_indices: Map.new<str, u64>()
         ambiguous_tab_ids: Set.new<str>()
+        native_groups: Vec.with_capacity<NativeTabGroup>(8u64)
+        native_group_indices: Map.new<str, u64>()
+        removed_native_group_keys: Vec.with_capacity<str>(8u64)
         rows: Vec.with_capacity(16u64)
         visible: Vec.with_capacity(16u64)
         selected: 0u64
@@ -447,6 +455,8 @@ priv fn build_row(
         browser_id: tab.browser_id.clone()
         browser_rank
         browser_text_lower: browser_text_lower.clone()
+        group_membership: .Unknown
+        group_search_text: ""
         title
         title_lower
         title_key
@@ -630,6 +640,9 @@ pub fn refresh_rows(mut state: AppState) {
             window_lowers[rank],
             window_short_lowers[rank],
         )
+        let group_fields = tab_row_group_fields(state, tab)
+        row.group_membership = group_fields.0
+        row.group_search_text = group_fields.1
         state.rows.push(row)
     }
     let count = state.window_order.len()
@@ -681,6 +694,9 @@ pub fn refresh_row_only(mut state: AppState, index: u64) {
         std.text.lower(tab.window_id),
         std.text.lower(short),
     )
+    let group_fields = tab_row_group_fields(state, tab)
+    row.group_membership = group_fields.0
+    row.group_search_text = group_fields.1
     state.rows[index] = row
 }
 
@@ -754,6 +770,9 @@ pub fn refresh_row_fields(mut state: AppState, index: u64, old_tab: Tab) {
         state.rows[index].cpu_label = format_cpu(new_tab)
         state.rows[index].cpu_high = cpu_is_high(new_tab)
     }
+    let group_fields = tab_row_group_fields(state, new_tab)
+    state.rows[index].group_membership = group_fields.0
+    state.rows[index].group_search_text = group_fields.1
 }
 
 pub fn refresh_row_pin(mut state: AppState, index: u64) {

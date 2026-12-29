@@ -1,0 +1,362 @@
+namespace bloodytabs
+
+priv fn ngm_take(mut t: MockTransport) -> Envelope {
+    match t.poll_to_app() {
+        .Some(envelope) => envelope
+        .None => Envelope { version: 0u16, payload: .RequestSnapshot }
+    }
+}
+
+priv fn ngm_state(mut t: MockTransport) -> AppState {
+    let state = AppState.new()
+    while true {
+        match t.poll_to_app() {
+            .Some(envelope) => {
+                let _ = apply_envelope(mut state, move envelope)
+            }
+            .None => break
+        }
+    }
+    state
+}
+
+priv fn ngm_drain_raw(mut t: MockTransport) -> Vec<Envelope> {
+    let out: Vec<Envelope> = Vec.with_capacity<Envelope>(8u64)
+    while true {
+        match t.poll_to_app() {
+            .Some(envelope) => out.push(envelope)
+            .None => break
+        }
+    }
+    out
+}
+
+priv fn ngm_create_command(ids: Vec<str>, title: Option<str>, color: Option<TabGroupColor>, request_id: u64) -> Envelope {
+    Envelope {
+        version: PROTOCOL_VERSION
+        payload: .CreateTabGroup { tab_ids: ids.clone(), title: title.clone(), color, collapsed: .Some(false) }
+        request_id: .Some(request_id)
+    }
+}
+
+test "mock snapshots distinguish metadata unavailable and authoritative empty groups" {
+    let t = MockTransport.new_default()
+    let _ = t.connect()
+    let connected = ngm_take(mut t)
+    assert connected.payload is .BrowserConnected { .. }
+    let snapshot = ngm_take(mut t)
+    match snapshot.payload {
+        .TabSnapshot { tabs, groups } => {
+            assert tabs.len() == 12u64
+            match groups {
+                .Some(list) => assert list.len() == 0u64
+                .None => assert false
+            }
+        }
+        _ => assert false
+    }
+
+    let caps = Capabilities.full()
+    caps.tab_group_metadata = false
+    let t2 = MockTransport.new(MockOptions { capabilities: caps, ..MockOptions.standard() })
+    let _ = t2.connect()
+    let _ = ngm_take(mut t2)
+    let snapshot2 = ngm_take(mut t2)
+    match snapshot2.payload {
+        .TabSnapshot { tabs, groups } => {
+            assert tabs.len() == 12u64
+            assert groups is .None
+        }
+        _ => assert false
+    }
+}
+
+test "mock group command lifecycle simulates events response correlation and cleanup" {
+    let t = MockTransport.new_default()
+    let _ = t.connect()
+    let _ = ngm_take(mut t) // connected
+    let _ = ngm_take(mut t) // snapshot
+    let ids: Vec<str> = Vec.with_capacity<str>(2u64)
+    ids.push("tab-3")
+    ids.push("tab-4")
+    assert t.send_from_app(ngm_create_command(ids, .Some("Work"), .Some(.Purple), 10u64)) is .Ok(())
+    let events = ngm_drain_raw(mut t)
+    assert events.len() == 4u64
+    // Chromium-style order: membership updates, then group created, then response.
+    assert events[0u64].payload is .TabUpdated { .. }
+    assert events[1u64].payload is .TabUpdated { .. }
+    assert events[2u64].payload is .TabGroupCreated { .. }
+    let response = events[3u64]
+    match response.payload {
+        .CommandResponse { ok, tab_group_id, .. } => {
+            assert ok
+            assert tab_group_id == .Some("group-1")
+        }
+        _ => assert false
+    }
+    assert mock_group_count(t) == 1u64
+    assert mock_find_group_index(t, "group-1") is .Some(0u64)
+    assert mock_member_indices(t, "group-1").len() == 2u64
+    assert mock_find_tab(t, "tab-3") is .Some(2u64)
+    match t.tabs[2u64].group_id {
+        .Some(value) => assert value == "group-1"
+        .None => assert false
+    }
+
+    // Update preserves unrelated fields and emits one event for Chromium style.
+    let update = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .UpdateTabGroup { group_id: "group-1", title: .Some("Renamed"), color: .Some(.Orange), collapsed: .Some(true) }
+        request_id: .Some(11u64)
+    }
+    assert t.send_from_app(move update) is .Ok(())
+    let update_events = ngm_drain_raw(mut t)
+    assert update_events.len() == 2u64
+    let updated = match update_events[0u64].payload {
+        .TabGroupUpdated { group } => group
+        _ => NativeTabGroup { id: "", browser_id: "", window_id: "" }
+    }
+    assert updated.title == .Some("Renamed")
+    assert updated.color == .Some(.Orange)
+    assert updated.collapsed == .Some(true)
+    assert update_events[1u64].payload is .CommandResponse { ok: true, .. }
+
+    // Add tab, remove tab, then remove group.
+    let add = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .AddTabsToGroup { group_id: "group-1", tab_ids: ["tab-5"] }
+        request_id: .Some(12u64)
+    }
+    assert t.send_from_app(move add) is .Ok(())
+    let add_events = ngm_drain_raw(mut t)
+    assert add_events[0u64].payload is .TabUpdated { .. }
+    assert add_events[1u64].payload is .CommandResponse { ok: true, .. }
+    assert mock_member_indices(t, "group-1").len() == 3u64
+
+    let remove_tab = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .RemoveTabsFromGroup { tab_ids: ["tab-3"] }
+        request_id: .Some(13u64)
+    }
+    assert t.send_from_app(move remove_tab) is .Ok(())
+    let remove_events = ngm_drain_raw(mut t)
+    assert remove_events[0u64].payload is .TabUpdated { .. }
+    assert remove_events[1u64].payload is .CommandResponse { ok: true, .. }
+    assert mock_member_indices(t, "group-1").len() == 2u64
+
+    let remove_group = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .RemoveTabGroup { group_id: "group-1" }
+        request_id: .Some(14u64)
+    }
+    assert t.send_from_app(move remove_group) is .Ok(())
+    let remove_group_events = ngm_drain_raw(mut t)
+    assert remove_group_events.len() == 4u64
+    assert remove_group_events[0u64].payload is .TabUpdated { .. }
+    assert remove_group_events[1u64].payload is .TabUpdated { .. }
+    assert remove_group_events[2u64].payload is .TabGroupRemoved { .. }
+    assert remove_group_events[3u64].payload is .CommandResponse { ok: true, .. }
+    assert mock_group_count(t) == 0u64
+    assert mock_find_tab(t, "tab-4") is .Some(3u64)
+    match t.tabs[3u64].group_id {
+        .None => ()
+        .Some(_) => assert false
+    }
+}
+
+test "mock Gecko event style emits intermediate updates and same-value no event" {
+    let options = MockOptions { gecko_group_events: true, ..MockOptions.standard() }
+    let t = MockTransport.new(options)
+    let _ = t.connect()
+    let _ = ngm_take(mut t)
+    let _ = ngm_take(mut t)
+    let ids: Vec<str> = Vec.with_capacity<str>(2u64)
+    ids.push("tab-3")
+    ids.push("tab-4")
+    assert t.send_from_app(ngm_create_command(ids, .Some("Work"), .Some(.Blue), 20u64)) is .Ok(())
+    let create_events = ngm_drain_raw(mut t)
+    assert create_events.len() == 4u64
+    assert create_events[0u64].payload is .TabGroupCreated { .. }
+    assert create_events[1u64].payload is .TabUpdated { .. }
+    assert create_events[2u64].payload is .TabUpdated { .. }
+    assert create_events[3u64].payload is .CommandResponse { ok: true, tab_group_id: .Some("group-1"), .. }
+
+    let update = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .UpdateTabGroup { group_id: "group-1", title: .Some("New"), color: .Some(.Red), collapsed: .Some(true) }
+        request_id: .Some(21u64)
+    }
+    assert t.send_from_app(move update) is .Ok(())
+    let updates = ngm_drain_raw(mut t)
+    assert updates.len() == 4u64
+    match updates[0u64].payload {
+        .TabGroupUpdated { group } => {
+            assert group.collapsed == .Some(true)
+            assert group.color == .Some(.Blue)
+            assert group.title == .Some("Work")
+        }
+        _ => assert false
+    }
+    match updates[1u64].payload {
+        .TabGroupUpdated { group } => {
+            assert group.collapsed == .Some(true)
+            assert group.color == .Some(.Red)
+            assert group.title == .Some("Work")
+        }
+        _ => assert false
+    }
+    match updates[2u64].payload {
+        .TabGroupUpdated { group } => {
+            assert group.collapsed == .Some(true)
+            assert group.color == .Some(.Red)
+            assert group.title == .Some("New")
+        }
+        _ => assert false
+    }
+    assert updates[3u64].payload is .CommandResponse { ok: true, .. }
+
+    // Same-value update emits no metadata events with Gecko style.
+    let same = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .UpdateTabGroup { group_id: "group-1", title: .Some("New"), color: .Some(.Red), collapsed: .Some(true) }
+        request_id: .Some(22u64)
+    }
+    assert t.send_from_app(move same) is .Ok(())
+    let same_events = ngm_drain_raw(mut t)
+    assert same_events.len() == 1u64
+    assert same_events[0u64].payload is .CommandResponse { ok: true, .. }
+}
+
+test "mock duplicate raw group ids across instances and capability failures" {
+    let options_a = MockOptions {
+        browser_id: "chr-a"
+        browser_name: "Chrome A"
+        ..MockOptions.standard()
+    }
+    let options_b = MockOptions {
+        browser_id: "chr-b"
+        browser_name: "Chrome B"
+        ..MockOptions.standard()
+    }
+    let ta = MockTransport.new(options_a)
+    let tb = MockTransport.new(options_b)
+    let _ = ta.connect()
+    let _ = tb.connect()
+    let ids: Vec<str> = Vec.with_capacity<str>(1u64)
+    ids.push("tab-3")
+    assert ta.send_from_app(ngm_create_command(ids, .Some("A"), .Some(.Blue), 30u64)) is .Ok(())
+    assert tb.send_from_app(ngm_create_command(ids, .Some("B"), .Some(.Red), 31u64)) is .Ok(())
+    let _ = ngm_drain_raw(mut ta)
+    let _ = ngm_drain_raw(mut tb)
+    assert ta.groups[0u64].id == "group-1"
+    assert tb.groups[0u64].id == "group-1"
+    // Capability-disabled operations fail explicitly and leave state intact.
+    let caps = Capabilities.full()
+    caps.tab_group_add_tabs = false
+    let limited = MockTransport.new(MockOptions { capabilities: caps, ..MockOptions.standard() })
+    let _ = limited.connect()
+    let _ = ngm_take(mut limited)
+    let _ = ngm_take(mut limited)
+    let create_ids: Vec<str> = Vec.with_capacity<str>(1u64)
+    create_ids.push("tab-3")
+    assert limited.send_from_app(ngm_create_command(create_ids, .None, .None, 40u64)) is .Ok(())
+    let _ = ngm_drain_raw(mut limited)
+    let add = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .AddTabsToGroup { group_id: "group-1", tab_ids: ["tab-4"] }
+        request_id: .Some(41u64)
+    }
+    assert limited.send_from_app(move add) is .Ok(())
+    let response = ngm_take(mut limited)
+    match response.payload {
+        .CommandResponse { ok, .. } => assert !ok
+        _ => assert false
+    }
+    match response.error {
+        .Some(err) => {
+            assert err.code == .UnsupportedCapability
+            assert err.group_id == .Some("group-1")
+        }
+        .None => assert false
+    }
+    // Stale group returns stale_group_id with group_id context.
+    let missing = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .UpdateTabGroup { group_id: "nope", title: .Some("x") }
+        request_id: .Some(42u64)
+    }
+    assert limited.send_from_app(move missing) is .Ok(())
+    let stale = match limited.poll_to_app() { .Some(env) => env, .None => Envelope { version: 0u16, payload: .RequestSnapshot } }
+    match stale.error {
+        .Some(err) => {
+            assert err.code == .StaleGroupId
+            assert err.group_id == .Some("nope")
+        }
+        .None => assert false
+    }
+    // Cross-window add is rejected without moving the tab.
+    let full = MockTransport.new_default()
+    let _ = full.connect()
+    let _ = ngm_take(mut full)
+    let _ = ngm_take(mut full)
+    let create_ids2: Vec<str> = Vec.with_capacity<str>(1u64)
+    create_ids2.push("tab-3")
+    assert full.send_from_app(ngm_create_command(create_ids2, .None, .None, 43u64)) is .Ok(())
+    let _ = ngm_drain_raw(mut full)
+    let cross = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .AddTabsToGroup { group_id: "group-1", tab_ids: ["tab-9"] }
+        request_id: .Some(44u64)
+    }
+    assert full.send_from_app(move cross) is .Ok(())
+    let cross_response = ngm_take(mut full)
+    match cross_response.payload {
+        .CommandResponse { ok, .. } => assert !ok
+        _ => assert false
+    }
+    assert full.tabs[8u64].group_id is .None
+    assert full.tabs[8u64].window_id == MOCK_WINDOW_SECONDARY
+}
+
+test "mock external group emitters and disconnect reconnect preserve deterministic events" {
+    let t = MockTransport.new_default()
+    let _ = t.connect()
+    let _ = ngm_take(mut t)
+    let _ = ngm_take(mut t)
+    let group = ngt_group("group-1", MOCK_BROWSER_ID, MOCK_WINDOW_PRIMARY, "External", .Cyan, false)
+    assert mock_emit_tab_group_created(mut t, group)
+    assert ngm_take(mut t).payload is .TabGroupCreated { .. }
+    assert mock_emit_tab_group_membership(mut t, "tab-3", .Some("group-1"))
+    match ngm_take(mut t).payload {
+        .TabUpdated { tab } => assert tab.group_id == .Some("group-1")
+        _ => assert false
+    }
+    let updated = ngt_group("group-1", MOCK_BROWSER_ID, MOCK_WINDOW_PRIMARY, "External 2", .Pink, true)
+    assert mock_emit_tab_group_updated(mut t, updated)
+    match ngm_take(mut t).payload {
+        .TabGroupUpdated { group } => assert group.title == .Some("External 2")
+        _ => assert false
+    }
+    assert mock_emit_tab_group_removed(mut t, "group-1")
+    assert ngm_take(mut t).payload is .TabGroupRemoved { .. }
+    // Re-add metadata and leave an event queued, then disconnect clears it.
+    assert mock_emit_tab_group_created(mut t, group)
+    assert mock_disconnect(mut t, .TransportClosed, .None)
+    assert ngm_take(mut t).payload is .Disconnected { .. }
+    assert t.poll_to_app() is .None
+    // Reconnect snapshot is authoritative and includes remaining groups.
+    assert t.connect()
+    let connected = ngm_take(mut t)
+    assert connected.payload is .BrowserConnected { .. }
+    let snapshot = ngm_take(mut t)
+    match snapshot.payload {
+        .TabSnapshot { groups, .. } => match groups {
+            .Some(list) => {
+                assert list.len() == 1u64
+                assert list[0u64].id == "group-1"
+            }
+            .None => assert false
+        }
+        _ => assert false
+    }
+}

@@ -15,6 +15,11 @@ pub enum OperationKind {
     NewWindow,
     Discard,
     Restore,
+    CreateGroup,
+    UpdateGroup,
+    RemoveGroup,
+    AddGroupTabs,
+    RemoveGroupTabs,
 }
 
 @derive(Copy, Eq, Show)
@@ -62,6 +67,12 @@ pub struct PendingOp {
     pub restore_observed_ids: Vec<str>
     pub sequence_id: u64
     pub visual_session: u64
+    pub group_id: str
+    pub group_title: Option<str>
+    pub group_color: Option<TabGroupColor>
+    pub group_collapsed: Option<bool>
+    pub group_tab_ids: Vec<str>
+    pub selection_ids: Vec<str>
 }
 
 @derive(Eq, Show)
@@ -80,6 +91,70 @@ pub struct BulkBatch {
     pub visual_session: u64
 }
 
+
+priv struct PendingGroupSpec {
+    browser_id: str
+    title: str
+    group_id: str
+    group_title: Option<str>
+    group_color: Option<TabGroupColor>
+    group_collapsed: Option<bool>
+    group_tab_ids: Vec<str>
+    selection_ids: Vec<str>
+}
+
+priv fn begin_group_pending(
+    mut state: AppState,
+    move payload: MessagePayload,
+    kind: OperationKind,
+    spec: PendingGroupSpec,
+) -> Option<u64> {
+    if !can_start_pending(state) {
+        return .None
+    }
+    let request_id = request_tracker_begin(mut state.tracker, state.now_ms)
+    state.pending.push(PendingOp {
+        request_id
+        browser_id: spec.browser_id.clone()
+        selection_id: ""
+        kind
+        tab_id: ""
+        title: spec.title.clone()
+        desired_bool: false
+        desired_window: ""
+        desired_index: 0u64
+        response_received: false
+        event_confirmed: false
+        batch_id: 0u64
+        expected_window: ""
+        restore_is_window: false
+        restore_has_result: false
+        restore_expected_ids: Vec.with_capacity<str>(0u64)
+        restore_observed_ids: Vec.with_capacity<str>(0u64)
+        sequence_id: 0u64
+        visual_session: if state.visual_active { state.visual_session } else { 0u64 }
+        group_id: spec.group_id.clone()
+        group_title: spec.group_title.clone()
+        group_color: spec.group_color
+        group_collapsed: spec.group_collapsed
+        group_tab_ids: spec.group_tab_ids.clone()
+        selection_ids: spec.selection_ids.clone()
+    })
+    enqueue_outbound(mut state, spec.browser_id, Envelope {
+        version: PROTOCOL_VERSION
+        payload: normalized_group_payload(move payload, spec)
+        request_id: .Some(request_id)
+    })
+    .Some(request_id)
+}
+
+priv fn normalized_group_payload(
+    move payload: MessagePayload,
+    spec: PendingGroupSpec,
+) -> MessagePayload {
+    let _ = spec
+    payload
+}
 
 priv fn pending_dummy() -> PendingOp {
     PendingOp {
@@ -102,6 +177,12 @@ priv fn pending_dummy() -> PendingOp {
         restore_observed_ids: Vec.with_capacity<str>(0u64)
         sequence_id: 0u64
         visual_session: 0u64
+        group_id: ""
+        group_title: .None
+        group_color: .None
+        group_collapsed: .None
+        group_tab_ids: Vec.with_capacity<str>(0u64)
+        selection_ids: Vec.with_capacity<str>(0u64)
     }
 }
 
@@ -142,6 +223,11 @@ priv fn op_verb(kind: OperationKind) -> str {
         .NewWindow => "New Window"
         .Discard => "Discard"
         .Restore => "Restore"
+        .CreateGroup => "Create group"
+        .UpdateGroup => "Update group"
+        .RemoveGroup => "Remove group"
+        .AddGroupTabs => "Add tabs to group"
+        .RemoveGroupTabs => "Remove tabs from group"
     }
 }
 
@@ -155,6 +241,11 @@ priv fn op_past(kind: OperationKind, desired_bool: bool) -> str {
         .NewWindow => "Moved to new window"
         .Discard => "Discarded"
         .Restore => "Restored closed tab"
+        .CreateGroup => "Created group"
+        .UpdateGroup => "Updated group"
+        .RemoveGroup => "Removed group"
+        .AddGroupTabs => "Added tabs to group"
+        .RemoveGroupTabs => "Removed tabs from group"
     }
 }
 
@@ -200,6 +291,11 @@ priv fn capability_ok_for_browser(mut state: AppState, browser_id: str, kind: Op
         .NewWindow => caps.move_tab_to_new_window
         .Discard => caps.discard_tab
         .Restore => caps.restore_closed
+        .CreateGroup => caps.tab_group_create
+        .UpdateGroup => caps.tab_group_metadata && (caps.tab_group_update_title || caps.tab_group_update_color || caps.tab_group_collapse || caps.tab_group_expand)
+        .RemoveGroup => caps.tab_group_remove && caps.tab_group_metadata && caps.tab_group_membership
+        .AddGroupTabs => caps.tab_group_add_tabs && caps.tab_group_membership
+        .RemoveGroupTabs => caps.tab_group_remove_tabs && caps.tab_group_membership
     }
     if !ok {
         let label = match kind {
@@ -210,6 +306,11 @@ priv fn capability_ok_for_browser(mut state: AppState, browser_id: str, kind: Op
             .NewWindow => "moving tabs to new windows"
             .Discard => "discarding tabs"
             .Restore => "restoring closed tabs"
+            .CreateGroup => "creating tab groups"
+            .UpdateGroup => "updating tab groups"
+            .RemoveGroup => "removing tab groups"
+            .AddGroupTabs => "adding tabs to groups"
+            .RemoveGroupTabs => "removing tabs from groups"
         }
         set_status(mut state, .Error, "This browser does not support ${label}")
         return false
@@ -230,6 +331,11 @@ pub fn operation_supported(state: AppState, kind: OperationKind) -> bool {
             .NewWindow => caps.move_tab_to_new_window
             .Discard => caps.discard_tab
             .Restore => caps.restore_closed
+            .CreateGroup => caps.tab_group_create
+            .UpdateGroup => caps.tab_group_metadata && (caps.tab_group_update_title || caps.tab_group_update_color || caps.tab_group_collapse || caps.tab_group_expand)
+            .RemoveGroup => caps.tab_group_remove && caps.tab_group_metadata && caps.tab_group_membership
+            .AddGroupTabs => caps.tab_group_add_tabs && caps.tab_group_membership
+            .RemoveGroupTabs => caps.tab_group_remove_tabs && caps.tab_group_membership
         }
         .None => false
     }
@@ -410,6 +516,12 @@ priv fn begin_pending_sequenced(
         restore_observed_ids: Vec.with_capacity<str>(0u64)
         sequence_id
         visual_session: if state.visual_active { state.visual_session } else { 0u64 }
+        group_id: ""
+        group_title: .None
+        group_color: .None
+        group_collapsed: .None
+        group_tab_ids: Vec.with_capacity<str>(0u64)
+        selection_ids: Vec.with_capacity<str>(0u64)
     })
     enqueue_outbound(mut state, browser_id.clone(), Envelope {
         version: PROTOCOL_VERSION
@@ -574,6 +686,141 @@ priv fn restore_success_message(op: PendingOp) -> str {
     }
 }
 
+priv fn group_op_kind(kind: OperationKind) -> bool {
+    match kind {
+        .CreateGroup | .UpdateGroup | .RemoveGroup | .AddGroupTabs | .RemoveGroupTabs => true
+        _ => false
+    }
+}
+
+priv fn pending_group_tab_index(state: AppState, op: PendingOp, tab_id: str) -> Option<u64> {
+    if op.browser_id.len() > 0u64 && browser_find_index(state, op.browser_id).is_some()
+        && state.ambiguous_tab_ids.contains(tab_id) {
+        return find_tab_index_scoped(state, op.browser_id, tab_id)
+    }
+    find_tab_index(state, tab_id)
+}
+
+priv fn pending_group_tabs_match(
+    state: AppState,
+    op: PendingOp,
+    desired_group_id: str,
+    grouped: bool,
+) -> bool {
+    if op.group_tab_ids.len() == 0u64 {
+        return false
+    }
+    for tab_id in op.group_tab_ids {
+        let index = match pending_group_tab_index(state, op, tab_id) {
+            .Some(value) => value
+            .None => return false
+        }
+        if grouped {
+            if state.tabs[index].group_id != .Some(desired_group_id.clone()) {
+                return false
+            }
+        } else {
+            if state.tabs[index].group_id is .Some(_) {
+                return false
+            }
+        }
+    }
+    true
+}
+
+priv fn group_metadata_matches_desired(op: PendingOp, group: NativeTabGroup) -> bool {
+    match op.group_title {
+        .Some(title) => if group.title != .Some(title.clone()) {
+            return false
+        }
+        .None => ()
+    }
+    match op.group_color {
+        .Some(color) => if group.color != .Some(color) {
+            return false
+        }
+        .None => ()
+    }
+    match op.group_collapsed {
+        .Some(collapsed) => if group.collapsed != .Some(collapsed) {
+            return false
+        }
+        .None => ()
+    }
+    true
+}
+
+priv fn pending_group_still_references(state: AppState, op: PendingOp) -> bool {
+    for tab_id in op.group_tab_ids {
+        match pending_group_tab_index(state, op, tab_id) {
+            .Some(index) => if state.tabs[index].group_id == .Some(op.group_id.clone()) {
+                return true
+            }
+            .None => ()
+        }
+    }
+    false
+}
+
+priv fn pending_group_live_members(state: AppState, op: PendingOp) -> u64 {
+    let count = 0u64
+    for tab_id in op.group_tab_ids {
+        if pending_group_tab_index(state, op, tab_id) is .Some(_) {
+            count += 1u64
+        }
+    }
+    count
+}
+
+priv fn pending_group_tab_ids_contains(op: PendingOp, tab_id: str) -> bool {
+    op.group_tab_ids.contains(tab_id)
+}
+
+priv fn group_success_message(state: AppState, op: PendingOp) -> str {
+    let msg = op_past(op.kind, false)
+    if op.kind is .RemoveGroup {
+        let live = pending_group_live_members(state, op)
+        let total = op.group_tab_ids.len()
+        if total > 0u64 && live < total {
+            msg.push(" · ")
+            std.text.push_u64(mut msg, total - live)
+            msg.push(" closed")
+        }
+        if total > 0u64 && live > 0u64 {
+            msg.push(" (")
+            std.text.push_u64(mut msg, live)
+            if live == 1u64 {
+                msg.push(" tab)")
+            } else {
+                msg.push(" tabs)")
+            }
+        }
+        return msg
+    }
+    if op.kind is .CreateGroup || op.kind is .UpdateGroup || op.kind is .AddGroupTabs {
+        if op.title.len() > 0u64 && op.title != "group" {
+            msg.push(" ")
+            msg.push(op.title)
+        }
+        if op.kind is .AddGroupTabs && op.group_tab_ids.len() > 0u64 {
+            // "Added tabs to group <title>" is sufficient; tab count is
+            // intentionally kept out of the base label for stable status text.
+        }
+        return msg
+    }
+    if op.kind is .RemoveGroupTabs && op.group_tab_ids.len() > 0u64 {
+        msg.push(" (")
+        std.text.push_u64(mut msg, op.group_tab_ids.len())
+        if op.group_tab_ids.len() == 1u64 {
+            msg.push(" tab)")
+        } else {
+            msg.push(" tabs)")
+        }
+        return msg
+    }
+    msg
+}
+
 priv fn finish_pending_at(
     mut state: AppState,
     index: u64,
@@ -622,6 +869,15 @@ priv fn finish_pending_at(
         .Success => {
             if op.kind is .Restore {
                 set_status(mut state, .Success, restore_success_message(op))
+            } else if group_op_kind(op.kind) {
+                let msg = group_success_message(state, op)
+                let kind = if op.kind is .RemoveGroup && op.group_tab_ids.len() > 0u64
+                    && pending_group_live_members(state, op) < op.group_tab_ids.len() {
+                    StatusKind.Warning
+                } else {
+                    StatusKind.Success
+                }
+                set_status(mut state, kind, msg)
             } else {
                 let past = op_past(op.kind, op.desired_bool)
                 let msg = if op.title.len() > 0u64 { "${past} ${op.title}" } else { past.clone() }
@@ -642,6 +898,11 @@ priv fn finish_pending_at(
             if op.kind is .Restore {
                 if state.visual_active && op.visual_session != 0u64 && op.visual_session == state.visual_session {
                     exit_visual_selection(mut state)
+                }
+            } else if op.selection_ids.len() > 0u64 {
+                remove_selection_ids(mut state, op.selection_ids)
+                if state.visual_active && op.visual_session != 0u64 && op.visual_session == state.visual_session {
+                    keep_visual_as_marks_and_exit(mut state)
                 }
             } else if op.selection_id.len() > 0u64 {
                 let consumed: Vec<str> = Vec.with_capacity<str>(1u64)
@@ -727,6 +988,51 @@ priv fn state_confirms_op(state: AppState, op: PendingOp) -> bool {
                 ok
             }
         }
+        .CreateGroup => {
+            if op.group_id.len() == 0u64 {
+                false
+            } else {
+                let metadata_ok = if browser_supports_group_metadata(state, op.browser_id) {
+                    match find_native_group(state, op.browser_id, op.group_id) {
+                        .Some(group) => group_metadata_matches_desired(op, group),
+                        .None => false
+                    }
+                } else {
+                    if op.group_title.is_some() || op.group_color.is_some() || op.group_collapsed.is_some() {
+                        false
+                    } else {
+                        true
+                    }
+                }
+                metadata_ok && pending_group_tabs_match(state, op, op.group_id, true)
+            }
+        }
+        .UpdateGroup => {
+            match find_native_group(state, op.browser_id, op.group_id) {
+                .Some(group) => group_metadata_matches_desired(op, group)
+                .None => false
+            }
+        }
+        .RemoveGroup => {
+            if find_native_group(state, op.browser_id, op.group_id).is_some() {
+                false
+            } else if pending_group_still_references(state, op) {
+                false
+            } else if op.group_tab_ids.len() > 0u64 && pending_group_live_members(state, op) == 0u64 {
+                false
+            } else {
+                true
+            }
+        }
+        .AddGroupTabs => {
+            let group_ok = if browser_supports_group_metadata(state, op.browser_id) {
+                find_native_group(state, op.browser_id, op.group_id).is_some()
+            } else {
+                true
+            }
+            group_ok && pending_group_tabs_match(state, op, op.group_id, true)
+        }
+        .RemoveGroupTabs => pending_group_tabs_match(state, op, "", false)
     }
 }
 
@@ -866,6 +1172,31 @@ pub fn reconcile_snapshot_pending_for(mut state: AppState, browser_id: str) {
             i += 1u64
             continue
         }
+        if group_op_kind(op.kind) {
+            let finish_failure = ""
+            if op.kind is .UpdateGroup || op.kind is .AddGroupTabs {
+                if find_native_group(state, op.browser_id, op.group_id).is_none() {
+                    finish_failure = "group no longer exists"
+                }
+            } else if op.kind is .RemoveGroup {
+                if pending_group_live_members(state, op) == 0u64 && op.group_tab_ids.len() > 0u64 {
+                    finish_failure = "group members closed before operation completed"
+                }
+            } else if op.kind is .CreateGroup || op.kind is .RemoveGroupTabs {
+                for tab_id in op.group_tab_ids {
+                    if pending_group_tab_index(state, op, tab_id).is_none() {
+                        finish_failure = "tab no longer exists"
+                        break
+                    }
+                }
+            }
+            if finish_failure.len() > 0u64 {
+                finish_pending_at(mut state, i, .Failure, finish_failure)
+            } else {
+                i += 1u64
+            }
+            continue
+        }
         let exists = pending_tab_exists(state, op)
         if op.kind is .Close {
             if !exists {
@@ -900,8 +1231,13 @@ pub fn confirm_tab_closed_for(mut state: AppState, browser_id: str, tab_id: str)
         let owner_matches = browser_id.len() == 0u64
             || state.pending[i].browser_id.len() == 0u64
             || state.pending[i].browser_id == browser_id
-        if state.pending[i].tab_id == tab_id && owner_matches {
-            let kind = state.pending[i].kind
+        if !owner_matches {
+            i += 1u64
+            continue
+        }
+        let op = state.pending[i]
+        if op.tab_id == tab_id {
+            let kind = op.kind
             if kind is .Close {
                 state.pending[i].event_confirmed = true
                 if state.pending[i].response_received {
@@ -912,9 +1248,21 @@ pub fn confirm_tab_closed_for(mut state: AppState, browser_id: str, tab_id: str)
             } else {
                 finish_pending_at(mut state, i, .Failure, "tab closed before operation completed")
             }
-        } else {
-            i += 1u64
+            continue
         }
+        if group_op_kind(op.kind) && pending_group_tab_ids_contains(op, tab_id) {
+            if op.kind is .RemoveGroup {
+                if op.group_tab_ids.len() > 0u64 && pending_group_live_members(state, op) == 0u64 {
+                    finish_pending_at(mut state, i, .Failure, "group members closed before operation completed")
+                } else {
+                    i += 1u64
+                }
+            } else {
+                finish_pending_at(mut state, i, .Failure, "tab closed before operation completed")
+            }
+            continue
+        }
+        i += 1u64
     }
 }
 
@@ -937,6 +1285,28 @@ pub fn apply_command_response_for(
     message: Option<str>,
     error: Option<ProtocolError>,
     restored: Option<RestoreResult>,
+) {
+    apply_command_response_with_group(
+        mut state,
+        source_browser_id,
+        request_id,
+        ok,
+        message,
+        error,
+        restored,
+        .None,
+    )
+}
+
+pub fn apply_command_response_with_group(
+    mut state: AppState,
+    source_browser_id: str,
+    request_id: u64,
+    ok: bool,
+    message: Option<str>,
+    error: Option<ProtocolError>,
+    restored: Option<RestoreResult>,
+    tab_group_id: Option<str>,
 ) {
     let index = match pending_index_by_request(state, request_id) {
         .Some(i) => i
@@ -978,6 +1348,14 @@ pub fn apply_command_response_for(
             }
         }
     }
+    if state.pending[index].kind is .CreateGroup {
+        match tab_group_id {
+            .Some(group_id) => if group_id.len() > 0u64 {
+                state.pending[index].group_id = group_id.clone()
+            }
+            .None => ()
+        }
+    }
     if !state.pending[index].event_confirmed && state_confirms_op(state, state.pending[index]) {
         state.pending[index].event_confirmed = true
     }
@@ -999,6 +1377,20 @@ pub fn apply_command_response_for(
             "Confirming ${op_verb(op.kind)}…"
         }
         set_status(mut state, .Pending, msg)
+    }
+}
+
+pub fn fail_pending_for_removed_group(mut state: AppState, browser_id: str, group_id: str) {
+    let i = 0u64
+    while i < state.pending.len() {
+        let op = state.pending[i]
+        let owner_matches = op.browser_id.len() == 0u64 || op.browser_id == browser_id
+        if owner_matches && op.group_id == group_id
+            && (op.kind is .CreateGroup || op.kind is .UpdateGroup || op.kind is .AddGroupTabs) {
+            finish_pending_at(mut state, i, .Failure, "group no longer exists")
+        } else {
+            i += 1u64
+        }
     }
 }
 
@@ -1457,6 +1849,589 @@ pub fn dispatch_restore_closed(mut state: AppState) -> bool {
     true
 }
 
+
+priv fn group_tab_conflict(state: AppState, browser_id: str, tab_id: str) -> bool {
+    for op in state.pending {
+        if group_op_kind(op.kind) && op.browser_id == browser_id && op.group_tab_ids.contains(tab_id) {
+            return true
+        }
+    }
+    false
+}
+
+priv fn has_pending_group_op(
+    state: AppState,
+    kind: OperationKind,
+    browser_id: str,
+    group_id: str,
+) -> bool {
+    for op in state.pending {
+        if op.kind == kind && op.browser_id == browser_id && op.group_id == group_id {
+            return true
+        }
+    }
+    false
+}
+
+priv fn resolve_dispatch_tab(
+    state: AppState,
+    browser_id: str,
+    input_id: str,
+) -> Option<u64> {
+    match find_tab_index(state, input_id) {
+        .Some(index) => {
+            if browser_id.len() > 0u64 && state.tabs[index].browser_id != browser_id
+                && state.ambiguous_tab_ids.contains(input_id) {
+                return find_tab_index_scoped(state, browser_id, input_id)
+            }
+            .Some(index)
+        }
+        .None => {
+            if browser_id.len() > 0u64 {
+                find_tab_index_scoped(state, browser_id, input_id)
+            } else {
+                .None
+            }
+        }
+    }
+}
+
+priv fn set_group_capability_error(mut state: AppState, message: str) -> bool {
+    set_status(mut state, .Error, message)
+    true
+}
+
+priv fn dispatch_create_tab_group(
+    mut state: AppState,
+    tab_ids: Vec<str>,
+    title: Option<str>,
+    color: Option<TabGroupColor>,
+    collapsed: Option<bool>,
+) -> bool {
+    if state.browsers.len() > 1u64 && !can_start_pending(state) {
+        set_status(mut state, .Error, "Too many pending operations")
+        return true
+    }
+    if tab_ids.len() == 0u64 {
+        set_status(mut state, .Error, "No tab selected")
+        return true
+    }
+    let indices: Vec<u64> = Vec.with_capacity<u64>(tab_ids.len())
+    let selection_ids: Vec<str> = Vec.with_capacity<str>(tab_ids.len())
+    let raw_ids: Vec<str> = Vec.with_capacity<str>(tab_ids.len())
+    let active_browser = ""
+    let active_window = ""
+    for input_id in tab_ids {
+        let index = match find_tab_index(state, input_id) {
+            .Some(value) => value
+            .None => {
+                set_status(mut state, .Error, "Create group failed: tab no longer exists")
+                return true
+            }
+        }
+        let tab = state.tabs[index]
+        if active_browser.len() == 0u64 {
+            active_browser = tab.browser_id.clone()
+            active_window = tab.window_id.clone()
+        } else {
+            if tab.browser_id != active_browser {
+                set_status(mut state, .Error, "Create group rejected: tabs belong to different browser instances")
+                return true
+            }
+            if tab.window_id != active_window {
+                set_status(mut state, .Error, "Create group rejected: cannot group tabs across windows; move tabs into one window first")
+                return true
+            }
+        }
+        let selection_ref = tab_selection_ref(state, index)
+        let seen = for existing in selection_ids {
+            if existing == selection_ref {
+                break true
+            }
+        } else {
+            false
+        }
+        if !seen {
+            indices.push(index)
+            selection_ids.push(selection_ref)
+            raw_ids.push(tab.id.clone())
+        }
+    }
+    let caps = match browser_capabilities(state, active_browser) {
+        .Some(value) => value
+        .None => {
+            set_status(mut state, .Error, "Browser capabilities are not available")
+            return true
+        }
+    }
+    if !caps.tab_group_create {
+        return set_group_capability_error(mut state, "This browser does not support creating tab groups")
+    }
+    if !caps.tab_group_membership {
+        return set_group_capability_error(mut state, "This browser does not report native group membership")
+    }
+    if title.is_some() || color.is_some() || collapsed.is_some() {
+        if !caps.tab_group_metadata {
+            return set_group_capability_error(mut state, "This browser does not report native group metadata")
+        }
+    }
+    if title.is_some() && !caps.tab_group_update_title {
+        return set_group_capability_error(mut state, "This browser does not support naming tab groups")
+    }
+    if color.is_some() && !caps.tab_group_update_color {
+        return set_group_capability_error(mut state, "This browser does not support changing tab group colors")
+    }
+    match collapsed {
+        .Some(true) => if !caps.tab_group_collapse {
+            return set_group_capability_error(mut state, "This browser does not support collapsing tab groups")
+        }
+        .Some(false) => if !caps.tab_group_expand {
+            return set_group_capability_error(mut state, "This browser does not support expanding tab groups")
+        }
+        .None => ()
+    }
+    if !browser_is_connected(state, active_browser) {
+        set_status(mut state, .Error, "Create group failed: browser is disconnected")
+        return true
+    }
+    if !can_start_pending(state) {
+        set_status(mut state, .Error, "Too many pending operations")
+        return true
+    }
+    let display_title = match title {
+        .Some(value) => if value.len() > 0u64 { value.clone() } else { "group" }
+        .None => "group"
+    }
+    set_status(mut state, .Pending, "Creating group ${display_title}…")
+    let _ = begin_group_pending(
+        mut state,
+        .CreateTabGroup { tab_ids: raw_ids.clone(), title: title.clone(), color, collapsed },
+        .CreateGroup,
+        PendingGroupSpec {
+            browser_id: active_browser.clone()
+            title: display_title
+            group_id: ""
+            group_title: title.clone()
+            group_color: color
+            group_collapsed: collapsed
+            group_tab_ids: raw_ids
+            selection_ids
+        },
+    )
+    true
+}
+
+priv fn dispatch_update_tab_group_for_browser(
+    mut state: AppState,
+    browser_id: str,
+    group_id: str,
+    title: Option<str>,
+    color: Option<TabGroupColor>,
+    collapsed: Option<bool>,
+) -> bool {
+    if group_id.len() == 0u64 {
+        set_status(mut state, .Error, "No native group selected")
+        return true
+    }
+    if title.is_none() && color.is_none() && collapsed.is_none() {
+        set_status(mut state, .Error, "No group changes specified")
+        return true
+    }
+    let owner = match resolve_native_group_owner(state, browser_id, group_id) {
+        .Some(value) => value
+        .None => {
+            set_status(mut state, .Error, "Native group not found or ambiguous")
+            return true
+        }
+    }
+    if !browser_is_connected(state, owner) {
+        set_status(mut state, .Error, "Update group failed: browser is disconnected")
+        return true
+    }
+    if !can_start_pending(state) {
+        set_status(mut state, .Error, "Too many pending operations")
+        return true
+    }
+    let caps = match browser_capabilities(state, owner) {
+        .Some(value) => value
+        .None => {
+            set_status(mut state, .Error, "Browser capabilities are not available")
+            return true
+        }
+    }
+    if !caps.tab_group_metadata {
+        return set_group_capability_error(mut state, "This browser does not report native group metadata")
+    }
+    if title.is_some() && !caps.tab_group_update_title {
+        return set_group_capability_error(mut state, "This browser does not support renaming tab groups")
+    }
+    if color.is_some() && !caps.tab_group_update_color {
+        return set_group_capability_error(mut state, "This browser does not support changing tab group colors")
+    }
+    match collapsed {
+        .Some(true) => if !caps.tab_group_collapse {
+            return set_group_capability_error(mut state, "This browser does not support collapsing tab groups")
+        }
+        .Some(false) => if !caps.tab_group_expand {
+            return set_group_capability_error(mut state, "This browser does not support expanding tab groups")
+        }
+        .None => ()
+    }
+    let existing = match find_native_group(state, owner, group_id) {
+        .Some(value) => value
+        .None => {
+            set_status(mut state, .Error, "Group no longer exists")
+            return true
+        }
+    }
+    if has_pending_group_op(state, .UpdateGroup, owner, group_id) {
+        set_status(mut state, .Info, "Group update already pending")
+        return true
+    }
+    let display_title = match existing.title {
+        .Some(value) => if value.len() > 0u64 { value.clone() } else { "group" }
+        .None => "group"
+    }
+    set_status(mut state, .Pending, "Updating group ${display_title}…")
+    let _ = begin_group_pending(
+        mut state,
+        .UpdateTabGroup { group_id: group_id.clone(), title: title.clone(), color, collapsed },
+        .UpdateGroup,
+        PendingGroupSpec {
+            browser_id: owner
+            title: display_title
+            group_id: group_id.clone()
+            group_title: title.clone()
+            group_color: color
+            group_collapsed: collapsed
+            group_tab_ids: Vec.with_capacity<str>(0u64)
+            selection_ids: Vec.with_capacity<str>(0u64)
+        },
+    )
+    true
+}
+
+priv fn dispatch_remove_tab_group_for_browser(
+    mut state: AppState,
+    browser_id: str,
+    group_id: str,
+) -> bool {
+    if group_id.len() == 0u64 {
+        set_status(mut state, .Error, "No native group selected")
+        return true
+    }
+    let owner = match resolve_native_group_owner(state, browser_id, group_id) {
+        .Some(value) => value
+        .None => {
+            set_status(mut state, .Error, "Native group not found or ambiguous")
+            return true
+        }
+    }
+    if !browser_is_connected(state, owner) {
+        set_status(mut state, .Error, "Remove group failed: browser is disconnected")
+        return true
+    }
+    if !can_start_pending(state) {
+        set_status(mut state, .Error, "Too many pending operations")
+        return true
+    }
+    let caps = match browser_capabilities(state, owner) {
+        .Some(value) => value
+        .None => {
+            set_status(mut state, .Error, "Browser capabilities are not available")
+            return true
+        }
+    }
+    if !caps.tab_group_remove {
+        return set_group_capability_error(mut state, "This browser does not support removing tab groups")
+    }
+    if !caps.tab_group_metadata {
+        return set_group_capability_error(mut state, "This browser does not report native group metadata")
+    }
+    if !caps.tab_group_membership {
+        return set_group_capability_error(mut state, "This browser does not report native group membership")
+    }
+    let group = match find_native_group(state, owner, group_id) {
+        .Some(value) => value
+        .None => {
+            set_status(mut state, .Error, "Group no longer exists")
+            return true
+        }
+    }
+    if has_pending_group_op(state, .RemoveGroup, owner, group_id) {
+        set_status(mut state, .Info, "Group removal already pending")
+        return true
+    }
+    let members = native_group_member_ids(state, owner, group_id)
+    let display_title = match group.title {
+        .Some(value) => if value.len() > 0u64 { value.clone() } else { "group" }
+        .None => "group"
+    }
+    set_status(mut state, .Pending, "Removing group ${display_title}…")
+    let _ = begin_group_pending(
+        mut state,
+        .RemoveTabGroup { group_id: group_id.clone() },
+        .RemoveGroup,
+        PendingGroupSpec {
+            browser_id: owner
+            title: display_title
+            group_id: group_id.clone()
+            group_title: .None
+            group_color: .None
+            group_collapsed: .None
+            group_tab_ids: members
+            selection_ids: Vec.with_capacity<str>(0u64)
+        },
+    )
+    true
+}
+
+priv fn dispatch_add_tabs_to_group_for_browser(
+    mut state: AppState,
+    browser_id: str,
+    group_id: str,
+    tab_ids: Vec<str>,
+) -> bool {
+    if group_id.len() == 0u64 {
+        set_status(mut state, .Error, "No native group selected")
+        return true
+    }
+    if tab_ids.len() == 0u64 {
+        set_status(mut state, .Error, "No tab selected")
+        return true
+    }
+    let owner = match resolve_native_group_owner(state, browser_id, group_id) {
+        .Some(value) => value
+        .None => {
+            set_status(mut state, .Error, "Native group not found or ambiguous")
+            return true
+        }
+    }
+    if !browser_is_connected(state, owner) {
+        set_status(mut state, .Error, "Add to group failed: browser is disconnected")
+        return true
+    }
+    if !can_start_pending(state) {
+        set_status(mut state, .Error, "Too many pending operations")
+        return true
+    }
+    let caps = match browser_capabilities(state, owner) {
+        .Some(value) => value
+        .None => {
+            set_status(mut state, .Error, "Browser capabilities are not available")
+            return true
+        }
+    }
+    if !caps.tab_group_add_tabs {
+        return set_group_capability_error(mut state, "This browser does not support adding tabs to groups")
+    }
+    if !caps.tab_group_membership {
+        return set_group_capability_error(mut state, "This browser does not report native group membership")
+    }
+    let group_window = ""
+    let display_title = match find_native_group(state, owner, group_id) {
+        .Some(group) => {
+            group_window = group.window_id.clone()
+            match group.title {
+                .Some(value) => if value.len() > 0u64 { value.clone() } else { "group" }
+                .None => "group"
+            }
+        }
+        .None => {
+            if caps.tab_group_metadata {
+                set_status(mut state, .Error, "Group no longer exists")
+                return true
+            }
+            match native_group_member_window(state, owner, group_id) {
+                .Some(window_id) => {
+                    group_window = window_id
+                    "group"
+                }
+                .None => {
+                    set_status(mut state, .Error, "Group no longer exists")
+                    return true
+                }
+            }
+        }
+    }
+    if has_pending_group_op(state, .AddGroupTabs, owner, group_id) {
+        set_status(mut state, .Info, "Add to group already pending")
+        return true
+    }
+    let raw_ids: Vec<str> = Vec.with_capacity<str>(tab_ids.len())
+    let selection_ids: Vec<str> = Vec.with_capacity<str>(tab_ids.len())
+    for input_id in tab_ids {
+        let index = match resolve_dispatch_tab(state, owner, input_id) {
+            .Some(value) => value
+            .None => {
+                set_status(mut state, .Error, "Add to group failed: tab no longer exists")
+                return true
+            }
+        }
+        let tab = state.tabs[index]
+        if tab.browser_id != owner {
+            set_status(mut state, .Error, "Add to group rejected: tab belongs to another browser instance")
+            return true
+        }
+        if tab.window_id != group_window {
+            set_status(mut state, .Error, "Add to group rejected: cannot add tabs from another window; move tabs into the group's window first")
+            return true
+        }
+        if group_tab_conflict(state, owner, tab.id) {
+            continue
+        }
+        let raw = tab.id.clone()
+        if !raw_ids.contains(raw) {
+            raw_ids.push(raw)
+            selection_ids.push(tab_selection_ref(state, index))
+        }
+    }
+    if raw_ids.len() == 0u64 {
+        set_status(mut state, .Info, "Group operation already pending")
+        return true
+    }
+    set_status(mut state, .Pending, "Adding tabs to group ${display_title}…")
+    let _ = begin_group_pending(
+        mut state,
+        .AddTabsToGroup { group_id: group_id.clone(), tab_ids: raw_ids.clone() },
+        .AddGroupTabs,
+        PendingGroupSpec {
+            browser_id: owner
+            title: display_title
+            group_id: group_id.clone()
+            group_title: .None
+            group_color: .None
+            group_collapsed: .None
+            group_tab_ids: raw_ids
+            selection_ids
+        },
+    )
+    true
+}
+
+priv fn dispatch_remove_tabs_from_group_for_browser(
+    mut state: AppState,
+    browser_id: str,
+    tab_ids: Vec<str>,
+) -> bool {
+    if tab_ids.len() == 0u64 {
+        set_status(mut state, .Error, "No tab selected")
+        return true
+    }
+    let resolved: Vec<u64> = Vec.with_capacity<u64>(tab_ids.len())
+    let active_browser = browser_id.clone()
+    for input_id in tab_ids {
+        let index = match resolve_dispatch_tab(state, active_browser, input_id) {
+            .Some(value) => value
+            .None => {
+                set_status(mut state, .Error, "Remove from group failed: tab no longer exists")
+                return true
+            }
+        }
+        let tab_browser = state.tabs[index].browser_id.clone()
+        if active_browser.len() == 0u64 {
+            active_browser = tab_browser.clone()
+        } else if tab_browser != active_browser {
+            set_status(mut state, .Error, "Remove from group rejected: tabs belong to different browser instances")
+            return true
+        }
+        resolved.push(index)
+    }
+    if !browser_is_connected(state, active_browser) {
+        set_status(mut state, .Error, "Remove from group failed: browser is disconnected")
+        return true
+    }
+    if !can_start_pending(state) {
+        set_status(mut state, .Error, "Too many pending operations")
+        return true
+    }
+    let caps = match browser_capabilities(state, active_browser) {
+        .Some(value) => value
+        .None => {
+            set_status(mut state, .Error, "Browser capabilities are not available")
+            return true
+        }
+    }
+    if !caps.tab_group_remove_tabs {
+        return set_group_capability_error(mut state, "This browser does not support removing tabs from groups")
+    }
+    if !caps.tab_group_membership {
+        return set_group_capability_error(mut state, "This browser does not report native group membership")
+    }
+    let raw_ids: Vec<str> = Vec.with_capacity<str>(resolved.len())
+    let selection_ids: Vec<str> = Vec.with_capacity<str>(resolved.len())
+    for index in resolved {
+        let tab = state.tabs[index]
+        if tab.group_id is .None {
+            continue
+        }
+        if group_tab_conflict(state, active_browser, tab.id) {
+            continue
+        }
+        let raw = tab.id.clone()
+        if !raw_ids.contains(raw) {
+            raw_ids.push(raw)
+            selection_ids.push(tab_selection_ref(state, index))
+        }
+    }
+    if raw_ids.len() == 0u64 {
+        set_status(mut state, .Info, "Selected tabs are not in a pending group operation or native group")
+        return true
+    }
+    if !can_start_pending(state) {
+        set_status(mut state, .Error, "Too many pending operations")
+        return true
+    }
+    set_status(mut state, .Pending, "Removing tabs from group…")
+    let _ = begin_group_pending(
+        mut state,
+        .RemoveTabsFromGroup { tab_ids: raw_ids.clone() },
+        .RemoveGroupTabs,
+        PendingGroupSpec {
+            browser_id: active_browser
+            title: "group"
+            group_id: ""
+            group_title: .None
+            group_color: .None
+            group_collapsed: .None
+            group_tab_ids: raw_ids
+            selection_ids
+        },
+    )
+    true
+}
+
+priv fn dispatch_update_tab_group(
+    mut state: AppState,
+    group_id: str,
+    title: Option<str>,
+    color: Option<TabGroupColor>,
+    collapsed: Option<bool>,
+) -> bool {
+    dispatch_update_tab_group_for_browser(mut state, "", group_id, title, color, collapsed)
+}
+
+priv fn dispatch_remove_tab_group(
+    mut state: AppState,
+    group_id: str,
+) -> bool {
+    dispatch_remove_tab_group_for_browser(mut state, "", group_id)
+}
+
+priv fn dispatch_add_tabs_to_group(
+    mut state: AppState,
+    group_id: str,
+    tab_ids: Vec<str>,
+) -> bool {
+    dispatch_add_tabs_to_group_for_browser(mut state, "", group_id, tab_ids)
+}
+
+priv fn dispatch_remove_tabs_from_group(
+    mut state: AppState,
+    tab_ids: Vec<str>,
+) -> bool {
+    dispatch_remove_tabs_from_group_for_browser(mut state, "", tab_ids)
+}
 
 pub fn open_close_confirmation(mut state: AppState, ids: Vec<str>) -> bool {
     if ids.len() == 0u64 {

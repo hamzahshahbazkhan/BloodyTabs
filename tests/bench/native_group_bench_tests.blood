@@ -1,0 +1,170 @@
+namespace bloodytabs
+
+priv fn ngb_tab(index: u64, groups: u64) -> Tab {
+    let id = "ngb-tab-"
+    std.text.push_u64(mut id, index)
+    let window = "window-"
+    std.text.push_u64(mut window, (index % 4u64) + 1u64)
+    let group_id: Option<str> = if groups > 0u64 && index % 2u64 == 0u64 {
+        let gid = "group-"
+        std.text.push_u64(mut gid, index % groups)
+        .Some(gid)
+    } else {
+        .None
+    }
+    let title = "Native Group Bench Tab "
+    std.text.push_u64(mut title, index)
+    let domain = "native-group.example"
+    let url = "https://native-group.example/resource/"
+    std.text.push_u64(mut url, index)
+    Tab {
+        id
+        browser_id: MOCK_BROWSER_ID
+        window_id: window
+        index: .Some(index / 4u64)
+        title: .Some(title)
+        url: .Some(url)
+        domain: .Some(domain)
+        active: .Some(index == 0u64)
+        pinned: .Some(index % 11u64 == 0u64)
+        discarded: .Some(index % 13u64 == 0u64)
+        audible: .Some(false)
+        loading: .Some(false)
+        last_accessed_ms: .Some(1_700_000_000_000u64 + index)
+        group_id
+    }
+}
+
+priv fn ngb_groups(count: u64) -> Vec<NativeTabGroup> {
+    let groups: Vec<NativeTabGroup> = Vec.with_capacity<NativeTabGroup>(count)
+    for i in 0..count {
+        let id = "group-"
+        std.text.push_u64(mut id, i)
+        let title = "Group "
+        std.text.push_u64(mut title, i)
+        groups.push(NativeTabGroup {
+            id
+            browser_id: MOCK_BROWSER_ID
+            window_id: "window-1"
+            title: .Some(title)
+            color: .Some(.Blue)
+            collapsed: .Some(false)
+        })
+    }
+    groups
+}
+
+priv fn ngb_state(count: u64, groups_count: u64) -> AppState {
+    let state = AppState.new()
+    state.connected = true
+    state.connection_label = "connected"
+    state.browser_id = MOCK_BROWSER_ID
+    state.browser_label = MOCK_BROWSER_NAME
+    state.adapter_label = MOCK_ADAPTER_NAME
+    state.capabilities = .Some(Capabilities.full())
+    state
+}
+
+priv fn ngb_now() -> u64 needs { std.sys.Clock } {
+    std.sys.Clock.now()
+}
+
+@tag("bench")
+test "native group snapshot update membership and search latency" {
+    provide { std.sys.Clock.Live, std.sys.SystemStdio } {
+        let shapes: [(u64, u64)] = [(1000u64, 50u64), (5000u64, 500u64)]
+        for shape in shapes {
+            let n = shape.0
+            let gcount = shape.1
+            let tabs: Vec<Tab> = Vec.with_capacity<Tab>(n)
+            for i in 0..n {
+                tabs.push(ngb_tab(i, gcount))
+            }
+            let groups = ngb_groups(gcount)
+            let state = ngb_state(n, gcount)
+            let snap0 = ngb_now()
+            let _ = apply_envelope(mut state, Envelope {
+                version: PROTOCOL_VERSION
+                payload: .TabSnapshot { tabs: tabs.clone(), groups: .Some(groups.clone()) }
+            })
+            let initial_snapshot_us = (ngb_now() - snap0) / 1000u64
+            assert state.tabs.len() == n
+            assert state.native_groups.len() == gcount
+
+            let unchanged_iters = 5u64
+            let rep0 = ngb_now()
+            for _ in 0..unchanged_iters {
+                let _ = apply_envelope(mut state, Envelope {
+                    version: PROTOCOL_VERSION
+                    payload: .TabSnapshot { tabs: tabs.clone(), groups: .Some(groups.clone()) }
+                })
+            }
+            let unchanged_snapshot_us = (ngb_now() - rep0) / (unchanged_iters * 1000u64)
+
+            // Ordinary group metadata updates: title/color/collapsed only.
+            let update_iters = 50u64
+            let u0 = ngb_now()
+            for i in 0..update_iters {
+                let updated = NativeTabGroup {
+                    id: "group-0"
+                    browser_id: MOCK_BROWSER_ID
+                    window_id: "window-1"
+                    title: .Some("Updated ${i}")
+                    color: .Some(.Purple)
+                    collapsed: .Some(true)
+                }
+                let _ = apply_envelope(mut state, Envelope {
+                    version: PROTOCOL_VERSION
+                    payload: .TabGroupUpdated { group: updated }
+                })
+            }
+            let metadata_update_us = (ngb_now() - u0) / (update_iters * 1000u64)
+
+            // Membership-only updates on individual tabs.
+            let member_iters = 100u64
+            let m0 = ngb_now()
+            for i in 0..member_iters {
+                let index = (i * 7u64) % n
+                let tab = tabs[index].clone()
+                tab.group_id = if tab.group_id is .Some(_) { .None } else { .Some("group-1") }
+                let _ = apply_envelope(mut state, Envelope {
+                    version: PROTOCOL_VERSION
+                    payload: .TabUpdated { tab }
+                })
+            }
+            let membership_update_us = (ngb_now() - m0) / (member_iters * 1000u64)
+
+            let search_iters = 5u64
+            state.query = "group:10"
+            let s0 = ngb_now()
+            for _ in 0..search_iters {
+                state.query = "group:10"
+                rebuild_visible(mut state)
+            }
+            let group_search_us = (ngb_now() - s0) / (search_iters * 1000u64)
+            assert state.visible.len() > 0u64
+
+            // Existing flat-mode query for comparison.
+            let f0 = ngb_now()
+            for _ in 0..search_iters {
+                state.query = "native group bench tab 25"
+                rebuild_visible(mut state)
+            }
+            let flat_search_us = (ngb_now() - f0) / (search_iters * 1000u64)
+
+            let line = "BENCH native_groups tabs=${n} groups=${gcount} initial_snapshot_us="
+            std.text.push_u64(mut line, initial_snapshot_us)
+            line.push(" unchanged_snapshot_us=")
+            std.text.push_u64(mut line, unchanged_snapshot_us)
+            line.push(" metadata_update_us=")
+            std.text.push_u64(mut line, metadata_update_us)
+            line.push(" membership_update_us=")
+            std.text.push_u64(mut line, membership_update_us)
+            line.push(" group_search_us=")
+            std.text.push_u64(mut line, group_search_us)
+            line.push(" flat_search_us=")
+            std.text.push_u64(mut line, flat_search_us)
+            std.sys.Stdio.eprintln(line)
+        }
+    }
+}

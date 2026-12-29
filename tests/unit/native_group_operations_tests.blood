@@ -1,0 +1,788 @@
+namespace bloodytabs
+
+priv fn ngo_connected(options: MockOptions) -> MockTransport {
+    let t = MockTransport.new(options)
+    let _ = t.connect()
+    t
+}
+
+priv fn ngo_pump(mut state: AppState, mut t: MockTransport) {
+    while true {
+        match t.poll_to_app() {
+            .Some(envelope) => {
+                let _ = apply_envelope(mut state, move envelope)
+            }
+            .None => break
+        }
+    }
+}
+
+priv fn ngo_state(mut t: MockTransport) -> AppState {
+    let state = AppState.new()
+    ngo_pump(mut state, mut t)
+    state
+}
+
+priv fn ngo_flush(mut state: AppState, mut t: MockTransport) {
+    while state.outbound.len() > 0u64 {
+        let envelope = state.outbound.remove(0u64) ?? Envelope {
+            version: PROTOCOL_VERSION
+            payload: .RequestSnapshot
+        }
+        let _ = state.outbound_targets.remove(0u64) ?? ""
+        let _ = t.send_from_app(move envelope)
+    }
+}
+
+priv fn ngo_run(mut state: AppState, mut t: MockTransport) {
+    let steps = 0u64
+    while (state.pending.len() > 0u64 || state.outbound.len() > 0u64) && steps < 50u64 {
+        ngo_flush(mut state, mut t)
+        ngo_pump(mut state, mut t)
+        steps += 1u64
+    }
+    assert state.pending.len() == 0u64
+}
+
+priv fn ngo_make_work_group(mut state: AppState, mut t: MockTransport) {
+    let ids: Vec<str> = Vec.with_capacity<str>(2u64)
+    ids.push("tab-3")
+    ids.push("tab-4")
+    assert dispatch_create_tab_group(mut state, ids, .Some("Work"), .Some(.Purple), .Some(false))
+    ngo_run(mut state, mut t)
+    assert state.native_groups.len() == 1u64
+    assert state.status_kind == .Success
+}
+
+priv fn ngo_missing_group_caps() -> Capabilities {
+    let caps = Capabilities.full()
+    caps.tab_group_create = false
+    caps
+}
+
+test "create group supports event first response first and Gecko ordering" {
+    let t = ngo_connected(MockOptions.standard())
+    let state = ngo_state(mut t)
+    state.marked.push("tab-3")
+    state.marked.push("tab-4")
+    let ids: Vec<str> = Vec.with_capacity<str>(2u64)
+    ids.push("tab-3")
+    ids.push("tab-4")
+    assert dispatch_create_tab_group(mut state, ids, .Some("Work"), .Some(.Purple), .Some(false))
+    assert state.pending.len() == 1u64
+    assert state.outbound.len() == 1u64
+    match state.outbound[0u64].payload {
+        .CreateTabGroup { tab_ids, title, color, collapsed } => {
+            assert tab_ids.len() == 2u64
+            assert title == .Some("Work")
+            assert color == .Some(.Purple)
+            assert collapsed == .Some(false)
+        }
+        _ => assert false
+    }
+    ngo_run(mut state, mut t)
+    assert state.status_kind == .Success
+    assert state.status_message.contains("Created group")
+    assert state.status_message.contains("Work")
+    assert state.native_groups.len() == 1u64
+    let group = state.native_groups[0u64]
+    assert group.id == "group-1"
+    assert group.browser_id == MOCK_BROWSER_ID
+    assert group.window_id == MOCK_WINDOW_PRIMARY
+    assert group.title == .Some("Work")
+    assert group.color == .Some(.Purple)
+    assert group.collapsed == .Some(false)
+    let t3 = match find_tab_index(state, "tab-3") { .Some(v) => v, .None => 0u64 }
+    let t4 = match find_tab_index(state, "tab-4") { .Some(v) => v, .None => 0u64 }
+    assert state.tabs[t3].group_id == .Some("group-1")
+    assert state.tabs[t4].group_id == .Some("group-1")
+    assert state.marked.len() == 0u64
+
+    // Response before events must wait for authoritative state.
+    let options = MockOptions { response_before_event: true, ..MockOptions.standard() }
+    let t2 = ngo_connected(options)
+    let state2 = ngo_state(mut t2)
+    let ids2: Vec<str> = Vec.with_capacity<str>(1u64)
+    ids2.push("tab-3")
+    assert dispatch_create_tab_group(mut state2, ids2, .None, .None, .None)
+    ngo_flush(mut state2, mut t2)
+    let response = match t2.poll_to_app() { .Some(env) => env, .None => Envelope { version: 0u16, payload: .RequestSnapshot } }
+    assert response.payload is .CommandResponse { ok: true, .. }
+    assert apply_envelope(mut state2, move response)
+    assert state2.pending.len() == 1u64
+    assert state2.pending[0u64].response_received
+    assert !state2.pending[0u64].event_confirmed
+    ngo_pump(mut state2, mut t2)
+    assert state2.pending.len() == 0u64
+    assert state2.status_kind == .Success
+
+    // Gecko ordering emits group_created before membership updates.
+    let gecko = MockOptions { gecko_group_events: true, ..MockOptions.standard() }
+    let t3t = ngo_connected(gecko)
+    let state3 = ngo_state(mut t3t)
+    let ids3: Vec<str> = Vec.with_capacity<str>(1u64)
+    ids3.push("tab-3")
+    assert dispatch_create_tab_group(mut state3, ids3, .Some("Gecko"), .Some(.Green), .Some(false))
+    ngo_flush(mut state3, mut t3t)
+    let first = match t3t.poll_to_app() { .Some(env) => env, .None => Envelope { version: 0u16, payload: .RequestSnapshot } }
+    assert first.payload is .TabGroupCreated { .. }
+    assert apply_envelope(mut state3, move first)
+    assert state3.pending.len() == 1u64
+    ngo_pump(mut state3, mut t3t)
+    assert state3.pending.len() == 0u64
+    assert state3.status_kind == .Success
+}
+
+test "update group waits for final Gecko intermediate state and preserves unrelated fields" {
+    let options = MockOptions { gecko_group_events: true, ..MockOptions.standard() }
+    let t = ngo_connected(options)
+    let state = ngo_state(mut t)
+    ngo_make_work_group(mut state, mut t)
+    // Change all three fields; Gecko intermediate events must not confirm early.
+    assert dispatch_update_tab_group(
+        mut state,
+        "group-1",
+        .Some("Renamed"),
+        .Some(.Orange),
+        .Some(true),
+    )
+    assert state.pending.len() == 1u64
+    ngo_flush(mut state, mut t)
+    let first = match t.poll_to_app() { .Some(env) => env, .None => Envelope { version: 0u16, payload: .RequestSnapshot } }
+    match first.payload {
+        .TabGroupUpdated { group } => {
+            assert group.collapsed == .Some(true)
+            assert group.color == .Some(.Purple)
+            assert group.title == .Some("Work")
+        }
+        _ => assert false
+    }
+    assert apply_envelope(mut state, move first)
+    assert state.pending.len() == 1u64
+    assert !state.pending[0u64].event_confirmed
+    let second = match t.poll_to_app() { .Some(env) => env, .None => Envelope { version: 0u16, payload: .RequestSnapshot } }
+    match second.payload {
+        .TabGroupUpdated { group } => {
+            assert group.color == .Some(.Orange)
+            assert group.title == .Some("Work")
+        }
+        _ => assert false
+    }
+    assert apply_envelope(mut state, move second)
+    assert state.pending.len() == 1u64
+    assert !state.pending[0u64].event_confirmed
+    let third = match t.poll_to_app() { .Some(env) => env, .None => Envelope { version: 0u16, payload: .RequestSnapshot } }
+    assert third.payload is .TabGroupUpdated { .. }
+    assert apply_envelope(mut state, move third)
+    assert state.pending.len() == 1u64
+    assert state.pending[0u64].event_confirmed
+    assert !state.pending[0u64].response_received
+    let response = match t.poll_to_app() { .Some(env) => env, .None => Envelope { version: 0u16, payload: .RequestSnapshot } }
+    assert response.payload is .CommandResponse { ok: true, .. }
+    assert apply_envelope(mut state, move response)
+    assert state.pending.len() == 0u64
+    assert state.status_kind == .Success
+    assert state.status_message.contains("Updated group")
+    let group = state.native_groups[0u64]
+    assert group.title == .Some("Renamed")
+    assert group.color == .Some(.Orange)
+    assert group.collapsed == .Some(true)
+
+    // Updating only title preserves color and collapsed state.
+    assert dispatch_update_tab_group(mut state, "group-1", .Some("Only Title"), .None, .None)
+    ngo_run(mut state, mut t)
+    let group2 = state.native_groups[0u64]
+    assert group2.title == .Some("Only Title")
+    assert group2.color == .Some(.Orange)
+    assert group2.collapsed == .Some(true)
+}
+
+test "update group response before intermediate events still waits for final state" {
+    let options = MockOptions {
+        response_before_event: true
+        gecko_group_events: true
+        ..MockOptions.standard()
+    }
+    let t = ngo_connected(options)
+    let state = ngo_state(mut t)
+    ngo_make_work_group(mut state, mut t)
+    assert dispatch_update_tab_group(mut state, "group-1", .Some("Final"), .Some(.Red), .None)
+    ngo_flush(mut state, mut t)
+    let response = match t.poll_to_app() { .Some(env) => env, .None => Envelope { version: 0u16, payload: .RequestSnapshot } }
+    assert response.payload is .CommandResponse { ok: true, .. }
+    assert apply_envelope(mut state, move response)
+    assert state.pending.len() == 1u64
+    assert state.pending[0u64].response_received
+    assert !state.pending[0u64].event_confirmed
+    let intermediate = match t.poll_to_app() { .Some(env) => env, .None => Envelope { version: 0u16, payload: .RequestSnapshot } }
+    match intermediate.payload {
+        .TabGroupUpdated { group } => assert group.color == .Some(.Red) && group.title == .Some("Work")
+        _ => assert false
+    }
+    assert apply_envelope(mut state, move intermediate)
+    assert state.pending.len() == 1u64
+    assert !state.pending[0u64].event_confirmed
+    let final_event = match t.poll_to_app() { .Some(env) => env, .None => Envelope { version: 0u16, payload: .RequestSnapshot } }
+    assert apply_envelope(mut state, move final_event)
+    assert state.pending.len() == 0u64
+    assert state.status_kind == .Success
+    assert state.native_groups[0u64].title == .Some("Final")
+}
+
+test "group capabilities are independently gated" {
+    let caps = Capabilities.full()
+    caps.tab_group_create = false
+    let t = ngo_connected(MockOptions { capabilities: caps, ..MockOptions.standard() })
+    let state = ngo_state(mut t)
+    state.marked.push("tab-3")
+    let ids: Vec<str> = Vec.with_capacity<str>(1u64)
+    ids.push("tab-3")
+    assert dispatch_create_tab_group(mut state, ids, .None, .None, .None)
+    assert state.status_kind == .Error
+    assert state.status_message.contains("creating tab groups")
+    assert state.pending.len() == 0u64
+    assert state.outbound.len() == 0u64
+    assert state.marked == ["tab-3"]
+
+    let title_caps = Capabilities.full()
+    title_caps.tab_group_update_title = false
+    let t2 = ngo_connected(MockOptions { capabilities: title_caps, ..MockOptions.standard() })
+    let state2 = ngo_state(mut t2)
+    assert dispatch_create_tab_group(mut state2, ids, .Some("Title"), .None, .None)
+    assert state2.status_kind == .Error
+    assert state2.status_message.contains("naming tab groups")
+    assert state2.pending.len() == 0u64
+    assert dispatch_create_tab_group(mut state2, ids, .None, .None, .None)
+    ngo_run(mut state2, mut t2)
+    assert dispatch_update_tab_group(mut state2, "group-1", .Some("Nope"), .None, .None)
+    assert state2.status_kind == .Error
+    assert state2.pending.len() == 0u64
+    assert state2.native_groups[0u64].title == .Some("")
+
+    let color_caps = Capabilities.full()
+    color_caps.tab_group_update_color = false
+    let t3 = ngo_connected(MockOptions { capabilities: color_caps, ..MockOptions.standard() })
+    let state3 = ngo_state(mut t3)
+    assert dispatch_create_tab_group(mut state3, ids, .None, .None, .None)
+    ngo_run(mut state3, mut t3)
+    assert dispatch_update_tab_group(mut state3, "group-1", .None, .Some(.Red), .None)
+    assert state3.status_kind == .Error
+    assert state3.status_message.contains("changing tab group colors")
+    assert dispatch_update_tab_group(mut state3, "group-1", .Some("T"), .None, .None)
+    ngo_run(mut state3, mut t3)
+    assert state3.status_kind == .Success
+
+    let collapse_caps = Capabilities.full()
+    collapse_caps.tab_group_collapse = false
+    let t4 = ngo_connected(MockOptions { capabilities: collapse_caps, ..MockOptions.standard() })
+    let state4 = ngo_state(mut t4)
+    assert dispatch_create_tab_group(mut state4, ids, .None, .None, .None)
+    ngo_run(mut state4, mut t4)
+    assert dispatch_update_tab_group(mut state4, "group-1", .None, .None, .Some(true))
+    assert state4.status_kind == .Error
+    assert state4.status_message.contains("collapsing tab groups")
+    assert dispatch_update_tab_group(mut state4, "group-1", .None, .None, .Some(false))
+    ngo_run(mut state4, mut t4)
+    // Expand remains supported independently.
+    assert state4.status_kind == .Success
+
+    let expand_caps = Capabilities.full()
+    expand_caps.tab_group_expand = false
+    let t5 = ngo_connected(MockOptions { capabilities: expand_caps, ..MockOptions.standard() })
+    let state5 = ngo_state(mut t5)
+    assert dispatch_create_tab_group(mut state5, ids, .None, .None, .None)
+    ngo_run(mut state5, mut t5)
+    assert dispatch_update_tab_group(mut state5, "group-1", .None, .None, .Some(false))
+    assert state5.status_kind == .Error
+    assert state5.status_message.contains("expanding tab groups")
+
+    let no_remove_caps = Capabilities.full()
+    no_remove_caps.tab_group_remove = false
+    let t6 = ngo_connected(MockOptions { capabilities: no_remove_caps, ..MockOptions.standard() })
+    let state6 = ngo_state(mut t6)
+    assert dispatch_create_tab_group(mut state6, ids, .None, .None, .None)
+    ngo_run(mut state6, mut t6)
+    assert dispatch_remove_tab_group(mut state6, "group-1")
+    assert state6.status_kind == .Error
+    assert state6.status_message.contains("removing tab groups")
+
+    let no_add_caps = Capabilities.full()
+    no_add_caps.tab_group_add_tabs = false
+    let t7 = ngo_connected(MockOptions { capabilities: no_add_caps, ..MockOptions.standard() })
+    let state7 = ngo_state(mut t7)
+    assert dispatch_create_tab_group(mut state7, ids, .None, .None, .None)
+    ngo_run(mut state7, mut t7)
+    let add_ids: Vec<str> = Vec.with_capacity<str>(1u64)
+    add_ids.push("tab-5")
+    assert dispatch_add_tabs_to_group(mut state7, "group-1", add_ids)
+    assert state7.status_kind == .Error
+    assert state7.status_message.contains("adding tabs to groups")
+
+    let no_remove_tabs_caps = Capabilities.full()
+    no_remove_tabs_caps.tab_group_remove_tabs = false
+    let t8 = ngo_connected(MockOptions { capabilities: no_remove_tabs_caps, ..MockOptions.standard() })
+    let state8 = ngo_state(mut t8)
+    assert dispatch_create_tab_group(mut state8, ids, .None, .None, .None)
+    ngo_run(mut state8, mut t8)
+    assert dispatch_remove_tabs_from_group(mut state8, ids)
+    assert state8.status_kind == .Error
+    assert state8.status_message.contains("removing tabs from groups")
+
+    let no_membership_caps = Capabilities.full()
+    no_membership_caps.tab_group_membership = false
+    let t9 = ngo_connected(MockOptions { capabilities: no_membership_caps, ..MockOptions.standard() })
+    let state9 = ngo_state(mut t9)
+    assert dispatch_create_tab_group(mut state9, ids, .None, .None, .None)
+    assert state9.status_kind == .Error
+    assert state9.status_message.contains("membership")
+}
+
+test "add and remove tabs enforce same window and exact membership" {
+    let t = ngo_connected(MockOptions.standard())
+    let state = ngo_state(mut t)
+    ngo_make_work_group(mut state, mut t)
+    let add_ids: Vec<str> = Vec.with_capacity<str>(1u64)
+    add_ids.push("tab-5")
+    assert dispatch_add_tabs_to_group(mut state, "group-1", add_ids)
+    ngo_run(mut state, mut t)
+    assert state.status_kind == .Success
+    assert state.status_message.contains("Added tabs to group")
+    let t5 = match find_tab_index(state, "tab-5") { .Some(v) => v, .None => 0u64 }
+    assert state.tabs[t5].group_id == .Some("group-1")
+    assert native_group_member_count(state, MOCK_BROWSER_ID, "group-1") == 3u64
+
+    // Cross-window add is rejected without sending or moving tabs.
+    let outbound_before = state.outbound.len()
+    let cross_ids: Vec<str> = Vec.with_capacity<str>(1u64)
+    cross_ids.push("tab-9")
+    assert dispatch_add_tabs_to_group(mut state, "group-1", cross_ids)
+    assert state.status_kind == .Error
+    assert state.status_message.contains("another window")
+    assert state.outbound.len() == outbound_before
+    assert state.pending.len() == 0u64
+    let t9 = match find_tab_index(state, "tab-9") { .Some(v) => v, .None => 0u64 }
+    assert state.tabs[t9].group_id is .None
+
+    // Remove one tab: group remains with other members.
+    let remove_ids: Vec<str> = Vec.with_capacity<str>(1u64)
+    remove_ids.push("tab-3")
+    assert dispatch_remove_tabs_from_group(mut state, remove_ids)
+    ngo_run(mut state, mut t)
+    assert state.status_kind == .Success
+    assert state.status_message.contains("Removed tabs from group")
+    let t3 = match find_tab_index(state, "tab-3") { .Some(v) => v, .None => 0u64 }
+    assert state.tabs[t3].group_id is .None
+    assert state.native_groups.len() == 1u64
+    assert native_group_member_count(state, MOCK_BROWSER_ID, "group-1") == 2u64
+
+    // Remove remaining members: group is removed, tabs stay open.
+    let remaining: Vec<str> = Vec.with_capacity<str>(2u64)
+    remaining.push("tab-4")
+    remaining.push("tab-5")
+    assert dispatch_remove_tabs_from_group(mut state, remaining)
+    ngo_run(mut state, mut t)
+    assert state.status_kind == .Success
+    assert state.native_groups.len() == 0u64
+    assert state.tabs.len() == 12u64
+    let t4 = match find_tab_index(state, "tab-4") { .Some(v) => v, .None => 0u64 }
+    assert state.tabs[t4].group_id is .None
+
+    // All ungrouped selection is a clean no-op.
+    let ungrouped_ids: Vec<str> = Vec.with_capacity<str>(1u64)
+    ungrouped_ids.push("tab-4")
+    assert dispatch_remove_tabs_from_group(mut state, ungrouped_ids)
+    assert state.status_kind == .Info
+    assert state.pending.len() == 0u64
+    assert state.outbound.len() == 0u64
+}
+
+test "remove group keeps tabs open and handles all closed or partial closed members" {
+    let t = ngo_connected(MockOptions.standard())
+    let state = ngo_state(mut t)
+    ngo_make_work_group(mut state, mut t)
+    assert dispatch_remove_tab_group(mut state, "group-1")
+    ngo_run(mut state, mut t)
+    assert state.pending.len() == 0u64
+    assert state.status_kind == .Success
+    assert state.status_message.contains("Removed group")
+    assert state.native_groups.len() == 0u64
+    assert state.tabs.len() == 12u64
+    let t3 = match find_tab_index(state, "tab-3") { .Some(v) => v, .None => 0u64 }
+    let t4 = match find_tab_index(state, "tab-4") { .Some(v) => v, .None => 0u64 }
+    assert state.tabs[t3].group_id is .None
+    assert state.tabs[t4].group_id is .None
+
+    // All original members closed during removal: must fail, not report success.
+    let t2 = ngo_connected(MockOptions.standard())
+    let state2 = ngo_state(mut t2)
+    ngo_make_work_group(mut state2, mut t2)
+    assert dispatch_remove_tab_group(mut state2, "group-1")
+    ngo_flush(mut state2, mut t2)
+    let close3 = Envelope { version: PROTOCOL_VERSION, payload: .TabClosed { tab_id: "tab-3" } }
+    let close4 = Envelope { version: PROTOCOL_VERSION, payload: .TabClosed { tab_id: "tab-4" } }
+    assert apply_envelope(mut state2, move close3)
+    assert state2.pending.len() == 1u64
+    assert apply_envelope(mut state2, move close4)
+    assert state2.pending.len() == 0u64
+    assert state2.status_kind == .Error
+    assert state2.status_message.contains("closed")
+    ngo_pump(mut state2, mut t2)
+    assert state2.pending.len() == 0u64
+
+    // Partial closure reports warning/success honestly with closed count.
+    let t3t = ngo_connected(MockOptions.standard())
+    let state3 = ngo_state(mut t3t)
+    ngo_make_work_group(mut state3, mut t3t)
+    assert dispatch_remove_tab_group(mut state3, "group-1")
+    ngo_flush(mut state3, mut t3t)
+    let close_partial = Envelope { version: PROTOCOL_VERSION, payload: .TabClosed { tab_id: "tab-3" } }
+    assert apply_envelope(mut state3, move close_partial)
+    assert state3.pending.len() == 1u64
+    ngo_pump(mut state3, mut t3t)
+    assert state3.pending.len() == 0u64
+    assert state3.status_kind == .Warning
+    assert state3.status_message.contains("Removed group")
+    assert state3.status_message.contains("1 closed")
+    assert state3.tabs.len() == 11u64
+    let t4b = match find_tab_index(state3, "tab-4") { .Some(v) => v, .None => 0u64 }
+    assert state3.tabs[t4b].group_id is .None
+}
+
+test "group operations timeout disconnect stale ids wrong source and missing create id" {
+    let caps = Capabilities.full()
+    let state = ngt_state_single(caps)
+    let tabs: Vec<Tab> = Vec.with_capacity<Tab>(1u64)
+    tabs.push(ngt_tab("t1", "b1", "w1", 0u64, "One", .Some("g1")))
+    let groups: Vec<NativeTabGroup> = Vec.with_capacity<NativeTabGroup>(1u64)
+    groups.push(ngt_group("g1", "b1", "w1", "Work", .Blue, false))
+    assert ngt_snapshot_from(mut state, "b1", tabs, .Some(groups))
+    assert dispatch_update_tab_group_for_browser(mut state, "b1", "g1", .Some("New"), .None, .None)
+    assert state.pending.len() == 1u64
+    assert dispatch_update_tab_group_for_browser(mut state, "b1", "missing", .Some("New"), .None, .None)
+    assert state.status_kind == .Error
+    assert state.pending.len() == 1u64
+    // Timeout resolves pending and cleans tracker/pending state.
+    assert tick_operations(mut state, 6000u64)
+    assert state.pending.len() == 0u64
+    assert state.status_kind == .Error
+    assert state.status_message.contains("timed out")
+
+    // Disconnect fails only owning browser group operation.
+    let two = ngt_state_two(Capabilities.full(), Capabilities.full())
+    let tabs_a: Vec<Tab> = Vec.with_capacity<Tab>(1u64)
+    tabs_a.push(ngt_tab("a1", "b1", "w1", 0u64, "A", .Some("g1")))
+    let groups_a: Vec<NativeTabGroup> = Vec.with_capacity<NativeTabGroup>(1u64)
+    groups_a.push(ngt_group("g1", "b1", "w1", "A Group", .Blue, false))
+    assert ngt_snapshot_from(mut two, "b1", tabs_a, .Some(groups_a))
+    assert dispatch_update_tab_group_for_browser(mut two, "b1", "g1", .Some("Changed"), .None, .None)
+    assert two.pending.len() == 1u64
+    assert mark_adapter_disconnected_for(mut two, "b2")
+    assert two.pending.len() == 1u64
+    assert mark_adapter_disconnected_for(mut two, "b1")
+    assert two.pending.len() == 0u64
+    assert two.status_kind == .Error
+    assert two.outbound.len() == 0u64
+
+    // Wrong-source response/event cannot mutate another instance or confirm.
+    let three = ngt_state_two(Capabilities.full(), Capabilities.full())
+    let tabs3: Vec<Tab> = Vec.with_capacity<Tab>(1u64)
+    tabs3.push(ngt_tab("a1", "b1", "w1", 0u64, "A", .Some("g1")))
+    let groups3: Vec<NativeTabGroup> = Vec.with_capacity<NativeTabGroup>(1u64)
+    groups3.push(ngt_group("g1", "b1", "w1", "A Group", .Blue, false))
+    assert ngt_snapshot_from(mut three, "b1", tabs3, .Some(groups3))
+    assert dispatch_update_tab_group_for_browser(mut three, "b1", "g1", .Some("New"), .None, .None)
+    let request_id = state_request_id(three.outbound[0u64])
+    apply_command_response_with_group(
+        mut three,
+        "b2",
+        request_id,
+        true,
+        .None,
+        .None,
+        .None,
+        .None,
+    )
+    // Wrong source response is ignored so operation remains pending.
+    assert three.pending.len() == 1u64
+    // Wrong-source removal event leaves b1 metadata untouched.
+    assert !ngt_apply_group_removed(mut three, "b2", "g1")
+    assert find_native_group(three, "b1", "g1") is .Some(_)
+    // Wrong-source update is rejected.
+    let wrong = ngt_group("g1", "b1", "w1", "Bad", .Red, false)
+    assert !ngt_apply_group_updated(mut three, "b2", wrong)
+    match find_native_group(three, "b1", "g1") {
+        .Some(group) => assert group.title == .Some("A Group")
+        .None => assert false
+    }
+
+    // Create response without tab_group_id must not confirm; it times out.
+    let state4 = ngt_state_single(Capabilities.full())
+    let tabs4: Vec<Tab> = Vec.with_capacity<Tab>(2u64)
+    tabs4.push(ngt_tab("c1", "b1", "w1", 0u64, "C1", .None))
+    tabs4.push(ngt_tab("c2", "b1", "w1", 1u64, "C2", .None))
+    let empty_groups: Vec<NativeTabGroup> = Vec.with_capacity<NativeTabGroup>(0u64)
+    assert ngt_snapshot_from(mut state4, "b1", tabs4, .Some(empty_groups))
+    let create_ids: Vec<str> = Vec.with_capacity<str>(1u64)
+    create_ids.push("c1")
+    assert dispatch_create_tab_group(mut state4, create_ids, .None, .None, .None)
+    assert state4.outbound.len() == 1u64
+    let create_req = state_request_id(state4.outbound[0u64])
+    apply_command_response_with_group(mut state4, "b1", create_req, true, .None, .None, .None, .None)
+    // Even a matching created group/membership event cannot correlate without the response id.
+    let created_tabs: Vec<Tab> = Vec.with_capacity<Tab>(2u64)
+    created_tabs.push(ngt_tab("c1", "b1", "w1", 0u64, "C1", .Some("g1")))
+    created_tabs.push(ngt_tab("c2", "b1", "w1", 1u64, "C2", .None))
+    let created_groups: Vec<NativeTabGroup> = Vec.with_capacity<NativeTabGroup>(1u64)
+    created_groups.push(ngt_group("g1", "b1", "w1", "", .Blue, false))
+    let _ = apply_envelope_from(mut state4, "b1", Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabGroupCreated { group: created_groups[0u64].clone() }
+    })
+    let _ = ngt_apply_tab_updated(mut state4, "b1", created_tabs[0u64])
+    assert state4.pending.len() == 1u64
+    assert !state4.pending[0u64].event_confirmed
+    assert tick_operations(mut state4, 6000u64)
+    assert state4.pending.len() == 0u64
+    assert state4.status_kind == .Error
+}
+
+priv fn state_request_id(envelope: Envelope) -> u64 {
+    match envelope.request_id {
+        .Some(value) => value
+        .None => 0u64
+    }
+}
+
+test "group command stale responses and external removal fail pending cleanly" {
+    let t = ngo_connected(MockOptions.standard())
+    let state = ngo_state(mut t)
+    ngo_make_work_group(mut state, mut t)
+    // External removal while update is pending fails the update promptly.
+    assert dispatch_update_tab_group(mut state, "group-1", .Some("New"), .None, .None)
+    ngo_flush(mut state, mut t)
+    let removed = ngt_group("group-1", MOCK_BROWSER_ID, MOCK_WINDOW_PRIMARY, "Work", .Purple, false)
+    assert ng_ignore_native_group_removed(mut state, MOCK_BROWSER_ID, "group-1")
+    assert state.pending.len() == 0u64
+    assert state.status_kind == .Error
+    assert state.status_message.contains("no longer exists")
+    // Stale response after failure is ignored and cannot mutate state.
+    let stale = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .CommandResponse { ok: true, message: .None }
+        request_id: .Some(1u64)
+    }
+    let _ = apply_envelope(mut state, move stale)
+    assert state.pending.len() == 0u64
+    let _ = removed
+}
+
+priv fn ng_ignore_native_group_removed(
+    mut state: AppState,
+    browser_id: str,
+    group_id: str,
+) -> bool {
+    ngt_apply_group_removed(mut state, browser_id, group_id)
+}
+
+test "mixed browser and supported group operations stay instance isolated" {
+    let state = ngt_state_two(Capabilities.full(), Capabilities.full())
+    let group_a = ngt_group("g1", "b1", "w1", "A Group", .Blue, false)
+    let group_b = ngt_group("g1", "b2", "w2", "B Group", .Red, false)
+    let tabs_a: Vec<Tab> = Vec.with_capacity<Tab>(2u64)
+    tabs_a.push(ngt_tab("a1", "b1", "w1", 0u64, "A1", .Some("g1")))
+    tabs_a.push(ngt_tab("a2", "b1", "w1", 1u64, "A2", .None))
+    let tabs_b: Vec<Tab> = Vec.with_capacity<Tab>(2u64)
+    tabs_b.push(ngt_tab("b1t", "b2", "w2", 0u64, "B1", .Some("g1")))
+    tabs_b.push(ngt_tab("b2t", "b2", "w2", 1u64, "B2", .None))
+    let groups_a: Vec<NativeTabGroup> = Vec.with_capacity<NativeTabGroup>(1u64)
+    groups_a.push(group_a)
+    let groups_b: Vec<NativeTabGroup> = Vec.with_capacity<NativeTabGroup>(1u64)
+    groups_b.push(group_b)
+    assert ngt_snapshot_from(mut state, "b1", tabs_a, .Some(groups_a))
+    assert ngt_snapshot_from(mut state, "b2", tabs_b, .Some(groups_b))
+
+    // Add tab belonging to another browser instance is rejected.
+    let cross_browser: Vec<str> = Vec.with_capacity<str>(1u64)
+    cross_browser.push(tab_selection_ref(state, match find_tab_index_scoped(state, "b2", "b2t") { .Some(v) => v, .None => 0u64 }))
+    assert dispatch_add_tabs_to_group_for_browser(mut state, "b1", "g1", cross_browser)
+    assert state.status_kind == .Error
+    assert state.pending.len() == 0u64
+    // Remove tabs across browser instances is rejected in one operation.
+    let mixed_remove: Vec<str> = Vec.with_capacity<str>(2u64)
+    mixed_remove.push(tab_selection_ref(state, match find_tab_index_scoped(state, "b1", "a1") { .Some(v) => v, .None => 0u64 }))
+    mixed_remove.push(tab_selection_ref(state, match find_tab_index_scoped(state, "b2", "b1t") { .Some(v) => v, .None => 0u64 }))
+    assert dispatch_remove_tabs_from_group_for_browser(mut state, "", mixed_remove)
+    assert state.status_kind == .Error
+    assert state.pending.len() == 0u64
+
+    // Update on b2 does not confirm update on b1 with the same raw group id.
+    assert dispatch_update_tab_group_for_browser(mut state, "b1", "g1", .Some("A Updated"), .None, .None)
+    let request_id = state_request_id(state.outbound[0u64])
+    let updated_b = ngt_group("g1", "b2", "w2", "B Updated", .Red, false)
+    assert ngt_apply_group_updated(mut state, "b2", updated_b)
+    assert state.pending.len() == 1u64
+    match find_native_group(state, "b1", "g1") {
+        .Some(group) => assert group.title == .Some("A Group")
+        .None => assert false
+    }
+    match find_native_group(state, "b2", "g1") {
+        .Some(group) => assert group.title == .Some("B Updated")
+        .None => assert false
+    }
+    apply_command_response_with_group(mut state, "b1", request_id, true, .None, .None, .None, .None)
+    // Response alone does not confirm unmet authoritative state.
+    assert state.pending.len() == 1u64
+    let updated_a = ngt_group("g1", "b1", "w1", "A Updated", .Blue, false)
+    assert ngt_apply_group_updated(mut state, "b1", updated_a)
+    assert state.pending.len() == 0u64
+    assert state.status_kind == .Success
+}
+
+test "tab closure during pending create add remove-tabs fails promptly and preserves selection" {
+    let t = ngo_connected(MockOptions.standard())
+    let state = ngo_state(mut t)
+    state.marked.push("tab-3")
+    state.marked.push("tab-4")
+    let ids: Vec<str> = Vec.with_capacity<str>(1u64)
+    ids.push("tab-3")
+    assert dispatch_create_tab_group(mut state, ids, .None, .None, .None)
+    assert state.pending.len() == 1u64
+    ngo_flush(mut state, mut t)
+    let close = Envelope { version: PROTOCOL_VERSION, payload: .TabClosed { tab_id: "tab-3" } }
+    assert apply_envelope(mut state, move close)
+    assert state.pending.len() == 0u64
+    assert state.status_kind == .Error
+    assert state.status_message.contains("tab closed")
+    // The failed operation did not consume the unrelated surviving mark.
+    assert state.marked == ["tab-4"]
+    ngo_pump(mut state, mut t)
+    assert state.pending.len() == 0u64
+
+    // Pending add-tabs also fails cleanly if a requested tab closes.
+    let t2 = ngo_connected(MockOptions.standard())
+    let state2 = ngo_state(mut t2)
+    ngo_make_work_group(mut state2, mut t2)
+    let add_ids: Vec<str> = Vec.with_capacity<str>(1u64)
+    add_ids.push("tab-5")
+    assert dispatch_add_tabs_to_group(mut state2, "group-1", add_ids)
+    ngo_flush(mut state2, mut t2)
+    let close5 = Envelope { version: PROTOCOL_VERSION, payload: .TabClosed { tab_id: "tab-5" } }
+    assert apply_envelope(mut state2, move close5)
+    assert state2.pending.len() == 0u64
+    assert state2.status_kind == .Error
+    assert state2.status_message.contains("tab closed")
+
+    // Pending remove-tabs also fails cleanly if the requested tab closes.
+    let t3 = ngo_connected(MockOptions.standard())
+    let state3 = ngo_state(mut t3)
+    ngo_make_work_group(mut state3, mut t3)
+    let remove_ids: Vec<str> = Vec.with_capacity<str>(1u64)
+    remove_ids.push("tab-3")
+    assert dispatch_remove_tabs_from_group(mut state3, remove_ids)
+    ngo_flush(mut state3, mut t3)
+    let close3 = Envelope { version: PROTOCOL_VERSION, payload: .TabClosed { tab_id: "tab-3" } }
+    assert apply_envelope(mut state3, move close3)
+    assert state3.pending.len() == 0u64
+    assert state3.status_kind == .Error
+    assert state3.status_message.contains("tab closed")
+}
+
+test "snapshot removal fails pending group mutations and disconnect reconnect keeps or replaces metadata" {
+    let t = ngo_connected(MockOptions.standard())
+    let state = ngo_state(mut t)
+    ngo_make_work_group(mut state, mut t)
+    assert dispatch_update_tab_group(mut state, "group-1", .Some("New"), .None, .None)
+    // Snapshot with metadata present but group absent should not confirm; it
+    // authoritatively removes the group and fails the pending update.
+    let empty_groups: Vec<NativeTabGroup> = Vec.with_capacity<NativeTabGroup>(0u64)
+    let snapshot = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabSnapshot { tabs: state.tabs.clone(), groups: .Some(empty_groups) }
+    }
+    assert apply_envelope_from(mut state, MOCK_BROWSER_ID, move snapshot)
+    assert state.pending.len() == 0u64
+    assert state.status_kind == .Error
+    assert state.status_message.contains("no longer exists")
+    // Disconnect preserves last-known metadata, reconnect None preserves it.
+    let t2 = ngo_connected(MockOptions.standard())
+    let state2 = ngo_state(mut t2)
+    ngo_make_work_group(mut state2, mut t2)
+    assert apply_envelope_from(mut state2, MOCK_BROWSER_ID, Envelope {
+        version: PROTOCOL_VERSION
+        payload: .Disconnected { reason: .TransportClosed, detail: .None }
+    })
+    assert state2.native_groups.len() == 1u64
+    assert apply_envelope_from(mut state2, MOCK_BROWSER_ID, ngt_connected_envelope(MOCK_BROWSER_ID, MOCK_BROWSER_NAME, "chromium", Capabilities.full()))
+    assert state2.native_groups.len() == 1u64
+    assert apply_envelope_from(mut state2, MOCK_BROWSER_ID, Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabSnapshot { tabs: state2.tabs.clone(), groups: .None }
+    })
+    assert state2.native_groups.len() == 1u64
+}
+
+test "membership supported while metadata unavailable creates groups without fabricated metadata" {
+    let caps = Capabilities.full()
+    caps.tab_group_metadata = false
+    let t = ngo_connected(MockOptions { capabilities: caps, ..MockOptions.standard() })
+    let state = ngo_state(mut t)
+    let ids: Vec<str> = Vec.with_capacity<str>(1u64)
+    ids.push("tab-3")
+    assert dispatch_create_tab_group(mut state, ids, .None, .None, .None)
+    ngo_run(mut state, mut t)
+    assert state.status_kind == .Success
+    assert state.native_groups.len() == 0u64
+    let t3 = match find_tab_index(state, "tab-3") { .Some(v) => v, .None => 0u64 }
+    assert state.tabs[t3].group_id == .Some("group-1")
+    assert state.rows[t3].group_membership is .Grouped
+    assert state.rows[t3].group_search_text.len() == 0u64
+    state.query = "is:grouped"
+    rebuild_visible(mut state)
+    assert state.visible.len() == 1u64
+    state.query = "group:work"
+    rebuild_visible(mut state)
+    assert state.visible.len() == 0u64
+    state.query = ""
+    rebuild_visible(mut state)
+    // Metadata operations fail explicitly while membership-only add/ungroup work.
+    assert dispatch_update_tab_group(mut state, "group-1", .Some("Title"), .None, .None)
+    assert state.status_kind == .Error
+    assert state.status_message.contains("metadata")
+    assert dispatch_remove_tab_group(mut state, "group-1")
+    assert state.status_kind == .Error
+    assert state.status_message.contains("metadata")
+    let add_ids: Vec<str> = Vec.with_capacity<str>(1u64)
+    add_ids.push("tab-4")
+    assert dispatch_add_tabs_to_group(mut state, "group-1", add_ids)
+    ngo_run(mut state, mut t)
+    assert state.status_kind == .Success
+    let t4b = match find_tab_index(state, "tab-4") { .Some(v) => v, .None => 0u64 }
+    assert state.tabs[t4b].group_id == .Some("group-1")
+    let remove_ids: Vec<str> = Vec.with_capacity<str>(2u64)
+    remove_ids.push("tab-3")
+    remove_ids.push("tab-4")
+    assert dispatch_remove_tabs_from_group(mut state, remove_ids)
+    ngo_run(mut state, mut t)
+    assert state.status_kind == .Success
+    let t3b = match find_tab_index(state, "tab-3") { .Some(v) => v, .None => 0u64 }
+    assert state.tabs[t3b].group_id is .None
+    assert state.rows[t3b].group_membership is .Ungrouped
+    let t4c = match find_tab_index(state, "tab-4") { .Some(v) => v, .None => 0u64 }
+    assert state.tabs[t4c].group_id is .None
+}
+
+test "create group rejects cross-window selection without moving tabs" {
+    let t = ngo_connected(MockOptions.standard())
+    let state = ngo_state(mut t)
+    let ids: Vec<str> = Vec.with_capacity<str>(2u64)
+    ids.push("tab-3")
+    ids.push("tab-9")
+    assert dispatch_create_tab_group(mut state, ids, .None, .None, .None)
+    assert state.status_kind == .Error
+    assert state.status_message.contains("across windows")
+    assert state.pending.len() == 0u64
+    assert state.outbound.len() == 0u64
+    let t9 = match find_tab_index(state, "tab-9") { .Some(v) => v, .None => 0u64 }
+    assert state.tabs[t9].window_id == MOCK_WINDOW_SECONDARY
+    assert state.tabs[t9].group_id is .None
+}

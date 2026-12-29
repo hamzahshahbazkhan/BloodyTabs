@@ -48,6 +48,8 @@ Chromium tests remain local/manual checks as described later in this guide.
 | `tests/unit/move_picker_tests.blood` | Move picker presentation/navigation, destination refresh/fallback, skips, bulk lifecycle, disconnect and 5000-tab cases |
 | `tests/unit/stabilization_tests.blood` | Visual mode, discard/wake, layout and lifecycle regressions |
 | `tests/unit/reconciliation_tests.blood` | Replacement/out-of-order events, snapshots, restore confirmation |
+| `tests/unit/native_groups_tests.blood` | Native group identity, membership unknown/ungrouped/grouped, snapshot/metadata semantics, orphan/stale events, group search filters and cache invalidation |
+| `tests/unit/native_group_operations_tests.blood` | Group create/update/remove/add/remove-tabs pending lifecycle, Chromium/Gecko intermediate updates, capability gating, cross-window/browser rejection, timeouts/disconnect, closures and selection retention |
 | `tests/unit/snapshot_reconciliation_tests.blood` | Snapshot edge cases, replacement remapping and incremental event cache checks |
 | `tests/unit/stable_id_index_tests.blood` | Stable-ID index invariants, deterministic structural churn, selection cleanup and visual conversion |
 | `tests/unit/search_sort_optimization_tests.blood` | Search scoring/prepared-filter equivalence against reference, all sort-mode cache invalidation and active-search event relevance |
@@ -59,6 +61,7 @@ Chromium tests remain local/manual checks as described later in this guide.
 | `tests/protocol/protocol_tests.blood` | Protocol round-trips, validation, request tracker |
 | `tests/protocol/framing_tests.blood` | Native Messaging framing/limits |
 | `tests/mock/mock_adapter_tests.blood` | Deterministic mock transport/events/commands/metrics |
+| `tests/mock/native_group_mock_tests.blood` | Mock group lifecycle, event ordering/intermediate Gecko updates, capability failures, cross-window/stale IDs, external emitters and reconnect snapshots |
 
 Benchmarks live in `tests/bench/`:
 
@@ -80,6 +83,7 @@ blood test --release -k "snapshot and event" --show-output
 blood test --release -k "navigation latency" --show-output
 blood test --release -k "domain tree construction updates" --show-output
 blood test --release -k "multi browser snapshot event filter and tree latency" --show-output
+blood test --release -k "native group snapshot update membership and search latency" --show-output
 ```
 
 Interactive and IPC audit harnesses (measurement-only; built binary required):

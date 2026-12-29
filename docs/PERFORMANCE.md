@@ -1934,3 +1934,32 @@ state and keeps forwarding protocol frames bidirectionally.
   validated but dropped rather than buffered; the fresh snapshot triggered by
   `client_hello` is authoritative. Events after reconnect and during snapshot
   delivery continue through the normal protocol/correlation rules.
+
+
+## Milestone 12 Phase 2 native group measurements
+
+Measured with `blood test --release -k "native group snapshot update membership and search latency" --show-output`
+on the local Linux host (release build; representative run, individual
+sub-millisecond numbers vary with host scheduling). The benchmark applies full
+1,000-tab/50-group and 5,000-tab/500-group snapshots with grouped tabs, then
+measures unchanged snapshot reapply, ordinary group metadata updates,
+membership-only `tab_updated` changes, `group:10` search, and an existing
+flat-mode text query over the same rows.
+
+| Shape | Initial snapshot | Unchanged snapshot | Group metadata update | Membership-only update | Group filter search | Flat text search |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1,000 tabs / 50 groups | 1.80 ms | 0.42 ms | 13 µs | 2 µs | 38 µs | 0.28 ms |
+| 5,000 tabs / 500 groups | 9.80 ms | 3.10 ms | 35 µs | 5 µs | 0.18 ms | 1.17 ms |
+
+Comparison on the same host after Phase 2 changes:
+`snapshot and event reconciliation latency` at 1,000 tabs measured 227 µs
+snapshot reapply / 1 µs tab event (M9.5 baseline recorded 165 µs unchanged
+snapshot / 1,000 tabs, within normal host variance range for the flat path).
+`multi browser snapshot event filter and tree latency` measured 0.65 ms at
+1,000 tabs and 4.06 ms at 5,000 tabs for unchanged browser snapshots.
+
+Native group overhead is concentrated in initial snapshot row-group cache
+construction; metadata updates do not rebuild tab rows/visible state and remain
+tens of microseconds even at 5,000 tabs/500 groups. Group-filter search
+operates on cached row membership/search text without group-title rescans, and
+unchanged flat-mode paths retain existing behavior.

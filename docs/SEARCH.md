@@ -68,6 +68,9 @@ other using AND:
 | `is:discarded` (alias `is:sleeping`) | Discarded/sleeping tabs only |
 | `is:audible` | Audible tabs only |
 | `is:loading` | Loading tabs only |
+| `is:grouped` | Tabs with authoritative native group membership (`Tab.group_id` present) |
+| `is:ungrouped` | Tabs with authoritative ungrouped membership; unknown membership matches neither |
+| `group:<text>` | Available native group metadata (title substring, `untitled`, or color label) |
 | `domain:github.com` | Domain contains the given text |
 | `window:2` | Short window id or full window id matches |
 
@@ -81,7 +84,16 @@ is:discarded
 ghpr
 ```
 
-Unknown `is:` values and missing `domain:`/`window:` values produce an inline
+`group:` matches available native group metadata only: case-insensitive group
+title substring, `untitled` for a known empty title, and canonical color names
+(for example `group:purple`). Orphan membership or metadata-unavailable groups
+do not match; metadata is never fabricated. Unknown membership (an adapter that
+does not report group membership) matches neither `is:grouped` nor
+`is:ungrouped`. Group filters combine as AND terms with existing text, domain,
+window, status, and `is:` filters and preserve existing fuzzy scoring and sort
+tie-breaking.
+
+Unknown `is:` values and missing `domain:`/`window:`/`group:` values produce an inline
 `Invalid filter: ...` state with zero results instead of crashing or silently
 ignoring the filter. Tokens that do not start with a supported operator are
 plain fuzzy text (including URLs and punctuation such as `c++` or `std::vec`).

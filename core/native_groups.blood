@@ -1,0 +1,409 @@
+namespace bloodytabs
+
+/// Composite key for browser-scoped native group identity. Raw group IDs are
+/// never treated as globally unique.
+pub fn native_group_key(browser_id: str, group_id: str) -> str {
+    let key = browser_id.clone()
+    key.push("|")
+    key.push(group_id)
+    key
+}
+
+pub fn browser_supports_group_membership(state: AppState, browser_id: str) -> bool {
+    match browser_capabilities(state, browser_id) {
+        .Some(caps) => caps.tab_group_membership
+        .None => false
+    }
+}
+
+pub fn browser_supports_group_metadata(state: AppState, browser_id: str) -> bool {
+    match browser_capabilities(state, browser_id) {
+        .Some(caps) => caps.tab_group_metadata
+        .None => false
+    }
+}
+
+pub fn tab_group_membership(state: AppState, tab: Tab) -> TabGroupMembership {
+    if !browser_supports_group_membership(state, tab.browser_id) {
+        return .Unknown
+    }
+    match tab.group_id {
+        .Some(group_id) => if group_id.len() > 0u64 { .Grouped } else { .Unknown }
+        .None => .Ungrouped
+    }
+}
+
+pub fn group_color_label(color: TabGroupColor) -> str {
+    match color {
+        .Grey => "grey"
+        .Blue => "blue"
+        .Red => "red"
+        .Yellow => "yellow"
+        .Green => "green"
+        .Pink => "pink"
+        .Purple => "purple"
+        .Cyan => "cyan"
+        .Orange => "orange"
+    }
+}
+
+pub fn native_group_search_text(group: NativeTabGroup) -> str {
+    let text = ""
+    match group.title {
+        .Some(title) => if title.len() == 0u64 {
+            text.push("untitled")
+        } else {
+            text.push(std.text.lower(title))
+        }
+        .None => ()
+    }
+    match group.color {
+        .Some(color) => {
+            if text.len() > 0u64 {
+                text.push(" ")
+            }
+            text.push(group_color_label(color))
+        }
+        .None => ()
+    }
+    text
+}
+
+pub fn find_native_group_index(state: AppState, browser_id: str, group_id: str) -> Option<u64> {
+    if browser_id.len() == 0u64 || group_id.len() == 0u64 {
+        return .None
+    }
+    let key = native_group_key(browser_id, group_id)
+    match state.native_group_indices.lookup(key) {
+        .Some(index) => if index < state.native_groups.len()
+            && state.native_groups[index].browser_id == browser_id
+            && state.native_groups[index].id == group_id {
+            .Some(index)
+        } else {
+            .None
+        }
+        .None => .None
+    }
+}
+
+pub fn find_native_group(state: AppState, browser_id: str, group_id: str) -> Option<NativeTabGroup> {
+    match find_native_group_index(state, browser_id, group_id) {
+        .Some(index) => .Some(state.native_groups[index].clone())
+        .None => .None
+    }
+}
+
+pub fn tab_row_group_fields(state: AppState, tab: Tab) -> (TabGroupMembership, str) {
+    let membership = tab_group_membership(state, tab)
+    if !(membership is .Grouped) {
+        return (membership, "")
+    }
+    let group_id = match tab.group_id {
+        .Some(value) => value
+        .None => return (membership, "")
+    }
+    match find_native_group(state, tab.browser_id, group_id) {
+        .Some(group) => (membership, native_group_search_text(group))
+        .None => (membership, "")
+    }
+}
+
+pub fn refresh_row_group_fields(mut state: AppState, index: u64) {
+    if index >= state.tabs.len() || index >= state.rows.len() {
+        return
+    }
+    let fields = tab_row_group_fields(state, state.tabs[index])
+    state.rows[index].group_membership = fields.0
+    state.rows[index].group_search_text = fields.1
+}
+
+/// Refresh cached group search membership/metadata for rows referencing one
+/// group. Returns true when any row cache changed.
+pub fn refresh_rows_for_group(mut state: AppState, browser_id: str, group_id: str) -> bool {
+    let changed = false
+    for i in 0..state.tabs.len() {
+        let tab = state.tabs[i]
+        if tab.browser_id == browser_id {
+            let matches = match tab.group_id {
+                .Some(current) => current == group_id
+                .None => false
+            }
+            if matches && i < state.rows.len() {
+                let fields = tab_row_group_fields(state, tab)
+                if state.rows[i].group_membership != fields.0 || state.rows[i].group_search_text != fields.1 {
+                    state.rows[i].group_membership = fields.0
+                    state.rows[i].group_search_text = fields.1
+                    changed = true
+                }
+            }
+        }
+    }
+    changed
+}
+
+pub fn refresh_all_row_group_fields(mut state: AppState) {
+    for i in 0..state.tabs.len() {
+        refresh_row_group_fields(mut state, i)
+    }
+}
+
+pub fn rebuild_native_group_indices(mut state: AppState) {
+    state.native_group_indices.clear()
+    for i in 0..state.native_groups.len() {
+        let group = state.native_groups[i]
+        let key = native_group_key(group.browser_id, group.id)
+        state.native_group_indices.insert(key, i)
+    }
+}
+
+pub fn upsert_native_group(mut state: AppState, group: NativeTabGroup) -> bool {
+    let key = native_group_key(group.browser_id, group.id)
+    match find_native_group_index(state, group.browser_id, group.id) {
+        .Some(index) => {
+            if state.native_groups[index] == group {
+                return false
+            }
+            state.native_groups[index] = group.clone()
+            true
+        }
+        .None => {
+            let index = state.native_groups.len()
+            state.native_groups.push(group.clone())
+            state.native_group_indices.insert(key, index)
+            true
+        }
+    }
+}
+
+pub fn remove_native_group_record(mut state: AppState, browser_id: str, group_id: str) -> bool {
+    let index = match find_native_group_index(state, browser_id, group_id) {
+        .Some(value) => value
+        .None => return false
+    }
+    let _ = state.native_groups.remove(index) ?? NativeTabGroup {
+        id: ""
+        browser_id: ""
+        window_id: ""
+    }
+    rebuild_native_group_indices(mut state)
+    true
+}
+
+pub fn clear_native_groups_for_browser(mut state: AppState, browser_id: str) -> bool {
+    let before = state.native_groups.len()
+    let kept: Vec<NativeTabGroup> = Vec.with_capacity<NativeTabGroup>(before)
+    for group in state.native_groups {
+        if group.browser_id != browser_id {
+            kept.push(group.clone())
+        }
+    }
+    if kept.len() == before {
+        return false
+    }
+    state.native_groups = kept
+    rebuild_native_group_indices(mut state)
+    true
+}
+
+pub fn replace_native_groups_for_browser(
+    mut state: AppState,
+    browser_id: str,
+    groups: Vec<NativeTabGroup>,
+) -> bool {
+    let old: Vec<NativeTabGroup> = Vec.with_capacity<NativeTabGroup>(state.native_groups.len())
+    let incoming: Vec<NativeTabGroup> = Vec.with_capacity<NativeTabGroup>(groups.len())
+    for group in groups {
+        if group.browser_id == browser_id {
+            incoming.push(group.clone())
+        }
+    }
+    for group in state.native_groups {
+        if group.browser_id == browser_id {
+            old.push(group.clone())
+        }
+    }
+    if old == incoming {
+        return false
+    }
+    let next: Vec<NativeTabGroup> = Vec.with_capacity<NativeTabGroup>(state.native_groups.len() + incoming.len())
+    for group in state.native_groups {
+        if group.browser_id != browser_id {
+            next.push(group.clone())
+        }
+    }
+    for group in incoming {
+        next.push(group.clone())
+    }
+    state.native_groups = next
+    rebuild_native_group_indices(mut state)
+    true
+}
+
+pub fn replace_all_native_groups(mut state: AppState, groups: Vec<NativeTabGroup>) -> bool {
+    if state.native_groups == groups {
+        return false
+    }
+    state.native_groups = groups.clone()
+    rebuild_native_group_indices(mut state)
+    true
+}
+
+pub fn mark_native_group_removed_key(mut state: AppState, browser_id: str, group_id: str) {
+    if browser_id.len() > 0u64 && group_id.len() > 0u64 {
+        let key = native_group_key(browser_id, group_id)
+        if !state.removed_native_group_keys.contains(key) {
+            state.removed_native_group_keys.push(key)
+        }
+    }
+}
+
+pub fn clear_native_group_removed_key(mut state: AppState, browser_id: str, group_id: str) {
+    let key = native_group_key(browser_id, group_id)
+    let i = 0u64
+    while i < state.removed_native_group_keys.len() {
+        if state.removed_native_group_keys[i] == key {
+            let _ = state.removed_native_group_keys.remove(i) ?? ""
+        } else {
+            i += 1u64
+        }
+    }
+}
+
+pub fn is_native_group_removed_key(state: AppState, browser_id: str, group_id: str) -> bool {
+    state.removed_native_group_keys.contains(native_group_key(browser_id, group_id))
+}
+
+pub fn clear_native_group_removed_for_browser(mut state: AppState, browser_id: str) {
+    let prefix = browser_id.clone()
+    prefix.push("|")
+    let i = 0u64
+    while i < state.removed_native_group_keys.len() {
+        if state.removed_native_group_keys[i].starts_with(prefix) {
+            let _ = state.removed_native_group_keys.remove(i) ?? ""
+        } else {
+            i += 1u64
+        }
+    }
+}
+
+pub fn clear_all_native_group_state(mut state: AppState) {
+    state.native_groups.clear()
+    state.native_group_indices.clear()
+    state.removed_native_group_keys.clear()
+}
+
+priv fn native_group_member_window(state: AppState, browser_id: str, group_id: str) -> Option<str> {
+    for tab in state.tabs {
+        if tab.browser_id == browser_id && tab.group_id == .Some(group_id.clone()) {
+            return .Some(tab.window_id.clone())
+        }
+    }
+    .None
+}
+
+priv fn native_group_member_ids(state: AppState, browser_id: str, group_id: str) -> Vec<str> {
+    let ids: Vec<str> = Vec.with_capacity<str>(4u64)
+    for tab in state.tabs {
+        if tab.browser_id == browser_id {
+            match tab.group_id {
+                .Some(current) => if current == group_id {
+                    ids.push(tab.id.clone())
+                }
+                .None => ()
+            }
+        }
+    }
+    ids
+}
+
+priv fn native_group_member_count(state: AppState, browser_id: str, group_id: str) -> u64 {
+    let count = 0u64
+    for tab in state.tabs {
+        if tab.browser_id == browser_id {
+            match tab.group_id {
+                .Some(current) => if current == group_id {
+                    count += 1u64
+                }
+                .None => ()
+            }
+        }
+    }
+    count
+}
+
+pub fn native_group_list_contains(
+    groups: Vec<NativeTabGroup>,
+    browser_id: str,
+    group_id: str,
+) -> bool {
+    for group in groups {
+        if group.browser_id == browser_id && group.id == group_id {
+            return true
+        }
+    }
+    false
+}
+
+pub fn unique_native_group_owner(state: AppState, group_id: str) -> Option<str> {
+    let owner = ""
+    let matches = 0u64
+    for group in state.native_groups {
+        if group.id == group_id {
+            owner = group.browser_id.clone()
+            matches += 1u64
+        }
+    }
+    if matches == 0u64 {
+        for tab in state.tabs {
+            if tab.group_id == .Some(group_id.clone()) {
+                if matches == 0u64 {
+                    owner = tab.browser_id.clone()
+                    matches = 1u64
+                } else if owner != tab.browser_id {
+                    matches = 2u64
+                    break
+                }
+            }
+        }
+    }
+    if matches == 1u64 {
+        .Some(owner)
+    } else {
+        .None
+    }
+}
+
+priv fn resolve_native_group_owner(state: AppState, browser_id: str, group_id: str) -> Option<str> {
+    if group_id.len() == 0u64 {
+        return .None
+    }
+    if browser_id.len() > 0u64 {
+        return .Some(browser_id.clone())
+    }
+    let owner = ""
+    let matches = 0u64
+    for group in state.native_groups {
+        if group.id == group_id {
+            owner = group.browser_id.clone()
+            matches += 1u64
+        }
+    }
+    if matches == 0u64 {
+        for tab in state.tabs {
+            if tab.group_id == .Some(group_id.clone()) {
+                if matches == 0u64 {
+                    owner = tab.browser_id.clone()
+                    matches = 1u64
+                } else if owner != tab.browser_id {
+                    matches = 2u64
+                    break
+                }
+            }
+        }
+    }
+    if matches == 1u64 {
+        .Some(owner)
+    } else {
+        .None
+    }
+}

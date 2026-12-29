@@ -1740,7 +1740,7 @@ actual browser-specific differences rather than assuming identical APIs.
 
 # Milestone 12 — Native Browser Tab Groups
 
-**Status: PLANNED**
+**Status: IN PROGRESS (Phase 1 protocol contracts and Phase 2 core/mock complete; Phase 3 adapters and Phase 4 Native Groups TUI pending)**
 
 ### Objective
 
@@ -1761,6 +1761,13 @@ them distinct from BloodyTabs' virtual Domain Tree (Milestone 10).
   confirmations and aggregate partial-failure reporting.
 - Extend protocol/mock adapter minimally and compatibly; add capability flags
   and real Chromium tests (and Firefox/Zen where supported by their adapters).
+
+### Progress
+
+- [x] Phase 1 protocol/domain contracts (`NativeTabGroup`, palette, `Tab.group_id`, capability flags, group events/commands/errors, strict Blood + JS validation).
+- [x] Phase 2 core/mock: browser-scoped state and reconciliation, pending group operations, capability gating, deterministic mock Chromium/Gecko behavior, group search filters, tests/benchmarks/docs. Real adapters still report group capabilities false.
+- [ ] Phase 3 real Chromium/Firefox/Zen adapter group API/detection/integration.
+- [ ] Phase 4 Native Groups TUI.
 
 ### Completion criteria
 

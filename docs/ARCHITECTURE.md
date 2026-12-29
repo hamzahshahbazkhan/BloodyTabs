@@ -337,3 +337,43 @@ specifics stay in adapters.
 - Zen default window-sync/workspace behavior is explicitly experimental and
   documented in `docs/ZEN.md`; mixed cross-browser move/reorder skips tabs from
   another instance rather than pretending a window destination is shared.
+
+
+## Milestone 12 Native Tab Groups (Phase 2 core implemented)
+
+`domain/tab.blood` adds `NativeTabGroup`, `TabGroupColor`, and optional
+`Tab.group_id`; `protocol/protocol.blood` carries group metadata in snapshots,
+three group lifecycle events, five group commands, `command_response.tab_group_id`,
+`StaleGroupId`/optional `ProtocolError.group_id`, and ten independent group
+capability flags. Phase 1 added these strict v1 contracts.
+
+Phase 2 adds `core/native_groups.blood` and integrates groups into `AppState`:
+
+- `state.native_groups` plus a composite `(browser_id, group_id)` index and
+  removed-key tombstones; `Tab.group_id` remains the sole membership authority.
+- Derived row/search caches (`TabRow.group_membership`,
+  `group_search_text`) refreshed incrementally on membership or relevant group
+  metadata changes; no second mutable member list is stored.
+- Snapshot reconciliation scoped to the owning browser instance. `groups:
+  Some(list)` replaces that instance's metadata, `groups: None` preserves known
+  metadata, and legacy untargeted snapshots retain full-replacement behavior.
+- Event reconciliation for create/update/remove events and tab membership
+  updates, handling Chromium/Gecko event orderings, intermediate updates,
+  duplicates, stale updates, wrong-instance events, orphans, and disconnect/
+  reconnect.
+- `core/operations.blood` pending kinds for all five commands with response/
+  event confirmation, capability prerequisites, mixed-instance/cross-window
+  rejection, timeout/disconnect cleanup, selection retry semantics, and
+  remove-group closure reporting.
+- `core/search.blood` adds `is:grouped`, `is:ungrouped`, and `group:<text>`
+  filters with cached plan/query relevance and no change to existing operators
+  or scoring.
+- `adapters/mock/adapter.blood` simulates groups, membership, snapshots/events,
+  deterministic Chromium/Gecko event styles, intermediate updates, failures,
+  capabilities, duplicate raw IDs across transports, external changes, and
+  disconnect/reconnect. Real adapters still report group capabilities false;
+  Phase 3 implements browser API calls and detection. Phase 4 implements the
+  Native Groups TUI.
+
+See `docs/NATIVE_GROUPS.md`, `docs/SEARCH.md`, `docs/PROTOCOL.md`, and
+`docs/PERFORMANCE.md`.

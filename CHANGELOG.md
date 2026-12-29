@@ -11,6 +11,21 @@ No tagged releases have been published yet. The application package is currently
 
 ### Added
 
+- Milestone 12 Phase 2 core native tab groups: browser-instance-scoped
+  `NativeTabGroup` state/index with derived `Tab.group_id` membership semantics
+  (unknown vs ungrouped explicitly separated); scoped snapshot reconciliation
+  preserving metadata when unavailable and honoring explicit empty metadata;
+  group create/update/remove events with Chromium/Gecko ordering, intermediate
+  Gecko updates, duplicates, stale/orphan/wrong-instance handling and
+  disconnect/reconnect; pending operations for all five group commands with
+  capability prerequisites, response/event authoritative confirmation,
+  cross-browser/cross-window rejection, timeout/disconnect cleanup, removal
+  without closing tabs and partial-closure reporting; deterministic mock group
+  lifecycle, failure injection, external emitters, Gecko/Chromium ordering and
+  capability-masked snapshots; `is:grouped`, `is:ungrouped` and `group:<text>`
+  search filters with cached row metadata and query invalidation. Added native
+  group unit/mock/benchmark suites and docs; real adapters still report group
+  capabilities false until Phase 3 and the Native Groups TUI remains Phase 4.
 - Milestone 12 Phase 1 native tab group protocol contracts: `NativeTabGroup`,
   strict `TabGroupColor` palette, optional `Tab.group_id`, optional
   `tab_snapshot.groups` distinguishing absent/empty/populated metadata,

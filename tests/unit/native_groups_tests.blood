@@ -1,0 +1,425 @@
+namespace bloodytabs
+
+priv fn ngt_tab(
+    id: str,
+    browser_id: str,
+    window_id: str,
+    index: u64,
+    title: str,
+    group_id: Option<str>,
+) -> Tab {
+    Tab {
+        id: id.clone()
+        browser_id: browser_id.clone()
+        window_id: window_id.clone()
+        index: .Some(index)
+        title: .Some(title.clone())
+        url: .Some("https://example.test/${id}")
+        domain: .Some("example.test")
+        active: .Some(index == 0u64)
+        pinned: .Some(false)
+        discarded: .Some(false)
+        audible: .Some(false)
+        loading: .Some(false)
+        group_id: group_id.clone()
+    }
+}
+
+priv fn ngt_group(
+    id: str,
+    browser_id: str,
+    window_id: str,
+    title: str,
+    color: TabGroupColor,
+    collapsed: bool,
+) -> NativeTabGroup {
+    NativeTabGroup {
+        id: id.clone()
+        browser_id: browser_id.clone()
+        window_id: window_id.clone()
+        title: .Some(title.clone())
+        color: .Some(color)
+        collapsed: .Some(collapsed)
+    }
+}
+
+priv fn ngt_connected_envelope(browser_id: str, name: str, family: str, caps: Capabilities) -> Envelope {
+    Envelope {
+        version: PROTOCOL_VERSION
+        payload: .BrowserConnected {
+            browser_id: browser_id.clone()
+            browser_name: name.clone()
+            adapter_name: "ng-test-adapter"
+            browser_family: .Some(family.clone())
+            capabilities: caps
+        }
+    }
+}
+
+priv fn ngt_state_single(caps: Capabilities) -> AppState {
+    let state = AppState.new()
+    let _ = apply_envelope_from(mut state, "b1", ngt_connected_envelope("b1", "Browser One", "chromium", caps))
+    state
+}
+
+priv fn ngt_state_two(caps_a: Capabilities, caps_b: Capabilities) -> AppState {
+    let state = AppState.new()
+    let _ = apply_envelope_from(mut state, "b1", ngt_connected_envelope("b1", "Browser One", "chromium", caps_a))
+    let _ = apply_envelope_from(mut state, "b2", ngt_connected_envelope("b2", "Browser Two", "firefox", caps_b))
+    state
+}
+
+priv fn ngt_snapshot_from(
+    mut state: AppState,
+    browser_id: str,
+    tabs: Vec<Tab>,
+    groups: Option<Vec<NativeTabGroup>>,
+) -> bool {
+    apply_envelope_from(mut state, browser_id, Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabSnapshot { tabs: tabs.clone(), groups: groups.clone() }
+    })
+}
+
+priv fn ngt_apply_group_created(mut state: AppState, source: str, group: NativeTabGroup) -> bool {
+    apply_envelope_from(mut state, source, Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabGroupCreated { group: group.clone() }
+    })
+}
+
+priv fn ngt_apply_group_updated(mut state: AppState, source: str, group: NativeTabGroup) -> bool {
+    apply_envelope_from(mut state, source, Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabGroupUpdated { group: group.clone() }
+    })
+}
+
+priv fn ngt_apply_group_removed(mut state: AppState, source: str, group_id: str) -> bool {
+    apply_envelope_from(mut state, source, Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabGroupRemoved { group_id: group_id.clone() }
+    })
+}
+
+priv fn ngt_apply_tab_updated(mut state: AppState, source: str, tab: Tab) -> bool {
+    apply_envelope_from(mut state, source, Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabUpdated { tab: tab.clone() }
+    })
+}
+
+test "native group identity is browser scoped and membership is derived" {
+    let state = ngt_state_two(Capabilities.full(), Capabilities.full())
+    let group_a = ngt_group("group-1", "b1", "w1", "Work A", .Blue, false)
+    let group_b = ngt_group("group-1", "b2", "w2", "Work B", .Purple, true)
+    let tabs_a: Vec<Tab> = Vec.with_capacity<Tab>(2u64)
+    tabs_a.push(ngt_tab("a1", "b1", "w1", 0u64, "A One", .Some("group-1")))
+    tabs_a.push(ngt_tab("a2", "b1", "w1", 1u64, "A Two", .None))
+    let tabs_b: Vec<Tab> = Vec.with_capacity<Tab>(2u64)
+    tabs_b.push(ngt_tab("b1-tab", "b2", "w2", 0u64, "B One", .Some("group-1")))
+    tabs_b.push(ngt_tab("b2-tab", "b2", "w2", 1u64, "B Two", .None))
+    let groups_a: Vec<NativeTabGroup> = Vec.with_capacity<NativeTabGroup>(1u64)
+    groups_a.push(group_a)
+    let groups_b: Vec<NativeTabGroup> = Vec.with_capacity<NativeTabGroup>(1u64)
+    groups_b.push(group_b.clone())
+    assert ngt_snapshot_from(mut state, "b1", tabs_a, .Some(groups_a))
+    assert ngt_snapshot_from(mut state, "b2", tabs_b, .Some(groups_b))
+    assert state.native_groups.len() == 2u64
+    let idx_a = match find_native_group_index(state, "b1", "group-1") { .Some(v) => v, .None => 99u64 }
+    let idx_b = match find_native_group_index(state, "b2", "group-1") { .Some(v) => v, .None => 99u64 }
+    assert idx_a != idx_b
+    let found_a = match find_native_group(state, "b1", "group-1") { .Some(v) => v, .None => group_b.clone() }
+    let found_b = match find_native_group(state, "b2", "group-1") { .Some(v) => v, .None => group_b.clone() }
+    assert found_a.title == .Some("Work A")
+    assert found_a.window_id == "w1"
+    assert found_b.title == .Some("Work B")
+    assert found_b.window_id == "w2"
+    let a1 = match find_tab_index_scoped(state, "b1", "a1") { .Some(v) => v, .None => 0u64 }
+    let b1 = match find_tab_index_scoped(state, "b2", "b1-tab") { .Some(v) => v, .None => 0u64 }
+    assert tab_group_membership(state, state.tabs[a1]) is .Grouped
+    assert tab_group_membership(state, state.tabs[b1]) is .Grouped
+    assert state.rows[a1].group_search_text.contains("work a")
+    assert state.rows[b1].group_search_text.contains("work b")
+    assert native_group_member_count(state, "b1", "group-1") == 1u64
+    assert native_group_member_count(state, "b2", "group-1") == 1u64
+}
+
+test "membership unknown ungrouped and metadata unavailable semantics" {
+    let missing_caps = Capabilities.full()
+    missing_caps.tab_group_membership = false
+    let state = ngt_state_single(missing_caps)
+    let tabs: Vec<Tab> = Vec.with_capacity<Tab>(1u64)
+    tabs.push(ngt_tab("t1", "b1", "w1", 0u64, "Unknown Tab", .None))
+    let groups: Vec<NativeTabGroup> = Vec.with_capacity<NativeTabGroup>(0u64)
+    assert ngt_snapshot_from(mut state, "b1", tabs, .Some(groups))
+    // Membership not supported: missing group_id is not interpreted as ungrouped.
+    assert tab_group_membership(state, state.tabs[0u64]) is .Unknown
+    state.query = "is:ungrouped"
+    rebuild_visible(mut state)
+    assert state.visible.len() == 0u64
+    state.query = "is:grouped"
+    rebuild_visible(mut state)
+    assert state.visible.len() == 0u64
+
+    let full = Capabilities.full()
+    let full_state = ngt_state_two(full, full)
+    let group = ngt_group("g1", "b1", "w1", "Work", .Blue, false)
+    let group_tabs: Vec<Tab> = Vec.with_capacity<Tab>(2u64)
+    group_tabs.push(ngt_tab("g-tab", "b1", "w1", 0u64, "Grouped", .Some("g1")))
+    group_tabs.push(ngt_tab("u-tab", "b1", "w1", 1u64, "Ungrouped", .None))
+    let group_list: Vec<NativeTabGroup> = Vec.with_capacity<NativeTabGroup>(1u64)
+    group_list.push(group)
+    assert ngt_snapshot_from(mut full_state, "b1", group_tabs, .Some(group_list))
+    assert tab_group_membership(full_state, full_state.tabs[0u64]) is .Grouped
+    assert tab_group_membership(full_state, full_state.tabs[1u64]) is .Ungrouped
+    // Other browser instance has its own membership support/no tabs.
+    full_state.query = "is:grouped"
+    rebuild_visible(mut full_state)
+    assert full_state.visible.len() == 1u64
+    full_state.query = "is:ungrouped"
+    rebuild_visible(mut full_state)
+    assert full_state.visible.len() == 1u64
+}
+
+test "snapshot group replacement is scoped preserves unavailable metadata and distinguishes empty" {
+    let state = ngt_state_two(Capabilities.full(), Capabilities.full())
+    let ga = ngt_group("group-1", "b1", "w1", "Alpha", .Red, false)
+    let gb = ngt_group("group-1", "b2", "w2", "Beta", .Green, true)
+    let tabs_a: Vec<Tab> = Vec.with_capacity<Tab>(1u64)
+    tabs_a.push(ngt_tab("a1", "b1", "w1", 0u64, "A", .Some("group-1")))
+    let tabs_b: Vec<Tab> = Vec.with_capacity<Tab>(1u64)
+    tabs_b.push(ngt_tab("b1", "b2", "w2", 0u64, "B", .Some("group-1")))
+    let list_a: Vec<NativeTabGroup> = Vec.with_capacity<NativeTabGroup>(1u64)
+    list_a.push(ga.clone())
+    let list_b: Vec<NativeTabGroup> = Vec.with_capacity<NativeTabGroup>(1u64)
+    list_b.push(gb.clone())
+    assert ngt_snapshot_from(mut state, "b1", tabs_a, .Some(list_a))
+    assert ngt_snapshot_from(mut state, "b2", tabs_b, .Some(list_b))
+    // Unavailable metadata (None) must not erase known metadata.
+    assert ngt_snapshot_from(mut state, "b1", tabs_a, .None)
+    assert find_native_group(state, "b1", "group-1") is .Some(_)
+    assert find_native_group(state, "b2", "group-1") is .Some(_)
+    // Explicit empty list authoritatively clears only that instance's metadata.
+    let empty: Vec<NativeTabGroup> = Vec.with_capacity<NativeTabGroup>(0u64)
+    assert ngt_snapshot_from(mut state, "b2", tabs_b, .Some(empty))
+    assert find_native_group(state, "b1", "group-1") is .Some(_)
+    assert find_native_group(state, "b2", "group-1") is .None
+    let a_idx = match find_tab_index_scoped(state, "b1", "a1") { .Some(v) => v, .None => 0u64 }
+    let b_idx = match find_tab_index_scoped(state, "b2", "b1") { .Some(v) => v, .None => 0u64 }
+    // Membership remains derived from tabs even when group metadata is gone.
+    assert state.rows[a_idx].group_search_text.contains("alpha")
+    assert state.rows[b_idx].group_membership is .Grouped
+    assert state.rows[b_idx].group_search_text.len() == 0u64
+}
+
+test "orphan membership metadata events ordering duplicates stale updates and removal" {
+    let state = ngt_state_single(Capabilities.full())
+    let tabs: Vec<Tab> = Vec.with_capacity<Tab>(2u64)
+    tabs.push(ngt_tab("t1", "b1", "w1", 0u64, "One", .Some("g1")))
+    tabs.push(ngt_tab("t2", "b1", "w1", 1u64, "Two", .Some("g1")))
+    let empty: Vec<NativeTabGroup> = Vec.with_capacity<NativeTabGroup>(0u64)
+    assert ngt_snapshot_from(mut state, "b1", tabs, .Some(empty))
+    // Membership references unknown group metadata without inventing metadata.
+    assert state.tabs.len() == 2u64
+    assert state.native_groups.len() == 0u64
+    assert state.rows[0u64].group_membership is .Grouped
+    assert state.rows[0u64].group_search_text.len() == 0u64
+    // Created after membership updates populates the group and row cache.
+    let group = ngt_group("g1", "b1", "w1", "Work", .Blue, false)
+    assert ngt_apply_group_created(mut state, "b1", group)
+    assert state.native_groups.len() == 1u64
+    assert state.rows[0u64].group_search_text.contains("work")
+    // Duplicate created/update events are idempotent.
+    assert ngt_apply_group_created(mut state, "b1", group)
+    assert ngt_apply_group_updated(mut state, "b1", group)
+    assert state.native_groups.len() == 1u64
+    // Group window change is recorded.
+    let moved = ngt_group("g1", "b1", "w2", "Work", .Blue, false)
+    assert ngt_apply_group_updated(mut state, "b1", moved)
+    match find_native_group(state, "b1", "g1") {
+        .Some(value) => assert value.window_id == "w2"
+        .None => assert false
+    }
+    // Wrong instance event is rejected.
+    let wrong = ngt_group("g1", "b2", "w2", "Wrong", .Red, false)
+    assert !ngt_apply_group_created(mut state, "b1", wrong)
+    assert state.native_groups.len() == 1u64
+    // Removal clears metadata but not authoritative tab membership.
+    assert ngt_apply_group_removed(mut state, "b1", "g1")
+    assert state.native_groups.len() == 0u64
+    assert state.rows[0u64].group_membership is .Grouped
+    assert state.rows[0u64].group_search_text.len() == 0u64
+    // Duplicate removal is idempotent; stale update after removal cannot resurrect.
+    assert ngt_apply_group_removed(mut state, "b1", "g1")
+    assert !ngt_apply_group_updated(mut state, "b1", moved)
+    assert state.native_groups.len() == 0u64
+    // Tab membership update after removal clears grouped state via Gecko ordering.
+    let updated = ngt_tab("t1", "b1", "w1", 0u64, "One", .None)
+    assert ngt_apply_tab_updated(mut state, "b1", updated)
+    let t1 = match find_tab_index_scoped(state, "b1", "t1") { .Some(v) => v, .None => 0u64 }
+    assert state.rows[t1].group_membership is .Ungrouped
+    assert state.rows[t1].group_search_text.len() == 0u64
+}
+
+test "group snapshot preserves metadata when only tab grouping changes and groups unavailable" {
+    let state = ngt_state_single(Capabilities.full())
+    let group = ngt_group("g1", "b1", "w1", "Keep", .Cyan, false)
+    let tabs: Vec<Tab> = Vec.with_capacity<Tab>(1u64)
+    tabs.push(ngt_tab("t1", "b1", "w1", 0u64, "One", .Some("g1")))
+    let groups: Vec<NativeTabGroup> = Vec.with_capacity<NativeTabGroup>(1u64)
+    groups.push(group)
+    assert ngt_snapshot_from(mut state, "b1", tabs, .Some(groups))
+    // Snapshot with groups None and tab now ungrouped: metadata remains cached.
+    let tabs2: Vec<Tab> = Vec.with_capacity<Tab>(1u64)
+    tabs2.push(ngt_tab("t1", "b1", "w1", 0u64, "One", .None))
+    assert ngt_snapshot_from(mut state, "b1", tabs2, .None)
+    assert find_native_group(state, "b1", "g1") is .Some(_)
+    assert state.rows[0u64].group_membership is .Ungrouped
+    assert state.rows[0u64].group_search_text.len() == 0u64
+}
+
+test "group query filters are AND terms and only match confirmed membership and metadata" {
+    let state = ngt_state_single(Capabilities.full())
+    let group = ngt_group("g1", "b1", "w1", "Work Docs", .Purple, false)
+    let untitled = NativeTabGroup {
+        id: "g2"
+        browser_id: "b1"
+        window_id: "w1"
+        title: .Some("")
+        color: .Some(.Orange)
+        collapsed: .Some(false)
+    }
+    let tabs: Vec<Tab> = Vec.with_capacity<Tab>(5u64)
+    tabs.push(ngt_tab("t1", "b1", "w1", 0u64, "Alpha", .Some("g1")))
+    tabs.push(ngt_tab("t2", "b1", "w1", 1u64, "Beta", .None))
+    tabs.push(ngt_tab("t3", "b1", "w1", 2u64, "Gamma", .Some("g2")))
+    tabs.push(ngt_tab("t4", "b1", "w1", 3u64, "Orphan", .Some("missing")))
+    let groups: Vec<NativeTabGroup> = Vec.with_capacity<NativeTabGroup>(2u64)
+    groups.push(group)
+    groups.push(untitled)
+    assert ngt_snapshot_from(mut state, "b1", tabs, .Some(groups))
+
+    state.query = "is:grouped"
+    rebuild_visible(mut state)
+    assert state.visible.len() == 3u64
+    state.query = "is:ungrouped"
+    rebuild_visible(mut state)
+    assert state.visible.len() == 1u64
+    assert state.visible[0u64] == 1u64
+    state.query = "group:work"
+    rebuild_visible(mut state)
+    assert state.visible.len() == 1u64
+    assert state.visible[0u64] == 0u64
+    state.query = "group:purple"
+    rebuild_visible(mut state)
+    assert state.visible.len() == 1u64
+    assert state.visible[0u64] == 0u64
+    state.query = "group:untitled"
+    rebuild_visible(mut state)
+    assert state.visible.len() == 1u64
+    assert state.visible[0u64] == 2u64
+    state.query = "is:grouped group:work alpha"
+    rebuild_visible(mut state)
+    assert state.visible.len() == 1u64
+    state.query = "is:ungrouped group:work"
+    rebuild_visible(mut state)
+    assert state.visible.len() == 0u64
+    // Orphan membership has no metadata and must not match group: filters.
+    state.query = "group:missing"
+    rebuild_visible(mut state)
+    assert state.visible.len() == 0u64
+    state.query = ""
+    rebuild_visible(mut state)
+    assert state.visible.len() == 4u64
+
+    // Membership/title changes update cached rows and active group query results.
+    state.query = "is:grouped"
+    rebuild_visible(mut state)
+    assert state.visible.len() == 3u64
+    let updated = ngt_tab("t1", "b1", "w1", 0u64, "Alpha", .None)
+    assert ngt_apply_tab_updated(mut state, "b1", updated)
+    assert state.visible.len() == 2u64
+    state.query = "group:work"
+    rebuild_visible(mut state)
+    assert state.visible.len() == 0u64
+    let retitled = ngt_group("g1", "b1", "w1", "Renamed", .Purple, false)
+    assert ngt_apply_group_updated(mut state, "b1", retitled)
+    // t1 is ungrouped now, so retitling g1 doesn't show it; regroup it and verify cache.
+    let regrouped = ngt_tab("t1", "b1", "w1", 0u64, "Alpha", .Some("g1"))
+    assert ngt_apply_tab_updated(mut state, "b1", regrouped)
+    state.query = "group:renamed"
+    rebuild_visible(mut state)
+    assert state.visible.len() == 1u64
+    state.query = "group:"
+    rebuild_visible(mut state)
+    assert state.search_error.contains("group: requires a value")
+}
+
+test "legacy untargeted snapshot group metadata replaces and preserves as specified" {
+    let state = AppState.new()
+    state.connected = true
+    state.connection_label = "connected"
+    state.browser_id = MOCK_BROWSER_ID
+    state.browser_label = MOCK_BROWSER_NAME
+    state.adapter_label = MOCK_ADAPTER_NAME
+    state.capabilities = .Some(Capabilities.full())
+    let tabs: Vec<Tab> = Vec.with_capacity<Tab>(1u64)
+    tabs.push(ngt_tab("t1", MOCK_BROWSER_ID, "window-1", 0u64, "One", .Some("g1")))
+    let groups: Vec<NativeTabGroup> = Vec.with_capacity<NativeTabGroup>(1u64)
+    groups.push(ngt_group("g1", MOCK_BROWSER_ID, "window-1", "Legacy", .Blue, false))
+    let snapshot = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabSnapshot { tabs, groups: .Some(groups) }
+    }
+    assert apply_envelope(mut state, move snapshot)
+    assert state.native_groups.len() == 1u64
+    let tabs_none: Vec<Tab> = Vec.with_capacity<Tab>(1u64)
+    tabs_none.push(ngt_tab("t1", MOCK_BROWSER_ID, "window-1", 0u64, "One", .Some("g1")))
+    assert apply_envelope(mut state, Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabSnapshot { tabs: tabs_none, groups: .None }
+    })
+    assert state.native_groups.len() == 1u64
+    let empty: Vec<NativeTabGroup> = Vec.with_capacity<NativeTabGroup>(0u64)
+    assert apply_envelope(mut state, Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabSnapshot { tabs: state.tabs.clone(), groups: .Some(empty) }
+    })
+    assert state.native_groups.len() == 0u64
+}
+
+test "mixed membership availability search never interprets unknown as ungrouped" {
+    let caps_no_membership = Capabilities.full()
+    caps_no_membership.tab_group_membership = false
+    let state = ngt_state_two(Capabilities.full(), caps_no_membership)
+    let tabs_a: Vec<Tab> = Vec.with_capacity<Tab>(2u64)
+    tabs_a.push(ngt_tab("a1", "b1", "w1", 0u64, "A1", .Some("g1")))
+    tabs_a.push(ngt_tab("a2", "b1", "w1", 1u64, "A2", .None))
+    let groups_a: Vec<NativeTabGroup> = Vec.with_capacity<NativeTabGroup>(1u64)
+    groups_a.push(ngt_group("g1", "b1", "w1", "Work", .Blue, false))
+    assert ngt_snapshot_from(mut state, "b1", tabs_a, .Some(groups_a))
+    let tabs_b: Vec<Tab> = Vec.with_capacity<Tab>(1u64)
+    tabs_b.push(ngt_tab("b1t", "b2", "w2", 0u64, "B1", .None))
+    let groups_b: Vec<NativeTabGroup> = Vec.with_capacity<NativeTabGroup>(0u64)
+    assert ngt_snapshot_from(mut state, "b2", tabs_b, .Some(groups_b))
+    state.query = "is:grouped"
+    rebuild_visible(mut state)
+    assert state.visible.len() == 1u64
+    state.query = "is:ungrouped"
+    rebuild_visible(mut state)
+    assert state.visible.len() == 1u64
+    match find_tab_index_scoped(state, "b1", "a2") {
+        .Some(index) => assert state.visible[0u64] == index
+        .None => assert false
+    }
+    state.query = "group:work"
+    rebuild_visible(mut state)
+    assert state.visible.len() == 1u64
+    match find_tab_index_scoped(state, "b1", "a1") {
+        .Some(index) => assert state.visible[0u64] == index
+        .None => assert false
+    }
+    state.query = ""
+    rebuild_visible(mut state)
+}

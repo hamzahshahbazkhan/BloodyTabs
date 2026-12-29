@@ -10,6 +10,8 @@ pub struct MockOptions {
     pub response_before_event: bool
     pub fail_commands: bool
     pub fail_tab_ids: Vec<str>
+    pub fail_group_ids: Vec<str>
+    pub gecko_group_events: bool
     pub metrics_delay_ms: u64
     pub metrics_interval_ms: u64
     pub metrics_missing: bool
@@ -28,6 +30,8 @@ pub fn MockOptions.standard() -> MockOptions {
         response_before_event: false
         fail_commands: false
         fail_tab_ids: Vec.with_capacity<str>(0u64)
+        fail_group_ids: Vec.with_capacity<str>(0u64)
+        gecko_group_events: false
         metrics_delay_ms: 0u64
         metrics_interval_ms: 2000u64
         metrics_missing: false
@@ -54,6 +58,8 @@ pub struct MockTransport {
     pub response_before_event: bool
     pub fail_commands: bool
     pub fail_tab_ids: Vec<str>
+    pub fail_group_ids: Vec<str>
+    pub gecko_group_events: bool
     pub now_ms: u64
     pub focused_window: Option<str>
     pub metrics_delay_ms: u64
@@ -65,10 +71,12 @@ pub struct MockTransport {
     pub next_metrics_ms: u64
     pub metrics_sample_index: u64
     priv tabs: Vec<Tab>
+    priv groups: Vec<NativeTabGroup>
     priv closed_tabs: Vec<Tab>
     priv queue: Vec<QueuedMessage>
     priv next_sequence: u64
     priv next_window_id: u64
+    priv next_group_id: u64
 }
 
 pub fn MockTransport.new(options: MockOptions) -> MockTransport {
@@ -87,6 +95,8 @@ pub fn MockTransport.new(options: MockOptions) -> MockTransport {
         response_before_event: options.response_before_event
         fail_commands: options.fail_commands
         fail_tab_ids: options.fail_tab_ids.clone()
+        fail_group_ids: options.fail_group_ids.clone()
+        gecko_group_events: options.gecko_group_events
         now_ms: 0u64
         focused_window: .None
         metrics_delay_ms: options.metrics_delay_ms
@@ -98,10 +108,12 @@ pub fn MockTransport.new(options: MockOptions) -> MockTransport {
         next_metrics_ms: 0u64
         metrics_sample_index: 0u64
         tabs
+        groups: Vec.with_capacity<NativeTabGroup>(8u64)
         closed_tabs: Vec.with_capacity(8u64)
         queue: Vec.with_capacity(32u64)
         next_sequence: 1u64
         next_window_id: 3u64
+        next_group_id: 1u64
     }
 }
 
@@ -156,6 +168,60 @@ priv fn MockTransport.find_tab(t: MockTransport, tab_id: str) -> Option<u64> {
     .None
 }
 
+priv fn MockTransport.find_group_index(t: MockTransport, group_id: str) -> Option<u64> {
+    for i in 0..t.groups.len() {
+        if t.groups[i].id == group_id {
+            return .Some(i)
+        }
+    }
+    .None
+}
+
+priv fn MockTransport.member_indices(t: MockTransport, group_id: str) -> Vec<u64> {
+    let indices: Vec<u64> = Vec.with_capacity<u64>(4u64)
+    for i in 0..t.tabs.len() {
+        if t.tabs[i].group_id == .Some(group_id.clone()) {
+            indices.push(i)
+        }
+    }
+    indices
+}
+
+priv fn MockTransport.export_tab(t: MockTransport, tab: Tab) -> Tab {
+    let exported = tab.clone()
+    if !t.capabilities.tab_group_membership {
+        exported.group_id = .None
+    }
+    exported
+}
+
+priv fn MockTransport.export_tabs(t: MockTransport) -> Vec<Tab> {
+    let exported: Vec<Tab> = Vec.with_capacity<Tab>(t.tabs.len())
+    for tab in t.tabs {
+        exported.push(t.export_tab(tab))
+    }
+    exported
+}
+
+priv fn MockTransport.export_groups(t: MockTransport) -> Option<Vec<NativeTabGroup>> {
+    if t.capabilities.tab_group_metadata {
+        .Some(t.groups.clone())
+    } else {
+        .None
+    }
+}
+
+priv fn MockTransport.snapshot_payload(t: MockTransport) -> MessagePayload {
+    .TabSnapshot {
+        tabs: t.export_tabs()
+        groups: t.export_groups()
+    }
+}
+
+priv fn MockTransport.group_events_enabled(t: MockTransport) -> bool {
+    t.capabilities.tab_group_metadata
+}
+
 priv fn empty_envelope() -> Envelope {
     Envelope {
         version: PROTOCOL_VERSION
@@ -186,16 +252,22 @@ priv fn queue_event(mut t: MockTransport, move payload: MessagePayload) {
     queue_message(mut t, move payload, .None, .None, 0u64)
 }
 
-priv fn command_succeeds_with_restore(
+priv fn command_succeeds_full(
     mut t: MockTransport,
     move events: Vec<MessagePayload>,
     request_id: Option<u64>,
     restored: Option<RestoreResult>,
+    tab_group_id: Option<str>,
 ) {
     if t.response_before_event {
         queue_message(
             mut t,
-            .CommandResponse { ok: true, message: .None, restored: restored.clone() },
+            .CommandResponse {
+                ok: true
+                message: .None
+                restored: restored.clone()
+                tab_group_id: tab_group_id.clone()
+            },
             request_id,
             .None,
             t.response_delay_ms,
@@ -209,12 +281,26 @@ priv fn command_succeeds_with_restore(
         }
         queue_message(
             mut t,
-            .CommandResponse { ok: true, message: .None, restored: restored.clone() },
+            .CommandResponse {
+                ok: true
+                message: .None
+                restored: restored.clone()
+                tab_group_id: tab_group_id.clone()
+            },
             request_id,
             .None,
             t.response_delay_ms,
         )
     }
+}
+
+priv fn command_succeeds_with_restore(
+    mut t: MockTransport,
+    move events: Vec<MessagePayload>,
+    request_id: Option<u64>,
+    restored: Option<RestoreResult>,
+) {
+    command_succeeds_full(mut t, move events, request_id, restored, .None)
 }
 
 priv fn command_succeeds(
@@ -340,7 +426,8 @@ pub fn MockTransport.connect(mut t: MockTransport) -> bool {
         adapter_name: t.adapter_name.clone()
         capabilities: t.capabilities
     })
-    queue_event(mut t, .TabSnapshot { tabs: t.tabs.clone() })
+    let snapshot = t.snapshot_payload()
+    queue_event(mut t, move snapshot)
     true
 }
 
@@ -359,14 +446,20 @@ priv fn MockTransport.disconnect(mut t: MockTransport, reason: DisconnectReason,
     true
 }
 
-priv fn error_response(
+priv fn error_response_full(
     mut t: MockTransport,
     request_id: Option<u64>,
     code: ErrorCode,
     message: str,
     tab_id: Option<str>,
+    group_id: Option<str>,
 ) {
-    let error = ProtocolError { code, message: message.clone(), tab_id: tab_id.clone() }
+    let error = ProtocolError {
+        code
+        message: message.clone()
+        tab_id: tab_id.clone()
+        group_id: group_id.clone()
+    }
     queue_message(
         mut t,
         .CommandResponse { ok: false, message: .None },
@@ -374,6 +467,16 @@ priv fn error_response(
         .Some(error),
         t.response_delay_ms,
     )
+}
+
+priv fn error_response(
+    mut t: MockTransport,
+    request_id: Option<u64>,
+    code: ErrorCode,
+    message: str,
+    tab_id: Option<str>,
+) {
+    error_response_full(mut t, request_id, code, message, tab_id, .None)
 }
 
 pub fn MockTransport.send_from_app(mut t: MockTransport, move envelope: Envelope) -> Result<(), ProtocolError> {
@@ -399,9 +502,10 @@ pub fn MockTransport.send_from_app(mut t: MockTransport, move envelope: Envelope
             .Ok(())
         }
         .RequestSnapshot => {
+            let snapshot = t.snapshot_payload()
             queue_message(
                 mut t,
-                .TabSnapshot { tabs: t.tabs.clone() },
+                move snapshot,
                 request_id,
                 .None,
                 t.response_delay_ms,
@@ -879,6 +983,416 @@ pub fn MockTransport.send_from_app(mut t: MockTransport, move envelope: Envelope
                 .Ok(())
             }
         }
+        .CreateTabGroup { tab_ids, title, color, collapsed } => {
+            if t.fail_commands {
+                error_response(mut t, request_id, .CommandFailed, "simulated command failure", .None)
+                return .Ok(())
+            }
+            for tab_id in tab_ids {
+                if t.fail_tab_ids.contains(tab_id) {
+                    error_response(mut t, request_id, .CommandFailed, "simulated command failure", .Some(tab_id.clone()))
+                    return .Ok(())
+                }
+            }
+            if !t.capabilities.tab_group_create {
+                error_response(mut t, request_id, .UnsupportedCapability, "tab_group_create is not supported", .None)
+                return .Ok(())
+            }
+            if !t.capabilities.tab_group_membership {
+                error_response(mut t, request_id, .UnsupportedCapability, "tab group membership reporting is not supported", .None)
+                return .Ok(())
+            }
+            if title.is_some() || color.is_some() || collapsed.is_some() {
+                if !t.capabilities.tab_group_metadata {
+                    error_response(mut t, request_id, .UnsupportedCapability, "tab_group_metadata is not supported", .None)
+                    return .Ok(())
+                }
+            }
+            if title.is_some() && !t.capabilities.tab_group_update_title {
+                error_response(mut t, request_id, .UnsupportedCapability, "tab_group_update_title is not supported", .None)
+                return .Ok(())
+            }
+            if color.is_some() && !t.capabilities.tab_group_update_color {
+                error_response(mut t, request_id, .UnsupportedCapability, "tab_group_update_color is not supported", .None)
+                return .Ok(())
+            }
+            match collapsed {
+                .Some(true) => if !t.capabilities.tab_group_collapse {
+                    error_response(mut t, request_id, .UnsupportedCapability, "tab_group_collapse is not supported", .None)
+                    return .Ok(())
+                }
+                .Some(false) => if !t.capabilities.tab_group_expand {
+                    error_response(mut t, request_id, .UnsupportedCapability, "tab_group_expand is not supported", .None)
+                    return .Ok(())
+                }
+                .None => ()
+            }
+            let member_indices: Vec<u64> = Vec.with_capacity<u64>(tab_ids.len())
+            let target_window = ""
+            for tab_id in tab_ids {
+                let index = match t.find_tab(tab_id) {
+                    .Some(value) => value
+                    .None => {
+                        error_response(mut t, request_id, .StaleTabId, "tab no longer exists", .Some(tab_id.clone()))
+                        return .Ok(())
+                    }
+                }
+                if target_window.len() == 0u64 {
+                    target_window = t.tabs[index].window_id.clone()
+                } else if t.tabs[index].window_id != target_window {
+                    error_response(mut t, request_id, .CommandFailed, "cannot group tabs across windows", .Some(tab_id.clone()))
+                    return .Ok(())
+                }
+                if !member_indices.contains(index) {
+                    member_indices.push(index)
+                }
+            }
+            if member_indices.len() == 0u64 {
+                error_response(mut t, request_id, .CommandFailed, "tab_ids must not be empty", .None)
+                return .Ok(())
+            }
+            let group_id = "group-"
+            std.text.push_u64(mut group_id, t.next_group_id)
+            t.next_group_id += 1u64
+            let group_title = match title {
+                .Some(value) => value.clone()
+                .None => ""
+            }
+            let group_color: TabGroupColor = match color {
+                .Some(value) => value
+                .None => .Blue
+            }
+            let group_collapsed = match collapsed {
+                .Some(value) => value
+                .None => false
+            }
+            let group = NativeTabGroup {
+                id: group_id.clone()
+                browser_id: t.browser_id.clone()
+                window_id: target_window.clone()
+                title: .Some(group_title)
+                color: .Some(group_color)
+                collapsed: .Some(group_collapsed)
+            }
+            let old_group_ids: Vec<str> = Vec.with_capacity<str>(2u64)
+            for index in member_indices {
+                match t.tabs[index].group_id {
+                    .Some(old_group) => if old_group != group_id && !old_group_ids.contains(old_group) {
+                        old_group_ids.push(old_group.clone())
+                    }
+                    .None => ()
+                }
+                t.tabs[index].group_id = .Some(group_id.clone())
+            }
+            t.groups.push(group.clone())
+            let removed_group_ids: Vec<str> = Vec.with_capacity<str>(old_group_ids.len())
+            for old_group in old_group_ids {
+                if t.member_indices(old_group).len() == 0u64 {
+                    match t.find_group_index(old_group) {
+                        .Some(index) => {
+                            let _ = t.groups.remove(index) ?? NativeTabGroup {
+                                id: ""
+                                browser_id: ""
+                                window_id: ""
+                            }
+                        }
+                        .None => ()
+                    }
+                    removed_group_ids.push(old_group.clone())
+                }
+            }
+            let events: Vec<MessagePayload> = Vec.with_capacity<MessagePayload>(member_indices.len() + 1u64 + removed_group_ids.len())
+            if t.gecko_group_events {
+                if t.capabilities.tab_group_metadata {
+                    events.push(.TabGroupCreated { group: group.clone() })
+                }
+                for index in member_indices {
+                    events.push(.TabUpdated { tab: t.export_tab(t.tabs[index]) })
+                }
+            } else {
+                for index in member_indices {
+                    events.push(.TabUpdated { tab: t.export_tab(t.tabs[index]) })
+                }
+                if t.capabilities.tab_group_metadata {
+                    events.push(.TabGroupCreated { group: group.clone() })
+                }
+            }
+            if t.capabilities.tab_group_metadata {
+                for removed in removed_group_ids {
+                    events.push(.TabGroupRemoved { group_id: removed.clone() })
+                }
+            }
+            command_succeeds_full(mut t, move events, request_id, .None, .Some(group_id))
+            .Ok(())
+        }
+        .UpdateTabGroup { group_id, title, color, collapsed } => {
+            if t.fail_commands || t.fail_group_ids.contains(group_id) {
+                error_response_full(mut t, request_id, .CommandFailed, "simulated command failure", .None, .Some(group_id.clone()))
+                return .Ok(())
+            }
+            if !t.capabilities.tab_group_metadata {
+                error_response_full(mut t, request_id, .UnsupportedCapability, "tab_group_metadata is not supported", .None, .Some(group_id.clone()))
+                return .Ok(())
+            }
+            if title.is_some() && !t.capabilities.tab_group_update_title {
+                error_response_full(mut t, request_id, .UnsupportedCapability, "tab_group_update_title is not supported", .None, .Some(group_id.clone()))
+                return .Ok(())
+            }
+            if color.is_some() && !t.capabilities.tab_group_update_color {
+                error_response_full(mut t, request_id, .UnsupportedCapability, "tab_group_update_color is not supported", .None, .Some(group_id.clone()))
+                return .Ok(())
+            }
+            match collapsed {
+                .Some(true) => if !t.capabilities.tab_group_collapse {
+                    error_response_full(mut t, request_id, .UnsupportedCapability, "tab_group_collapse is not supported", .None, .Some(group_id.clone()))
+                    return .Ok(())
+                }
+                .Some(false) => if !t.capabilities.tab_group_expand {
+                    error_response_full(mut t, request_id, .UnsupportedCapability, "tab_group_expand is not supported", .None, .Some(group_id.clone()))
+                    return .Ok(())
+                }
+                .None => ()
+            }
+            let group_index = match t.find_group_index(group_id) {
+                .Some(index) => index
+                .None => {
+                    error_response_full(mut t, request_id, .StaleGroupId, "group no longer exists", .None, .Some(group_id.clone()))
+                    return .Ok(())
+                }
+            }
+            let events: Vec<MessagePayload> = Vec.with_capacity<MessagePayload>(3u64)
+            if t.gecko_group_events {
+                let current = t.groups[group_index].clone()
+                match collapsed {
+                    .Some(value) => if current.collapsed != .Some(value) {
+                        current.collapsed = .Some(value)
+                        events.push(.TabGroupUpdated { group: current.clone() })
+                    }
+                    .None => ()
+                }
+                match color {
+                    .Some(value) => if current.color != .Some(value) {
+                        current.color = .Some(value)
+                        events.push(.TabGroupUpdated { group: current.clone() })
+                    }
+                    .None => ()
+                }
+                match title {
+                    .Some(value) => if current.title != .Some(value.clone()) {
+                        current.title = .Some(value.clone())
+                        events.push(.TabGroupUpdated { group: current.clone() })
+                    }
+                    .None => ()
+                }
+                t.groups[group_index] = current
+            } else {
+                let current = t.groups[group_index].clone()
+                match title {
+                    .Some(value) => current.title = .Some(value.clone())
+                    .None => ()
+                }
+                match color {
+                    .Some(value) => current.color = .Some(value)
+                    .None => ()
+                }
+                match collapsed {
+                    .Some(value) => current.collapsed = .Some(value)
+                    .None => ()
+                }
+                t.groups[group_index] = current.clone()
+                events.push(.TabGroupUpdated { group: current })
+            }
+            command_succeeds_full(mut t, move events, request_id, .None, .None)
+            .Ok(())
+        }
+        .RemoveTabGroup { group_id } => {
+            if t.fail_commands || t.fail_group_ids.contains(group_id) {
+                error_response_full(mut t, request_id, .CommandFailed, "simulated command failure", .None, .Some(group_id.clone()))
+                return .Ok(())
+            }
+            if !t.capabilities.tab_group_remove {
+                error_response_full(mut t, request_id, .UnsupportedCapability, "tab_group_remove is not supported", .None, .Some(group_id.clone()))
+                return .Ok(())
+            }
+            if !t.capabilities.tab_group_metadata || !t.capabilities.tab_group_membership {
+                error_response_full(mut t, request_id, .UnsupportedCapability, "tab group metadata/membership is not supported", .None, .Some(group_id.clone()))
+                return .Ok(())
+            }
+            let group_index = match t.find_group_index(group_id) {
+                .Some(index) => index
+                .None => {
+                    error_response_full(mut t, request_id, .StaleGroupId, "group no longer exists", .None, .Some(group_id.clone()))
+                    return .Ok(())
+                }
+            }
+            let members = t.member_indices(group_id)
+            let events: Vec<MessagePayload> = Vec.with_capacity<MessagePayload>(members.len() + 1u64)
+            for index in members {
+                t.tabs[index].group_id = .None
+                events.push(.TabUpdated { tab: t.export_tab(t.tabs[index]) })
+            }
+            let _ = t.groups.remove(group_index) ?? NativeTabGroup {
+                id: ""
+                browser_id: ""
+                window_id: ""
+            }
+            events.push(.TabGroupRemoved { group_id: group_id.clone() })
+            command_succeeds_full(mut t, move events, request_id, .None, .None)
+            .Ok(())
+        }
+        .AddTabsToGroup { group_id, tab_ids } => {
+            if t.fail_commands || t.fail_group_ids.contains(group_id) {
+                error_response_full(mut t, request_id, .CommandFailed, "simulated command failure", .None, .Some(group_id.clone()))
+                return .Ok(())
+            }
+            for tab_id in tab_ids {
+                if t.fail_tab_ids.contains(tab_id) {
+                    error_response_full(mut t, request_id, .CommandFailed, "simulated command failure", .Some(tab_id.clone()), .Some(group_id.clone()))
+                    return .Ok(())
+                }
+            }
+            if !t.capabilities.tab_group_add_tabs || !t.capabilities.tab_group_membership {
+                error_response_full(mut t, request_id, .UnsupportedCapability, "tab_group_add_tabs is not supported", .None, .Some(group_id.clone()))
+                return .Ok(())
+            }
+            let group_index = match t.find_group_index(group_id) {
+                .Some(index) => index
+                .None => {
+                    error_response_full(mut t, request_id, .StaleGroupId, "group no longer exists", .None, .Some(group_id.clone()))
+                    return .Ok(())
+                }
+            }
+            let group_window = t.groups[group_index].window_id.clone()
+            let member_indices: Vec<u64> = Vec.with_capacity<u64>(tab_ids.len())
+            for tab_id in tab_ids {
+                let index = match t.find_tab(tab_id) {
+                    .Some(value) => value
+                    .None => {
+                        error_response_full(mut t, request_id, .StaleTabId, "tab no longer exists", .Some(tab_id.clone()), .Some(group_id.clone()))
+                        return .Ok(())
+                    }
+                }
+                if t.tabs[index].window_id != group_window {
+                    error_response_full(mut t, request_id, .CommandFailed, "cannot add tabs from another window", .Some(tab_id.clone()), .Some(group_id.clone()))
+                    return .Ok(())
+                }
+                if !member_indices.contains(index) {
+                    member_indices.push(index)
+                }
+            }
+            if member_indices.len() == 0u64 {
+                error_response_full(mut t, request_id, .CommandFailed, "tab_ids must not be empty", .None, .Some(group_id.clone()))
+                return .Ok(())
+            }
+            let events: Vec<MessagePayload> = Vec.with_capacity<MessagePayload>(member_indices.len() + 1u64)
+            let old_group_ids: Vec<str> = Vec.with_capacity<str>(2u64)
+            for index in member_indices {
+                let already = t.tabs[index].group_id == .Some(group_id.clone())
+                if !already {
+                    match t.tabs[index].group_id {
+                        .Some(old_group) => if !old_group_ids.contains(old_group) {
+                            old_group_ids.push(old_group.clone())
+                        }
+                        .None => ()
+                    }
+                    t.tabs[index].group_id = .Some(group_id.clone())
+                    events.push(.TabUpdated { tab: t.export_tab(t.tabs[index]) })
+                }
+            }
+            let removed_group_ids: Vec<str> = Vec.with_capacity<str>(old_group_ids.len())
+            for old_group in old_group_ids {
+                if old_group != group_id && t.member_indices(old_group).len() == 0u64 {
+                    match t.find_group_index(old_group) {
+                        .Some(index) => {
+                            let _ = t.groups.remove(index) ?? NativeTabGroup {
+                                id: ""
+                                browser_id: ""
+                                window_id: ""
+                            }
+                        }
+                        .None => ()
+                    }
+                    removed_group_ids.push(old_group.clone())
+                }
+            }
+            if t.capabilities.tab_group_metadata {
+                for removed in removed_group_ids {
+                    events.push(.TabGroupRemoved { group_id: removed.clone() })
+                }
+            }
+            command_succeeds_full(mut t, move events, request_id, .None, .None)
+            .Ok(())
+        }
+        .RemoveTabsFromGroup { tab_ids } => {
+            if t.fail_commands {
+                error_response(mut t, request_id, .CommandFailed, "simulated command failure", .None)
+                return .Ok(())
+            }
+            for tab_id in tab_ids {
+                if t.fail_tab_ids.contains(tab_id) {
+                    error_response(mut t, request_id, .CommandFailed, "simulated command failure", .Some(tab_id.clone()))
+                    return .Ok(())
+                }
+            }
+            if !t.capabilities.tab_group_remove_tabs || !t.capabilities.tab_group_membership {
+                error_response(mut t, request_id, .UnsupportedCapability, "tab_group_remove_tabs is not supported", .None)
+                return .Ok(())
+            }
+            let indices: Vec<u64> = Vec.with_capacity<u64>(tab_ids.len())
+            for tab_id in tab_ids {
+                let index = match t.find_tab(tab_id) {
+                    .Some(value) => value
+                    .None => {
+                        error_response(mut t, request_id, .StaleTabId, "tab no longer exists", .Some(tab_id.clone()))
+                        return .Ok(())
+                    }
+                }
+                if !indices.contains(index) {
+                    indices.push(index)
+                }
+            }
+            if indices.len() == 0u64 {
+                error_response(mut t, request_id, .CommandFailed, "tab_ids must not be empty", .None)
+                return .Ok(())
+            }
+            let events: Vec<MessagePayload> = Vec.with_capacity<MessagePayload>(indices.len() + 2u64)
+            let old_group_ids: Vec<str> = Vec.with_capacity<str>(indices.len())
+            for index in indices {
+                match t.tabs[index].group_id {
+                    .Some(old_group) => {
+                        if !old_group_ids.contains(old_group) {
+                            old_group_ids.push(old_group.clone())
+                        }
+                        t.tabs[index].group_id = .None
+                        events.push(.TabUpdated { tab: t.export_tab(t.tabs[index]) })
+                    }
+                    .None => ()
+                }
+            }
+            let removed_group_ids: Vec<str> = Vec.with_capacity<str>(old_group_ids.len())
+            for old_group in old_group_ids {
+                if t.member_indices(old_group).len() == 0u64 {
+                    match t.find_group_index(old_group) {
+                        .Some(index) => {
+                            let _ = t.groups.remove(index) ?? NativeTabGroup {
+                                id: ""
+                                browser_id: ""
+                                window_id: ""
+                            }
+                        }
+                        .None => ()
+                    }
+                    removed_group_ids.push(old_group.clone())
+                }
+            }
+            if t.capabilities.tab_group_metadata {
+                for removed in removed_group_ids {
+                    events.push(.TabGroupRemoved { group_id: removed.clone() })
+                }
+            }
+            command_succeeds_full(mut t, move events, request_id, .None, .None)
+            .Ok(())
+        }
         _ => .Err(ProtocolError {
             code: .InvalidMessage
             message: "message is not valid for application-to-adapter direction"
@@ -956,7 +1470,8 @@ priv fn MockTransport.emit_tab_created(mut t: MockTransport, tab: Tab) -> bool {
         .None => ()
     }
     t.tabs.push(tab.clone())
-    queue_event(mut t, .TabCreated { tab: tab.clone() })
+    let exported = t.export_tab(tab)
+    queue_event(mut t, .TabCreated { tab: exported })
     true
 }
 
@@ -969,7 +1484,8 @@ priv fn MockTransport.emit_tab_updated(mut t: MockTransport, tab: Tab) -> bool {
         .None => return false
     }
     t.tabs[found] = tab.clone()
-    queue_event(mut t, .TabUpdated { tab: tab.clone() })
+    let exported = t.export_tab(tab)
+    queue_event(mut t, .TabUpdated { tab: exported })
     true
 }
 
@@ -1158,6 +1674,66 @@ priv fn MockTransport.emit_metrics_updated(mut t: MockTransport, tab_id: str, me
     true
 }
 
+priv fn MockTransport.emit_tab_group_created(mut t: MockTransport, group: NativeTabGroup) -> bool {
+    if !t.connected {
+        return false
+    }
+    if t.find_group_index(group.id).is_some() {
+        return false
+    }
+    t.groups.push(group.clone())
+    queue_event(mut t, .TabGroupCreated { group: group.clone() })
+    true
+}
+
+priv fn MockTransport.emit_tab_group_updated(mut t: MockTransport, group: NativeTabGroup) -> bool {
+    if !t.connected {
+        return false
+    }
+    let index = match t.find_group_index(group.id) {
+        .Some(value) => value
+        .None => return false
+    }
+    t.groups[index] = group.clone()
+    queue_event(mut t, .TabGroupUpdated { group: group.clone() })
+    true
+}
+
+priv fn MockTransport.emit_tab_group_removed(mut t: MockTransport, group_id: str) -> bool {
+    if !t.connected {
+        return false
+    }
+    let index = match t.find_group_index(group_id) {
+        .Some(value) => value
+        .None => return false
+    }
+    let _ = t.groups.remove(index) ?? NativeTabGroup {
+        id: ""
+        browser_id: ""
+        window_id: ""
+    }
+    queue_event(mut t, .TabGroupRemoved { group_id: group_id.clone() })
+    true
+}
+
+priv fn MockTransport.emit_tab_group_membership(
+    mut t: MockTransport,
+    tab_id: str,
+    group_id: Option<str>,
+) -> bool {
+    if !t.connected {
+        return false
+    }
+    let index = match t.find_tab(tab_id) {
+        .Some(value) => value
+        .None => return false
+    }
+    t.tabs[index].group_id = group_id.clone()
+    let exported = t.export_tab(t.tabs[index])
+    queue_event(mut t, .TabUpdated { tab: exported })
+    true
+}
+
 // Private free-function wrappers let sibling test files exercise deterministic
 // mock-only helpers without turning test-only methods into production exports.
 priv fn mock_tab_count(t: MockTransport) -> u64 { t.tab_count() }
@@ -1176,3 +1752,11 @@ priv fn mock_emit_tab_pinned(mut t: MockTransport, tab_id: str, pinned: bool) ->
 priv fn mock_emit_tab_discarded(mut t: MockTransport, tab_id: str, discarded: bool) -> bool { t.emit_tab_discarded(tab_id, discarded) }
 priv fn mock_emit_window_focused(mut t: MockTransport, window_id: str) -> bool { t.emit_window_focused(window_id) }
 priv fn mock_emit_metrics_updated(mut t: MockTransport, tab_id: str, metrics: TabMetrics) -> bool { t.emit_metrics_updated(tab_id, metrics) }
+
+priv fn mock_group_count(t: MockTransport) -> u64 { t.groups.len() }
+priv fn mock_find_group_index(t: MockTransport, group_id: str) -> Option<u64> { t.find_group_index(group_id) }
+priv fn mock_member_indices(t: MockTransport, group_id: str) -> Vec<u64> { t.member_indices(group_id) }
+priv fn mock_emit_tab_group_created(mut t: MockTransport, group: NativeTabGroup) -> bool { t.emit_tab_group_created(group) }
+priv fn mock_emit_tab_group_updated(mut t: MockTransport, group: NativeTabGroup) -> bool { t.emit_tab_group_updated(group) }
+priv fn mock_emit_tab_group_removed(mut t: MockTransport, group_id: str) -> bool { t.emit_tab_group_removed(group_id) }
+priv fn mock_emit_tab_group_membership(mut t: MockTransport, tab_id: str, group_id: Option<str>) -> bool { t.emit_tab_group_membership(tab_id, group_id) }
