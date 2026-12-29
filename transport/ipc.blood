@@ -38,9 +38,24 @@ pub fn resolved_socket_path(args: Vec<str>) -> str needs { std.sys.Env, std.os.L
     }
 }
 
-/// Creates the parent directory if needed, removes a stale socket path, and
-/// listens with owner-only permissions. If another instance is actively
-/// listening, it is not disturbed and `listen_with_mode` returns EADDRINUSE.
+priv fn removable_stale_socket(path: str) -> bool needs { std.os.Libc } {
+    let st = try {
+        std.os.lstat(path)?
+    } catch {
+        std.os.Errno { .. } => return false
+    }
+    if (std.sys.stat_mode(st) & 0o170000u16) != 0o140000u16 {
+        return false
+    }
+    match std.os.current_euid() {
+        .Some(uid) => std.sys.stat_uid(st) == uid,
+        .None => true
+    }
+}
+
+/// Creates the parent directory if needed, removes a stale socket owned by the
+/// current user, and listens with owner-only permissions. An actively listening
+/// socket or any non-socket path is never unlinked.
 pub fn open_listener(path: str) -> Result<std.os.Fd, std.sys.IoError> needs { std.sys.Unix, std.os.Libc } {
     let parent = std.path.parent(path) ?? ""
     if parent.len() > 0 {
@@ -53,7 +68,7 @@ pub fn open_listener(path: str) -> Result<std.os.Fd, std.sys.IoError> needs { st
     } catch {
         std.sys.IoError { .. } => false
     }
-    if !active {
+    if !active && removable_stale_socket(path) {
         std.os.unlink_quiet(path)
     }
     try {

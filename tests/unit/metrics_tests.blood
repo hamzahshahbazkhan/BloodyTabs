@@ -643,3 +643,35 @@ test "mock metrics events preserve large tab lists and existing selection" {
     assert state.visible.len() == 92u64
     assert state.rows.len() == 92u64
 }
+
+test "resource view help opens with Kitty shifted question mark and sanitizes process text" {
+    let state = metrics_state()
+    state.now_ms = 50_000u64
+    let processes: Vec<ProcessMetrics> = Vec.with_capacity<ProcessMetrics>(2u64)
+    processes.push(metrics_process(
+        123u64,
+        "renderer\u{1b}[31m",
+        .None,
+        .None,
+    ))
+    processes.push(metrics_process(124u64, "very-long-process-name", .None, .None))
+    let snapshot = ResourceMetrics {
+        timestamp_ms: 50_000u64
+        browser_memory: .None
+        browser_cpu: .None
+        process_count: .Some(2u64)
+        processes
+    }
+    assert metrics_apply_snapshot(mut state, move snapshot)
+    assert metrics_press(mut state, 'r') == .Redraw
+    let app = tui.TestApp.new<Msg>(110u16, 34u16)
+    let _ = app.draw { mut v => draw(mut v, state) }
+    let painted = app.text()
+    assert painted.contains("renderer")
+    assert painted.contains("very-long-process-name  mem")
+    assert !painted.contains("\u{1b}")
+    let shifted_help = terminal.Event.Key { code: '?', mods: terminal.MOD_SHIFT, kind: terminal.KEY_PRESS }
+    assert handle_key(mut state, shifted_help) == .Redraw
+    assert state.help_visible
+    assert tui.lint_layout(app.rt.view.decl, app.rt.laid).len() == 0u64
+}

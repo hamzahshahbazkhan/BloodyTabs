@@ -106,6 +106,22 @@ No tagged releases have been published yet. The application package is currently
 
 ### Fixed
 
+- Post-M9 product audit fixes: bulk close/pin/discard now count IDs beyond the
+  256-pending-operation cap as skipped and report partial warning status
+  instead of silently dropping work under a success message; bulk pin skips a
+  tab with an in-flight opposite pin before its cached-state success shortcut,
+  preventing false success/consumed selection while final browser state
+  contradicts the operation. Kitty key-release events are ignored so `gg` and
+  repeated-Enter confirmation suppression work on release-reporting terminals;
+  modified Ctrl-C overmatching is tightened and resource-view `?` help accepts
+  shifted symbols. An invalid bridge frame now disconnects only that connection
+  so the Chromium worker keeps accepting reconnects; socket sends loop over
+  partial writes; the listener only replaces stale Unix sockets owned by the
+  current user and never unlinks arbitrary non-socket paths. Browser-derived
+  titles/domains/queries/status/process labels are terminal-sanitized, and long
+  resource process-type padding is fixed. Added randomized mixed-event/search/
+  sort regression coverage, transport resilience smoke coverage and documented
+  remaining audit findings in `BUGS.md`.
 - Move picker no longer silently retargets Enter after the selected destination
   window disappears, no longer rebuilds window targets by scanning all tabs,
   and now reports direct single-tab moves to a tab's current window as a clean

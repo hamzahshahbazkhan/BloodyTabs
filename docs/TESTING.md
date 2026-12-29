@@ -19,6 +19,7 @@ blood build bloodytabs.host.main -o bloodytabs-host
 
 python3 tests/integration/protocol_compat_smoke.py
 python3 tests/integration/native_host_pipe_smoke.py ./bloodytabs-host
+python3 tests/integration/transport_resilience_smoke.py
 python3 tests/integration/tui_mock_pty_smoke.py
 python3 tests/integration/tui_navigation_mock_pty_smoke.py
 python3 tests/integration/tui_window_sections_mock_pty_smoke.py
@@ -47,6 +48,7 @@ Chromium tests remain local/manual checks as described later in this guide.
 | `tests/unit/stable_id_index_tests.blood` | Stable-ID index invariants, deterministic structural churn, selection cleanup and visual conversion |
 | `tests/unit/search_sort_optimization_tests.blood` | Search scoring/prepared-filter equivalence against reference, all sort-mode cache invalidation and active-search event relevance |
 | `tests/unit/protocol_lifecycle_optimization_tests.blood` | Snapshot capacity/shrink/clear release, selection storage release and mock wake deadlines |
+| `tests/unit/product_regression_audit_tests.blood` | Deterministic randomized mixed events/search/sort cache and ordering invariants across 400 operations |
 | `tests/unit/metrics_tests.blood` | CPU deltas, metric freshness/units, `/proc` parsers, mock metrics, dashboard/sorting |
 | `tests/unit/app_tests.blood` | TUI rendering, key handling and layout |
 | `tests/protocol/protocol_tests.blood` | Protocol round-trips, validation, request tracker |

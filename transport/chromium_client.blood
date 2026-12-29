@@ -184,13 +184,13 @@ priv fn handle_connection(
             return true
         }
     }
-    let hello_sent = try {
-        std.sys.Net.send(connection, hello.view_of())?
-        true
-    } catch {
-        std.sys.IoError { .. } => false
-    }
-    if !hello_sent {
+    let events = Vec.with_capacity<std.sys.PollEvent>(8u64)
+    let incoming = std.bytes.Bytes.with_capacity(4096u64)
+    let outgoing = std.bytes.Bytes.with_capacity(4096u64 + hello.len())
+    let wake_scratch = std.bytes.Bytes.with_capacity(64u64)
+    let out_offset = 0u64
+    outgoing.push_bytes(hello.view_of())
+    if !flush_outgoing(connection, mut outgoing, mut out_offset) {
         let _ = try {
             std.sys.Poll.deregister_fd(mut poller, connection.borrow())?
             true
@@ -202,12 +202,6 @@ priv fn handle_connection(
         reactivate_listener(mut poller, listener, listener_token, readable)
         return true
     }
-
-    let events = Vec.with_capacity<std.sys.PollEvent>(8u64)
-    let incoming = std.bytes.Bytes.with_capacity(4096u64)
-    let outgoing = std.bytes.Bytes.with_capacity(4096u64)
-    let wake_scratch = std.bytes.Bytes.with_capacity(64u64)
-    let out_offset = 0u64
     let last_tick_ms = std.sys.Clock.now() / 1_000_000u64
     let keep_going = true
     let disconnected = false
@@ -248,8 +242,10 @@ priv fn handle_connection(
                             }
                             .InvalidLength { length: _ } => {
                                 let detail = "bridge frame length is invalid"
-                                let _ = emit_worker_message(sink, waker, .AdapterError(detail))
-                                keep_going = false
+                                if !emit_worker_message(sink, waker, .AdapterError(detail)) {
+                                    keep_going = false
+                                }
+                                disconnected = true
                                 break
                             }
                             .InvalidUtf8 => {

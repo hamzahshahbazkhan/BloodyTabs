@@ -982,6 +982,421 @@ general bug-fixing pass.
   silently keeping a stale index.
 - **Status:** fixed (Milestone 8.7)
 
+### BUG-038 — Browser metadata change leaves active browser-text search results stale
+
+- **Severity:** P1 — Functional (post-M9 audit classification: Medium;
+  metadata-change workflow is uncommon on current Chromium/mock adapters)
+- **Affected component:** `core/events.blood` `BrowserConnected`, `core/state.blood`
+  `rebuild_visible`, browser-field search scoring
+- **Description:** `BrowserConnected` updates `browser_label`/`browser_id` but
+  does not invalidate or rebuild visible search results when the browser ID is
+  unchanged. Plain-text search scores include browser name + browser ID, so a
+  previously matching query can stay matched after a name change and a query
+  for the new name can stay empty. Sort/filter state remains otherwise valid.
+- **Reproduction:** with browser ID `stable-id`, label `Old Browser`, tabs
+  present, query `oldbrowser` (visible contains all matching tabs), apply
+  `browser_connected` with same ID and name `New Browser`; visible still
+  contains the old-name matches (confirmed failing regression reproduction in
+  audit). Reverse: start with query `newbrowser` (0 matches) and update to
+  `New Browser`; visible remains empty until another rebuild.
+- **Root cause:** browser metadata fields are not represented in the event
+  relevance/query invalidation path for `BrowserConnected`.
+- **User-visible impact:** stale or missing results/scores/order for plain-text
+  queries containing browser name/id after metadata changes/reconnects where
+  the browser identity string remains the same.
+- **Recommended fix:** detect changed `browser_label`/`browser_id` in
+  `BrowserConnected` and rebuild visible results (at least when an active text
+  plan depends on browser text), while keeping existing browser-changed
+  clear-tabs + snapshot flow.
+- **Regression test required:** same-ID browser-name change invalidates
+  old-name matches and makes new-name matches visible/ranked correctly, plus
+  normal reconnect with unchanged metadata does not regress.
+- **Status:** open — post-M9 product audit finding (first pass audit-only)
+
+### BUG-039 — Structural `tab_updated` with missing index leaves peer indices stale or duplicated
+
+- **Severity:** P1 — Functional (post-M9 audit classification: Medium;
+  protocol allows optional index, current Chromium/mock always supply indices
+  in normal operation)
+- **Affected component:** `core/events.blood` `TabUpdated` /
+  `reconcile_move_indices`, `core/state.blood` manual order/reorder targeting
+- **Description:** structural `TabUpdated` only calls `reconcile_move_indices`
+  when the new index is `Some`, and `reconcile_move_indices` ignores a
+  same-window `old_index == None` transition. Assigning an index to a tab that
+  previously had `.None` does not shift peers (duplicate index), and moving a
+  tab with an old/new missing index can leave gaps/stale peers in the old
+  window. Manual ordering/reorder/move calculations can then target the wrong
+  slot or report edge skips.
+- **Reproduction:** one window with physical tabs `b:(index 0)`,
+  `c:(index 1)`, `a:(index None)`; apply `TabUpdated` for `a` with
+  `index: Some(0)`; peers remain `b:0`, `c:1` while `a:0` (confirmed failing
+  reproduction in audit) and manual visible order is wrong (`b,a,c`). Related:
+  structural update to a new window with `index: None` skips old-window peer
+  compaction.
+- **Root cause:** missing optional-index cases in move-index reconciliation;
+  no reconciliation call for structural updates whose new index is `None`.
+- **User-visible impact:** incorrect manual order, duplicate/gapped physical
+  indices, unreliable reorder/move target selection for protocol-compliant
+  adapters/events where index is absent or transitions to/from absent.
+- **Recommended fix:** make index reconciliation accept optional old/new
+  indices: treat insertion into a known slot as shifting peers, removal/missing
+  slot as compacting peers, and invoke reconciliation whenever a structural
+  window/index change occurs; preserve authoritative snapshot indices.
+- **Regression test required:** same-window `None -> Some` insertion shifts
+  peers and manual order; cross-window `Some -> None` compacts old window;
+  same-window `Some -> None` and cross-window `None -> Some` keep unique
+  contiguous indices.
+- **Status:** open — post-M9 product audit finding (first pass audit-only)
+
+### BUG-040 — Zero-tab/offline empty state shows filter-miss guidance and wrong Esc hint
+
+- **Severity:** P2 — UX and polish (post-M9 audit classification: Low;
+  misleading text/instruction in an uncommon empty/offline state)
+- **Affected component:** `ui/app.blood` `draw_empty_state`
+- **Description:** when `tabs` and `query` are both empty, the empty state
+  claims `No tabs match the current filter`, suggests trying another
+  title/domain/status, and says `Esc clear search` even though Esc quits when
+  no query/selection exists. This appears during Chromium startup before the
+  first snapshot and after closing the last tab in mock mode.
+- **Reproduction:** launch `./bloodytabs --chromium` before the browser/host
+  connects (or empty the tab list in mock mode) and inspect the body/footer.
+- **Root cause:** `draw_empty_state` only distinguishes `search_error` vs
+  non-error and assumes a non-empty filter-miss state.
+- **User-visible impact:** misleading explanation and destructive-looking quit
+  instruction in zero-tab/offline states; no data mutation.
+- **Recommended fix:** branch on `state.query.len()==0 && state.tabs.len()==0`,
+  showing an honest "No tabs"/offline/waiting message and the actual quit
+  affordance.
+- **Regression test required:** render zero-tab connected/disconnected/offline
+  states and assert no filter-miss/`Esc clear search` wording; keep existing
+  filtered-no-match and invalid-filter empty states unchanged.
+- **Status:** open — post-M9 product audit finding (first pass audit-only)
+
+### BUG-041 — Wide-terminal summary still displays “Milestone 6”
+
+- **Severity:** P3 — Low-risk polish (post-M9 audit classification: Low)
+- **Affected component:** `ui/app.blood` `draw_summary`
+- **Description:** summary row at terminal widths >=140 renders the literal
+  `BloodyTabs · Milestone 6` after Milestone 9 completion.
+- **Reproduction:** run the TUI at width >=140 columns; inspect summary row.
+- **Root cause:** hardcoded stale milestone literal not updated after later
+  milestones.
+- **User-visible impact:** cosmetic stale branding/version context; no
+  behavioral effect.
+- **Recommended fix:** remove the milestone literal or use a maintained
+  version/product label.
+- **Regression test required:** render a 140-column summary and assert no
+  stale milestone text (or assert the maintained label).
+- **Status:** open — post-M9 product audit finding (first pass audit-only)
+
+### BUG-042 — Bulk operations silently dropped work past the pending-operation cap
+
+- **Severity:** P1 — Functional (post-M9 audit classification: High; large
+  bulk selections are a supported 5k–10k-tab workflow and the UI reported
+  success while leaving selected tabs untouched)
+- **Affected component:** `core/operations.blood` `dispatch_close_tabs`,
+  `dispatch_pin_tabs`, `dispatch_discard_tabs`, `finalize_batch`
+- **Description:** bulk dispatch stopped starting commands at
+  `MAX_PENDING_OPERATIONS` (256) but ignored `begin_pending`'s `.None` result.
+  Dropped IDs were never counted as failed/skipped, so a batch of e.g. 300
+  selected tabs dispatched 256, reported `Closed 256 tabs` with
+  `StatusKind.Success`, and omitted the 44 untouched tabs from the counts.
+- **Reproduction:** select 300 tabs and dispatch close/pin/discard; only 256
+  pending operations are created. Earlier behavior produced a success status
+  with no skipped/failed count for the remaining 44 (confirmed by code audit
+  and added regression test).
+- **Root cause:** ignored `begin_pending` failure in the three bulk loops.
+- **User-visible impact:** large bulk operations silently failed to act on
+  part of the selection while claiming success; selected tabs could remain
+  open/pinned/discarded contrary to the reported result.
+- **Fix:** count every bulk ID whose command cannot start as `.Skipped`; the
+  final batch now reports `N of M tabs · K skipped` with Warning status and
+  preserves unconsumed selections; single-tab dispatch reports an explicit
+  too-many-pending error defensively.
+- **Regression test:** `tests/unit/operations_tests.blood` — 300-tab bulk
+  close/pin/discard assert 256 started operations and 44 counted skipped.
+- **Status:** fixed — post-M9 product audit
+
+### BUG-043 — Bulk pin could report success while an opposite pin was pending
+
+- **Severity:** P1 — Functional (post-M9 audit classification: High; false
+  success consumes selection and leaves final tab state contradicting the
+  reported operation)
+- **Affected component:** `core/operations.blood` `dispatch_pin_tabs` /
+  `bulk_pin_target`
+- **Description:** the bulk “already at desired pinned state” shortcut ran
+  before checking for an existing pending pin operation on that tab. With a
+  delayed response/event, pinning pinned tab A alone (`unpin A` pending) and
+  then bulk-pinning marked A+B chose target `true`; A was counted as an
+  immediate success without dispatching, the batch reported `Pinned 2 tabs`
+  and consumed selection, then the earlier unpin completed and left A unpinned.
+- **Reproduction:** with delayed mock response/event, select pinned tab A,
+  press `p` (pending unpin), mark A+B (B unpinned), press `p`; audit regression
+  test reproduces pre-fix false success. Final state after all responses/events
+  had A unpinned despite `Pinned 2 tabs`.
+- **Root cause:** pending-operation check ordered after cached-state success
+  shortcut in `dispatch_pin_tabs`.
+- **User-visible impact:** misleading success status, consumed selection and
+  final pinned state that contradicts the later operation; also affects
+  mixed-selection overlap with in-flight pin/unpin requests.
+- **Fix:** skip any tab with a pending pin operation before applying the
+  already-at-target shortcut; count it skipped and report partial warning,
+  preserving selection for retry/inspection.
+- **Regression test:** `tests/unit/operations_tests.blood` — delayed unpin of
+  A then bulk pin A+B yields one skipped tab, one sent command, Warning partial
+  status `1 of 2 tabs · 1 skipped`, and consistent final pinned states.
+- **Status:** fixed — post-M9 product audit
+
+### BUG-044 — Restore response metadata can override replacement remapping and time out
+
+- **Severity:** P1 — Functional (post-M9 audit classification: Medium; rare
+  replacement between restored-tab creation and delayed response)
+- **Affected component:** `core/operations.blood` `apply_command_response` /
+  `state_confirms_op(.Restore)`, `core/events.blood` `remap_tab_references`
+- **Description:** `remap_tab_references` remaps pending restore expected and
+  observed IDs after a `tab_replaced` event, but `apply_command_response`
+  later overwrites `restore_expected_ids` with raw response metadata without
+  resolving aliases. If restored tab `r1` is created, replaced `r1→r2`, then
+  delayed response arrives with expected `["r1"]`, confirmation checks `r1`
+  against observed `r2`/live `r2`, never matches, and the successful restore
+  times out as failed.
+- **Reproduction (event ordering):** dispatch `u`/restore, delay response;
+  receive `tab_created r1`; receive `tab_replaced r1→r2`; receive successful
+  restore response carrying `restored.tab_ids=["r1"]`; pending restore remains
+  unconfirmed until timeout despite `r2` existing (confirmed failing audit
+  reproduction: pending count 1 after response instead of 0).
+- **Root cause:** response metadata not passed through replacement-alias
+  resolution/invalidation before storing expected IDs.
+- **User-visible impact:** false restore failure/timeout and blocked retry;
+  potential user confusion (operation actually succeeded).
+- **Recommended fix:** resolve each restored expected ID through current
+  replacement aliases (and/or remap against observed IDs) when applying
+  response metadata before confirmation.
+- **Regression test required:** delayed restore response with created→replaced
+  tab ID confirms success for the replacement tab and does not time out.
+- **Status:** open — post-M9 product audit finding (first pass audit-only)
+
+### BUG-045 — Kitty key-release events corrupt `g` prefix and confirmation suppression
+
+- **Severity:** P1 — Functional (post-M9 audit classification: High; real Kitty
+  terminals emit release events, breaking `gg` navigation and defeating the
+  BUG-031 repeated-Enter overlay guard)
+- **Affected component:** `ui/input.blood` `handle_key`
+- **Description:** The TUI runtime enables Kitty flags 31, which reports
+  `KEY_RELEASE` events to the `on_event` callback. `handle_key` did not ignore
+  releases before mutating `g_prefix`/`suppress_enter_until_event`: the release
+  of the first `g` cleared the prefix before the second press, so `gg` never
+  jumped; the release of the confirming Enter cleared the suppression flag and
+  allowed a repeated Enter press to leak into base-list actions while a close or
+  move was pending.
+- **Reproduction:** `handle_key(press g); handle_key(release g); handle_key(press g)`
+  leaves selection unmoved with `g_prefix` toggled off; confirming a bulk close
+  with delayed response then sending a release followed by press can dispatch the
+  underlying list action instead of being suppressed (confirmed in audit tests).
+- **Root cause:** release events were routed through stateful prefix/suppression
+  handling despite `tui.matches_chord` returning false for releases.
+- **User-visible impact:** broken `gg` navigation on Kitty/release-reporting
+  terminals; repeated-Enter confirmation leakage while operations are pending.
+- **Fix:** ignore all `KEY_RELEASE` events at the start of `handle_key`; also
+  tightened modified Ctrl-C handling to require the intended Ctrl-only chord.
+- **Regression test:** `tests/unit/app_tests.blood` key-release `gg`/Ctrl-C test
+  and `tests/unit/operations_tests.blood` pending-confirmation release test.
+- **Status:** fixed — post-M9 product audit
+
+### BUG-046 — Resource-view help shortcut failed with Kitty shifted `?`
+
+- **Severity:** P2 — UX and polish (post-M9 audit classification: Low; help key
+  unreachable from the resource monitor on Kitty/release terminals)
+- **Affected component:** `ui/input.blood` resource-view branch
+- **Description:** Normal view used `symbol_key_is(ev, '?')`, accepting shifted
+  symbol input, while resource view used `key_is(ev, '?')`, which requires exact
+  zero modifiers. Under Kitty flags 31, Shift+`/` arrives as code `?` with
+  `MOD_SHIFT`, so `?` did nothing despite the footer advertising it.
+- **Reproduction:** set `resource_view = true` and send
+  `Key { code: '?', mods: MOD_SHIFT, kind: KEY_PRESS }`; previously returned
+  `.None` and left `help_visible` false.
+- **User-visible impact:** resource-monitor help cannot be opened on modern
+  Kitty terminals.
+- **Fix:** use `symbol_key_is(ev, '?')` in resource view.
+- **Regression test:** `tests/unit/metrics_tests.blood` resource-view shifted
+  help test.
+- **Status:** fixed — post-M9 product audit
+
+### BUG-047 — Invalid bridge frame length permanently killed the Chromium worker
+
+- **Severity:** P1 — Reliability (post-M9 audit classification: High; a single
+  malformed bridge frame broke reconnect until TUI restart)
+- **Affected component:** `transport/chromium_client.blood`
+  `handle_connection` / `chromium_worker`
+- **Description:** `.InvalidLength` emitted `AdapterError` and set
+  `keep_going = false`, which propagated out of `handle_connection`; the worker
+  then left its accept loop and closed its poller. The listener fd stayed open
+  and new host connections could queue in the backlog, but nothing accepted or
+  sent `client_hello` again. `.InvalidUtf8` already recovered by dropping only
+  the connection.
+- **Reproduction:** connect a fake host to `bloodytabs --chromium`, read the
+  `client_hello`, send a zero-length frame, close, then reconnect; before the
+  fix the second connection received no `client_hello` and timed out.
+- **User-visible impact:** TUI remained visibly disconnected forever after a
+  malformed bridge frame; required quitting and restarting BloodyTabs.
+- **Fix:** treat invalid length like invalid UTF-8: report `AdapterError`, mark
+  only the current connection disconnected, close/deregister it, and reactivate
+  the listener; keep worker running unless the UI sink fails.
+- **Regression test:** `tests/integration/transport_resilience_smoke.py` invalid
+  frame reconnect test.
+- **Status:** fixed — post-M9 product audit
+
+### BUG-048 — Socket listener unlinked arbitrary non-socket paths
+
+- **Severity:** P1 — Data loss (post-M9 audit classification: High;
+  `--socket`/`BLOODYTABS_SOCKET` could delete a user's regular file)
+- **Affected component:** `transport/ipc.blood` `open_listener`
+- **Description:** Any failed `connect(path)` probe was assumed to mean a stale
+  socket, so `unlink_quiet(path)` was called without checking file type or
+  ownership. Running `bloodytabs --chromium --socket /path/to/file` deleted a
+  regular file before attempting to listen.
+- **Reproduction:** create a regular file `/tmp/bt-probe`, run
+  `bloodytabs --chromium --socket /tmp/bt-probe`; before the fix the file was
+  unlinked and startup failed. Added smoke test confirms the file content is
+  preserved.
+- **Root cause:** no `lstat`/kind/owning-UID check before unlinking.
+- **User-visible impact:** arbitrary user-file deletion when a socket override
+  points at an existing file; stale sockets owned by other users could also be
+  removed.
+- **Fix:** only unlink when `lstat` reports a Unix socket owned by the current
+  effective UID; non-sockets, symlinks and other-owner sockets are left untouched
+  and startup fails cleanly.
+- **Regression test:** `tests/integration/transport_resilience_smoke.py`
+  non-socket path preservation and owned stale socket replacement.
+- **Status:** fixed — post-M9 product audit
+
+### BUG-049 — Socket frame sends ignored short writes
+
+- **Severity:** P2 — Reliability (post-M9 audit classification: Medium; partial
+  writes can corrupt framing, especially for multi-megabyte snapshots)
+- **Affected component:** `transport/native_host.blood`,
+  `transport/chromium_client.blood`
+- **Description:** Normal host-to-TUI, TUI-to-host and error/to-TUI socket
+  paths called a single `std.sys.Net.send` and treated it as complete; the
+  Chromium client sent `client_hello` once on a nonblocking socket and also
+  treated `WouldBlock`/short write as fatal. A partial send drops bytes, leaving
+  the receiver waiting while subsequent frames are misread as length prefixes.
+- **Root cause:** send return byte counts were ignored instead of looping to
+  completion.
+- **User-visible impact:** possible bridge de-synchronization/disconnect under
+  backpressure or large snapshot transfers.
+- **Fix:** added a send-all loop using `send_from` with offsets for the host
+  paths; Chromium client queues `client_hello` into its existing outgoing buffer
+  and flushes it with the same `WouldBlock`/offset-aware loop.
+- **Regression test coverage:** existing `native_host_pipe_smoke.py`,
+  `performance_host_audit.py` large-frame forwarding, plus new
+  `transport_resilience_smoke.py` reconnect path.
+- **Status:** fixed — post-M9 product audit
+
+### BUG-050 — Browser-derived strings reached the terminal unsanitized
+
+- **Severity:** P1 — Security/UX (post-M9 audit classification: High; webpage
+  titles/domains or adapter strings could inject terminal control sequences)
+- **Affected component:** `ui/app.blood`, `ui/resource_view.blood`
+- **Description:** Dynamic tab titles, domains, window labels, status messages,
+  search query/error text and process-type labels were rendered with
+  `v.text`/`v.span`, bypassing the TUI's `text_untrusted` sanitizer. A title
+  containing e.g. `ESC [2J` or OSC sequences is emitted directly to the terminal
+  by the renderer.
+- **Reproduction:** inject a tab title/domain/process type with `\u{1b}[2J` or
+  OSC bytes and draw the list/dashboard; rendered grid text previously contained
+  raw ESC bytes. Audit regression asserts painted output contains no ESC.
+- **Root cause:** sanitization was not applied to dynamic external text leaves
+  or rich-text spans.
+- **User-visible impact:** malicious or accidental browser titles can clear,
+  recolor or otherwise control the terminal, including clipboard/OSC abuse.
+- **Fix:** use `v.text_untrusted` for dynamic leaves (row title/domain/window,
+  window header label, status message, move-overlay source/target labels,
+  resource process rows/source) and sanitize dynamic rich spans (`query`,
+  `search_error`, `source_label`) through a helper before `v.span`.
+- **Regression test:** `tests/unit/app_tests.blood` browser-derived sanitization
+  test and `tests/unit/metrics_tests.blood` process text sanitization assertions.
+- **Status:** fixed — post-M9 product audit
+
+### BUG-051 — Mock disconnect leaves delayed commands/events/metrics deliverable
+
+- **Severity:** P2 — Mock fidelity/test reliability (post-M9 audit classification:
+  Medium; mock-only, real Chromium transport does not deliver frames after close)
+- **Affected component:** `adapters/mock/adapter.blood` `MockTransport.disconnect`,
+  `core/metrics.blood`, `ui/resource_view.blood`
+- **Description:** `disconnect` queues `Disconnected` at delay 0 but leaves the
+  existing queued messages intact. Delayed command responses/events from before
+  the disconnect (and delayed `MetricsSnapshot`s) still drain afterward, so
+  `apply_envelope` can mutate tab state while disconnected and delayed metrics
+  can repopulate the dashboard after `Disconnected` cleared them.
+  `apply_metrics_snapshot` also has no connected/capability gate.
+- **Reproduction:** enable metrics with `metrics_delay_ms > 0`, disconnect before
+  the sample is due, advance/drain; the late snapshot populates `state.metrics`
+  despite `DISCONNECTED`. Similarly send a command with delayed events, then
+  disconnect and drain.
+- **User-visible impact:** mock/demo and tests can observe post-disconnect tab
+  mutations or resource rows despite a disconnected status.
+- **Recommended fix:** clear pending mock queue entries before queuing
+  `Disconnected` (or cancel entries whose due time is after disconnect), and
+  gate accepting metrics snapshots on `state.connected`/metrics capability.
+- **Regression test required:** delayed command + disconnect produces no later
+  events; delayed metrics snapshot after disconnect does not repopulate.
+- **Status:** open — post-M9 product audit finding (first pass audit-only)
+
+### BUG-052 — Mock `set_discarded false` diverges from Chromium wake/focus behavior
+
+- **Severity:** P3 — Mock fidelity (post-M9 audit classification: Low; mock-only
+  observable state differs from Chromium)
+- **Affected component:** `adapters/mock/adapter.blood` `SetDiscarded` wake branch
+- **Description:** Chromium's `set_discarded: false` path calls
+  `activateAndWakeTab`, activating/focusing the tab and reloading if needed, and
+  emits activation/window focus effects. The mock only clears `discarded` and
+  emits `TabDiscarded`, leaving active/focused state unchanged.
+- **User-visible impact:** direct `set_discarded false` tests against mock and
+  Chromium observe different active/focused state.
+- **Recommended fix:** mirror Chromium wake semantics in mock (discarded clear,
+  activation/window focus events, active state) and add parity assertions.
+- **Status:** open — post-M9 product audit finding (first pass audit-only)
+
+### BUG-053 — Long process-type rows over-padded with ten spaces
+
+- **Severity:** P3 — Cosmetic (post-M9 audit classification: Low; only custom
+  process types length >= 10)
+- **Affected component:** `ui/resource_view.blood` `format_process_line`
+- **Description:** Padding formula `10 - (len if len < 10 else 0)` yielded
+  `10` spaces for every type length >= 10 instead of `0`.
+- **Fix:** `10 - min(len, 10)`.
+- **Regression test:** `tests/unit/metrics_tests.blood` long process-type row
+  asserts a single two-space separator before `mem`.
+- **Status:** fixed — post-M9 product audit
+
+### BUG-054 — Resource search caret display always at end of query
+
+- **Severity:** P3 — UX polish (post-M9 audit classification: Low; editing works
+  but the visible caret does not reflect `TextInputState` cursor position)
+- **Affected component:** `ui/app.blood` `draw_search`
+- **Description:** Search renders `state.query` plus a trailing caret always,
+  although Left/Right are forwarded to `TextInputState.handle_key`, allowing
+  mid-query insertion. After moving the caret left and typing, the inserted text
+  appears in the middle while the drawn caret remains at the end.
+- **Recommended fix:** render the query with caret at the input caret offset
+  (splitting before/after spans), preserving sanitization and width.
+- **Status:** open — post-M9 product audit finding (first pass audit-only)
+
+### BUG-055 — Chromium background extension validator accepts shapes host rejects
+
+- **Severity:** P3 — Contract drift (post-M9 audit classification: Low/Observation;
+  the native host validates/strips frames first on the normal path)
+- **Affected component:** `adapters/chromium/background.js` `validateIncoming`
+- **Description:** The extension accepts unknown top-level/payload fields and
+  arbitrary `error.code` strings, while the Blood protocol/host decoder rejects
+  unknown fields (except validated fast-path fallbacks) and validates the
+  `ErrorCode` enum. A direct-port message to the extension behaves differently
+  from the same frame through the host.
+- **Recommended fix:** align extension validation (or document intentional
+  permissiveness) and extend `protocol_compat_smoke.py` static checks.
+- **Status:** open — post-M9 product audit finding (first pass audit-only)
+
 ## Known limitations observed in code and tests
 
 These are not confirmed defects; they are honest current limitations recorded

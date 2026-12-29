@@ -21,19 +21,29 @@ struct HostMetricsState {
     collector: LinuxMetricsCollector
 }
 
+priv fn send_all_socket(socket: std.os.Fd, frame: std.bytes.Bytes) -> bool needs { std.sys.Net } {
+    let offset = 0u64
+    while offset < frame.len() {
+        let sent = try {
+            std.sys.Net.send_from(socket, frame, offset)?
+        } catch {
+            std.sys.IoError { .. } => return false
+        }
+        if sent == 0u64 {
+            return false
+        }
+        offset += sent
+    }
+    true
+}
+
 priv fn send_envelope_to_tui(socket: std.os.Fd, move envelope: Envelope) -> bool needs { std.sys.Net } {
     let json = encode_message(envelope)
     let frame = match encode_frame(json, NATIVE_INCOMING_LIMIT) {
         .Ok(frame) => frame
         .Err(_) => return false
     }
-    let ok = try {
-        std.sys.Net.send(socket, frame.view_of())?
-        true
-    } catch {
-        std.sys.IoError { .. } => false
-    }
-    ok
+    send_all_socket(socket, frame)
 }
 
 priv fn send_error_to_browser(move error: ProtocolError) -> bool needs { std.sys.Stdio } {
@@ -65,13 +75,7 @@ priv fn send_error_to_tui(socket: std.os.Fd, move error: ProtocolError) -> bool 
         .Ok(frame) => frame
         .Err(_) => return false
     }
-    let ok = try {
-        std.sys.Net.send(socket, frame.view_of())?
-        true
-    } catch {
-        std.sys.IoError { .. } => false
-    }
-    ok
+    send_all_socket(socket, frame)
 }
 
 priv fn reject_browser_issue(socket: std.os.Fd, move issue: DecodeError) -> bool needs { std.sys.Stdio, std.sys.Net } {
@@ -145,13 +149,7 @@ priv fn process_browser_frames(
                                 return false
                             }
                         }
-                        let sent = try {
-                            std.sys.Net.send(socket, frame.view_of())?
-                            true
-                        } catch {
-                            std.sys.IoError { .. } => false
-                        }
-                        if !sent {
+                        if !send_all_socket(socket, frame) {
                             return false
                         }
                     }

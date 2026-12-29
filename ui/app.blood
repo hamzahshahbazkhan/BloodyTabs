@@ -1,5 +1,12 @@
 namespace bloodytabs
 
+priv fn safe_text(raw: str) -> str {
+    if !terminal.has_term_hazard(raw) {
+        return raw.clone()
+    }
+    terminal.sanitize(raw)
+}
+
 @derive(Copy)
 struct Columns {
     show_pin: bool,
@@ -91,7 +98,7 @@ priv fn draw_search(mut v: tui.View<Msg>, state: AppState) {
                     v.span("▌ ", tui.Style { foreground: th.accent.foreground, bold: true })
                     v.span("Type to filter by title, domain, or status", tui.Style { foreground: th.faint.foreground, dim: true })
                 } else {
-                    v.span(state.query, tui.Style { foreground: th.text.foreground, bold: true })
+                    v.span(safe_text(state.query), tui.Style { foreground: th.text.foreground, bold: true })
                     v.span("▌", tui.Style { foreground: th.accent.foreground, bold: true })
                 }
             }
@@ -105,7 +112,7 @@ priv fn draw_search(mut v: tui.View<Msg>, state: AppState) {
         v.row_keyed("search_filtered", width: .Fill, height: .fixed(1), background: th.raised, padding: .x(1), gap: 1) { mut v =>
             v.text("FILTER", foreground: th.accent.foreground, bold: true)
             v.rich(width: .Fill) { mut v =>
-                v.span(state.query, tui.Style { foreground: th.text.foreground, bold: true })
+                v.span(safe_text(state.query), tui.Style { foreground: th.text.foreground, bold: true })
             }
             if width >= 58u16 {
                 v.text("Esc clear · / edit", foreground: th.quiet.foreground, dim: true)
@@ -149,7 +156,7 @@ priv fn draw_summary(mut v: tui.View<Msg>, state: AppState) {
         }
         v.rich { mut v =>
             v.span("SOURCE ", tui.Style { foreground: th.quiet.foreground, bold: true })
-            v.span(state.source_label, tui.Style { foreground: th.warn.foreground })
+            v.span(safe_text(state.source_label), tui.Style { foreground: th.warn.foreground })
         }
         v.rich { mut v =>
             v.span("LINK ", tui.Style { foreground: th.quiet.foreground, bold: true })
@@ -218,12 +225,12 @@ priv fn draw_tab_row(
                 v.text(if row.pinned { "★" } else { " " }, width: .fixed(1), height: .fixed(1), foreground: th.warn.foreground, bold: true)
             }
             v.text(row.index_label, width: .fixed(4), height: .fixed(1), foreground: if selected { th.text.foreground } else { th.quiet.foreground }, align: .End)
-            v.text(row.title, width: .Fill, height: .fixed(1), cut: .Right, foreground: th.text.foreground, bold: selected)
+            v.text_untrusted(row.title, width: .Fill, height: .fixed(1), cut: .Right, foreground: th.text.foreground, bold: selected)
             if cols.show_domain {
-                v.text(row.domain, width: .fixed(cols.domain_w), height: .fixed(1), cut: .Right, foreground: th.quiet.foreground)
+                v.text_untrusted(row.domain, width: .fixed(cols.domain_w), height: .fixed(1), cut: .Right, foreground: th.quiet.foreground)
             }
             if cols.show_window {
-                v.text(row.window_label, width: .fixed(cols.window_w), height: .fixed(1), cut: .Right, foreground: th.quiet.foreground)
+                v.text_untrusted(row.window_label, width: .fixed(cols.window_w), height: .fixed(1), cut: .Right, foreground: th.quiet.foreground)
             }
             if cols.show_memory {
                 v.text(row.memory_label, width: .fixed(8), height: .fixed(1), foreground: th.text.foreground, align: .End)
@@ -253,7 +260,7 @@ priv fn draw_window_header(
     v.indexed(node_index) { mut v =>
         v.row_keyed("window_header", width: .Fill, height: .fixed(1), background: background, padding: .x(1), gap: 1) { mut v =>
             v.text("▌", width: .fixed(1), height: .fixed(1), foreground: bar_fg, bold: true)
-            v.text(section.label, foreground: th.accent.foreground, bold: true)
+            v.text_untrusted(section.label, foreground: th.accent.foreground, bold: true)
             if section.active {
                 v.text("ACTIVE", foreground: th.ok.foreground, bold: true)
             }
@@ -299,7 +306,7 @@ priv fn draw_empty_state(mut v: tui.View<Msg>, state: AppState) {
             v.row(width: .Fill, height: .fixed(1)) { mut v =>
                 v.rich { mut v =>
                     v.span("Invalid filter: ", tui.Style { foreground: th.danger.foreground, bold: true })
-                    v.span(state.search_error, tui.Style { foreground: th.warn.foreground, bold: true })
+                    v.span(safe_text(state.search_error), tui.Style { foreground: th.warn.foreground, bold: true })
                 }
             }
             v.text("Supported: is:pinned/active/discarded/audible/loading, domain:, window:", width: .Fill, height: .fixed(1), cut: .Right, foreground: th.faint.foreground, dim: true)
@@ -308,7 +315,7 @@ priv fn draw_empty_state(mut v: tui.View<Msg>, state: AppState) {
                 v.rich { mut v =>
                     v.span("No tabs match ", tui.Style { foreground: th.text.foreground, bold: true })
                     if state.query.len() > 0 {
-                        v.span(state.query, tui.Style { foreground: th.accent.foreground, bold: true })
+                        v.span(safe_text(state.query), tui.Style { foreground: th.accent.foreground, bold: true })
                     } else {
                         v.span("the current filter", tui.Style { foreground: th.accent.foreground, bold: true })
                     }
@@ -485,7 +492,7 @@ priv fn draw_status(mut v: tui.View<Msg>, state: AppState) {
     }
     v.row_keyed("status", width: .Fill, height: .fixed(1), background: th.raised, padding: .x(1), gap: 1) { mut v =>
         v.text(mark, width: .fixed(1), height: .fixed(1), foreground: fg, bold: true)
-        v.text(state.status_message, width: .Fill, height: .fixed(1), cut: .Right, foreground: fg, bold: state.status_kind is .Error || state.status_kind is .Pending)
+        v.text_untrusted(state.status_message, width: .Fill, height: .fixed(1), cut: .Right, foreground: fg, bold: state.status_kind is .Error || state.status_kind is .Pending)
         if width >= 76u16 && state.pending.len() > 0u64 {
             let pending_label = "pending ${state.pending.len()}"
             v.text(pending_label, width: .fixed(12), height: .fixed(1), foreground: th.quiet.foreground, align: .End)
@@ -676,7 +683,7 @@ priv fn draw_move_overlay(mut v: tui.View<Msg>, state: AppState) {
             }
             source.push(" · ")
             source.push(state.move_source_title)
-            v.text(source, width: .Fill, height: .fixed(1), cut: .Right, foreground: th.quiet.foreground)
+            v.text_untrusted(source, width: .Fill, height: .fixed(1), cut: .Right, foreground: th.quiet.foreground)
         }
         if content_rows >= 3u64 {
             v.divider(foreground: th.border)
@@ -693,7 +700,7 @@ priv fn draw_move_overlay(mut v: tui.View<Msg>, state: AppState) {
                 let pinned_text = if target.pinned_text.len() > 0u64 { target.pinned_text } else { " " }
                 v.row_keyed("move_target", width: .Fill, height: .fixed(1), padding: .x(1), gap: 1, background: if chosen { th.selected } else { th.overlay }) { mut v =>
                     v.text(if chosen { "▸" } else { " " }, width: .fixed(1), height: .fixed(1), foreground: th.accent.foreground, bold: true)
-                    v.text(target.label, width: .fixed(label_w), height: .fixed(1), cut: .Right, foreground: label_fg, bold: chosen)
+                    v.text_untrusted(target.label, width: .fixed(label_w), height: .fixed(1), cut: .Right, foreground: label_fg, bold: chosen)
                     if show_active {
                         let active_text = if target.active { "ACTIVE" } else { " " }
                         v.text(active_text, width: .fixed(6), height: .fixed(1), foreground: th.ok.foreground, bold: target.active)

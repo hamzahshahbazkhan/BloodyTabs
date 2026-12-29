@@ -115,7 +115,7 @@ priv fn format_process_line(process: ProcessMetrics, selected: bool, now_ms: u64
     std.text.push_u64(mut line, process.pid)
     line.push("  ")
     line.push(process.process_type)
-    let pad = 10u64 - if process.process_type.len() < 10u64 { process.process_type.len() } else { 0u64 }
+    let pad = 10u64 - std.num.min<u64>(process.process_type.len(), 10u64)
     for _ in 0..pad {
         line.push(" ")
     }
@@ -138,7 +138,7 @@ priv fn draw_resource_dashboard(mut v: tui.View<Msg>, state: AppState, body_rows
                 v.text(status, foreground: status_fg, bold: true)
                 v.spacer(.Fill, .fixed(1))
                 if width >= 70u16 {
-                    v.text("SOURCE ${state.source_label}", foreground: th.quiet.foreground, dim: true)
+                    v.text_untrusted("SOURCE ${state.source_label}", foreground: th.quiet.foreground, dim: true)
                 }
             }
         }
@@ -213,7 +213,7 @@ priv fn draw_resource_dashboard(mut v: tui.View<Msg>, state: AppState, body_rows
                         .None => ""
                     }
                     v.row_keyed("process_row", width: .Fill, height: .fixed(1), padding: .x(1), gap: 1, selected: selected) { mut v =>
-                        v.text(label, width: .Fill, height: .fixed(1), cut: .Right, foreground: th.text.foreground, bold: selected)
+                        v.text_untrusted(label, width: .Fill, height: .fixed(1), cut: .Right, foreground: th.text.foreground, bold: selected)
                     }
                 }
             }

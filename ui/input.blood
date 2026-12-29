@@ -8,10 +8,11 @@ priv fn is_ctrl_c(ev: terminal.Event) -> bool {
         if tui.matches_chord(tui.chord('c', terminal.MOD_CTRL), ev) {
             return true
         }
-        if code == 3u32 && (mods & (terminal.MOD_CTRL | terminal.MOD_ALT | terminal.MOD_SHIFT)) == 0u8 {
+        if code == 3u32 && (mods & (terminal.MOD_CTRL | terminal.MOD_ALT | terminal.MOD_SHIFT | terminal.MOD_SUPER)) == 0u8 {
             return true
         }
-        if (mods & terminal.MOD_CTRL) != 0u8 && (code == 99u32 || code == 67u32 || key == 99u32 || key == 67u32) {
+        let ctrl_only = (mods & (terminal.MOD_CTRL | terminal.MOD_ALT | terminal.MOD_SHIFT | terminal.MOD_SUPER)) == terminal.MOD_CTRL
+        if ctrl_only && (code == 99u32 || code == 67u32 || key == 99u32 || key == 67u32) {
             return true
         }
     }
@@ -144,6 +145,11 @@ priv fn search_navigation_action(mut state: AppState, ev: terminal.Event) -> Opt
 }
 
 pub fn handle_key(mut state: AppState, ev: terminal.Event) -> tui.Action {
+    if ev is terminal.Event.Key { kind, .. } {
+        if kind == terminal.KEY_RELEASE {
+            return .None
+        }
+    }
     if is_ctrl_c(ev) {
         return .Quit
     }
@@ -272,7 +278,7 @@ pub fn handle_key(mut state: AppState, ev: terminal.Event) -> tui.Action {
         if key_is(ev, terminal.KEY_ESCAPE) || key_is(ev, 'r') {
             let _ = set_resource_view(mut state, false)
             .Redraw
-        } else if key_is(ev, '?') {
+        } else if symbol_key_is(ev, '?') {
             state.help_visible = true
             .Redraw
         } else if key_is(ev, 'j') || key_is(ev, terminal.KEY_DOWN) {

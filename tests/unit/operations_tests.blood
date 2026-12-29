@@ -311,6 +311,121 @@ test "multi-selection is stable across sort/filter, prunes closed tabs and clear
     assert ops_press(mut state, terminal.KEY_ESCAPE) == .Quit
 }
 
+test "bulk operations count dispatch-cap drops as skipped instead of success" {
+    let state = AppState.new()
+    state.connected = true
+    state.connection_label = "connected"
+    state.browser_id = MOCK_BROWSER_ID
+    state.browser_label = MOCK_BROWSER_NAME
+    state.adapter_label = MOCK_ADAPTER_NAME
+    state.capabilities = .Some(Capabilities.full())
+    let tabs: Vec<Tab> = Vec.with_capacity<Tab>(300u64)
+    for i in 0..300u64 {
+        let id = "cap-tab-"
+        std.text.push_u64(mut id, i)
+        let title = "Cap Tab "
+        std.text.push_u64(mut title, i)
+        tabs.push(Tab {
+            id
+            browser_id: MOCK_BROWSER_ID
+            window_id: "window-1"
+            index: .Some(i)
+            title: .Some(title)
+            url: .Some("https://cap.example/${i}")
+            domain: .Some("cap.example")
+            active: .Some(false)
+            pinned: .Some(false)
+            discarded: .Some(false)
+            audible: .Some(false)
+            loading: .Some(false)
+            last_accessed_ms: .Some(1_700_000_000_000u64 + i)
+        })
+    }
+    state.tabs = move tabs
+    refresh_rows(mut state)
+    rebuild_visible(mut state)
+    let ids: Vec<str> = Vec.with_capacity<str>(300u64)
+    for tab in state.tabs {
+        ids.push(tab.id.clone())
+    }
+    assert dispatch_close_tabs(mut state, ids)
+    assert state.pending.len() == 256u64
+    assert state.batches.len() == 1u64
+    assert state.batches[0u64].total == 300u64
+    assert state.batches[0u64].pending == 256u64
+    assert state.batches[0u64].ok == 0u64
+    assert state.batches[0u64].skipped == 44u64
+
+    state.pending.clear()
+    state.batches.clear()
+    state.outbound.clear()
+    state.tracker = request_tracker_new(DEFAULT_COMMAND_TIMEOUT_MS)
+    assert dispatch_pin_tabs(mut state, ids, .Some(true))
+    assert state.pending.len() == 256u64
+    assert state.batches.len() == 1u64
+    assert state.batches[0u64].total == 300u64
+    assert state.batches[0u64].pending == 256u64
+    assert state.batches[0u64].skipped == 44u64
+
+    state.pending.clear()
+    state.batches.clear()
+    state.outbound.clear()
+    state.tracker = request_tracker_new(DEFAULT_COMMAND_TIMEOUT_MS)
+    assert dispatch_discard_tabs(mut state, ids)
+    assert state.pending.len() == 256u64
+    assert state.batches.len() == 1u64
+    assert state.batches[0u64].total == 300u64
+    assert state.batches[0u64].pending == 256u64
+    assert state.batches[0u64].skipped == 44u64
+}
+
+test "bulk pin skips a tab with a pending opposite pin instead of reporting false success" {
+    let options = MockOptions {
+        response_delay_ms: 2000u64
+        event_delay_ms: 2000u64
+        ..MockOptions.standard()
+    }
+    let t = MockTransport.new(options)
+    let _ = t.connect()
+    let state = ops_standard_state(mut t)
+    assert state.tabs[0u64].pinned == .Some(true)
+    assert state.tabs[2u64].pinned == .Some(false)
+    assert ops_press(mut state, 'p') == .Redraw
+    assert state.pending.len() == 1u64
+    assert state.pending[0u64].tab_id == "tab-1"
+    assert state.pending[0u64].desired_bool == false
+    state.marked.push("tab-1")
+    state.marked.push("tab-3")
+    assert ops_press(mut state, 'p') == .Redraw
+    assert state.pending.len() == 2u64
+    assert state.batches.len() == 1u64
+    assert state.batches[0u64].total == 2u64
+    assert state.batches[0u64].pending == 1u64
+    assert state.batches[0u64].skipped == 1u64
+    assert state.batches[0u64].ok == 0u64
+    assert state.batches[0u64].target_pin == true
+    assert state.outbound.len() == 2u64
+    match state.outbound[1u64].payload {
+        .SetPinned { tab_id, pinned } => {
+            assert tab_id == "tab-3"
+            assert pinned
+        }
+        _ => assert false
+    }
+    ops_flush_to_transport(mut state, mut t)
+    t.advance_to(2000u64)
+    ops_pump_to_state(mut state, mut t)
+    assert state.pending.len() == 0u64
+    assert state.batches.len() == 0u64
+    let a_index = match find_tab_index(state, "tab-1") { .Some(i) => i, .None => 0u64 }
+    let b_index = match find_tab_index(state, "tab-3") { .Some(i) => i, .None => 0u64 }
+    assert state.tabs[a_index].pinned == .Some(false)
+    assert state.tabs[b_index].pinned == .Some(true)
+    assert state.status_kind == .Warning
+    assert state.status_message.contains("1 of 2 tabs")
+    assert state.status_message.contains("1 skipped")
+}
+
 test "bulk close requires confirmation and reports partial failures" {
     let options = MockOptions {
         fail_tab_ids: ["tab-2"]
@@ -894,4 +1009,25 @@ test "snapshot can confirm a pending new-window operation without a tab_moved ev
     assert state.pending.len() == 0u64
     assert state.status_kind == .Success
     assert state.status_message == "Moved to new window Hacker News"
+}
+
+test "enter key release does not clear confirmation suppression" {
+    let options = MockOptions {
+        response_delay_ms: 2000u64
+        event_delay_ms: 2000u64
+        ..MockOptions.standard()
+    }
+    let t = MockTransport.new(options)
+    let _ = t.connect()
+    let state = ops_standard_state(mut t)
+    state.marked.push("tab-1")
+    state.marked.push("tab-2")
+    assert ops_press(mut state, 'x') == .Redraw
+    assert ops_press(mut state, terminal.KEY_ENTER) == .Redraw
+    assert state.suppress_enter_until_event
+    assert state.pending.len() == 2u64
+    let release = terminal.Event.Key { code: terminal.KEY_ENTER, mods: 0u8, kind: terminal.KEY_RELEASE }
+    assert handle_key(mut state, release) == .None
+    assert state.suppress_enter_until_event
+    assert state.pending.len() == 2u64
 }

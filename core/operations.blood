@@ -948,7 +948,7 @@ pub fn dispatch_close_tabs(mut state: AppState, ids: Vec<str>) -> bool {
         if batch_id == 0u64 {
             set_status(mut state, .Pending, "Closing ${title}…")
         }
-        let _ = begin_pending(
+        match begin_pending(
             mut state,
             .CloseTab { tab_id: tab_id.clone() },
             .Close,
@@ -958,7 +958,14 @@ pub fn dispatch_close_tabs(mut state: AppState, ids: Vec<str>) -> bool {
             "",
             0u64,
             batch_id,
-        )
+        ) {
+            .Some(_) => ()
+            .None => if batch_id != 0u64 {
+                batch_add_outcome(mut state, batch_id, tab_id, .Skipped)
+            } else {
+                set_status(mut state, .Error, "Too many pending operations")
+            }
+        }
     }
     if batch_id != 0u64 {
         refresh_batch_status(mut state, batch_id)
@@ -1003,16 +1010,16 @@ pub fn dispatch_pin_tabs(mut state: AppState, ids: Vec<str>, target_override: Op
             .Some(target) => target
             .None => state.tabs[index].pinned != .Some(true)
         }
-        if batch_id != 0u64 && state.tabs[index].pinned == .Some(desired) {
-            batch_add_outcome(mut state, batch_id, tab_id, .Success)
-            continue
-        }
         if has_pending_for(state, .Pin, tab_id) {
             if batch_id != 0u64 {
                 batch_add_outcome(mut state, batch_id, tab_id, .Skipped)
             } else {
                 set_status(mut state, .Info, "Pin operation already pending")
             }
+            continue
+        }
+        if batch_id != 0u64 && state.tabs[index].pinned == .Some(desired) {
+            batch_add_outcome(mut state, batch_id, tab_id, .Success)
             continue
         }
         if batch_id != 0u64 {
@@ -1027,7 +1034,7 @@ pub fn dispatch_pin_tabs(mut state: AppState, ids: Vec<str>, target_override: Op
             let verb = if desired { "Pinning" } else { "Unpinning" }
             set_status(mut state, .Pending, "${verb} ${title}…")
         }
-        let _ = begin_pending(
+        match begin_pending(
             mut state,
             .SetPinned { tab_id: tab_id.clone(), pinned: desired },
             .Pin,
@@ -1037,7 +1044,14 @@ pub fn dispatch_pin_tabs(mut state: AppState, ids: Vec<str>, target_override: Op
             "",
             0u64,
             batch_id,
-        )
+        ) {
+            .Some(_) => ()
+            .None => if batch_id != 0u64 {
+                batch_add_outcome(mut state, batch_id, tab_id, .Skipped)
+            } else {
+                set_status(mut state, .Error, "Too many pending operations")
+            }
+        }
     }
     if batch_id != 0u64 {
         refresh_batch_status(mut state, batch_id)
@@ -1128,7 +1142,7 @@ pub fn dispatch_discard_tabs(mut state: AppState, ids: Vec<str>) -> bool {
         if batch_id == 0u64 {
             set_status(mut state, .Pending, "Discarding ${title}…")
         }
-        let _ = begin_pending(
+        match begin_pending(
             mut state,
             .SetDiscarded { tab_id: tab_id.clone(), discarded: true },
             .Discard,
@@ -1138,7 +1152,14 @@ pub fn dispatch_discard_tabs(mut state: AppState, ids: Vec<str>) -> bool {
             "",
             0u64,
             batch_id,
-        )
+        ) {
+            .Some(_) => ()
+            .None => if batch_id != 0u64 {
+                batch_add_outcome(mut state, batch_id, tab_id, .Skipped)
+            } else {
+                set_status(mut state, .Error, "Too many pending operations")
+            }
+        }
     }
     if batch_id != 0u64 {
         refresh_batch_status(mut state, batch_id)

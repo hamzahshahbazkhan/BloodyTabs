@@ -391,10 +391,13 @@ Limits enforced by the Blood native host:
 
 The Blood native host (`bloodytabs-host`, built from
 `bloodytabs.host.main`) reads framed envelopes from Chromium stdin, validates
-them with `decode_message`, and forwards canonical framed JSON over a per-user
-Unix-domain socket to the Blood TUI. It performs the same validation in the
-reverse direction before writing to stdout. Diagnostics go to stderr only;
-stdout carries framed protocol JSON exclusively.
+them with `decode_message`, and forwards validated framed JSON over a per-user
+Unix-domain socket to the Blood TUI. Generic validated frames are re-framed
+from their validated body bytes without re-encoding; `browser_connected` and
+`capabilities_report` frames are rewritten only for host metrics injection.
+It performs the same validation and byte-preserving forwarding in the reverse
+direction before writing to stdout. Diagnostics go to stderr only; stdout
+carries framed protocol JSON exclusively.
 
 The local socket is created with mode `0600` at
 `$XDG_RUNTIME_DIR/bloodytabs/chromium.sock` when `XDG_RUNTIME_DIR` is set, or
