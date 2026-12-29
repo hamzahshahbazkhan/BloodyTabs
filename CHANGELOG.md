@@ -11,6 +11,11 @@ No tagged releases have been published yet. The application package is currently
 
 ### Added
 
+- Compact browser-window section headers in the flat tab list with stable
+  `WINDOW <id>` fallback labels, visible/total tab counts, pinned counts,
+  `continued` markers for interleaved global sorts and text `ACTIVE` markers;
+  headers are derived from cached tab/window state, stay out of tab navigation,
+  and preserve global sort order.
 - Bidirectional chronological tab sorting using browser `lastAccessed` values:
   `Recent` (`recent ↓`, newest→oldest) and new `Oldest` (`oldest ↑`,
   oldest→newest), with deterministic physical-order ties, missing timestamps

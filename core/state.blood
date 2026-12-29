@@ -31,6 +31,26 @@ pub enum TabStatus {
     Unknown,
 }
 
+pub const DISPLAY_ROW_HEADER_FLAG: u64 = 9223372036854775808u64
+
+/// Cached presentation metadata for one contiguous visible window run.
+/// Window titles are not exposed by the v1 protocol; `label` is a stable
+/// fallback derived from the browser-supplied window identifier.
+@derive(Eq, Show)
+pub struct WindowSection {
+    pub window_id: str
+    pub label: str
+    pub count_text: str
+    pub pinned_text: str
+    pub start_slot: u64
+    pub header_line: u64
+    pub continued: bool
+    pub active: bool
+    pub total_tabs: u64,
+    pub visible_tabs: u64,
+    pub pinned_tabs: u64,
+}
+
 /// Cached render-facing strings derived from protocol/tab data so the draw
 /// path does not allocate or format values per frame.
 pub struct TabRow {
@@ -123,6 +143,11 @@ pub struct AppState {
     pub search_hits: Vec<SearchHit>,
     pub windows_label: str,
     pub window_order: Vec<str>,
+    pub window_tab_counts: Vec<u64>,
+    pub window_pinned_counts: Vec<u64>,
+    pub active_tab_window_id: str,
+    pub window_sections: Vec<WindowSection>,
+    pub display_rows: Vec<u64>,
     pub deferred_discards: Vec<DeferredDiscard>,
     pub deferred_closures: Vec<str>,
     pub replaced_aliases: Vec<ReplacedTabAlias>,
@@ -194,6 +219,11 @@ pub fn AppState.new() -> AppState {
         search_hits: Vec.with_capacity<SearchHit>(16u64)
         windows_label: "0 windows"
         window_order: Vec.with_capacity<str>(4u64)
+        window_tab_counts: Vec.with_capacity<u64>(4u64)
+        window_pinned_counts: Vec.with_capacity<u64>(4u64)
+        active_tab_window_id: ""
+        window_sections: Vec.with_capacity<WindowSection>(4u64)
+        display_rows: Vec.with_capacity<u64>(16u64)
         deferred_discards: Vec.with_capacity<DeferredDiscard>(4u64)
         deferred_closures: Vec.with_capacity<str>(4u64)
         replaced_aliases: Vec.with_capacity<ReplacedTabAlias>(8u64)
@@ -375,7 +405,14 @@ pub fn refresh_rows(mut state: AppState) {
             w += 1u64
         }
     }
+    state.window_tab_counts.clear()
+    state.window_pinned_counts.clear()
+    for _ in 0..state.window_order.len() {
+        state.window_tab_counts.push(0u64)
+        state.window_pinned_counts.push(0u64)
+    }
     state.rows.clear()
+    state.active_tab_window_id = ""
     for i in 0..state.tabs.len() {
         let tab = state.tabs[i]
         let rank = 0u64
@@ -384,6 +421,15 @@ pub fn refresh_rows(mut state: AppState) {
                 rank = j
                 break
             }
+        }
+        if rank < state.window_tab_counts.len() {
+            state.window_tab_counts[rank] += 1u64
+            if tab.pinned == .Some(true) {
+                state.window_pinned_counts[rank] += 1u64
+            }
+        }
+        if state.active_tab_window_id.len() == 0u64 && tab.active == .Some(true) {
+            state.active_tab_window_id = tab.window_id.clone()
         }
         let row = build_row(tab, i, rank)
         state.rows.push(row)
@@ -571,6 +617,148 @@ priv fn update_tabs_label(mut state: AppState) {
     state.tabs_label = label
 }
 
+priv fn effective_active_window_id(state: AppState) -> str {
+    match state.focused_window {
+        .Some(window_id) => {
+            if state.window_order.contains(window_id) {
+                return window_id.clone()
+            }
+        }
+        .None => ()
+    }
+    state.active_tab_window_id.clone()
+}
+
+priv fn format_window_count_text(visible_count: u64, total_count: u64) -> str {
+    let text = ""
+    std.text.push_u64(mut text, visible_count)
+    if visible_count != total_count {
+        text.push(" of ")
+        std.text.push_u64(mut text, total_count)
+        text.push(" tabs")
+    } else {
+        if visible_count == 1u64 {
+            text.push(" tab")
+        } else {
+            text.push(" tabs")
+        }
+    }
+    text
+}
+
+priv fn format_pinned_text(count: u64) -> str {
+    let text = ""
+    std.text.push_u64(mut text, count)
+    text.push(" pinned")
+    text
+}
+
+/// Rebuild the derived window-run/display-line cache from the current visible
+/// tab order. Sorting remains global: a window may produce multiple separated
+/// runs under non-manual sorts, each marked continued after its first run.
+pub fn rebuild_window_view(mut state: AppState) {
+    state.window_sections.clear()
+    state.display_rows.clear()
+    if state.visible.len() == 0u64 {
+        return
+    }
+    let window_count = state.window_order.len()
+    let visible_counts: Vec<u64> = Vec.with_capacity<u64>(window_count)
+    for _ in 0..window_count {
+        visible_counts.push(0u64)
+    }
+    for slot in 0..state.visible.len() {
+        let tab_index = state.visible[slot]
+        let rank = state.rows[tab_index].window_rank
+        if rank < visible_counts.len() {
+            visible_counts[rank] += 1u64
+        }
+    }
+    let seen_window: Vec<bool> = Vec.with_capacity<bool>(window_count)
+    for _ in 0..window_count {
+        seen_window.push(false)
+    }
+    let active_window = effective_active_window_id(state)
+    let slot = 0u64
+    while slot < state.visible.len() {
+        let first_tab = state.visible[slot]
+        let window_id = state.tabs[first_tab].window_id.clone()
+        let rank = state.rows[first_tab].window_rank
+        let start_slot = slot
+        let run_end = slot + 1u64
+        while run_end < state.visible.len() {
+            let next_tab = state.visible[run_end]
+            if state.tabs[next_tab].window_id != window_id {
+                break
+            }
+            run_end += 1u64
+        }
+        let visible_count = if rank < visible_counts.len() { visible_counts[rank] } else { 0u64 }
+        let total_count = if rank < state.window_tab_counts.len() { state.window_tab_counts[rank] } else { 0u64 }
+        let pinned_count = if rank < state.window_pinned_counts.len() { state.window_pinned_counts[rank] } else { 0u64 }
+        let continued = if rank < seen_window.len() { seen_window[rank] } else { false }
+        if rank < seen_window.len() && !continued {
+            seen_window[rank] = true
+        }
+        let label = "WINDOW "
+        label.push(short_window_id(window_id))
+        let count_text = format_window_count_text(visible_count, total_count)
+        let pinned_text = if pinned_count > 0u64 { format_pinned_text(pinned_count) } else { "" }
+        let active = active_window.len() > 0u64 && window_id == active_window
+        let section_index = state.window_sections.len()
+        let header_line = state.display_rows.len()
+        state.window_sections.push(WindowSection {
+            window_id: window_id.clone()
+            label
+            count_text
+            pinned_text
+            start_slot
+            header_line
+            continued
+            active
+            total_tabs: total_count
+            visible_tabs: visible_count
+            pinned_tabs: pinned_count
+        })
+        state.display_rows.push(DISPLAY_ROW_HEADER_FLAG | section_index)
+        for tab_slot in start_slot..run_end {
+            state.display_rows.push(tab_slot)
+        }
+        slot = run_end
+    }
+}
+
+pub fn refresh_window_section_activity(mut state: AppState) {
+    let active_window = effective_active_window_id(state)
+    for section in mut state.window_sections {
+        section.active = active_window.len() > 0u64 && section.window_id == active_window
+    }
+}
+
+/// Display row index for a visible tab slot, accounting for cached window
+/// header lines. Falls back to slot-only indexing when no sections exist.
+pub fn display_line_of_slot(state: AppState, slot: u64) -> u64 {
+    let section_count = state.window_sections.len()
+    if section_count == 0u64 || state.visible.len() == 0u64 {
+        return slot
+    }
+    let lo = 0u64
+    let hi = section_count
+    while lo < hi {
+        let mid = (lo + hi) / 2u64
+        if state.window_sections[mid].start_slot <= slot {
+            lo = mid + 1u64
+        } else {
+            hi = mid
+        }
+    }
+    if lo == 0u64 {
+        slot
+    } else {
+        slot + lo
+    }
+}
+
 /// Usable tab-list height for the current terminal layout. Shared by the draw
 /// path and page navigation so page movement matches what is on screen.
 pub fn tab_list_body_rows(total_rows: u64, has_status: bool) -> u64 {
@@ -673,6 +861,7 @@ pub fn rebuild_visible(mut state: AppState) {
         sync_selection(mut state)
         sync_visual_after_rebuild(mut state)
         update_tabs_label(mut state)
+        rebuild_window_view(mut state)
         return
     }
     let browser_text = ""
@@ -721,6 +910,7 @@ pub fn rebuild_visible(mut state: AppState) {
     sync_selection(mut state)
     sync_visual_after_rebuild(mut state)
     update_tabs_label(mut state)
+    rebuild_window_view(mut state)
 }
 
 pub fn move_selection_to_slot(mut state: AppState, slot: u64) -> bool {
@@ -784,13 +974,45 @@ pub fn move_selection_page(mut state: AppState, direction: i64) -> bool {
     if n == 0u64 || direction == 0i64 {
         return false
     }
-    let step = navigation_page_step(state)
     let pos = std.num.min<u64>(state.selected_slot, n - 1u64)
-    let target = if direction > 0i64 {
-        let wanted = pos + step
-        if wanted >= n { n - 1u64 } else { wanted }
+    if state.display_rows.len() == 0u64 {
+        let step = navigation_page_step(state)
+        let target = if direction > 0i64 {
+            let wanted = pos + step
+            if wanted >= n { n - 1u64 } else { wanted }
+        } else {
+            if pos <= step { 0u64 } else { pos - step }
+        }
+        return move_selection_to_slot(mut state, target)
+    }
+    // Page movement follows actual rendered display lines (tab rows plus
+    // window header lines), with one display-line overlap for context.
+    let step = navigation_page_step(state)
+    let current_line = display_line_of_slot(state, pos)
+    let last_line = state.display_rows.len() - 1u64
+    let target_line = if direction > 0i64 {
+        let wanted = current_line + step
+        if wanted >= last_line { last_line } else { wanted }
     } else {
-        if pos <= step { 0u64 } else { pos - step }
+        if current_line <= step { 0u64 } else { current_line - step }
+    }
+    let entry = state.display_rows[target_line]
+    let target = if (entry & DISPLAY_ROW_HEADER_FLAG) == 0u64 {
+        entry
+    } else {
+        let section_index = entry & (DISPLAY_ROW_HEADER_FLAG - 1u64)
+        let section_start = if section_index < state.window_sections.len() {
+            state.window_sections[section_index].start_slot
+        } else {
+            0u64
+        }
+        if direction > 0i64 {
+            section_start
+        } else if section_start > 0u64 {
+            section_start - 1u64
+        } else {
+            0u64
+        }
     }
     move_selection_to_slot(mut state, target)
 }

@@ -26,6 +26,7 @@ blood test --release -k "search and sorting latency" --show-output
 blood test --release -k "snapshot and event" --show-output
 blood test --release -k "navigation latency" --show-output
 blood test --release -k "chronological sorting latency" --show-output
+blood test --release -k "window sections rendering" --show-output
 METRICS_TEST_INTERVAL_MS=2000 python3 tests/integration/chromium_metrics_smoke.py
 ```
 
@@ -185,6 +186,36 @@ Navigation keypath behavior is unaffected because sorting is never performed on
 `j`/`k`/page movement. Final shared-host baseline sanity runs recorded startup
 13.3–13.6 ms, idle RSS 4.21–4.22 MB, 0.00% idle CPU and input-to-render avg
 2.68–2.89 ms; no optimization is claimed from these measurements.
+
+## Milestone 8.6 window sections benchmark
+
+`tests/bench/window_sections_bench_tests.blood` (release) exercises synthetic
+tab sets across 8 mixed pinned/unpinned windows and measures full `TestApp`
+rendering (120×40), keypress-to-render with `j`/`k` across window headers,
+filtering rebuild, and Name/Recent/Oldest sorting including window-section and
+display-line cache rebuild. Values are one release run on the shared host;
+sub-millisecond UI timings are noisy but show no per-tab rendering growth:
+
+| Tabs | Render | Nav + render | Filter rebuild | Sort Name | Sort Recent | Sort Oldest |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 100 | 244 µs | 251 µs | 17 µs | 43 µs | 24 µs | 20 µs |
+| 1000 | 200 µs | 218 µs | 114 µs | 229 µs | 154 µs | 164 µs |
+| 5000 | 194 µs | 220 µs | 841 µs | 1431 µs | 887 µs | 1150 µs |
+
+Earlier same-session runs varied roughly ±30% on this shared host; every run
+showed flat render/navigation cost while full-list filter and sort work grew
+with visible tabs. Rendering walks only the viewport's cached display rows
+(tabs plus headers), so render/navigation time is essentially constant from
+100–5000 tabs; window sections and per-window counts are rebuilt only when
+tabs/filter/sort/window membership changes, never per row or on ordinary
+navigation, and active-window fallback uses counts cached during row refresh.
+Existing navigation/sort/interactive baselines were re-run for comparison:
+navigation keypress-render (~203–289 µs at 5000 tabs) stayed in the prior
+range; chronological sort (~0.9–1.75 ms at 5000) stayed in its prior range;
+latest mock baseline runs recorded startup 11.3–13.8 ms across runs, idle RSS
+4.20–4.25 MB, 0.00% idle CPU and input-to-render avg 2.07–2.75 ms. No
+improvement is claimed beyond the measured structural avoidance of per-frame
+full scans and header rebuilding.
 
 ## Scope notes
 

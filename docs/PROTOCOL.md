@@ -174,6 +174,11 @@ count rather than claimed to be a single tab.
 
 Required fields: `id`, `browser_id`, `window_id`.
 
+Window IDs are browser-instance-scoped opaque strings
+(`<browser_instance>:win:<chromium_window_id>` for Chromium). The v1 protocol
+does not expose a separate window title field; presentation derives a stable
+fallback label from the short window identifier and never fabricates titles.
+
 All other fields are optional and decode as `None` when absent or `null`:
 
 - `index`, `title`, `url`, `domain`, `favicon`

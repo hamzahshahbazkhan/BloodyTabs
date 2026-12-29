@@ -54,6 +54,12 @@ priv fn clear_tabs(mut state: AppState) {
     state.tabs_label = "0 tabs"
     state.windows_label = "0 windows"
     state.window_order.clear()
+    state.window_tab_counts.clear()
+    state.window_pinned_counts.clear()
+    state.active_tab_window_id = ""
+    state.window_sections.clear()
+    state.display_rows.clear()
+    state.focused_window = .None
     state.search_error = ""
     state.search_hits.clear()
     state.marked.clear()
@@ -695,6 +701,7 @@ pub fn apply_envelope(mut state: AppState, move envelope: Envelope) -> bool {
         }
         .WindowFocused { window_id } => {
             state.focused_window = .Some(window_id)
+            refresh_window_section_activity(mut state)
             true
         }
         .MetricsUpdated { tab_id, metrics } => {

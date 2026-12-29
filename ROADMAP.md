@@ -1103,12 +1103,32 @@ records an honest performance baseline for Milestone 9.
 
 #### Milestone 8.6 — Window separators
 
+**Status: COMPLETE**
+
 - Add clear visual separators between browser windows in the flat tab view,
   including pinned/sorted modes and wide/narrow layouts.
 - Separators must not be selectable phantom tabs, must not break index labels,
   stable-ID selection, visual ranges, search/sort/actions or layout lint.
 - Handle window creation/closure/move and sorted views incrementally without
   excessive redraws or allocations.
+- **Completed:** Added compact one-line cached window section headers before
+  each contiguous visible window run with stable `WINDOW <short id>` fallback
+  labels (no fabricated titles; Chromium exposes no window title in the current
+  protocol), visible/total tab counts, optional pinned counts, text `ACTIVE`
+  markers using `window_focused`/active-tab fallback, and `continued` markers
+  when a global sort splits a window into multiple runs. Preserved global sort
+  semantics explicitly: only Manual order naturally forms contiguous window
+  sections; other modes never reorder tabs by window merely for presentation.
+  Headers never create selectable rows or alter stable cursor/visual/Space-mark
+  identity; `j`/`k`/jumps skip headers and PageUp/PageDown follow cached display
+  lines including headers. Window sections/display rows are derived caches
+  rebuilt on tab/window/filter/sort events and rendering walks only the visible
+  slice. No domain grouping, native tab groups or extra browser polling were
+  added. Added `tests/unit/window_sections_tests.blood`,
+  `tests/integration/tui_window_sections_mock_pty_smoke.py`,
+  `tests/bench/window_sections_bench_tests.blood`, updated navigation/visual/layout
+  expectations and documentation. See `BUGS.md` BUG-036, `docs/SEARCH.md` and
+  `docs/PERFORMANCE.md`.
 
 #### Milestone 8.7 — Move window picker consistency
 
@@ -1160,6 +1180,12 @@ records an honest performance baseline for Milestone 9.
   benchmark), `blood lint`, TUI/host builds, mock PTY sort cycle, real Chromium
   sorting/timestamp integration and PTY regression suites, and recorded
   100–5000-tab benchmark results in `docs/PERFORMANCE.md`.
+- Milestone 8.6 window sections verified with `blood check`, `blood test`
+  (including `window_sections_tests.blood` and release window-section
+  benchmark), `blood lint`, TUI/host builds, mock/window-section/navigation PTY
+  tests, real Chromium PTY and metadata suites, and recorded 100/1000/5000-tab
+  multi-window render/navigation/filter/sort measurements in
+  `docs/PERFORMANCE.md`.
 - Licensing: MIT selected by maintainer, `LICENSE` added with exact
   copyright-holder placeholder, dependency/source/binary notice policy audited
   and documented; copyright-holder legal name confirmation still pending.
@@ -1180,14 +1206,14 @@ records an honest performance baseline for Milestone 9.
 - [x] Selection lifecycle correctness audited and covered (8.3).
 - [x] Navigation improvements implemented and tested (8.4).
 - [x] Chronological sorting both directions implemented (8.5).
-- [ ] Window separators implemented without breaking selectable rows (8.6).
+- [x] Window separators implemented without breaking selectable rows (8.6).
 - [ ] Move window picker consistent and covered (8.7).
 - [x] Initial performance baseline recorded with repeatable commands/results
       (old 8.7; now 8.8 remaining redraw/broader scenarios).
 - [ ] Existing tab/multi-tab/visual/search/sort/metrics behavior preserved
       through remaining Milestone 8 changes.
 - [x] `blood check`, `blood test`, `blood lint`, builds and integration tests
-      pass for completed 8.1/8.2/8.3/8.4/8.5 work.
+      pass for completed 8.1/8.2/8.3/8.4/8.5/8.6 work.
 - [x] Git commit(s) created for completed work.
 
 ---
@@ -1781,14 +1807,14 @@ Verify the actual interface and keyboard interactions, not just compilation.
 Milestone 8.1 (external discard/wake reliability), Milestone 8.2
 implementation (project foundations, modularization, open-source documentation,
 CI, versioning policy and licensing audit), Milestone 8.3 (selection lifecycle
-correctness), Milestone 8.4 (navigation improvements) and Milestone 8.5
-(chronological sorting in both directions) are complete. The MIT `LICENSE`
-still contains the explicit placeholder
+correctness), Milestone 8.4 (navigation improvements), Milestone 8.5
+(chronological sorting in both directions) and Milestone 8.6 (window sections)
+are complete. The MIT `LICENSE` still contains the explicit placeholder
 `[COPYRIGHT HOLDER — MAINTAINER CONFIRMATION REQUIRED]` awaiting maintainer
 confirmation before the license is finalized.
 
-Next implement **Milestone 8.6 — Window separators**, then move-picker
-consistency and remaining performance-baseline/refactor observations in
-Milestone 8.7–8.8. Preserve all completed Milestone 1–7 behavior, including
-stabilized mock/Chromium operations, visual/multi-tab actions, search/sorting,
-navigation and honest resource monitoring.
+Next implement **Milestone 8.7 — Move window picker consistency**, then
+remaining performance-baseline/refactor observations in Milestone 8.8.
+Preserve all completed Milestone 1–7 behavior, including stabilized
+mock/Chromium operations, visual/multi-tab actions, search/sorting, navigation,
+window sections and honest resource monitoring.

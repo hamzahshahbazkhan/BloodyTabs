@@ -270,6 +270,20 @@ Real-Chromium verification should always be done in a clean temporary profile
 with the current source files loaded; the integration harnesses do this so a
 stale profile cache cannot mask failures.
 
+## Window sections with live Chromium tabs
+
+The flat tab list renders compact one-line headers per contiguous run of tabs
+from each Chromium window (`WINDOW <short window id>`, visible/total tab
+counts, pinned count, `continued` for repeated runs under global sorts and
+text `ACTIVE` for the focused/active window). Chromium's extension tab APIs do
+not expose a reliable window title in this adapter, so the stable browser
+window identifier is used as the fallback; no extra window-title queries or
+polling are added. `window_focused`, `tab_moved`, creation/closure and
+snapshot/reconnect events update section membership and active markers.
+Global sort modes keep their existing ordering instead of grouping by window;
+only Manual order naturally yields contiguous window sections. See
+`docs/SEARCH.md` for the complete behavior.
+
 ## Search and sorting with live Chromium tabs
 
 Search, fuzzy ranking, filter operators, sort modes, selection navigation, and

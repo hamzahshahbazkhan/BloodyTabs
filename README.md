@@ -19,8 +19,13 @@ safe asynchronous operations and minimal runtime overhead.
 - **Fuzzy search and filters:** title, URL, domain, browser/window metadata and
   status, with `is:pinned`, `is:active`, `is:discarded`/`is:sleeping`,
   `is:audible`, `is:loading`, `domain:` and `window:` operators.
-- **Sorting modes:** Manual, Name A-Z/Z-A, Domain, Recent (newest first), Pinned
-  and Active with deterministic ties and missing values last.
+- **Sorting modes:** Manual, Name A-Z/Z-A, Domain, Recent (newest first),
+  Oldest (oldest first), Pinned and Active with deterministic ties and missing
+  values last.
+- **Window sections:** compact one-line per-window headers with stable fallback
+  window labels, visible/total tab counts, pinned count, `continued` markers
+  under global sorts and text `ACTIVE` markers, while preserving global sorting
+  and tab-only navigation.
 - **Visual selection and Space marks:** Vim-style `v` range selection with
   stable tab-ID tracking across sorting, filtering and tab replacement, plus
   direct visual actions and bulk close/pin/discard/move/reorder.

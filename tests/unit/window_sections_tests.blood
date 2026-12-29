@@ -1,0 +1,622 @@
+namespace bloodytabs
+
+priv fn ws_tab(
+    id: str,
+    window_id: str,
+    index: u64,
+    title: str,
+    domain: str,
+    pinned: bool,
+    active: bool,
+    timestamp: Option<u64>,
+) -> Tab {
+    Tab {
+        id: id.clone()
+        browser_id: MOCK_BROWSER_ID
+        window_id: window_id.clone()
+        index: .Some(index)
+        title: .Some(title.clone())
+        url: .Some("https://${domain}/${id}")
+        domain: .Some(domain.clone())
+        active: .Some(active)
+        pinned: .Some(pinned)
+        discarded: .Some(false)
+        audible: .Some(false)
+        loading: .Some(false)
+        last_accessed_ms: timestamp
+    }
+}
+
+priv fn ws_state(move tabs: Vec<Tab>) -> AppState {
+    let state = AppState.new()
+    state.connected = true
+    state.connection_label = "connected"
+    state.browser_id = MOCK_BROWSER_ID
+    state.browser_label = MOCK_BROWSER_NAME
+    state.adapter_label = MOCK_ADAPTER_NAME
+    state.capabilities = .Some(Capabilities.full())
+    state.tabs = tabs
+    refresh_rows(mut state)
+    rebuild_visible(mut state)
+    state
+}
+
+priv fn ws_visible_ids(state: AppState) -> Vec<str> {
+    let ids: Vec<str> = Vec.with_capacity<str>(state.visible.len())
+    for i in 0..state.visible.len() {
+        ids.push(state.tabs[state.visible[i]].id.clone())
+    }
+    ids
+}
+
+priv fn ws_section_windows(state: AppState) -> Vec<str> {
+    let windows: Vec<str> = Vec.with_capacity<str>(state.window_sections.len())
+    for i in 0..state.window_sections.len() {
+        windows.push(short_window_id(state.window_sections[i].window_id))
+    }
+    windows
+}
+
+priv fn ws_section_continued(state: AppState) -> Vec<bool> {
+    let flags: Vec<bool> = Vec.with_capacity<bool>(state.window_sections.len())
+    for i in 0..state.window_sections.len() {
+        flags.push(state.window_sections[i].continued)
+    }
+    flags
+}
+
+priv fn ws_assert_sections_consistent(state: AppState) {
+    assert state.display_rows.len() == state.visible.len() + state.window_sections.len()
+    let seen: Vec<str> = Vec.with_capacity<str>(state.window_sections.len())
+    let expected_slot = 0u64
+    let expected_line = 0u64
+    for s in 0..state.window_sections.len() {
+        let section = state.window_sections[s]
+        assert section.start_slot == expected_slot
+        assert section.header_line == expected_line
+        assert section.window_id == state.tabs[state.visible[expected_slot]].window_id
+        assert section.continued == seen.contains(section.window_id)
+        if !seen.contains(section.window_id) {
+            seen.push(section.window_id.clone())
+        }
+        let row_entry = state.display_rows[expected_line]
+        assert (row_entry & DISPLAY_ROW_HEADER_FLAG) != 0u64
+        assert (row_entry & (DISPLAY_ROW_HEADER_FLAG - 1u64)) == s
+        let run_end = expected_slot + 1u64
+        while run_end < state.visible.len() && state.tabs[state.visible[run_end]].window_id == section.window_id {
+            run_end += 1u64
+        }
+        assert section.visible_tabs >= 1u64
+        let tab_slot = expected_slot
+        while tab_slot < run_end {
+            let line = expected_line + 1u64 + (tab_slot - expected_slot)
+            assert state.display_rows[line] == tab_slot
+            assert display_line_of_slot(state, tab_slot) == line
+            tab_slot += 1u64
+        }
+        expected_slot = run_end
+        expected_line += 1u64 + (run_end - section.start_slot)
+    }
+    assert expected_slot == state.visible.len()
+    assert expected_line == state.display_rows.len()
+}
+
+priv fn ws_sample_state() -> AppState {
+    let tabs: Vec<Tab> = Vec.with_capacity<Tab>(4u64)
+    tabs.push(ws_tab("a", "window-12", 0u64, "Alpha", "b.example", true, false, .Some(300u64)))
+    tabs.push(ws_tab("b", "browser:win:42", 0u64, "Bravo", "a.example", false, true, .Some(100u64)))
+    tabs.push(ws_tab("c", "window-12", 1u64, "Charlie", "a.example", false, false, .Some(200u64)))
+    tabs.push(ws_tab("d", "browser:win:42", 1u64, "Delta", "b.example", true, false, .Some(400u64)))
+    ws_state(move tabs)
+}
+
+test "window sections expose stable fallback labels counts active and pinned metadata" {
+    let state = ws_sample_state()
+    assert state.window_sections.len() == 2u64
+    let s0 = state.window_sections[0u64]
+    assert s0.window_id == "window-12"
+    assert s0.label == "WINDOW 12"
+    assert s0.total_tabs == 2u64
+    assert s0.visible_tabs == 2u64
+    assert s0.pinned_tabs == 1u64
+    assert s0.count_text == "2 tabs"
+    assert s0.pinned_text == "1 pinned"
+    assert s0.continued == false
+    // The active tab (b) is in browser:win:42, so fallback focus marks it active.
+    assert !s0.active
+    let s1 = state.window_sections[1u64]
+    assert s1.window_id == "browser:win:42"
+    assert s1.label == "WINDOW 42"
+    assert s1.total_tabs == 2u64
+    assert s1.count_text == "2 tabs"
+    assert s1.pinned_text == "1 pinned"
+    assert s1.active
+    // Focus event flips active indicator without fabricating window titles.
+    let focus = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .WindowFocused { window_id: "window-12" }
+    }
+    assert apply_envelope(mut state, move focus)
+    assert state.window_sections[0u64].active
+    assert !state.window_sections[1u64].active
+    assert state.window_sections[0u64].label == "WINDOW 12"
+    assert state.window_sections[1u64].label == "WINDOW 42"
+    ws_assert_sections_consistent(state)
+
+    // One-window/one-tab labels and singular count.
+    let single_tabs: Vec<Tab> = Vec.with_capacity<Tab>(1u64)
+    single_tabs.push(ws_tab("only", "window-77", 0u64, "Only", "example.test", false, true, .Some(1u64)))
+    let single = ws_state(move single_tabs)
+    assert single.window_sections.len() == 1u64
+    assert single.window_sections[0u64].label == "WINDOW 77"
+    assert single.window_sections[0u64].count_text == "1 tab"
+    assert single.window_sections[0u64].active
+}
+
+test "manual sorting renders contiguous sections and filters remove empty windows" {
+    let tabs: Vec<Tab> = Vec.with_capacity<Tab>(4u64)
+    tabs.push(ws_tab("w1a", "window-1", 0u64, "One A", "one.test", false, true, .Some(1u64)))
+    tabs.push(ws_tab("w2a", "window-2", 0u64, "Two A", "two.test", false, false, .Some(2u64)))
+    tabs.push(ws_tab("w1b", "window-1", 1u64, "One B", "one.test", false, false, .Some(3u64)))
+    tabs.push(ws_tab("w2b", "window-2", 1u64, "Two B", "two.test", false, false, .Some(4u64)))
+    let state = ws_state(move tabs)
+    assert ws_visible_ids(state) == ["w1a", "w1b", "w2a", "w2b"]
+    assert state.window_sections.len() == 2u64
+    assert ws_section_windows(state) == ["1", "2"]
+    assert ws_section_continued(state) == [false, false]
+    assert state.window_sections[0u64].start_slot == 0u64
+    assert state.window_sections[1u64].start_slot == 2u64
+    ws_assert_sections_consistent(state)
+
+    // Filter removes window-2 entirely: no empty header is kept.
+    state.query = "domain:one.test"
+    rebuild_visible(mut state)
+    assert ws_visible_ids(state) == ["w1a", "w1b"]
+    assert state.window_sections.len() == 1u64
+    assert state.window_sections[0u64].label == "WINDOW 1"
+    ws_assert_sections_consistent(state)
+
+    // Filter leaves one tab from window-1: count shows visible of total.
+    state.query = "One A"
+    rebuild_visible(mut state)
+    assert ws_visible_ids(state) == ["w1a"]
+    assert state.window_sections.len() == 1u64
+    assert state.window_sections[0u64].total_tabs == 2u64
+    assert state.window_sections[0u64].visible_tabs == 1u64
+    assert state.window_sections[0u64].count_text == "1 of 2 tabs"
+    ws_assert_sections_consistent(state)
+
+    // No matches clears sections and display rows.
+    state.query = "no-such-window-tab"
+    rebuild_visible(mut state)
+    assert state.visible.len() == 0u64
+    assert state.window_sections.len() == 0u64
+    assert state.display_rows.len() == 0u64
+}
+
+test "all global sort modes preserve tab order and mark repeated window runs continued" {
+    let state = ws_sample_state()
+    // Sample physical order: a(w1 idx0), c(w1 idx1), b(w2 idx0), d(w2 idx1).
+    let modes: [SortMode] = [.Manual, .NameAsc, .NameDesc, .Domain, .Recent, .Oldest, .Pinned, .Active]
+    let expected_ids: [[str; 4]; 8] = [
+        ["a", "c", "b", "d"],
+        ["a", "b", "c", "d"],
+        ["d", "c", "b", "a"],
+        ["b", "c", "a", "d"],
+        ["d", "a", "c", "b"],
+        ["b", "c", "a", "d"],
+        ["a", "d", "c", "b"],
+        ["b", "a", "c", "d"],
+    ]
+    let expected_windows: [[str; 4]; 8] = [
+        ["12", "12", "42", "42"],
+        ["12", "42", "12", "42"],
+        ["42", "12", "42", "12"],
+        ["42", "12", "12", "42"],
+        ["42", "12", "12", "42"],
+        ["42", "12", "12", "42"],
+        ["12", "42", "12", "42"],
+        ["42", "12", "12", "42"],
+    ]
+    for i in 0..modes.len() {
+        set_sort(mut state, modes[i])
+        assert ws_visible_ids(state) == expected_ids[i]
+        let visible_windows: Vec<str> = Vec.with_capacity<str>(state.visible.len())
+        for tab_index in state.visible {
+            visible_windows.push(short_window_id(state.tabs[tab_index].window_id))
+        }
+        assert visible_windows == expected_windows[i]
+        let section_windows: Vec<str> = ws_section_windows(state)
+        assert section_windows.len() > 0u64 && section_windows.len() <= state.visible.len()
+        // First occurrence of each window is not continued; later runs are.
+        let seen: Vec<str> = Vec.with_capacity<str>(2u64)
+        for s in state.window_sections {
+            assert s.continued == seen.contains(s.window_id)
+            if !seen.contains(s.window_id) {
+                seen.push(s.window_id.clone())
+            }
+        }
+        ws_assert_sections_consistent(state)
+    }
+    // Switching back to manual restores two clean non-continued sections.
+    set_sort(mut state, .Manual)
+    assert ws_section_windows(state) == ["12", "42"]
+    assert ws_section_continued(state) == [false, false]
+    assert ws_visible_ids(state) == ["a", "c", "b", "d"]
+}
+
+test "active window indicators update on focus activation closure and fallback" {
+    let state = ws_sample_state()
+    assert !state.window_sections[0u64].active
+    assert state.window_sections[1u64].active
+    let focus_w1 = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .WindowFocused { window_id: "window-12" }
+    }
+    assert apply_envelope(mut state, move focus_w1)
+    assert ws_section_windows(state) == ["12", "42"]
+    assert state.window_sections[0u64].active
+    assert !state.window_sections[1u64].active
+
+    let activate_w1 = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabActivated { tab_id: "a", window_id: "window-12" }
+    }
+    assert apply_envelope(mut state, move activate_w1)
+    assert state.window_sections[0u64].active
+    assert !state.window_sections[1u64].active
+    ws_assert_sections_consistent(state)
+
+    // Close both window-12 tabs: header disappears and focused/active fallback
+    // keeps window-42 marked active even if focused_window was stale.
+    let close_a = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabClosed { tab_id: "a" }
+    }
+    assert apply_envelope(mut state, move close_a)
+    let close_c = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabClosed { tab_id: "c" }
+    }
+    assert apply_envelope(mut state, move close_c)
+    assert state.window_sections.len() == 1u64
+    assert state.window_sections[0u64].label == "WINDOW 42"
+    // Before explicit fallback focus, stale focused window-12 is ignored and
+    // the active-tab window (window-42 for tab b) is marked active.
+    assert state.window_sections[0u64].active
+    ws_assert_sections_consistent(state)
+}
+
+test "headers update on create move close replacement snapshot and reconnect" {
+    let tabs: Vec<Tab> = Vec.with_capacity<Tab>(3u64)
+    tabs.push(ws_tab("w1a", "window-1", 0u64, "One A", "one.test", false, true, .Some(10u64)))
+    tabs.push(ws_tab("w1b", "window-1", 1u64, "One B", "one.test", false, false, .Some(20u64)))
+    tabs.push(ws_tab("w2a", "window-2", 0u64, "Two A", "two.test", false, false, .Some(30u64)))
+    let state = ws_state(move tabs)
+    assert state.window_sections.len() == 2u64
+    assert state.window_sections[0u64].total_tabs == 2u64
+    assert state.window_sections[1u64].total_tabs == 1u64
+    assert select_row(mut state, 1u64) // w1b
+
+    // External move of w1b into window-2 updates both section counts/order.
+    let moved = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabMoved { tab_id: "w1b", window_id: "window-2", index: 1u64 }
+    }
+    assert apply_envelope(mut state, move moved)
+    assert state.selected_id == "w1b"
+    assert ws_visible_ids(state) == ["w1a", "w2a", "w1b"]
+    assert ws_section_windows(state) == ["1", "2"]
+    assert state.window_sections[0u64].total_tabs == 1u64
+    assert state.window_sections[1u64].total_tabs == 2u64
+    ws_assert_sections_consistent(state)
+
+    // Tab creation in a new window adds a header; closure removes it.
+    let created = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabCreated { tab: ws_tab("w3a", "window-3", 0u64, "Three A", "three.test", false, false, .Some(40u64)) }
+    }
+    assert apply_envelope(mut state, move created)
+    assert state.window_sections.len() == 3u64
+    assert ws_section_windows(state) == ["1", "2", "3"]
+    let closed = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabClosed { tab_id: "w3a" }
+    }
+    assert apply_envelope(mut state, move closed)
+    assert state.window_sections.len() == 2u64
+    assert ws_section_windows(state) == ["1", "2"]
+    ws_assert_sections_consistent(state)
+
+    // Replacement preserves the row/section identity of the selected tab.
+    let replaced = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabReplaced { old_tab_id: "w1b", new_tab_id: "w1b-new" }
+    }
+    assert apply_envelope(mut state, move replaced)
+    assert state.selected_id == "w1b-new"
+    assert state.window_sections[1u64].total_tabs == 2u64
+    assert ws_section_windows(state) == ["1", "2"]
+    ws_assert_sections_consistent(state)
+
+    // Snapshot reconciliation updates membership/counts and active window.
+    let snap: Vec<Tab> = Vec.with_capacity<Tab>(4u64)
+    snap.push(ws_tab("w1a", "window-1", 0u64, "One A", "one.test", false, false, .Some(10u64)))
+    snap.push(ws_tab("w2a", "window-2", 0u64, "Two A", "two.test", false, true, .Some(30u64)))
+    snap.push(ws_tab("w2b", "window-2", 1u64, "Two B", "two.test", false, false, .Some(40u64)))
+    snap.push(ws_tab("w2c", "window-2", 2u64, "Two C", "two.test", false, false, .Some(50u64)))
+    let snapshot = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabSnapshot { tabs: snap }
+    }
+    assert apply_envelope(mut state, move snapshot)
+    assert ws_section_windows(state) == ["1", "2"]
+    assert state.window_sections[0u64].total_tabs == 1u64
+    assert state.window_sections[1u64].total_tabs == 3u64
+    assert state.window_sections[1u64].active
+    ws_assert_sections_consistent(state)
+
+    // Disconnect/reconnect preserve headers until the fresh snapshot; browser
+    // restart clears stale sections and rebuilds from the new snapshot.
+    assert mark_adapter_disconnected(mut state)
+    assert state.window_sections.len() == 2u64
+    let reconnect = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .BrowserConnected {
+            browser_id: MOCK_BROWSER_ID
+            browser_name: MOCK_BROWSER_NAME
+            adapter_name: MOCK_ADAPTER_NAME
+            capabilities: Capabilities.full()
+        }
+    }
+    assert apply_envelope(mut state, move reconnect)
+    assert state.window_sections.len() == 2u64
+    ws_assert_sections_consistent(state)
+    let restarted = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .BrowserConnected {
+            browser_id: "new-browser"
+            browser_name: MOCK_BROWSER_NAME
+            adapter_name: MOCK_ADAPTER_NAME
+            capabilities: Capabilities.full()
+        }
+    }
+    assert apply_envelope(mut state, move restarted)
+    assert state.tabs.len() == 0u64
+    assert state.window_sections.len() == 0u64
+    assert state.display_rows.len() == 0u64
+}
+
+test "navigation skips headers and visual ranges cross windows by tab identity" {
+    let tabs: Vec<Tab> = Vec.with_capacity<Tab>(6u64)
+    for i in 0..3u64 {
+        let id = "w1-"
+        std.text.push_u64(mut id, i)
+        let title = "W1 Tab "
+        std.text.push_u64(mut title, i)
+        tabs.push(ws_tab(id, "window-1", i, title, "one.test", false, i == 0u64, .Some(100u64 + i)))
+    }
+    for i in 0..3u64 {
+        let id = "w2-"
+        std.text.push_u64(mut id, i)
+        let title = "W2 Tab "
+        std.text.push_u64(mut title, i)
+        tabs.push(ws_tab(id, "window-2", i, title, "two.test", false, false, .Some(200u64 + i)))
+    }
+    let state = ws_state(move tabs)
+    assert state.visible.len() == 6u64
+    assert state.display_rows.len() == 8u64
+    ws_assert_sections_consistent(state)
+
+    // j/k skip decorative headers and remain stable-ID tab movement.
+    assert state.selected_id == "w1-0"
+    assert move_selection(mut state, 1i64)
+    assert state.selected_id == "w1-1"
+    assert move_selection(mut state, 1i64)
+    assert state.selected_id == "w1-2"
+    assert move_selection(mut state, 1i64)
+    assert state.selected_id == "w2-0"
+    assert move_selection(mut state, 1i64)
+    assert state.selected_id == "w2-1"
+    assert move_selection_last(mut state)
+    assert state.selected_id == "w2-2"
+    assert !move_selection(mut state, 1i64)
+    assert move_selection_first(mut state)
+    assert state.selected_id == "w1-0"
+
+    // Visual range across window boundary selects only tab IDs.
+    state.marked.push("w1-0")
+    assert select_row(mut state, 1u64) // w1-1
+    assert start_or_exit_visual(mut state)
+    assert state.visual_selected == ["w1-1"]
+    assert move_selection(mut state, 1i64) // w1-2
+    assert move_selection(mut state, 1i64) // w2-0 across header
+    assert state.visual_selected == ["w1-1", "w1-2", "w2-0"]
+    assert state.marked == ["w1-0"]
+    assert move_selection_last(mut state)
+    assert state.visual_selected == ["w1-1", "w1-2", "w2-0", "w2-1", "w2-2"]
+    assert state.visual_active
+    assert state.marked == ["w1-0"]
+
+    // Sorting interleaves windows without changing visual IDs or marks.
+    set_sort(mut state, .NameAsc)
+    assert state.visual_active
+    assert state.visual_selected.len() == 5u64
+    assert state.marked == ["w1-0"]
+    ws_assert_sections_consistent(state)
+    set_sort(mut state, .Manual)
+    let _ = cancel_visual_selection(mut state)
+
+    // Page movement follows display lines including headers.
+    let paged_tabs: Vec<Tab> = Vec.with_capacity<Tab>(6u64)
+    for i in 0..3u64 {
+        let id = "p1-"
+        std.text.push_u64(mut id, i)
+        paged_tabs.push(ws_tab(id, "window-1", i, "Page One", "one.test", false, i == 0u64, .Some(1u64)))
+    }
+    for i in 0..3u64 {
+        let id = "p2-"
+        std.text.push_u64(mut id, i)
+        paged_tabs.push(ws_tab(id, "window-2", i, "Page Two", "two.test", false, false, .Some(2u64)))
+    }
+    let paged = ws_state(move paged_tabs)
+    set_terminal_rows(mut paged, 10u16)
+    // 10 rows no status: header/search/table/footer = 4 -> body 6 lines,
+    // page step 5 display lines. Rows: H1, p1-0, p1-1, p1-2, H2, p2-0, p2-1, p2-2.
+    assert tab_list_viewport_rows(paged) == 6u64
+    assert paged.display_rows.len() == 8u64
+    assert paged.selected_id == "p1-0"
+    assert move_selection_page(mut paged, 1i64)
+    // line1 + 5 = line6 => p2-1 (skips H2 at line4 cleanly).
+    assert paged.selected_slot == 4u64
+    assert paged.selected_id == "p2-1"
+    assert move_selection_page(mut paged, 1i64)
+    assert paged.selected_id == "p2-2"
+    assert !move_selection_page(mut paged, 1i64)
+    assert move_selection_page(mut paged, -1i64)
+    // line7 - 5 = line2 => p1-1.
+    assert paged.selected_slot == 1u64
+    assert paged.selected_id == "p1-1"
+    assert move_selection_page(mut paged, -1i64)
+    assert paged.selected_id == "p1-0"
+    assert !move_selection_page(mut paged, -1i64)
+}
+
+test "window headers render compactly with active markers and degrade on narrow terminals" {
+    let state = ws_sample_state()
+    let app = tui.TestApp.new<Msg>(100u16, 30u16)
+    let _ = app.draw { mut v => draw(mut v, state) }
+    assert app.contains("WINDOW 12")
+    assert app.contains("WINDOW 42")
+    assert app.contains("ACTIVE")
+    assert app.contains("2 tabs")
+    assert app.contains("1 pinned")
+    assert tui.lint_layout(app.rt.view.decl, app.rt.laid).len() == 0u64
+    // Header line is decorative, not a selectable tab row.
+    assert app.row(4u64).contains("WINDOW 12")
+    assert !app.row(4u64).contains("▸")
+
+    // Interleaved sorting shows a continuation label rather than a misleading
+    // duplicate full window section.
+    let sorted_tabs: Vec<Tab> = Vec.with_capacity<Tab>(4u64)
+    sorted_tabs.push(ws_tab("a", "window-12", 0u64, "Alpha", "b.example", true, true, .Some(300u64)))
+    sorted_tabs.push(ws_tab("b", "browser:win:42", 0u64, "Bravo", "a.example", false, false, .Some(100u64)))
+    sorted_tabs.push(ws_tab("c", "window-12", 1u64, "Charlie", "a.example", false, false, .Some(200u64)))
+    sorted_tabs.push(ws_tab("d", "browser:win:42", 1u64, "Delta", "b.example", true, false, .Some(400u64)))
+    let sorted = ws_state(move sorted_tabs)
+    set_sort(mut sorted, .NameAsc)
+    let _ = app.draw { mut v => draw(mut v, sorted) }
+    assert app.contains("continued")
+    assert tui.lint_layout(app.rt.view.decl, app.rt.laid).len() == 0u64
+
+    // Narrow layout hides secondary metadata but keeps labels/active marker.
+    let narrow = tui.TestApp.new<Msg>(44u16, 14u16)
+    let _ = narrow.draw { mut v => draw(mut v, sorted) }
+    assert narrow.contains("WINDOW 12")
+    assert narrow.contains("ACTIVE")
+    assert tui.lint_layout(narrow.rt.view.decl, narrow.rt.laid).len() == 0u64
+    let tiny = tui.TestApp.new<Msg>(26u16, 10u16)
+    let _ = tiny.draw { mut v => draw(mut v, sorted) }
+    assert tiny.contains("WINDOW")
+    assert tui.lint_layout(tiny.rt.view.decl, tiny.rt.laid).len() == 0u64
+
+    // Resize keeps the selected tab visible and headers valid.
+    assert select_row(mut sorted, 3u64)
+    let resized = tui.TestApp.new<Msg>(100u16, 30u16)
+    let _ = resized.draw { mut v => draw(mut v, sorted) }
+    resized.resize(52u16, 10u16)
+    let _ = resized.draw { mut v => draw(mut v, sorted) }
+    assert resized.contains("Delta")
+    assert resized.contains("WINDOW")
+    assert tui.lint_layout(resized.rt.view.decl, resized.rt.laid).len() == 0u64
+}
+
+test "single-tab windows and single-window large lists keep exact counts" {
+    let tabs: Vec<Tab> = Vec.with_capacity<Tab>(3u64)
+    tabs.push(ws_tab("one", "window-10", 0u64, "One", "one.test", false, true, .Some(1u64)))
+    tabs.push(ws_tab("two", "window-20", 0u64, "Two", "two.test", false, false, .Some(2u64)))
+    tabs.push(ws_tab("three", "window-30", 0u64, "Three", "three.test", false, false, .Some(3u64)))
+    let state = ws_state(move tabs)
+    assert state.window_sections.len() == 3u64
+    assert ws_section_windows(state) == ["10", "20", "30"]
+    for section in state.window_sections {
+        assert section.total_tabs == 1u64
+        assert section.visible_tabs == 1u64
+        assert section.count_text == "1 tab"
+    }
+    ws_assert_sections_consistent(state)
+
+    let many: Vec<Tab> = Vec.with_capacity<Tab>(1000u64)
+    for i in 0..1000u64 {
+        let id = "single-window-"
+        std.text.push_u64(mut id, i)
+        let title = "Single Window "
+        std.text.push_u64(mut title, i)
+        many.push(ws_tab(id, "window-900", i, title, "single.test", i % 10u64 == 0u64, i == 0u64, .Some(i)))
+    }
+    let one = ws_state(move many)
+    assert one.window_sections.len() == 1u64
+    assert one.window_sections[0u64].label == "WINDOW 900"
+    assert one.window_sections[0u64].total_tabs == 1000u64
+    assert one.window_sections[0u64].count_text == "1000 tabs"
+    assert one.window_sections[0u64].pinned_text == "100 pinned"
+    assert one.display_rows.len() == 1001u64
+    ws_assert_sections_consistent(one)
+    one.query = "domain:single.test is:pinned"
+    rebuild_visible(mut one)
+    assert one.visible.len() == 100u64
+    assert one.window_sections.len() == 1u64
+    assert one.window_sections[0u64].count_text == "100 of 1000 tabs"
+    ws_assert_sections_consistent(one)
+}
+
+test "large multi-window lists keep one header per contiguous run" {
+    let tabs: Vec<Tab> = Vec.with_capacity<Tab>(5000u64)
+    for i in 0..5000u64 {
+        let id = "large-ws-"
+        std.text.push_u64(mut id, i)
+        let title = "Large Window Tab "
+        std.text.push_u64(mut title, i)
+        let window = "window-"
+        std.text.push_u64(mut window, (i / 625u64) + 1u64)
+        tabs.push(ws_tab(
+            id,
+            window,
+            i % 625u64,
+            title,
+            "large.test",
+            i % 17u64 == 0u64,
+            i == 0u64,
+            .Some(1_700_000_000_000u64 + i),
+        ))
+    }
+    let state = ws_state(move tabs)
+    assert state.visible.len() == 5000u64
+    assert state.window_sections.len() == 8u64
+    assert state.display_rows.len() == 5008u64
+    ws_assert_sections_consistent(state)
+    assert state.window_sections[0u64].label == "WINDOW 1"
+    assert state.window_sections[7u64].label == "WINDOW 8"
+    assert state.window_sections[0u64].total_tabs == 625u64
+    assert state.window_sections[0u64].active
+    assert state.window_sections[1u64].active == false
+    // Filtering to one window removes the other seven headers.
+    state.query = "window:3"
+    rebuild_visible(mut state)
+    assert state.visible.len() == 625u64
+    assert state.window_sections.len() == 1u64
+    assert state.window_sections[0u64].label == "WINDOW 3"
+    ws_assert_sections_consistent(state)
+    // Name sort interleaves windows into many continued runs but never
+    // reorders tabs by window.
+    state.query = ""
+    rebuild_visible(mut state)
+    set_sort(mut state, .NameAsc)
+    assert state.visible.len() == 5000u64
+    assert state.window_sections.len() > 8u64
+    assert state.display_rows.len() == state.visible.len() + state.window_sections.len()
+    // Every tab row slot appears exactly once in display rows.
+    let header_count = state.window_sections.len()
+    assert state.display_rows.len() == 5000u64 + header_count
+    ws_assert_sections_consistent(state)
+}

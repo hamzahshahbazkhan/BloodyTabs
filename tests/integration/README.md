@@ -9,6 +9,7 @@ profile and unpacked extension; never use a personal profile.
 - `native_host_pipe_smoke.py` — native host framing/bridge + metrics control
 - `tui_mock_pty_smoke.py` — mock TUI operations through a real PTY
 - `tui_navigation_mock_pty_smoke.py` — G/gg, Home/End, PageUp/PageDown and filter cursor PTY
+- `tui_window_sections_mock_pty_smoke.py` — window headers/counts/active/continued and move/filter PTY
 
 ## Local Linux + Chromium (requires `chromium` or `CHROMIUM_BIN`)
 

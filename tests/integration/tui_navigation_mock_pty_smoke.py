@@ -107,7 +107,7 @@ def main():
         send(b"\x1b[6~")
         wait_until(lambda _t: selected_has("Rust std::collections"), "PageDown clamps to last")
         send(b"\x1b[5~")
-        wait_until(lambda _t: selected_has("Terminal Graphics Protocols"), "PageUp moves one page")
+        wait_until(lambda _t: selected_has("Linear · Active Issues"), "PageUp moves one page")
         send(b"\x1b[5~")
         wait_until(lambda _t: selected_has("Blood Language Guide"), "PageUp clamps to first")
 
@@ -119,7 +119,7 @@ def main():
         send(b"G")
         wait_for("VISUAL · 12 selected")
         send(b"\x1b[5~")
-        wait_for("VISUAL · 5 selected")
+        wait_for("VISUAL · 6 selected")
         send(b"\x1b")
         wait_until(lambda t: "VISUAL" not in t, "visual cancelled")
         send(b"gg")

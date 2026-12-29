@@ -258,7 +258,7 @@ test "clicking a visible row selects it" {
     let state = app_mock_state()
     let app = tui.TestApp.new<Msg>(100u16, 30u16)
     let _ = app.draw { mut v => draw(mut v, state) }
-    let clicked = app.click(12u16, 5u16)
+    let clicked = app.click(12u16, 6u16)
     assert clicked is .Some(_)
     if clicked is .Some(ix) {
         if app.rt.msg_at(ix) is .Some(msg) {

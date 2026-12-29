@@ -1,0 +1,135 @@
+namespace bloodytabs
+
+priv fn ws_bench_tab(index: u64, windows: u64) -> Tab {
+    let id = "ws-bench-"
+    std.text.push_u64(mut id, index)
+    let title = "Window Bench Tab "
+    std.text.push_u64(mut title, index)
+    let window_index = index % windows
+    let window = "window-"
+    std.text.push_u64(mut window, window_index + 1u64)
+    let domain = if (index / windows) % 2u64 == 0u64 { "github.com" } else { "docs.rust-lang.org" }
+    Tab {
+        id
+        browser_id: MOCK_BROWSER_ID
+        window_id: window
+        index: .Some(index / windows)
+        title: .Some(title)
+        url: .Some("https://ws-bench.example/${index}")
+        domain: .Some(domain)
+        active: .Some(index == 0u64)
+        pinned: .Some(index % 17u64 == 0u64)
+        discarded: .Some(false)
+        audible: .Some(false)
+        loading: .Some(false)
+        last_accessed_ms: .Some(1_700_000_000_000u64 + index * 1000u64)
+    }
+}
+
+priv fn ws_bench_state(count: u64) -> AppState {
+    let windows = 8u64
+    let tabs: Vec<Tab> = Vec.with_capacity<Tab>(count)
+    for i in 0..count {
+        tabs.push(ws_bench_tab(i, windows))
+    }
+    let state = AppState.new()
+    state.connected = true
+    state.connection_label = "connected"
+    state.browser_id = MOCK_BROWSER_ID
+    state.browser_label = MOCK_BROWSER_NAME
+    state.adapter_label = MOCK_ADAPTER_NAME
+    state.capabilities = .Some(Capabilities.full())
+    state.tabs = tabs
+    refresh_rows(mut state)
+    rebuild_visible(mut state)
+    state
+}
+
+priv fn ws_bench_now() -> u64 needs { std.sys.Clock } {
+    std.sys.Clock.now()
+}
+
+priv fn ws_bench_push(mut output: str, label: str, us: u64) {
+    output.push(" ")
+    output.push(label)
+    output.push("=")
+    std.text.push_u64(mut output, us)
+}
+
+@tag("bench")
+test "window sections rendering and navigation latency across multiple windows" {
+    provide { std.sys.Clock.Live, std.sys.SystemStdio } {
+        let sizes = [100u64, 1000u64, 5000u64]
+        for n in sizes {
+            let state = ws_bench_state(n)
+            assert state.visible.len() == n
+            assert state.window_sections.len() == 8u64
+            assert state.display_rows.len() == n + 8u64
+            assert select_row(mut state, n / 2u64)
+            let selected_id = state.selected_id.clone()
+            let app = tui.TestApp.new<Msg>(120u16, 40u16)
+            let _ = app.draw { mut v => draw(mut v, state) }
+            let render_iter = 30u64
+            let r0 = ws_bench_now()
+            for _ in 0..render_iter {
+                let _ = app.draw { mut v => draw(mut v, state) }
+            }
+            let render_ns = (ws_bench_now() - r0) / render_iter
+
+            // Navigation with window headers and keypress-to-render.
+            let _ = move_selection_first(mut state)
+            let nav_start_id = state.selected_id.clone()
+            let ev_j = terminal.Event.Key { code: 106u32, mods: 0u8, kind: terminal.KEY_PRESS }
+            let ev_k = terminal.Event.Key { code: 107u32, mods: 0u8, kind: terminal.KEY_PRESS }
+            let nav_iter = 30u64
+            let n0 = ws_bench_now()
+            for _ in 0..nav_iter {
+                let _ = handle_key(mut state, ev_j)
+                let _ = app.draw { mut v => draw(mut v, state) }
+                let _ = handle_key(mut state, ev_k)
+                let _ = app.draw { mut v => draw(mut v, state) }
+            }
+            let nav_ns = (ws_bench_now() - n0) / (nav_iter * 2u64)
+            assert selected_id.len() > 0u64
+            assert state.selected_id == nav_start_id
+            assert state.visible[state.selected_slot] == state.selected
+
+            let ITER = 7u64
+            state.query = "domain:github.com"
+            let f0 = ws_bench_now()
+            for _ in 0..ITER {
+                rebuild_visible(mut state)
+            }
+            let filter_ns = (ws_bench_now() - f0) / ITER
+            assert state.window_sections.len() == 8u64
+            state.query = ""
+            rebuild_visible(mut state)
+            let s0 = ws_bench_now()
+            for _ in 0..ITER {
+                set_sort(mut state, .NameAsc)
+            }
+            let sort_name_ns = (ws_bench_now() - s0) / ITER
+            let s1 = ws_bench_now()
+            for _ in 0..ITER {
+                set_sort(mut state, .Recent)
+            }
+            let sort_recent_ns = (ws_bench_now() - s1) / ITER
+            let s2 = ws_bench_now()
+            for _ in 0..ITER {
+                set_sort(mut state, .Oldest)
+            }
+            let sort_oldest_ns = (ws_bench_now() - s2) / ITER
+            assert state.visible.len() == n
+            assert state.visible.len() + state.window_sections.len() == state.display_rows.len()
+
+            let line = "BENCH ws_tabs=${n}"
+            ws_bench_push(mut line, "render_us", render_ns / 1000u64)
+            ws_bench_push(mut line, "nav_render_us", nav_ns / 1000u64)
+            ws_bench_push(mut line, "filter_us", filter_ns / 1000u64)
+            ws_bench_push(mut line, "sort_name_us", sort_name_ns / 1000u64)
+            ws_bench_push(mut line, "sort_recent_us", sort_recent_ns / 1000u64)
+            ws_bench_push(mut line, "sort_oldest_us", sort_oldest_ns / 1000u64)
+            std.sys.Stdio.eprintln(line)
+        }
+    }
+}

@@ -233,6 +233,50 @@ priv fn draw_tab_row(mut v: tui.View<Msg>, state: AppState, tab_index: u64, sele
     }
 }
 
+priv fn draw_window_header(
+    mut v: tui.View<Msg>,
+    state: AppState,
+    section_index: u64,
+    line_pos: u64,
+) {
+    let th = v.theme()
+    let width = v.width()
+    let section = state.window_sections[section_index]
+    let background = if section.active { th.selected } else { th.sunken }
+    let bar_fg = if section.active { th.accent.foreground } else { th.quiet.foreground }
+    let node_index = state.tabs.len() + line_pos
+    v.indexed(node_index) { mut v =>
+        v.row_keyed("window_header", width: .Fill, height: .fixed(1), background: background, padding: .x(1), gap: 1) { mut v =>
+            v.text("▌", width: .fixed(1), height: .fixed(1), foreground: bar_fg, bold: true)
+            v.text(section.label, foreground: th.accent.foreground, bold: true)
+            if section.active {
+                v.text("ACTIVE", foreground: th.ok.foreground, bold: true)
+            }
+            if width >= 36u16 {
+                v.text(section.count_text, foreground: th.text.foreground)
+            }
+            if width >= 52u16 && section.continued {
+                v.text("continued", foreground: th.warn.foreground, dim: true)
+            }
+            if width >= 68u16 && section.pinned_text.len() > 0u64 {
+                v.text(section.pinned_text, foreground: th.warn.foreground)
+            }
+        }
+    }
+}
+
+priv fn scroll_start_for_selection(state: AppState, body_rows: u64) -> u64 {
+    let total = state.display_rows.len()
+    if body_rows == 0u64 || total <= body_rows || state.visible.len() == 0u64 {
+        return 0u64
+    }
+    let slot = std.num.min<u64>(state.selected_slot, state.visible.len() - 1u64)
+    let selected_line = display_line_of_slot(state, slot)
+    let half = body_rows / 2u64
+    let desired = if selected_line > half { selected_line - half } else { 0u64 }
+    std.num.min<u64>(desired, total - body_rows)
+}
+
 priv fn scroll_start(selected_slot: u64, count: u64, body_rows: u64) -> u64 {
     if body_rows == 0u64 || count <= body_rows {
         return 0u64
@@ -282,14 +326,21 @@ priv fn draw_body(mut v: tui.View<Msg>, state: AppState, body_rows: u64, cols: C
         draw_empty_state(mut v, state)
         return
     }
-    let count = state.visible.len()
-    let start = scroll_start(state.selected_slot, count, body_rows)
-    let end = std.num.min<u64>(start + body_rows, count)
+    let total = state.display_rows.len()
+    let start = scroll_start_for_selection(state, body_rows)
+    let end = std.num.min<u64>(start + body_rows, total)
     v.col_keyed("body", width: .Fill, height: .Fill, gap: 0) { mut v =>
-        for pos in start..end {
-            let tab_index = state.visible[pos]
-            let selected = tab_index == state.selected
-            draw_tab_row(mut v, state, tab_index, selected, cols)
+        for line_pos in start..end {
+            let entry = state.display_rows[line_pos]
+            if (entry & DISPLAY_ROW_HEADER_FLAG) != 0u64 {
+                let section_index = entry & (DISPLAY_ROW_HEADER_FLAG - 1u64)
+                draw_window_header(mut v, state, section_index, line_pos)
+            } else {
+                let slot = entry
+                let tab_index = state.visible[slot]
+                let selected = tab_index == state.selected
+                draw_tab_row(mut v, state, tab_index, selected, cols)
+            }
         }
     }
 }

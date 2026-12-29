@@ -141,8 +141,8 @@ test "page navigation derives viewport from current layout and clamps" {
     assert state.selected_id == "tab-12"
     assert nav_press(mut state, terminal.KEY_PAGE_DOWN) == .None
     assert nav_press(mut state, terminal.KEY_PAGE_UP) == .Redraw
-    assert state.selected_slot == 3u64
-    assert state.selected_id == "tab-4"
+    assert state.selected_slot == 4u64
+    assert state.selected_id == "tab-5"
     assert nav_press(mut state, terminal.KEY_PAGE_UP) == .Redraw
     assert state.selected_slot == 0u64
     assert state.selected_id == "tab-1"
@@ -397,7 +397,7 @@ test "visual navigation extends and shrinks through line page Home End and G" {
     assert nav_press(mut paged, terminal.KEY_PAGE_DOWN) == .Redraw
     assert paged.visual_selected.len() == 9u64
     assert nav_press(mut paged, terminal.KEY_PAGE_UP) == .Redraw
-    assert paged.visual_selected.len() == 5u64
+    assert paged.visual_selected.len() == 6u64
     assert nav_press(mut paged, terminal.KEY_ESCAPE) == .Redraw
     assert !paged.visual_active
     assert paged.visual_selected.len() == 0u64

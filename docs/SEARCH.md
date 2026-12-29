@@ -134,8 +134,45 @@ order and the selected sort mode breaks equal-score ties.
 - Pinned tabs: chronological modes order all visible tabs by timestamp exactly
   like the existing Recent mode; pinned state does not form a separate section
   in these modes (only the Pinned sort mode groups pinned tabs first). Sorting
-  is view-only and never changes pinned flags or physical browser order, and it
-  does not add window separators.
+  is view-only and never changes pinned flags or physical browser order.
+  Separate window section headers are described below.
+
+## Window sections and visual hierarchy
+
+- The flat tab list renders a compact one-line header before each contiguous
+  run of tabs from one browser window, for example
+  `▌ WINDOW 1 ACTIVE 8 tabs 2 pinned`. Headers are decorative and never
+  selectable; the tab model remains the source of truth.
+- **Global sorting is preserved.** Manual order naturally produces contiguous
+  window sections because physical order is window-first. Name, Domain,
+  Recent/Oldest, Pinned and Active modes keep their existing global meaning
+  and never reorder tabs merely to group windows. If a window interleaves into
+  multiple runs under a global sort, subsequent runs show `continued` rather
+  than pretending to be a fresh full section. No tabs are reordered, duplicated
+  or hidden by section headers.
+- Window titles are not exposed by the v1 protocol or Chromium's extension tab
+  model; headers use the stable browser-supplied short window identifier
+  fallback (`WINDOW 12`, etc.) and never invent a title or assume sequential
+  IDs. No extra browser window polling or snapshots are added.
+- Counts show total tabs in the window when unfiltered (`3 tabs` / `1 tab`) and
+  `visible of total tabs` when search/filtering hides tabs (`1 of 3 tabs`).
+  Optional pinned count shows when that window has pinned tabs. A window with
+  no visible tabs produces no header.
+- The active window is marked with text `ACTIVE` (not color alone) using the
+  browser `window_focused` state when available, falling back to the window
+  containing the active tab. `window_focused`, activation, tab creation,
+  closure, cross-window movement, replacement, snapshot reconciliation and
+  reconnect update headers from existing protocol events.
+- Headers consume real display lines in the body viewport. `j`/`k`, arrows,
+  `gg`/`G`, Home/End and visual ranges move between tabs only; PageUp/PageDown
+  step by rendered display lines (tabs plus headers, with overlap) so page
+  movement matches the usable viewport. Scroll centering keeps the selected tab
+  visible; tiny terminals may scroll a header off-screen rather than hiding the
+  selected tab.
+- Window section metadata (`WindowSection` runs, labels/counts and a compact
+  display-line index) is cached in `AppState` and rebuilt only when visible
+  tabs/filter/sort/window membership change. Rendering walks only the visible
+  display slice rather than rescanning all tabs per row or per frame.
 
 ## Navigation and presentation
 
@@ -170,8 +207,10 @@ order and the selected sort mode breaks equal-score ties.
   selection count, source, and link state.
 - Rows show cursor (`▸`), marker, pinned `★`, index, title, domain (wide),
   window short id (very wide), available-only memory/CPU columns, and status.
-  Visual-range markers are red `●`; independent Space marks are amber `●`
-  (red takes precedence where both apply). No fake metrics are ever displayed.
+  Window headers add a left `▌` marker, stable window label, optional `ACTIVE`
+  text, tab count, `continued` marker and pinned count. Visual-range markers
+  are red `●`; independent Space marks are amber `●` (red takes precedence
+  where both apply). No fake metrics or window titles are displayed.
 
 ## Visual range, marks and multi-tab actions
 

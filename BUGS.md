@@ -890,6 +890,47 @@ general bug-fixing pass.
   solely for sorting data; revisit only if protocol carries optional event
   timestamps or Chromium supplies them in activation/replacement events.
 
+### BUG-036 — Browser windows were not visually distinguishable in the main tab list
+
+- **Severity:** P2 — UX/visual hierarchy (user note: "some seperator between
+  the winodwin in ht epinned mode sor that there is distiction")
+- **Description:** The flat table showed a short `Win` column only at very wide
+  widths; users could not immediately distinguish which browser window each
+  tab belonged to, and sorted views gave no indication of window transitions or
+  repeated runs.
+- **Expected behavior:** Every contiguous visible window run has a compact,
+  distinguishable one-line header with a stable fallback label, tab count
+  (visible/total under filtering), optional pinned count, text active marker
+  and a continuation marker if a global sort splits a window into multiple
+  runs. Manual order remains naturally contiguous; global sort meaning is
+  never distorted to create sections; headers never become selectable rows or
+  break `j`/`k`, jumps, page movement, visual ranges or Space marks; no
+  fabricated window titles, separators, empty headers or extra browser polling.
+- **Reproduced/regression coverage:** Deterministic tests in
+  `tests/unit/window_sections_tests.blood` cover fallback labels/counts/active
+  markers, one-window/one-tab-single-window-many-tab cases, manual contiguous
+  sections, all global sort modes and continued interleaving, filtering one tab
+  or removing an entire window, external moves/creation/closure/replacement/
+  snapshot/reconnect/restart, window-focus changes and fallback, navigation
+  skipping headers, visual ranges and marks across windows, header-aware page
+  lines, narrow/resized rendering and 5000 tabs. Mock PTY
+  `tests/integration/tui_window_sections_mock_pty_smoke.py` verifies rendered
+  headers/counts, move updates, `continued` sorted headers, filtering out a
+  window, and active-window text changes through real keys.
+  `tests/bench/window_sections_bench_tests.blood` measures rendering/navigation
+  with headers and filtering/sorting across 100/1000/5000 tabs and 8 windows.
+- **Fix:** Added cached `WindowSection` metadata (`label`, ordered/visible/total
+  counts, pinned toggles, active/continued flags), cached display-row mapping
+  with one header per contiguous run, active-window fallback from
+  `window_focused`/active tab, header-aware scroll centering and page movement,
+  and a compact one-line header renderer that hides secondary metadata at
+  narrow widths while retaining labels and active text. Updated existing
+  PTY/unit row expectations and docs.
+- **Design decision:** Sorting remains global; window sections adapt to the
+  resulting order rather than regrouping tabs window-first. No domain tree,
+  native tab groups or other grouping was added.
+- **Status:** fixed (Milestone 8.6)
+
 ## Known limitations observed in code and tests
 
 These are not confirmed defects; they are honest current limitations recorded
