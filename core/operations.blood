@@ -964,7 +964,11 @@ pub fn apply_command_response_for(
             .Some(result) => {
                 state.pending[index].restore_has_result = true
                 state.pending[index].restore_is_window = result.kind is .Window
-                state.pending[index].restore_expected_ids = result.tab_ids.clone()
+                let resolved: Vec<str> = Vec.with_capacity<str>(result.tab_ids.len())
+                for tab_id in result.tab_ids {
+                    resolved.push(resolve_tab_alias(state, tab_id))
+                }
+                state.pending[index].restore_expected_ids = resolved
             }
             .None => {
                 // Legacy adapters may not send restore metadata. Their

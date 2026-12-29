@@ -42,6 +42,33 @@ test "unrelated tab creation cannot confirm a pending undo" {
     assert state.status_message == "Restored closed tab"
 }
 
+test "delayed restore response resolves replacement aliases" {
+    let state = stab_state()
+    assert stab_press(mut state, 'u') == .Redraw
+    let request_id = state.pending[0].request_id
+    let restored = stab_tab("restored-1", "window-1", 12u64, "Restored First", false, false)
+    let created = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabCreated { tab: restored }
+    }
+    assert apply_envelope(mut state, move created)
+    let replaced = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabReplaced { old_tab_id: "restored-1", new_tab_id: "restored-2" }
+    }
+    assert apply_envelope(mut state, move replaced)
+    assert find_tab_index(state, "restored-1").is_none()
+    assert find_tab_index(state, "restored-2") is .Some(_)
+    let expected: Vec<str> = Vec.with_capacity<str>(1u64)
+    expected.push("restored-1")
+    let response = stab_restore_response(request_id, .Tab, expected, "window-1")
+    assert apply_envelope(mut state, move response)
+    assert state.pending.len() == 0u64
+    assert state.status_kind == .Success
+    assert state.status_message == "Restored closed tab"
+    assert find_tab_index(state, "restored-2") is .Some(_)
+}
+
 test "window restore requires all restored tab identities and reports window status" {
     let state = stab_state()
     assert stab_press(mut state, 'u') == .Redraw

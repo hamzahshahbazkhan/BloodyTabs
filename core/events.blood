@@ -375,7 +375,7 @@ priv fn remember_replacement_alias(mut state: AppState, old_tab_id: str, new_tab
     }
 }
 
-priv fn resolve_tab_alias(state: AppState, tab_id: str) -> str {
+pub fn resolve_tab_alias(state: AppState, tab_id: str) -> str {
     let current = tab_id.clone()
     for _ in 0..state.replaced_aliases.len() {
         let changed = false
