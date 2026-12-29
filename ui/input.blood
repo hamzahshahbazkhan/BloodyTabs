@@ -89,6 +89,42 @@ priv fn trigger_pin(mut state: AppState) {
     }
 }
 
+priv fn trigger_close_ids(mut state: AppState, ids: Vec<str>) {
+    if ids.len() > 1u64 {
+        let _ = open_close_confirmation(mut state, ids)
+    } else {
+        let _ = dispatch_close_tabs(mut state, ids)
+    }
+}
+
+priv fn trigger_pin_ids(mut state: AppState, ids: Vec<str>) {
+    if ids.len() == 0u64 {
+        set_status(mut state, .Error, "No tab selected")
+        return
+    }
+    match bulk_pin_target(state, ids) {
+        .Some(target) => { let _ = dispatch_pin_tabs(mut state, ids, .Some(target)); }
+        .None => set_status(mut state, .Error, "No selected tabs")
+    }
+}
+
+priv fn tree_activate_selected(mut state: AppState) -> bool {
+    if state.domain_tree.nodes.len() == 0u64 || state.domain_tree.selected_node >= state.domain_tree.nodes.len() {
+        return false
+    }
+    let node = state.domain_tree.nodes[state.domain_tree.selected_node]
+    if node.kind is .Group {
+        let _ = domain_tree_toggle_selected_group(mut state)
+        return true
+    }
+    if node.tab_index < state.tabs.len() {
+        let tab_id = state.tabs[node.tab_index].id.clone()
+        let _ = dispatch_activate_tab(mut state, tab_id, false)
+        return true
+    }
+    false
+}
+
 priv fn move_action(changed: bool) -> tui.Action {
     if changed { .Redraw } else { .None }
 }
@@ -175,6 +211,9 @@ pub fn handle_key(mut state: AppState, ev: terminal.Event) -> tui.Action {
             if state.move_open {
                 return move_action(move_overlay_to(mut state, 0u64))
             }
+            if state.view_mode is .DomainTree && !state.help_visible && !state.searching && !state.confirm_open && !state.resource_view {
+                return move_action(domain_tree_move_first(mut state))
+            }
             if state.visual_active || (!state.help_visible && !state.searching && !state.confirm_open && !state.resource_view) {
                 return move_action(move_selection_first(mut state))
             }
@@ -213,7 +252,10 @@ pub fn handle_key(mut state: AppState, ev: terminal.Event) -> tui.Action {
                 }
                 .Submit => {
                     state.searching = false
-                    if !state.visual_active {
+                    if state.view_mode is .DomainTree {
+                        domain_tree_commit_filter_selection(mut state)
+                        let _ = tree_activate_selected(mut state)
+                    } else if !state.visual_active {
                         if state.visible.len() > 0u64 {
                             commit_filter_selection(mut state)
                         }
@@ -302,6 +344,74 @@ pub fn handle_key(mut state: AppState, ev: terminal.Event) -> tui.Action {
     } else if symbol_key_is(ev, '/') {
         enter_search(mut state)
         .Redraw
+    } else if state.view_mode is .DomainTree {
+        if key_is(ev, 't') {
+            let _ = set_view_mode(mut state, .Flat)
+            .Redraw
+        } else if key_is(ev, terminal.KEY_ESCAPE) {
+            if state.query.len() > 0u64 {
+                clear_search(mut state)
+                .Redraw
+            } else {
+                let _ = set_view_mode(mut state, .Flat)
+                .Redraw
+            }
+        } else if key_is(ev, 'q') {
+            .Quit
+        } else if key_is(ev, 'j') || key_is(ev, terminal.KEY_DOWN) {
+            move_action(domain_tree_move(mut state, 1i64))
+        } else if key_is(ev, 'k') || key_is(ev, terminal.KEY_UP) {
+            move_action(domain_tree_move(mut state, -1i64))
+        } else if key_is(ev, terminal.KEY_PAGE_DOWN) {
+            move_action(domain_tree_move_page(mut state, 1i64))
+        } else if key_is(ev, terminal.KEY_PAGE_UP) {
+            move_action(domain_tree_move_page(mut state, -1i64))
+        } else if key_is(ev, terminal.KEY_HOME) {
+            move_action(domain_tree_move_first(mut state))
+        } else if key_is(ev, terminal.KEY_END) {
+            move_action(domain_tree_move_last(mut state))
+        } else if key_is(ev, 'G') {
+            move_action(domain_tree_move_last(mut state))
+        } else if key_is(ev, 'g') {
+            state.g_prefix = true
+            .None
+        } else if key_is(ev, 'h') || key_is(ev, terminal.KEY_LEFT) {
+            move_action(domain_tree_collapse_or_parent(mut state))
+        } else if key_is(ev, 'l') || key_is(ev, terminal.KEY_RIGHT) {
+            move_action(domain_tree_expand_or_child(mut state))
+        } else if key_is(ev, terminal.KEY_ENTER) {
+            if tree_activate_selected(mut state) { .Redraw } else { .None }
+        } else if key_is(ev, 'x') {
+            let ids = domain_tree_action_ids(state)
+            trigger_close_ids(mut state, ids)
+            .Redraw
+        } else if key_is(ev, 'p') {
+            let ids = domain_tree_action_ids(state)
+            trigger_pin_ids(mut state, ids)
+            .Redraw
+        } else if key_is(ev, 's') {
+            let ids = domain_tree_action_ids(state)
+            let _ = dispatch_discard_tabs(mut state, ids)
+            .Redraw
+        } else if key_is(ev, 'm') {
+            let ids = domain_tree_action_ids(state)
+            let _ = open_move_overlay_for_ids(mut state, ids)
+            .Redraw
+        } else if key_is(ev, ' ') {
+            let _ = domain_tree_toggle_mark(mut state)
+            .Redraw
+        } else if key_is(ev, 'w') {
+            match domain_tree_selected_tab_id(state) {
+                .Some(tab_id) => { let _ = dispatch_activate_tab(mut state, tab_id, true); }
+                .None => ()
+            }
+            .Redraw
+        } else if key_is(ev, 'n') {
+            cycle_sort(mut state)
+            .Redraw
+        } else {
+            .None
+        }
     } else if state.visual_active {
         if key_is(ev, terminal.KEY_ESCAPE) {
             let _ = cancel_visual_selection(mut state)
@@ -364,6 +474,9 @@ pub fn handle_key(mut state: AppState, ev: terminal.Event) -> tui.Action {
         .Redraw
     } else if key_is(ev, 'r') {
         let _ = set_resource_view(mut state, true)
+        .Redraw
+    } else if key_is(ev, 't') {
+        let _ = set_view_mode(mut state, .DomainTree)
         .Redraw
     } else if key_is(ev, 'u') {
         dispatch_restore_closed(mut state)

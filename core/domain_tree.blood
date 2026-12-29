@@ -1,0 +1,942 @@
+namespace bloodytabs
+
+pub struct DomainGroup {
+    pub id: str
+    pub browser_id: str
+    pub key: str
+    pub label: str
+    pub kind: DomainGroupKind
+    pub tab_indices: Vec<u64>
+    pub visible_indices: Vec<u64>
+    pub total_tabs: u64
+    pub visible_tabs: u64
+    pub pinned_tabs: u64
+    pub discarded_tabs: u64
+    pub active_tabs: u64
+    pub counts_text: str
+    pub meta_text: str
+}
+
+@derive(Copy, Eq, Show)
+pub enum DomainTreeNodeKind {
+    Group,
+    Tab,
+}
+
+@derive(Copy, Eq, Show)
+pub struct DomainTreeNode {
+    pub kind: DomainTreeNodeKind
+    pub group_index: u64
+    pub tab_index: u64
+    pub depth: u8
+}
+
+pub struct DomainTreeCache {
+    pub dirty: bool
+    pub groups: Vec<DomainGroup>
+    pub nodes: Vec<DomainTreeNode>
+    pub tab_groups: Vec<u64>
+    pub collapsed: Set<str>
+    pub selected_node: u64
+    pub selected_key: str
+    pub return_key: str
+    pub visible_groups: u64
+    pub domains_label: str
+    pub rebuilds: u64
+}
+
+pub fn DomainTreeCache.empty() -> DomainTreeCache {
+    DomainTreeCache {
+        dirty: true
+        groups: Vec.with_capacity<DomainGroup>(16u64)
+        nodes: Vec.with_capacity<DomainTreeNode>(32u64)
+        tab_groups: Vec.with_capacity<u64>(16u64)
+        collapsed: Set.new<str>()
+        selected_node: 0u64
+        selected_key: ""
+        return_key: ""
+        visible_groups: 0u64
+        domains_label: "0 domains"
+        rebuilds: 0u64
+    }
+}
+
+priv fn push_id_part(mut out: str, part: str) {
+    std.text.push_u64(mut out, part.len())
+    out.push(":")
+    out.push(part)
+}
+
+priv fn group_kind_tag(kind: DomainGroupKind) -> str {
+    match kind {
+        .Registrable => "r"
+        .Ip => "i"
+        .Localhost => "l"
+        .Scheme => "s"
+        .Unknown => "u"
+    }
+}
+
+pub fn domain_group_id(browser_id: str, kind: DomainGroupKind, key: str) -> str {
+    let id = "g"
+    push_id_part(mut id, browser_id)
+    id.push(group_kind_tag(kind))
+    push_id_part(mut id, key)
+    id
+}
+
+pub fn domain_group_label(kind: DomainGroupKind, key: str) -> str {
+    match kind {
+        .Registrable | .Ip | .Localhost => key.clone()
+        .Scheme => {
+            let label = key.clone()
+            label.push(":")
+            label
+        }
+        .Unknown => "(no domain)"
+    }
+}
+
+priv fn format_tabs_count(visible: u64, total: u64) -> str {
+    let label = ""
+    if visible != total {
+        std.text.push_u64(mut label, visible)
+        label.push(" of ")
+        std.text.push_u64(mut label, total)
+        if total == 1u64 {
+            label.push(" tab")
+        } else {
+            label.push(" tabs")
+        }
+    } else {
+        std.text.push_u64(mut label, total)
+        if total == 1u64 { label.push(" tab") } else { label.push(" tabs") }
+    }
+    label
+}
+
+priv fn format_group_meta(active: u64, pinned: u64, discarded: u64) -> str {
+    let meta = ""
+    if active > 0u64 {
+        meta.push("ACTIVE")
+    }
+    if pinned > 0u64 {
+        if meta.len() > 0u64 { meta.push(" · ") }
+        std.text.push_u64(mut meta, pinned)
+        meta.push(" pinned")
+    }
+    if discarded > 0u64 {
+        if meta.len() > 0u64 { meta.push(" · ") }
+        std.text.push_u64(mut meta, discarded)
+        meta.push(" sleeping")
+    }
+    meta
+}
+
+priv fn format_domains_count(visible: u64, total: u64) -> str {
+    let label = ""
+    if visible != total {
+        std.text.push_u64(mut label, visible)
+        label.push(" of ")
+        std.text.push_u64(mut label, total)
+    } else {
+        std.text.push_u64(mut label, total)
+    }
+    if total == 1u64 && visible == total {
+        label.push(" domain")
+    } else {
+        label.push(" domains")
+    }
+    label
+}
+
+priv fn refresh_group_texts(mut state: AppState, group_index: u64) {
+    if group_index >= state.domain_tree.groups.len() {
+        return
+    }
+    let visible = state.domain_tree.groups[group_index].visible_tabs
+    let total = state.domain_tree.groups[group_index].total_tabs
+    let active = state.domain_tree.groups[group_index].active_tabs
+    let pinned = state.domain_tree.groups[group_index].pinned_tabs
+    let discarded = state.domain_tree.groups[group_index].discarded_tabs
+    state.domain_tree.groups[group_index].counts_text = format_tabs_count(visible, total)
+    state.domain_tree.groups[group_index].meta_text = format_group_meta(active, pinned, discarded)
+}
+
+priv fn group_kind_rank(kind: DomainGroupKind) -> u64 {
+    match kind {
+        .Registrable => 0u64
+        .Localhost => 1u64
+        .Ip => 2u64
+        .Scheme => 3u64
+        .Unknown => 4u64
+    }
+}
+
+priv fn compare_str_bytes(a: str, b: str) -> Ordering {
+    let ab: [u8] = a
+    let bb: [u8] = b
+    let common = std.num.min<u64>(ab.len(), bb.len())
+    for i in 0..common {
+        if ab[i] < bb[i] {
+            return .Less
+        }
+        if ab[i] > bb[i] {
+            return .Greater
+        }
+    }
+    if ab.len() < bb.len() {
+        .Less
+    } else if ab.len() > bb.len() {
+        .Greater
+    } else {
+        .Equal
+    }
+}
+
+priv fn compare_domain_groups(a: DomainGroup, b: DomainGroup) -> Ordering {
+    let ak = group_kind_rank(a.kind)
+    let bk = group_kind_rank(b.kind)
+    if ak < bk { return .Less }
+    if ak > bk { return .Greater }
+    let key_cmp = compare_str_bytes(a.key, b.key)
+    if key_cmp != .Equal { return key_cmp }
+    let browser_cmp = compare_str_bytes(a.browser_id, b.browser_id)
+    if browser_cmp != .Equal { return browser_cmp }
+    compare_str_bytes(a.id, b.id)
+}
+
+pub fn mark_domain_tree_dirty(mut state: AppState) {
+    state.domain_tree.dirty = true
+}
+
+pub fn reset_domain_tree_cache(mut state: AppState) {
+    state.domain_tree.dirty = true
+    state.domain_tree.groups = Vec.with_capacity<DomainGroup>(16u64)
+    state.domain_tree.nodes = Vec.with_capacity<DomainTreeNode>(32u64)
+    state.domain_tree.tab_groups = Vec.with_capacity<u64>(16u64)
+    state.domain_tree.collapsed = Set.new<str>()
+    state.domain_tree.selected_node = 0u64
+    state.domain_tree.selected_key = ""
+    state.domain_tree.return_key = ""
+    state.domain_tree.visible_groups = 0u64
+    state.domain_tree.domains_label = "0 domains"
+}
+
+pub fn domain_tree_remap_tab_reference(mut state: AppState, old_tab_id: str, new_tab_id: str) {
+    let old_key = "t:"
+    old_key.push(old_tab_id)
+    let new_key = "t:"
+    new_key.push(new_tab_id)
+    if state.domain_tree.selected_key == old_key {
+        state.domain_tree.selected_key = new_key.clone()
+    }
+    if state.domain_tree.return_key == old_key {
+        state.domain_tree.return_key = new_key
+    }
+}
+
+priv fn ensure_row_domain_identities(mut state: AppState) {
+    for i in 0..state.rows.len() {
+        if !state.rows[i].domain_group_ready && i < state.tabs.len() {
+            let identity = classify_domain(state.tabs[i].url, state.tabs[i].domain)
+            state.rows[i].domain_group_key = identity.key
+            state.rows[i].domain_group_kind = identity.kind
+            state.rows[i].domain_group_ready = true
+        }
+    }
+}
+
+pub fn refresh_row_domain_identity(mut state: AppState, index: u64) -> bool {
+    if index >= state.rows.len() || index >= state.tabs.len() {
+        return false
+    }
+    let previous_key = state.rows[index].domain_group_key.clone()
+    let previous_kind = state.rows[index].domain_group_kind
+    let was_ready = state.rows[index].domain_group_ready
+    let identity = classify_domain(state.tabs[index].url, state.tabs[index].domain)
+    state.rows[index].domain_group_key = identity.key.clone()
+    state.rows[index].domain_group_kind = identity.kind
+    state.rows[index].domain_group_ready = true
+    !was_ready || previous_key != identity.key || previous_kind != identity.kind
+}
+
+priv fn find_node_index_by_key(
+    state: AppState,
+    nodes: Vec<DomainTreeNode>,
+    groups: Vec<DomainGroup>,
+    key: str,
+) -> Option<u64> {
+    if key.len() < 3u64 {
+        return .None
+    }
+    if key.starts_with("g:") {
+        let target = key[2u64..key.len()]
+        for i in 0..nodes.len() {
+            let node = nodes[i]
+            if node.kind is .Group && node.group_index < groups.len() && groups[node.group_index].id == target {
+                return .Some(i)
+            }
+        }
+    } else if key.starts_with("t:") {
+        let target = key[2u64..key.len()]
+        for i in 0..nodes.len() {
+            let node = nodes[i]
+            if node.kind is .Tab && node.tab_index < state.tabs.len() && state.tabs[node.tab_index].id == target {
+                return .Some(i)
+            }
+        }
+    }
+    .None
+}
+
+priv fn node_key(state: AppState, groups: Vec<DomainGroup>, node: DomainTreeNode) -> str {
+    if node.kind is .Group {
+        let key = "g:"
+        if node.group_index < groups.len() {
+            key.push(groups[node.group_index].id)
+            return key
+        }
+        return ""
+    }
+    let key = "t:"
+    if node.tab_index < state.tabs.len() {
+        key.push(state.tabs[node.tab_index].id)
+        return key
+    }
+    key
+}
+
+pub fn rebuild_domain_tree(mut state: AppState) {
+    ensure_row_domain_identities(mut state)
+    let previous_key = state.domain_tree.selected_key.clone()
+    let previous_index = state.domain_tree.selected_node
+    let previous_return = state.domain_tree.return_key.clone()
+
+    let groups: Vec<DomainGroup> = Vec.with_capacity<DomainGroup>(16u64)
+    let group_map: Map<str, u64> = Map.new<str, u64>()
+    for i in 0..state.tabs.len() {
+        let browser_id = state.tabs[i].browser_id.clone()
+        let kind = state.rows[i].domain_group_kind
+        let key = state.rows[i].domain_group_key.clone()
+        let id = domain_group_id(browser_id, kind, key)
+        let group_index = match group_map.lookup(id) {
+            .Some(existing) => existing,
+            .None => {
+                let new_index = groups.len()
+                let label = domain_group_label(kind, key)
+                groups.push(DomainGroup {
+                    id: id.clone()
+                    browser_id: browser_id.clone()
+                    key: key.clone()
+                    label
+                    kind
+                    tab_indices: Vec.with_capacity<u64>(1u64)
+                    visible_indices: Vec.with_capacity<u64>(0u64)
+                    total_tabs: 0u64
+                    visible_tabs: 0u64
+                    pinned_tabs: 0u64
+                    discarded_tabs: 0u64
+                    active_tabs: 0u64
+                    counts_text: ""
+                    meta_text: ""
+                })
+                group_map.insert(id, new_index)
+                new_index
+            }
+        }
+        groups[group_index].tab_indices.push(i)
+        groups[group_index].total_tabs += 1u64
+        if state.tabs[i].pinned == .Some(true) {
+            groups[group_index].pinned_tabs += 1u64
+        }
+        if state.tabs[i].discarded == .Some(true) {
+            groups[group_index].discarded_tabs += 1u64
+        }
+        if state.tabs[i].active == .Some(true) {
+            groups[group_index].active_tabs += 1u64
+        }
+    }
+    groups.sort_by(compare_domain_groups)
+    let sorted_lookup: Map<str, u64> = Map.new<str, u64>()
+    for i in 0..groups.len() {
+        sorted_lookup.insert(groups[i].id.clone(), i)
+    }
+    let tab_groups: Vec<u64> = Vec.with_capacity<u64>(state.tabs.len())
+    for i in 0..state.tabs.len() {
+        let browser_id = state.tabs[i].browser_id.clone()
+        let kind = state.rows[i].domain_group_kind
+        let key = state.rows[i].domain_group_key.clone()
+        let id = domain_group_id(browser_id, kind, key)
+        let group_index = sorted_lookup.lookup(id) ?? 0u64
+        tab_groups.push(group_index)
+    }
+    for slot in 0..state.visible.len() {
+        let tab_index = state.visible[slot]
+        if tab_index < tab_groups.len() {
+            let group_index = tab_groups[tab_index]
+            groups[group_index].visible_indices.push(tab_index)
+            groups[group_index].visible_tabs += 1u64
+        }
+    }
+    for group in mut groups {
+        let visible = group.visible_tabs
+        let total = group.total_tabs
+        let active = group.active_tabs
+        let pinned = group.pinned_tabs
+        let discarded = group.discarded_tabs
+        group.counts_text = format_tabs_count(visible, total)
+        group.meta_text = format_group_meta(active, pinned, discarded)
+    }
+
+    let nodes: Vec<DomainTreeNode> = Vec.with_capacity<DomainTreeNode>(groups.len() + state.visible.len())
+    let visible_groups = 0u64
+    for gi in 0..groups.len() {
+        if groups[gi].visible_tabs == 0u64 {
+            continue
+        }
+        visible_groups += 1u64
+        nodes.push(DomainTreeNode {
+            kind: .Group
+            group_index: gi
+            tab_index: 0u64
+            depth: 0u8
+        })
+        if !state.domain_tree.collapsed.contains(groups[gi].id) {
+            for tab_index in groups[gi].visible_indices {
+                nodes.push(DomainTreeNode {
+                    kind: .Tab
+                    group_index: gi
+                    tab_index
+                    depth: 1u8
+                })
+            }
+        }
+    }
+
+    let selected_key = ""
+    let return_key = previous_return
+    let selected_node = 0u64
+    if nodes.len() == 0u64 {
+        if state.query.len() > 0u64 && previous_key.len() > 0u64 && return_key.len() == 0u64 {
+            return_key = previous_key.clone()
+        }
+    } else {
+        let restored = false
+        if state.query.len() == 0u64 && return_key.len() > 0u64 {
+            match find_node_index_by_key(state, nodes, groups, return_key) {
+                .Some(idx) => {
+                    selected_node = idx
+                    selected_key = return_key.clone()
+                    return_key = ""
+                    restored = true
+                }
+                .None => return_key = ""
+            }
+        }
+        if !restored {
+            match find_node_index_by_key(state, nodes, groups, previous_key) {
+                .Some(idx) => {
+                    selected_node = idx
+                    selected_key = previous_key.clone()
+                    if state.query.len() == 0u64 {
+                        return_key = ""
+                    }
+                }
+                .None => {
+                    if state.query.len() > 0u64 && previous_key.len() > 0u64 && return_key.len() == 0u64 {
+                        return_key = previous_key.clone()
+                    }
+                    let fallback_index = std.num.min<u64>(previous_index, nodes.len() - 1u64)
+                    let fallback_node = nodes[fallback_index]
+                    selected_node = fallback_index
+                    selected_key = node_key(state, groups, fallback_node)
+                    if state.query.len() > 0u64 {
+                        return_key = if return_key.len() > 0u64 { return_key.clone() } else if previous_key.len() > 0u64 { previous_key.clone() } else { "" }
+                    }
+                }
+            }
+        }
+    }
+
+    state.domain_tree.groups = groups
+    state.domain_tree.nodes = nodes
+    state.domain_tree.tab_groups = tab_groups
+    state.domain_tree.selected_node = selected_node
+    state.domain_tree.selected_key = selected_key
+    state.domain_tree.return_key = return_key
+    state.domain_tree.visible_groups = visible_groups
+    state.domain_tree.domains_label = format_domains_count(visible_groups, state.domain_tree.groups.len())
+    state.domain_tree.dirty = false
+    state.domain_tree.rebuilds += 1u64
+}
+
+pub fn ensure_domain_tree(mut state: AppState) {
+    if state.domain_tree.dirty {
+        rebuild_domain_tree(mut state)
+    }
+}
+
+pub fn sync_domain_tree_after_state_change(mut state: AppState) {
+    if state.domain_tree.dirty {
+        rebuild_domain_tree(mut state)
+    }
+}
+
+priv fn domain_tree_note_pin(
+    mut state: AppState,
+    tab_index: u64,
+    old_pinned: bool,
+    new_pinned: bool,
+) {
+    if state.domain_tree.dirty || old_pinned == new_pinned || tab_index >= state.domain_tree.tab_groups.len() {
+        return
+    }
+    let group_index = state.domain_tree.tab_groups[tab_index]
+    if group_index >= state.domain_tree.groups.len() {
+        return
+    }
+    if new_pinned {
+        state.domain_tree.groups[group_index].pinned_tabs += 1u64
+    } else if state.domain_tree.groups[group_index].pinned_tabs > 0u64 {
+        state.domain_tree.groups[group_index].pinned_tabs -= 1u64
+    }
+    refresh_group_texts(mut state, group_index)
+}
+
+priv fn domain_tree_note_discarded(
+    mut state: AppState,
+    tab_index: u64,
+    old_discarded: bool,
+    new_discarded: bool,
+) {
+    if state.domain_tree.dirty || old_discarded == new_discarded || tab_index >= state.domain_tree.tab_groups.len() {
+        return
+    }
+    let group_index = state.domain_tree.tab_groups[tab_index]
+    if group_index >= state.domain_tree.groups.len() {
+        return
+    }
+    if new_discarded {
+        state.domain_tree.groups[group_index].discarded_tabs += 1u64
+    } else if state.domain_tree.groups[group_index].discarded_tabs > 0u64 {
+        state.domain_tree.groups[group_index].discarded_tabs -= 1u64
+    }
+    refresh_group_texts(mut state, group_index)
+}
+
+priv fn domain_tree_note_active(
+    mut state: AppState,
+    tab_index: u64,
+    old_active: bool,
+    new_active: bool,
+) {
+    if state.domain_tree.dirty || old_active == new_active || tab_index >= state.domain_tree.tab_groups.len() {
+        return
+    }
+    let group_index = state.domain_tree.tab_groups[tab_index]
+    if group_index >= state.domain_tree.groups.len() {
+        return
+    }
+    if new_active {
+        state.domain_tree.groups[group_index].active_tabs += 1u64
+    } else if state.domain_tree.groups[group_index].active_tabs > 0u64 {
+        state.domain_tree.groups[group_index].active_tabs -= 1u64
+    }
+    refresh_group_texts(mut state, group_index)
+}
+
+priv fn selected_group_index(state: AppState) -> Option<u64> {
+    if state.domain_tree.nodes.len() == 0u64 || state.domain_tree.selected_node >= state.domain_tree.nodes.len() {
+        return .None
+    }
+    let node = state.domain_tree.nodes[state.domain_tree.selected_node]
+    if node.kind is .Group {
+        .Some(node.group_index)
+    } else {
+        .None
+    }
+}
+
+pub fn domain_tree_selected_group_index(state: AppState) -> Option<u64> {
+    selected_group_index(state)
+}
+
+pub fn domain_tree_selected_tab_id(state: AppState) -> Option<str> {
+    if state.domain_tree.nodes.len() == 0u64 || state.domain_tree.selected_node >= state.domain_tree.nodes.len() {
+        return .None
+    }
+    let node = state.domain_tree.nodes[state.domain_tree.selected_node]
+    if node.kind is .Tab && node.tab_index < state.tabs.len() {
+        return .Some(state.tabs[node.tab_index].id.clone())
+    }
+    .None
+}
+
+pub fn domain_tree_selected_group_tab_ids(state: AppState) -> Vec<str> {
+    let ids: Vec<str> = Vec.with_capacity<str>(16u64)
+    let group_index = match selected_group_index(state) {
+        .Some(gi) => gi,
+        .None => return ids
+    }
+    if group_index >= state.domain_tree.groups.len() {
+        return ids
+    }
+    let group = state.domain_tree.groups[group_index]
+    for tab_index in group.tab_indices {
+        if tab_index < state.tabs.len() {
+            ids.push(state.tabs[tab_index].id.clone())
+        }
+    }
+    ids
+}
+
+pub fn domain_tree_selected_group_label(state: AppState) -> str {
+    match selected_group_index(state) {
+        .Some(group_index) => if group_index < state.domain_tree.groups.len() {
+            state.domain_tree.groups[group_index].label.clone()
+        } else {
+            ""
+        }
+        .None => ""
+    }
+}
+
+priv fn set_tree_selection(mut state: AppState, node_index: u64, commit_filter: bool) {
+    if node_index >= state.domain_tree.nodes.len() {
+        return
+    }
+    let node = state.domain_tree.nodes[node_index]
+    state.domain_tree.selected_node = node_index
+    state.domain_tree.selected_key = node_key(state, state.domain_tree.groups, node)
+    if commit_filter && state.query.len() > 0u64 {
+        state.domain_tree.return_key = ""
+    }
+}
+
+pub fn domain_tree_move_to_node(mut state: AppState, node_index: u64) -> bool {
+    let n = state.domain_tree.nodes.len()
+    if n == 0u64 {
+        return false
+    }
+    let target = std.num.min<u64>(node_index, n - 1u64)
+    if target == state.domain_tree.selected_node {
+        return false
+    }
+    set_tree_selection(mut state, target, true)
+    true
+}
+
+pub fn domain_tree_move(mut state: AppState, delta: i64) -> bool {
+    let n = state.domain_tree.nodes.len()
+    if n == 0u64 {
+        return false
+    }
+    let pos = std.num.min<u64>(state.domain_tree.selected_node, n - 1u64)
+    let wanted = pos.to_i64() + delta
+    let target = if wanted < 0i64 {
+        0u64
+    } else if wanted >= n.to_i64() {
+        n - 1u64
+    } else {
+        wanted.to_u64()
+    }
+    if target == pos {
+        return false
+    }
+    set_tree_selection(mut state, target, true)
+    true
+}
+
+pub fn domain_tree_move_first(mut state: AppState) -> bool {
+    domain_tree_move_to_node(mut state, 0u64)
+}
+
+pub fn domain_tree_move_last(mut state: AppState) -> bool {
+    let n = state.domain_tree.nodes.len()
+    if n == 0u64 {
+        return false
+    }
+    domain_tree_move_to_node(mut state, n - 1u64)
+}
+
+pub fn domain_tree_move_page(mut state: AppState, direction: i64) -> bool {
+    if direction == 0i64 {
+        return false
+    }
+    let step = navigation_page_step(state)
+    let delta = if direction > 0i64 { step.to_i64() } else { -step.to_i64() }
+    domain_tree_move(mut state, delta)
+}
+
+priv fn group_node_at(state: AppState, group_index: u64) -> Option<u64> {
+    for i in 0..state.domain_tree.nodes.len() {
+        let node = state.domain_tree.nodes[i]
+        if node.kind is .Group && node.group_index == group_index {
+            return .Some(i)
+        }
+    }
+    .None
+}
+
+priv fn tree_dummy_node() -> DomainTreeNode {
+    DomainTreeNode { kind: .Group, group_index: 0u64, tab_index: 0u64, depth: 0u8 }
+}
+
+priv fn collapse_tree_group_at(mut state: AppState, group_node_index: u64) {
+    if group_node_index >= state.domain_tree.nodes.len() {
+        return
+    }
+    let node = state.domain_tree.nodes[group_node_index]
+    if !(node.kind is .Group) || node.group_index >= state.domain_tree.groups.len() {
+        return
+    }
+    let group_id = state.domain_tree.groups[node.group_index].id.clone()
+    state.domain_tree.collapsed.insert(group_id)
+    let start = group_node_index + 1u64
+    let end = start
+    while end < state.domain_tree.nodes.len() && state.domain_tree.nodes[end].kind is .Tab {
+        end += 1u64
+    }
+    if end > start {
+        let removed = end - start
+        let total = state.domain_tree.nodes.len()
+        let tail = total - end
+        for j in 0..tail {
+            state.domain_tree.nodes[start + j] = state.domain_tree.nodes[end + j]
+        }
+        let new_len = total - removed
+        while state.domain_tree.nodes.len() > new_len {
+            let _ = state.domain_tree.nodes.pop() ?? tree_dummy_node()
+        }
+        if state.domain_tree.selected_node > group_node_index {
+            if state.domain_tree.selected_node < end {
+                set_tree_selection(mut state, group_node_index, false)
+            } else {
+                state.domain_tree.selected_node -= removed
+            }
+        }
+    }
+}
+
+priv fn expand_tree_group_at(mut state: AppState, group_node_index: u64) {
+    if group_node_index >= state.domain_tree.nodes.len() {
+        return
+    }
+    let node = state.domain_tree.nodes[group_node_index]
+    if !(node.kind is .Group) || node.group_index >= state.domain_tree.groups.len() {
+        return
+    }
+    let group_index = node.group_index
+    let group_id = state.domain_tree.groups[group_index].id.clone()
+    let _ = state.domain_tree.collapsed.remove(group_id)
+    let add_count = state.domain_tree.groups[group_index].visible_indices.len()
+    if add_count == 0u64 {
+        return
+    }
+    let old_len = state.domain_tree.nodes.len()
+    for _ in 0..add_count {
+        state.domain_tree.nodes.push(tree_dummy_node())
+    }
+    let insert_at = group_node_index + 1u64
+    let k = old_len
+    while k > insert_at {
+        let src = k - 1u64
+        state.domain_tree.nodes[src + add_count] = state.domain_tree.nodes[src]
+        k -= 1u64
+    }
+    for offset in 0..add_count {
+        let tab_index = state.domain_tree.groups[group_index].visible_indices[offset]
+        state.domain_tree.nodes[insert_at + offset] = DomainTreeNode {
+            kind: .Tab
+            group_index
+            tab_index
+            depth: 1u8
+        }
+    }
+    if state.domain_tree.selected_node > group_node_index {
+        state.domain_tree.selected_node += add_count
+    }
+}
+
+pub fn domain_tree_toggle_selected_group(mut state: AppState) -> bool {
+    let group_index = match selected_group_index(state) {
+        .Some(gi) => gi,
+        .None => return false
+    }
+    if group_index >= state.domain_tree.groups.len() {
+        return false
+    }
+    let group_id = state.domain_tree.groups[group_index].id.clone()
+    let group_node_index = match group_node_at(state, group_index) {
+        .Some(idx) => idx,
+        .None => return false
+    }
+    if state.domain_tree.collapsed.contains(group_id) {
+        expand_tree_group_at(mut state, group_node_index)
+    } else {
+        collapse_tree_group_at(mut state, group_node_index)
+    }
+    true
+}
+
+pub fn domain_tree_collapse_or_parent(mut state: AppState) -> bool {
+    let n = state.domain_tree.nodes.len()
+    if n == 0u64 {
+        return false
+    }
+    let node_index = std.num.min<u64>(state.domain_tree.selected_node, n - 1u64)
+    let node = state.domain_tree.nodes[node_index]
+    if node.kind is .Group {
+        if node_index < n && !state.domain_tree.collapsed.contains(state.domain_tree.groups[node.group_index].id) {
+            collapse_tree_group_at(mut state, node_index)
+            return true
+        }
+        return false
+    }
+    let group_index = node.group_index
+    match group_node_at(state, group_index) {
+        .Some(group_node_index) => {
+            set_tree_selection(mut state, group_node_index, true)
+            return true
+        }
+        .None => false
+    }
+}
+
+pub fn domain_tree_expand_or_child(mut state: AppState) -> bool {
+    let n = state.domain_tree.nodes.len()
+    if n == 0u64 {
+        return false
+    }
+    let node_index = std.num.min<u64>(state.domain_tree.selected_node, n - 1u64)
+    let node = state.domain_tree.nodes[node_index]
+    if node.kind is .Tab {
+        return false
+    }
+    if node.group_index >= state.domain_tree.groups.len() {
+        return false
+    }
+    let group_id = state.domain_tree.groups[node.group_index].id.clone()
+    if state.domain_tree.collapsed.contains(group_id) {
+        expand_tree_group_at(mut state, node_index)
+        return true
+    }
+    if node_index + 1u64 < state.domain_tree.nodes.len() && state.domain_tree.nodes[node_index + 1u64].kind is .Tab {
+        set_tree_selection(mut state, node_index + 1u64, true)
+        return true
+    }
+    false
+}
+
+pub fn domain_tree_toggle_mark(mut state: AppState) -> bool {
+    if state.domain_tree.nodes.len() == 0u64 || state.domain_tree.selected_node >= state.domain_tree.nodes.len() {
+        return false
+    }
+    let node = state.domain_tree.nodes[state.domain_tree.selected_node]
+    if node.kind is .Tab {
+        if node.tab_index < state.tabs.len() {
+            let tab_id = state.tabs[node.tab_index].id.clone()
+            return toggle_mark_tab(mut state, tab_id)
+        }
+        return false
+    }
+    let group_index = node.group_index
+    if group_index >= state.domain_tree.groups.len() {
+        return false
+    }
+    let ids = domain_tree_selected_group_tab_ids(state)
+    if ids.len() == 0u64 {
+        return false
+    }
+    let all_marked = true
+    for id in ids {
+        if !state.marked.contains(id) {
+            all_marked = false
+        }
+    }
+    if all_marked {
+        let remove: Set<str> = Set.new<str>()
+        for id in ids {
+            remove.insert(id.clone())
+        }
+        let write = 0u64
+        for read in 0..state.marked.len() {
+            let id = state.marked[read].clone()
+            if !remove.contains(id) {
+                if write != read {
+                    state.marked[write] = id
+                }
+                write += 1u64
+            }
+        }
+        while state.marked.len() > write {
+            let _ = state.marked.pop() ?? ""
+        }
+    } else {
+        for id in ids {
+            if !state.marked.contains(id) {
+                state.marked.push(id.clone())
+            }
+        }
+    }
+    let count = ids.len()
+    let label = state.domain_tree.groups[group_index].label.clone()
+    let noun = if count == 1u64 { " tab in " } else { " tabs in " }
+    if all_marked {
+        let msg = "Deselected "
+        std.text.push_u64(mut msg, count)
+        msg.push(noun)
+        msg.push(label)
+        set_status(mut state, .Info, msg)
+    } else {
+        let msg = "Selected "
+        std.text.push_u64(mut msg, count)
+        msg.push(noun)
+        msg.push(label)
+        set_status(mut state, .Info, msg)
+    }
+    true
+}
+
+pub fn set_view_mode(mut state: AppState, mode: ViewMode) -> bool {
+    if state.view_mode == mode {
+        return false
+    }
+    if mode is .DomainTree {
+        if state.resource_view {
+            let _ = set_resource_view(mut state, false)
+        }
+        state.view_mode = .DomainTree
+        ensure_domain_tree(mut state)
+    } else {
+        state.view_mode = .Flat
+    }
+    true
+}
+
+pub fn domain_tree_commit_filter_selection(mut state: AppState) {
+    state.domain_tree.return_key = ""
+}
+
+pub fn domain_tree_action_ids(state: AppState) -> Vec<str> {
+    let ids: Vec<str> = Vec.with_capacity<str>(8u64)
+    if state.domain_tree.nodes.len() == 0u64 || state.domain_tree.selected_node >= state.domain_tree.nodes.len() {
+        return ids
+    }
+    let node = state.domain_tree.nodes[state.domain_tree.selected_node]
+    if node.kind is .Group {
+        return domain_tree_selected_group_tab_ids(state)
+    }
+    if node.tab_index < state.tabs.len() {
+        ids.push(state.tabs[node.tab_index].id.clone())
+    }
+    ids
+}
+
+pub fn domain_tree_selected_is_group(state: AppState) -> bool {
+    if state.domain_tree.nodes.len() == 0u64 || state.domain_tree.selected_node >= state.domain_tree.nodes.len() {
+        return false
+    }
+    state.domain_tree.nodes[state.domain_tree.selected_node].kind is .Group
+}

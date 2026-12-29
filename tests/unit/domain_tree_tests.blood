@@ -1,0 +1,966 @@
+namespace bloodytabs
+
+priv fn dt_assert_identity(url: Option<str>, domain: Option<str>, key: str, kind: DomainGroupKind) {
+    let got = classify_domain(url, domain)
+    assert got.key == key
+    assert got.kind == kind
+}
+
+test "domain classification normalizes hosts subdomains idna ip localhost and special schemes" {
+    dt_assert_identity(.Some("https://Docs.Example.COM:8443/path"), .None, "example.com", .Registrable)
+    dt_assert_identity(.Some("https://sub.example.co.uk/path"), .None, "example.co.uk", .Registrable)
+    dt_assert_identity(.Some("https://shop.example.com.au/"), .None, "example.com.au", .Registrable)
+    dt_assert_identity(.Some("https://user.github.io/repo"), .None, "user.github.io", .Registrable)
+    dt_assert_identity(.Some("https://github.io/"), .None, "github.io", .Registrable)
+    dt_assert_identity(.Some("https://Example.COM./"), .None, "example.com", .Registrable)
+    dt_assert_identity(.Some("https://bücher.example/"), .None, "xn--bcher-kva.example", .Registrable)
+    dt_assert_identity(.Some("http://localhost:3000/"), .None, "localhost", .Localhost)
+    dt_assert_identity(.Some("http://app.localhost/"), .None, "localhost", .Localhost)
+    dt_assert_identity(.Some("http://127.0.0.1:8080/"), .None, "127.0.0.1", .Ip)
+    dt_assert_identity(.Some("http://[::1]:3000/"), .None, "[::1]", .Ip)
+    dt_assert_identity(.Some("http://[0:0:0:0:0:0:0:1]/"), .None, "[::1]", .Ip)
+    dt_assert_identity(.Some("file:///tmp/note.txt"), .None, "file", .Scheme)
+    dt_assert_identity(.Some("about:blank"), .None, "about", .Scheme)
+    dt_assert_identity(.Some("chrome://settings"), .None, "chrome", .Scheme)
+    dt_assert_identity(.Some("data:text/html,<title>x</title>"), .None, "data", .Scheme)
+}
+
+test "domain classification handles missing invalid urls and domain fallbacks explicitly" {
+    dt_assert_identity(.None, .None, "", .Unknown)
+    dt_assert_identity(.Some(""), .None, "", .Unknown)
+    dt_assert_identity(.Some("not a url"), .None, "", .Unknown)
+    dt_assert_identity(.Some("https://"), .None, "", .Unknown)
+    dt_assert_identity(.Some("not a url"), .Some("Docs.Example.COM"), "example.com", .Registrable)
+    dt_assert_identity(.None, .Some("localhost:3000"), "localhost", .Localhost)
+    dt_assert_identity(.None, .Some("[::1]:3000"), "[::1]", .Ip)
+    dt_assert_identity(.None, .Some("not a domain"), "", .Unknown)
+    dt_assert_identity(.Some("about:blank"), .Some("example.com"), "about", .Scheme)
+}
+
+priv fn dt_tab(
+    id: str,
+    browser_id: str,
+    window_id: str,
+    index: u64,
+    title: str,
+    url: Option<str>,
+    domain: Option<str>,
+) -> Tab {
+    Tab {
+        id: id.clone()
+        browser_id: browser_id.clone()
+        window_id: window_id.clone()
+        index: .Some(index)
+        title: .Some(title.clone())
+        url: url.clone()
+        domain: domain.clone()
+        active: .Some(false)
+        pinned: .Some(false)
+        discarded: .Some(false)
+        audible: .Some(false)
+        loading: .Some(false)
+        last_accessed_ms: .Some(1_700_000_000_000u64 + index)
+    }
+}
+
+priv fn dt_state_with_tabs(move tabs: Vec<Tab>, browser_id: str) -> AppState {
+    let state = AppState.new()
+    state.connected = true
+    state.connection_label = "connected"
+    state.browser_id = browser_id.clone()
+    state.browser_label = "Test Browser"
+    state.adapter_label = MOCK_ADAPTER_NAME
+    state.capabilities = .Some(Capabilities.full())
+    state.tabs = tabs
+    refresh_rows(mut state)
+    rebuild_visible(mut state)
+    state
+}
+
+priv fn dt_press(mut state: AppState, code: u32) -> tui.Action {
+    let ev = terminal.Event.Key { code, mods: 0u8, kind: terminal.KEY_PRESS }
+    handle_key(mut state, ev)
+}
+
+priv fn dt_press_shift(mut state: AppState, code: u32) -> tui.Action {
+    let ev = terminal.Event.Key { code, mods: terminal.MOD_SHIFT, kind: terminal.KEY_PRESS }
+    handle_key(mut state, ev)
+}
+
+priv fn dt_group_index(state: AppState, id: str) -> u64 {
+    for i in 0..state.domain_tree.groups.len() {
+        if state.domain_tree.groups[i].id == id {
+            return i
+        }
+    }
+    9999u64
+}
+
+test "domain tree groups tabs by browser-scoped registrable identity deterministically" {
+    let tabs: Vec<Tab> = Vec.with_capacity<Tab>(8u64)
+    let t1 = dt_tab("a1", "b1", "w1", 0u64, "Docs", .Some("https://docs.example.com/a"), .Some("docs.example.com"))
+    t1.pinned = .Some(true)
+    t1.active = .Some(true)
+    tabs.push(t1)
+    let t2 = dt_tab("a2", "b1", "w2", 0u64, "WWW", .Some("https://www.example.com/b"), .Some("www.example.com"))
+    t2.discarded = .Some(true)
+    tabs.push(t2)
+    tabs.push(dt_tab("a3", "b1", "w1", 1u64, "UK", .Some("https://shop.example.co.uk/"), .Some("shop.example.co.uk")))
+    tabs.push(dt_tab("a4", "b1", "w1", 2u64, "Local", .Some("http://localhost:3000/"), .Some("localhost:3000")))
+    tabs.push(dt_tab("a5", "b1", "w1", 3u64, "IP", .Some("http://127.0.0.1:8080/"), .Some("127.0.0.1")))
+    tabs.push(dt_tab("a6", "b1", "w1", 4u64, "File", .Some("file:///tmp/x"), .None))
+    tabs.push(dt_tab("a7", "b1", "w2", 1u64, "Missing", .None, .None))
+    tabs.push(dt_tab("b1", "b2", "w3", 0u64, "Other browser", .Some("https://api.example.com/"), .Some("api.example.com")))
+    let state = dt_state_with_tabs(move tabs, "b1")
+    assert set_view_mode(mut state, .DomainTree)
+    assert !state.domain_tree.dirty
+    assert state.domain_tree.groups.len() == 7u64
+    assert state.domain_tree.rebuilds == 1u64
+    assert state.domain_tree.visible_groups == 7u64
+    assert state.domain_tree.domains_label == "7 domains"
+    // Registrable domains sorted first, then localhost, IP, scheme, unknown.
+    assert state.domain_tree.groups[0u64].label == "example.co.uk"
+    assert state.domain_tree.groups[1u64].label == "example.com"
+    assert state.domain_tree.groups[1u64].browser_id == "b1"
+    assert state.domain_tree.groups[2u64].label == "example.com"
+    assert state.domain_tree.groups[2u64].browser_id == "b2"
+    assert state.domain_tree.groups[3u64].label == "localhost"
+    assert state.domain_tree.groups[4u64].label == "127.0.0.1"
+    assert state.domain_tree.groups[5u64].label == "file:"
+    assert state.domain_tree.groups[6u64].label == "(no domain)"
+    // Same domain under the same browser groups subdomains/windows together.
+    let example_id = domain_group_id("b1", .Registrable, "example.com")
+    let gi = dt_group_index(state, example_id)
+    assert gi == 1u64
+    assert state.domain_tree.groups[gi].total_tabs == 2u64
+    assert state.domain_tree.groups[gi].pinned_tabs == 1u64
+    assert state.domain_tree.groups[gi].discarded_tabs == 1u64
+    assert state.domain_tree.groups[gi].active_tabs == 1u64
+    assert state.domain_tree.groups[gi].counts_text == "2 tabs"
+    assert state.domain_tree.groups[gi].meta_text.contains("ACTIVE")
+    assert state.domain_tree.groups[gi].meta_text.contains("1 pinned")
+    assert state.domain_tree.groups[gi].meta_text.contains("1 sleeping")
+    // Unknown group contains the tab with no URL and no domain.
+    let unknown_id = domain_group_id("b1", .Unknown, "")
+    let ui = dt_group_index(state, unknown_id)
+    assert state.domain_tree.groups[ui].total_tabs == 1u64
+    // Nodes are groups plus expanded leaves; selected node is the first group.
+    assert state.domain_tree.nodes.len() == 15u64
+    assert state.domain_tree.nodes[0u64].kind is .Group
+    assert state.domain_tree.selected_node == 0u64
+    assert state.domain_tree.selected_key.starts_with("g:")
+    assert state.domain_tree.nodes[1u64].kind is .Group || state.domain_tree.nodes[1u64].kind is .Tab
+    assert state.domain_tree.tab_groups.len() == state.tabs.len()
+}
+
+test "domain tree navigation expand collapse and mode switches preserve flat state" {
+    let tabs: Vec<Tab> = Vec.with_capacity<Tab>(5u64)
+    tabs.push(dt_tab("e1", "b1", "w1", 0u64, "E1", .Some("https://a.example.com/1"), .Some("a.example.com")))
+    tabs.push(dt_tab("e2", "b1", "w1", 1u64, "E2", .Some("https://b.example.com/2"), .Some("b.example.com")))
+    tabs.push(dt_tab("e3", "b1", "w2", 0u64, "E3", .Some("https://c.example.com/3"), .Some("c.example.com")))
+    tabs.push(dt_tab("g1", "b1", "w1", 2u64, "G1", .Some("https://github.com/x"), .Some("github.com")))
+    tabs.push(dt_tab("g2", "b1", "w1", 3u64, "G2", .Some("https://github.com/y"), .Some("github.com")))
+    let state = dt_state_with_tabs(move tabs, "b1")
+    state.marked.push("e1")
+    assert select_row(mut state, 3u64)
+    let flat_selected = state.selected_id.clone()
+    assert dt_press(mut state, 't') == .Redraw
+    assert state.view_mode is .DomainTree
+    assert state.domain_tree.nodes.len() == 7u64 // two groups + five tabs
+    assert state.domain_tree.groups[0u64].label == "example.com"
+    assert state.domain_tree.groups[0u64].total_tabs == 3u64
+    assert state.domain_tree.groups[1u64].label == "github.com"
+    // Collapse example.com group (selected initially): nodes drop its three leaves.
+    assert dt_press(mut state, 'h') == .Redraw
+    assert state.domain_tree.nodes.len() == 4u64
+    assert state.domain_tree.collapsed.contains(state.domain_tree.groups[0u64].id)
+    // Collapsed h does nothing; l expands and keeps selection on the group.
+    assert dt_press(mut state, 'h') == .None
+    assert dt_press(mut state, 'l') == .Redraw
+    assert state.domain_tree.nodes.len() == 7u64
+    assert state.domain_tree.selected_node == 0u64
+    // l on expanded group moves to first child; h returns to parent.
+    assert dt_press(mut state, 'l') == .Redraw
+    assert state.domain_tree.nodes[state.domain_tree.selected_node].kind is .Tab
+    assert dt_press(mut state, 'h') == .Redraw
+    assert state.domain_tree.nodes[state.domain_tree.selected_node].kind is .Group
+    // Enter toggles group collapse/expand.
+    assert dt_press(mut state, terminal.KEY_ENTER) == .Redraw
+    assert state.domain_tree.collapsed.contains(state.domain_tree.groups[0u64].id)
+    assert dt_press(mut state, terminal.KEY_ENTER) == .Redraw
+    assert !state.domain_tree.collapsed.contains(state.domain_tree.groups[0u64].id)
+    // j/k and gg/G navigate visible nodes; slash search and Escape clear filter before leaving tree.
+    assert dt_press(mut state, 'G') == .Redraw
+    assert state.domain_tree.selected_node == state.domain_tree.nodes.len() - 1u64
+    assert dt_press(mut state, 'g') == .None
+    assert dt_press(mut state, 'g') == .Redraw
+    assert state.domain_tree.selected_node == 0u64
+    assert dt_press(mut state, 'j') == .Redraw
+    assert state.domain_tree.selected_node == 1u64
+    assert dt_press(mut state, 'k') == .Redraw
+    assert state.domain_tree.selected_node == 0u64
+    // t returns to flat mode without losing flat selection or marks.
+    assert dt_press(mut state, 't') == .Redraw
+    assert state.view_mode is .Flat
+    assert state.selected_id == flat_selected
+    assert state.marked == ["e1"]
+    // Esc in tree returns to flat; search filter clears first.
+    assert dt_press(mut state, 't') == .Redraw
+    assert state.view_mode is .DomainTree
+    assert dt_press(mut state, '/') == .Redraw
+    assert state.searching
+    let _ = dt_press(mut state, 'g')
+    let _ = dt_press(mut state, 'i')
+    let _ = dt_press(mut state, 't')
+    assert state.query == "git"
+    assert dt_press(mut state, terminal.KEY_ESCAPE) == .Redraw
+    assert state.query == ""
+    assert state.view_mode is .DomainTree
+    assert dt_press(mut state, terminal.KEY_ESCAPE) == .Redraw
+    assert state.view_mode is .Flat
+}
+
+
+test "domain tree filtering keeps hierarchy and visible/total counts" {
+    let tabs: Vec<Tab> = Vec.with_capacity<Tab>(6u64)
+    tabs.push(dt_tab("e1", "b1", "w1", 0u64, "Alpha Docs", .Some("https://docs.example.com/a"), .Some("docs.example.com")))
+    tabs.push(dt_tab("e2", "b1", "w1", 1u64, "Beta Docs", .Some("https://www.example.com/b"), .Some("www.example.com")))
+    tabs.push(dt_tab("e3", "b1", "w1", 2u64, "Gamma Docs", .Some("https://example.com/c"), .Some("example.com")))
+    tabs.push(dt_tab("g1", "b1", "w1", 3u64, "GitHub One", .Some("https://github.com/one"), .Some("github.com")))
+    tabs.push(dt_tab("g2", "b1", "w1", 4u64, "GitHub Two", .Some("https://github.com/two"), .Some("github.com")))
+    tabs.push(dt_tab("u1", "b1", "w1", 5u64, "About Blank", .Some("about:blank"), .None))
+    let state = dt_state_with_tabs(move tabs, "b1")
+    assert set_view_mode(mut state, .DomainTree)
+    assert state.domain_tree.groups.len() == 3u64
+    assert state.domain_tree.nodes.len() == 9u64
+    // Filtering matches one tab inside example.com; github and scheme groups disappear.
+    state.query = "Beta"
+    rebuild_visible(mut state)
+    assert state.visible.len() == 1u64
+    assert state.domain_tree.visible_groups == 1u64
+    assert state.domain_tree.domains_label == "1 of 3 domains"
+    assert state.domain_tree.nodes.len() == 2u64
+    assert state.domain_tree.nodes[0u64].kind is .Group
+    let gi = state.domain_tree.nodes[0u64].group_index
+    assert state.domain_tree.groups[gi].label == "example.com"
+    assert state.domain_tree.groups[gi].total_tabs == 3u64
+    assert state.domain_tree.groups[gi].visible_tabs == 1u64
+    assert state.domain_tree.groups[gi].counts_text == "1 of 3 tabs"
+    assert state.domain_tree.nodes[1u64].kind is .Tab
+    // domain: filter keeps the full parent group and visible count.
+    state.query = "domain:example.com"
+    rebuild_visible(mut state)
+    assert state.visible.len() == 3u64
+    assert state.domain_tree.nodes.len() == 4u64
+    assert state.domain_tree.groups[gi].counts_text == "3 tabs"
+    // Scheme-only URL is searchable via existing URL text and keeps its scheme group.
+    state.query = "about:blank"
+    rebuild_visible(mut state)
+    assert state.visible.len() == 1u64
+    assert state.domain_tree.visible_groups == 1u64
+    let about_group = state.domain_tree.groups[state.domain_tree.nodes[0u64].group_index]
+    assert about_group.label == "about:"
+    assert about_group.counts_text == "1 tab"
+    // Empty result hides every parent node and reports zero visible groups.
+    state.query = "no-such-domain"
+    rebuild_visible(mut state)
+    assert state.domain_tree.nodes.len() == 0u64
+    assert state.domain_tree.visible_groups == 0u64
+    assert state.domain_tree.domains_label == "0 of 3 domains"
+    // Selection hidden by a filter is restored when the filter clears.
+    clear_search(mut state)
+    assert state.domain_tree.nodes.len() == 9u64
+    // Select github group, hide it with a query, then clear and restore it.
+    let gh_index = dt_group_index(state, domain_group_id("b1", .Registrable, "github.com"))
+    let sel_index = match domain_tree_move_to_node(mut state, 4u64) { true => true, false => false }
+    assert sel_index
+    assert state.domain_tree.groups[state.domain_tree.nodes[state.domain_tree.selected_node].group_index].id == state.domain_tree.groups[gh_index].id
+    state.query = "Beta"
+    rebuild_visible(mut state)
+    assert state.domain_tree.nodes.len() == 2u64
+    assert state.domain_tree.return_key.len() > 0u64
+    clear_search(mut state)
+    assert state.domain_tree.nodes[state.domain_tree.selected_node].kind is .Group
+    assert state.domain_tree.groups[state.domain_tree.nodes[state.domain_tree.selected_node].group_index].label == "github.com"
+    assert state.domain_tree.return_key == ""
+}
+
+test "domain tree renders hierarchy responsive layout and empty states without leaking escapes" {
+    let tabs: Vec<Tab> = Vec.with_capacity<Tab>(3u64)
+    let pinned = dt_tab("e1", "b1", "w1", 0u64, "Docs \u{1b}[2J Title", .Some("https://docs.example.com/a"), .Some("docs.example.com"))
+    pinned.pinned = .Some(true)
+    pinned.active = .Some(true)
+    tabs.push(pinned)
+    let sleeping = dt_tab("e2", "b1", "w1", 1u64, "Sleepy", .Some("https://www.example.com/b"), .Some("www.example.com"))
+    sleeping.discarded = .Some(true)
+    tabs.push(sleeping)
+    tabs.push(dt_tab("g1", "b1", "w1", 2u64, "GitHub", .Some("https://github.com/x"), .Some("github.com")))
+    let state = dt_state_with_tabs(move tabs, "b1")
+    assert set_view_mode(mut state, .DomainTree)
+    let app = tui.TestApp.new<Msg>(100u16, 30u16)
+    let _ = app.draw { mut v => draw(mut v, state) }
+    assert app.contains("DOMAIN TREE")
+    assert app.contains("2 domains")
+    assert app.contains("example.com")
+    assert app.contains("2 tabs")
+    assert app.contains("ACTIVE")
+    assert app.contains("1 pinned")
+    assert app.contains("1 sleeping")
+    assert app.contains("Docs")
+    assert !app.text().contains("\u{1b}")
+    assert tui.lint_layout(app.rt.view.decl, app.rt.laid).len() == 0u64
+    // Collapsing hides leaf titles while retaining the group row.
+    assert dt_press(mut state, 'h') == .Redraw
+    let collapsed = tui.TestApp.new<Msg>(100u16, 30u16)
+    let _ = collapsed.draw { mut v => draw(mut v, state) }
+    assert collapsed.contains("example.com")
+    assert !collapsed.contains("Docs")
+    // Narrow layouts remain valid and help documents tree shortcuts on tall terminals.
+    let narrow = tui.TestApp.new<Msg>(44u16, 12u16)
+    let _ = narrow.draw { mut v => draw(mut v, state) }
+    assert tui.lint_layout(narrow.rt.view.decl, narrow.rt.laid).len() == 0u64
+    let tiny = tui.TestApp.new<Msg>(20u16, 5u16)
+    let _ = tiny.draw { mut v => draw(mut v, state) }
+    assert tui.lint_layout(tiny.rt.view.decl, tiny.rt.laid).len() == 0u64
+    let tall = tui.TestApp.new<Msg>(100u16, 34u16)
+    assert dt_press(mut state, '?') == .Redraw
+    let _ = tall.draw { mut v => draw(mut v, state) }
+    assert tall.contains("Domain Tree shortcuts")
+    assert tall.contains("Return to the flat tab list")
+    assert tui.lint_layout(tall.rt.view.decl, tall.rt.laid).len() == 0u64
+    assert dt_press(mut state, terminal.KEY_ESCAPE) == .Redraw
+    // Empty states are honest and use the actual return affordance.
+    state.query = "zzzz"
+    rebuild_visible(mut state)
+    let empty_filter = tui.TestApp.new<Msg>(80u16, 24u16)
+    let _ = empty_filter.draw { mut v => draw(mut v, state) }
+    assert empty_filter.contains("No domains or tabs match")
+    assert tui.lint_layout(empty_filter.rt.view.decl, empty_filter.rt.laid).len() == 0u64
+    clear_search(mut state)
+    let empty = dt_state_with_tabs(Vec.with_capacity<Tab>(0u64), "b1")
+    assert set_view_mode(mut empty, .DomainTree)
+    let empty_app = tui.TestApp.new<Msg>(80u16, 24u16)
+    let _ = empty_app.draw { mut v => draw(mut v, empty) }
+    assert empty_app.contains("No tabs to group")
+    assert tui.lint_layout(empty_app.rt.view.decl, empty_app.rt.laid).len() == 0u64
+}
+
+test "domain tree cache updates incrementally and rebuilds only for structural or domain changes" {
+    let tabs: Vec<Tab> = Vec.with_capacity<Tab>(2u64)
+    tabs.push(dt_tab("e1", "b1", "w1", 0u64, "Example", .Some("https://docs.example.com/a"), .Some("docs.example.com")))
+    tabs.push(dt_tab("g1", "b1", "w1", 1u64, "GitHub", .Some("https://github.com/x"), .Some("github.com")))
+    let state = dt_state_with_tabs(move tabs, "b1")
+    assert set_view_mode(mut state, .DomainTree)
+    assert state.domain_tree.rebuilds == 1u64
+    let example_gi = dt_group_index(state, domain_group_id("b1", .Registrable, "example.com"))
+    assert state.domain_tree.groups[example_gi].pinned_tabs == 0u64
+
+    let pin = Envelope { version: PROTOCOL_VERSION, payload: .TabPinned { tab_id: "e1", pinned: true } }
+    assert apply_envelope(mut state, move pin)
+    assert state.domain_tree.rebuilds == 1u64
+    assert state.domain_tree.groups[example_gi].pinned_tabs == 1u64
+    assert state.domain_tree.groups[example_gi].meta_text.contains("1 pinned")
+
+    let discard = Envelope { version: PROTOCOL_VERSION, payload: .TabDiscarded { tab_id: "e1", discarded: true } }
+    assert apply_envelope(mut state, move discard)
+    assert state.domain_tree.rebuilds == 1u64
+    assert state.domain_tree.groups[example_gi].discarded_tabs == 1u64
+    assert state.domain_tree.groups[example_gi].meta_text.contains("1 sleeping")
+
+    let active = Envelope { version: PROTOCOL_VERSION, payload: .TabActivated { tab_id: "g1", window_id: "w1" } }
+    assert apply_envelope(mut state, move active)
+    assert state.domain_tree.rebuilds == 1u64
+    let github_gi = dt_group_index(state, domain_group_id("b1", .Registrable, "github.com"))
+    assert state.domain_tree.groups[github_gi].active_tabs == 1u64
+
+    // Title-only update under manual sort/no query does not rebuild the tree.
+    let mut_title = state.tabs[0u64].clone()
+    mut_title.title = .Some("Renamed Example")
+    let title_update = Envelope { version: PROTOCOL_VERSION, payload: .TabUpdated { tab: mut_title } }
+    assert apply_envelope(mut state, move title_update)
+    assert state.domain_tree.rebuilds == 1u64
+    assert state.rows[find_tab_index(state, "e1") ?? 0u64].title == "Renamed Example"
+
+    // URL change within the same registrable domain keeps the cached groups.
+    let same_domain = state.tabs[find_tab_index(state, "e1") ?? 0u64].clone()
+    same_domain.url = .Some("https://blog.example.com/other")
+    same_domain.domain = .Some("blog.example.com")
+    let same_domain_update = Envelope { version: PROTOCOL_VERSION, payload: .TabUpdated { tab: same_domain } }
+    assert apply_envelope(mut state, move same_domain_update)
+    assert state.domain_tree.rebuilds == 1u64
+    assert state.domain_tree.groups[example_gi].total_tabs == 1u64
+
+    // Domain change marks the cache dirty and rebuilds once.
+    let moved_domain = state.tabs[find_tab_index(state, "e1") ?? 0u64].clone()
+    moved_domain.url = .Some("https://new.example.org/")
+    moved_domain.domain = .Some("new.example.org")
+    let domain_update = Envelope { version: PROTOCOL_VERSION, payload: .TabUpdated { tab: moved_domain } }
+    assert apply_envelope(mut state, move domain_update)
+    assert state.domain_tree.rebuilds == 2u64
+    assert state.domain_tree.groups.len() == 2u64
+    assert dt_group_index(state, domain_group_id("b1", .Registrable, "example.org")) < 9999u64
+    assert dt_group_index(state, domain_group_id("b1", .Registrable, "example.com")) == 9999u64
+
+    // Structural creation/closure/replacement rebuilds and keeps selected identity where possible.
+    let created = dt_tab("e2", "b1", "w1", 2u64, "Second Example Org", .Some("https://www.example.org/"), .Some("www.example.org"))
+    let create = Envelope { version: PROTOCOL_VERSION, payload: .TabCreated { tab: created } }
+    assert apply_envelope(mut state, move create)
+    assert state.domain_tree.rebuilds == 3u64
+    let org_gi = dt_group_index(state, domain_group_id("b1", .Registrable, "example.org"))
+    assert state.domain_tree.groups[org_gi].total_tabs == 2u64
+
+    // Select a leaf and replace its stable ID; selection follows the replacement.
+    let leaf_node = state.domain_tree.nodes[state.domain_tree.selected_node]
+    if leaf_node.kind is .Group {
+        assert domain_tree_expand_or_child(mut state) == true
+    }
+    let selected_leaf = state.domain_tree.nodes[state.domain_tree.selected_node].tab_index
+    let selected_id = state.tabs[selected_leaf].id.clone()
+    let replaced = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabReplaced { old_tab_id: selected_id, new_tab_id: "replaced-leaf" }
+    }
+    assert apply_envelope(mut state, move replaced)
+    assert state.domain_tree.rebuilds == 4u64
+    assert state.domain_tree.selected_key == "t:replaced-leaf"
+    assert find_tab_index(state, "replaced-leaf") is .Some(_)
+
+    let close = Envelope { version: PROTOCOL_VERSION, payload: .TabClosed { tab_id: "e2" } }
+    assert apply_envelope(mut state, move close)
+    assert state.domain_tree.rebuilds == 5u64
+
+    // Disconnect keeps the derived tree; reconnect metadata changes do not break it.
+    assert handle_msg(mut state, .AdapterDisconnected) == .Redraw
+    assert state.domain_tree.groups.len() == 2u64
+    assert state.domain_tree.nodes.len() > 0u64
+    let reconnect = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .BrowserConnected {
+            browser_id: "b1"
+            browser_name: "Renamed Browser"
+            adapter_name: MOCK_ADAPTER_NAME
+            capabilities: Capabilities.full()
+        }
+    }
+    assert apply_envelope(mut state, move reconnect)
+    assert state.domain_tree.groups.len() == 2u64
+}
+
+test "domain tree group marks and close operate on all domain tabs even when filtered" {
+    let tabs: Vec<Tab> = Vec.with_capacity<Tab>(3u64)
+    tabs.push(dt_tab("e1", "b1", "w1", 0u64, "Unique Alpha", .Some("https://a.example.com/"), .Some("a.example.com")))
+    tabs.push(dt_tab("e2", "b1", "w1", 1u64, "E2", .Some("https://b.example.com/"), .Some("b.example.com")))
+    tabs.push(dt_tab("g1", "b1", "w1", 2u64, "G1", .Some("https://github.com/x"), .Some("github.com")))
+    let state = dt_state_with_tabs(move tabs, "b1")
+    assert set_view_mode(mut state, .DomainTree)
+    assert state.domain_tree.groups[0u64].label == "example.com"
+    // Space on a group toggles marks for every tab in that domain.
+    assert dt_press(mut state, ' ') == .Redraw
+    assert state.marked.len() == 2u64
+    assert state.marked.contains("e1") && state.marked.contains("e2")
+    assert state.status_message.contains("Selected 2 tabs in example.com")
+    assert dt_press(mut state, ' ') == .Redraw
+    assert state.marked.len() == 0u64
+    assert state.status_message.contains("Deselected 2 tabs in example.com")
+    // Marks survive mode switches; Space on a leaf toggles only that tab.
+    assert dt_press(mut state, ' ') == .Redraw
+    assert dt_press(mut state, 't') == .Redraw
+    assert state.marked.len() == 2u64
+    assert dt_press(mut state, 't') == .Redraw
+    assert dt_press(mut state, 'l') == .Redraw
+    assert state.domain_tree.nodes[state.domain_tree.selected_node].kind is .Tab
+    let leaf_id = state.tabs[state.domain_tree.nodes[state.domain_tree.selected_node].tab_index].id.clone()
+    assert dt_press(mut state, ' ') == .Redraw
+    assert state.marked.len() == 1u64
+    assert !state.marked.contains(leaf_id)
+    assert state.status_message.contains("Deselected")
+    // Reset selection to the group with h, then filter to one visible tab.
+    assert dt_press(mut state, 'h') == .Redraw
+    state.marked.clear()
+    state.query = "Unique"
+    rebuild_visible(mut state)
+    assert state.domain_tree.visible_groups == 1u64
+    assert state.domain_tree.groups[0u64].visible_tabs == 1u64
+    assert state.domain_tree.groups[0u64].total_tabs == 2u64
+    assert state.domain_tree.groups[0u64].counts_text == "1 of 2 tabs"
+    // Close group: confirmation covers both tabs, not only the filtered one.
+    assert dt_press(mut state, 'x') == .Redraw
+    assert state.confirm_open
+    assert state.confirm_ids.len() == 2u64
+    assert state.pending.len() == 0u64
+    assert state.outbound.len() == 0u64
+    assert dt_press(mut state, terminal.KEY_ENTER) == .Redraw
+    assert !state.confirm_open
+    assert state.pending.len() == 2u64
+    assert state.batches.len() == 1u64
+    assert state.batches[0u64].total == 2u64
+    assert state.status_kind is .Pending
+    assert state.status_message.contains("Closing")
+    let steps = 0u64
+    while state.pending.len() > 0u64 && steps < 10u64 {
+        let op = state.pending[0u64]
+        let request_id = op.request_id
+        let close_event = Envelope {
+            version: PROTOCOL_VERSION
+            payload: .TabClosed { tab_id: op.tab_id.clone() }
+        }
+        assert apply_envelope(mut state, move close_event)
+        let response = Envelope {
+            version: PROTOCOL_VERSION
+            payload: .CommandResponse { ok: true, message: .None }
+            request_id: .Some(request_id)
+        }
+        assert apply_envelope(mut state, move response)
+        steps += 1u64
+    }
+    assert steps == 2u64
+    assert state.pending.len() == 0u64
+    assert state.batches.len() == 0u64
+    assert state.status_kind is .Success
+    assert state.status_message == "Closed 2 tabs"
+    assert find_tab_index(state, "e1").is_none()
+    assert find_tab_index(state, "e2").is_none()
+    assert find_tab_index(state, "g1") is .Some(_)
+    assert state.domain_tree.groups.len() == 1u64
+    assert state.domain_tree.groups[0u64].label == "github.com"
+    clear_search(mut state)
+    assert state.domain_tree.nodes.len() == 2u64
+}
+
+test "domain tree group pin and discard reuse batch accounting and eligibility rules" {
+    let tabs: Vec<Tab> = Vec.with_capacity<Tab>(3u64)
+    let e1 = dt_tab("e1", "b1", "w1", 0u64, "E1", .Some("https://a.example.com/"), .Some("a.example.com"))
+    e1.active = .Some(false)
+    tabs.push(e1)
+    let e2 = dt_tab("e2", "b1", "w1", 1u64, "E2", .Some("https://b.example.com/"), .Some("b.example.com"))
+    e2.pinned = .Some(true)
+    e2.active = .Some(true)
+    tabs.push(e2)
+    tabs.push(dt_tab("g1", "b1", "w1", 2u64, "G1", .Some("https://github.com/x"), .Some("github.com")))
+    let state = dt_state_with_tabs(move tabs, "b1")
+    assert set_view_mode(mut state, .DomainTree)
+    let example_gi = dt_group_index(state, domain_group_id("b1", .Registrable, "example.com"))
+    assert state.domain_tree.groups[example_gi].pinned_tabs == 1u64
+    assert state.domain_tree.groups[example_gi].active_tabs == 1u64
+    // Group pin target is pin-all when any tab is unpinned; already-pinned tab counts as success.
+    assert dt_press(mut state, 'p') == .Redraw
+    assert state.pending.len() == 1u64
+    assert state.pending[0u64].tab_id == "e1"
+    assert state.batches.len() == 1u64
+    assert state.batches[0u64].total == 2u64
+    assert state.batches[0u64].pending == 1u64
+    assert state.batches[0u64].ok == 1u64
+    assert state.status_kind is .Pending
+    let req = state.pending[0u64].request_id
+    let pinned_event = Envelope { version: PROTOCOL_VERSION, payload: .TabPinned { tab_id: "e1", pinned: true } }
+    assert apply_envelope(mut state, move pinned_event)
+    assert state.domain_tree.groups[example_gi].pinned_tabs == 2u64
+    let pin_resp = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .CommandResponse { ok: true, message: .None }
+        request_id: .Some(req)
+    }
+    assert apply_envelope(mut state, move pin_resp)
+    assert state.pending.len() == 0u64
+    assert state.batches.len() == 0u64
+    assert state.status_kind is .Success
+    assert state.status_message == "Pinned 2 tabs"
+    assert state.tabs[find_tab_index(state, "e1") ?? 0u64].pinned == .Some(true)
+    // All pinned now -> group toggle requests unpin for both.
+    assert dt_press(mut state, 'p') == .Redraw
+    assert state.pending.len() == 2u64
+    assert state.batches[0u64].target_pin == false
+    let steps = 0u64
+    while state.pending.len() > 0u64 && steps < 10u64 {
+        let op = state.pending[0u64]
+        let request_id = op.request_id
+        let event = Envelope { version: PROTOCOL_VERSION, payload: .TabPinned { tab_id: op.tab_id.clone(), pinned: false } }
+        assert apply_envelope(mut state, move event)
+        let response = Envelope {
+            version: PROTOCOL_VERSION
+            payload: .CommandResponse { ok: true, message: .None }
+            request_id: .Some(request_id)
+        }
+        assert apply_envelope(mut state, move response)
+        steps += 1u64
+    }
+    assert state.status_message == "Unpinned 2 tabs"
+    assert state.domain_tree.groups[example_gi].pinned_tabs == 0u64
+    // Discard skips active e2 and discards eligible e1; aggregate warning reports skipped tab.
+    assert dt_press(mut state, 's') == .Redraw
+    assert state.pending.len() == 1u64
+    assert state.pending[0u64].tab_id == "e1"
+    assert state.batches[0u64].total == 2u64
+    assert state.batches[0u64].pending == 1u64
+    assert state.batches[0u64].skipped == 1u64
+    let discard_req = state.pending[0u64].request_id
+    let discard_event = Envelope { version: PROTOCOL_VERSION, payload: .TabDiscarded { tab_id: "e1", discarded: true } }
+    assert apply_envelope(mut state, move discard_event)
+    assert state.domain_tree.groups[example_gi].discarded_tabs == 1u64
+    let discard_resp = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .CommandResponse { ok: true, message: .None }
+        request_id: .Some(discard_req)
+    }
+    assert apply_envelope(mut state, move discard_resp)
+    assert state.status_kind is .Warning
+    assert state.status_message == "Discarded 1 of 2 tabs · 1 skipped"
+    assert state.tabs[find_tab_index(state, "e1") ?? 0u64].discarded == .Some(true)
+    assert state.tabs[find_tab_index(state, "e2") ?? 0u64].discarded == .Some(false)
+}
+
+test "domain tree group move opens existing move picker and sequences all domain tabs" {
+    let tabs: Vec<Tab> = Vec.with_capacity<Tab>(3u64)
+    tabs.push(dt_tab("e1", "b1", "w1", 0u64, "E1", .Some("https://a.example.com/"), .Some("a.example.com")))
+    tabs.push(dt_tab("e2", "b1", "w1", 1u64, "E2", .Some("https://b.example.com/"), .Some("b.example.com")))
+    tabs.push(dt_tab("d1", "b1", "w2", 0u64, "Dest", .Some("https://github.com/x"), .Some("github.com")))
+    let state = dt_state_with_tabs(move tabs, "b1")
+    assert set_view_mode(mut state, .DomainTree)
+    assert state.domain_tree.groups[0u64].label == "example.com"
+    assert dt_press(mut state, 'm') == .Redraw
+    assert state.move_open
+    assert state.move_selected_ids.len() == 2u64
+    assert state.move_source_window == "w1"
+    assert state.move_targets.len() == 2u64
+    assert state.move_targets[0u64].window_id == "w2"
+    assert dt_press(mut state, terminal.KEY_ENTER) == .Redraw
+    assert !state.move_open
+    assert state.pending.len() == 1u64
+    assert state.move_sequences.len() == 1u64
+    assert state.pending[0u64].tab_id == "e1"
+    assert state.pending[0u64].desired_window == "w2"
+    assert state.pending[0u64].desired_index == 1u64
+    let req1 = state.pending[0u64].request_id
+    let moved1 = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabMoved { tab_id: "e1", window_id: "w2", index: 1u64 }
+    }
+    assert apply_envelope(mut state, move moved1)
+    let resp1 = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .CommandResponse { ok: true, message: .None }
+        request_id: .Some(req1)
+    }
+    assert apply_envelope(mut state, move resp1)
+    assert state.pending.len() == 1u64
+    assert state.pending[0u64].tab_id == "e2"
+    assert state.pending[0u64].desired_window == "w2"
+    assert state.pending[0u64].desired_index == 2u64
+    let req2 = state.pending[0u64].request_id
+    let moved2 = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabMoved { tab_id: "e2", window_id: "w2", index: 2u64 }
+    }
+    assert apply_envelope(mut state, move moved2)
+    let resp2 = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .CommandResponse { ok: true, message: .None }
+        request_id: .Some(req2)
+    }
+    assert apply_envelope(mut state, move resp2)
+    assert state.pending.len() == 0u64
+    assert state.move_sequences.len() == 0u64
+    assert state.status_kind is .Success
+    assert state.status_message == "Moved 2 tabs"
+    assert state.tabs[find_tab_index(state, "e1") ?? 0u64].window_id == "w2"
+    assert state.tabs[find_tab_index(state, "e1") ?? 0u64].index == .Some(1u64)
+    assert state.tabs[find_tab_index(state, "e2") ?? 0u64].window_id == "w2"
+    assert state.tabs[find_tab_index(state, "e2") ?? 0u64].index == .Some(2u64)
+    assert state.domain_tree.groups[0u64].label == "example.com"
+    assert state.domain_tree.groups[0u64].total_tabs == 2u64
+    assert state.domain_tree.selected_key.starts_with("g:")
+}
+
+test "domain tree group close records pending-cap drops as skipped" {
+    let tabs: Vec<Tab> = Vec.with_capacity<Tab>(300u64)
+    for i in 0..300u64 {
+        let id = "cap-"
+        std.text.push_u64(mut id, i)
+        tabs.push(dt_tab(
+            id,
+            "b1",
+            "w1",
+            i,
+            "Cap",
+            .Some("https://many.example.com/"),
+            .Some("many.example.com"),
+        ))
+    }
+    let state = dt_state_with_tabs(move tabs, "b1")
+    assert set_view_mode(mut state, .DomainTree)
+    assert state.domain_tree.groups.len() == 1u64
+    assert state.domain_tree.groups[0u64].total_tabs == 300u64
+    assert dt_press(mut state, 'x') == .Redraw
+    assert state.confirm_open
+    assert state.confirm_ids.len() == 300u64
+    assert dt_press(mut state, terminal.KEY_ENTER) == .Redraw
+    assert state.pending.len() == 256u64
+    assert state.outbound.len() == 256u64
+    assert state.batches.len() == 1u64
+    assert state.batches[0u64].total == 300u64
+    assert state.batches[0u64].pending == 256u64
+    assert state.batches[0u64].skipped == 44u64
+}
+
+priv fn dt_group_kind_rank(kind: DomainGroupKind) -> u64 {
+    match kind {
+        .Registrable => 0u64
+        .Localhost => 1u64
+        .Ip => 2u64
+        .Scheme => 3u64
+        .Unknown => 4u64
+    }
+}
+
+priv fn dt_str_le(a: str, b: str) -> bool {
+    let ab: [u8] = a
+    let bb: [u8] = b
+    let common = std.num.min<u64>(ab.len(), bb.len())
+    for i in 0..common {
+        if ab[i] < bb[i] { return true }
+        if ab[i] > bb[i] { return false }
+    }
+    ab.len() <= bb.len()
+}
+
+priv fn dt_assert_tree_invariants(state: AppState) {
+    assert !state.domain_tree.dirty
+    assert state.domain_tree.tab_groups.len() == state.tabs.len()
+    let grouped_total = 0u64
+    let visible_total = 0u64
+    for gi in 0..state.domain_tree.groups.len() {
+        let group = state.domain_tree.groups[gi]
+        assert group.tab_indices.len() == group.total_tabs
+        assert group.visible_indices.len() == group.visible_tabs
+        assert group.counts_text.len() > 0u64
+        let pinned = 0u64
+        let discarded = 0u64
+        let active = 0u64
+        for tab_index in group.tab_indices {
+            assert tab_index < state.tabs.len()
+            assert state.domain_tree.tab_groups[tab_index] == gi
+            let expected = domain_group_id(
+                state.tabs[tab_index].browser_id,
+                state.rows[tab_index].domain_group_kind,
+                state.rows[tab_index].domain_group_key,
+            )
+            assert expected == group.id
+            if state.tabs[tab_index].pinned == .Some(true) { pinned += 1u64 }
+            if state.tabs[tab_index].discarded == .Some(true) { discarded += 1u64 }
+            if state.tabs[tab_index].active == .Some(true) { active += 1u64 }
+        }
+        assert pinned == group.pinned_tabs
+        assert discarded == group.discarded_tabs
+        assert active == group.active_tabs
+        grouped_total += group.total_tabs
+        visible_total += group.visible_tabs
+        if gi > 0u64 {
+            let prev = state.domain_tree.groups[gi - 1u64]
+            let pr = dt_group_kind_rank(prev.kind)
+            let cr = dt_group_kind_rank(group.kind)
+            assert pr <= cr
+            if pr == cr && prev.key == group.key {
+                assert dt_str_le(prev.browser_id, group.browser_id)
+            } else if pr == cr {
+                assert dt_str_le(prev.key, group.key)
+            }
+        }
+    }
+    assert grouped_total == state.tabs.len()
+    assert visible_total == state.visible.len()
+    let group_nodes = 0u64
+    let tab_nodes = 0u64
+    let gi = 0u64
+    while gi < state.domain_tree.nodes.len() {
+        let node = state.domain_tree.nodes[gi]
+        if node.kind is .Group {
+            group_nodes += 1u64
+            assert node.group_index < state.domain_tree.groups.len()
+            let group = state.domain_tree.groups[node.group_index]
+            assert group.visible_tabs > 0u64
+            let collapsed = state.domain_tree.collapsed.contains(group.id)
+            let expected_children = if collapsed { 0u64 } else { group.visible_tabs }
+            for offset in 0..expected_children {
+                let child_index = gi + 1u64 + offset
+                assert child_index < state.domain_tree.nodes.len()
+                let child = state.domain_tree.nodes[child_index]
+                assert child.kind is .Tab
+                assert child.group_index == node.group_index
+                assert child.tab_index == group.visible_indices[offset]
+                tab_nodes += 1u64
+            }
+            if collapsed {
+                if gi + 1u64 < state.domain_tree.nodes.len() {
+                    assert state.domain_tree.nodes[gi + 1u64].kind is .Group || state.domain_tree.nodes[gi + 1u64].group_index != node.group_index
+                }
+                gi += 1u64
+            } else {
+                gi += 1u64 + expected_children
+            }
+        } else {
+            assert false
+        }
+    }
+    assert group_nodes == state.domain_tree.visible_groups
+    let summed_tabs = tab_nodes
+    if state.domain_tree.nodes.len() == 0u64 {
+        assert state.domain_tree.selected_node == 0u64
+    } else {
+        assert state.domain_tree.selected_node < state.domain_tree.nodes.len()
+        assert state.domain_tree.selected_key.len() >= 3u64
+        assert state.domain_tree.selected_key.starts_with("g:") || state.domain_tree.selected_key.starts_with("t:")
+    }
+    let _ = summed_tabs
+}
+
+test "randomized domain tree state transitions keep group, count and node invariants" {
+    let tabs: Vec<Tab> = Vec.with_capacity<Tab>(10u64)
+    tabs.push(dt_tab("init-1", "b1", "w1", 0u64, "Alpha", .Some("https://a.example.com/a"), .Some("a.example.com")))
+    tabs.push(dt_tab("init-2", "b1", "w1", 1u64, "Beta", .Some("https://b.example.com/b"), .Some("b.example.com")))
+    tabs.push(dt_tab("init-3", "b1", "w1", 2u64, "Gamma", .Some("https://shop.example.co.uk/c"), .Some("shop.example.co.uk")))
+    tabs.push(dt_tab("init-4", "b1", "w1", 3u64, "Delta", .Some("https://github.com/d"), .Some("github.com")))
+    tabs.push(dt_tab("init-5", "b1", "w2", 0u64, "Local", .Some("http://localhost:3000/"), .Some("localhost:3000")))
+    tabs.push(dt_tab("init-6", "b1", "w2", 1u64, "About", .Some("about:blank"), .None))
+    let state = dt_state_with_tabs(move tabs, "b1")
+    assert set_view_mode(mut state, .DomainTree)
+    let seed = 0x51a7c0deu64
+    for step in 0..160u64 {
+        seed = (seed * 1103515245u64 + 12345u64) & 0x7fffffffu64
+        let action = seed % 9u64
+        let n = state.tabs.len()
+        if action == 0u64 && n < 24u64 {
+            let window = if (seed & 2u64) == 0u64 { "w1" } else { "w2" }
+            let count = 0u64
+            for tab in state.tabs {
+                if tab.window_id == window { count += 1u64 }
+            }
+            let id = "rand-"
+            std.text.push_u64(mut id, step)
+            let title = "Rand Title "
+            std.text.push_u64(mut title, step)
+            let selector = step % 5u64
+            let url: Option<str> = if selector == 0u64 {
+                .Some("https://docs.example.com/new")
+            } else if selector == 1u64 {
+                .Some("https://www.example.co.uk/new")
+            } else if selector == 2u64 {
+                .Some("http://127.0.0.1:8080/new")
+            } else if selector == 3u64 {
+                .Some("file:///tmp/rand")
+            } else {
+                .None
+            }
+            let domain: Option<str> = if selector == 0u64 {
+                .Some("docs.example.com")
+            } else if selector == 1u64 {
+                .Some("www.example.co.uk")
+            } else if selector == 2u64 {
+                .Some("127.0.0.1")
+            } else {
+                .None
+            }
+            let created = dt_tab(id, "b1", window, count, title, url, domain)
+            let event = Envelope { version: PROTOCOL_VERSION, payload: .TabCreated { tab: created } }
+            assert apply_envelope(mut state, move event)
+        } else if action == 1u64 && n > 0u64 {
+            let idx = seed % n
+            let tab_id = state.tabs[idx].id.clone()
+            let event = Envelope { version: PROTOCOL_VERSION, payload: .TabClosed { tab_id } }
+            assert apply_envelope(mut state, move event)
+        } else if action == 2u64 && n > 0u64 {
+            let idx = seed % n
+            let updated = state.tabs[idx].clone()
+            updated.title = .Some("Updated Title")
+            let selector = step % 5u64
+            updated.url = if selector == 0u64 { .Some("https://app.example.com/x") } else if selector == 1u64 { .Some("https://shop.example.co.uk/y") } else if selector == 2u64 { .Some("http://127.0.0.1:9000/z") } else if selector == 3u64 { .Some("https://github.com/new") } else { .None }
+            updated.domain = if selector == 0u64 { .Some("app.example.com") } else if selector == 1u64 { .Some("shop.example.co.uk") } else if selector == 2u64 { .Some("127.0.0.1") } else if selector == 3u64 { .Some("github.com") } else { .None }
+            let event = Envelope { version: PROTOCOL_VERSION, payload: .TabUpdated { tab: updated } }
+            assert apply_envelope(mut state, move event)
+        } else if action == 3u64 && n > 0u64 {
+            let idx = seed % n
+            let tab_id = state.tabs[idx].id.clone()
+            let pinned = state.tabs[idx].pinned != .Some(true)
+            let event = Envelope { version: PROTOCOL_VERSION, payload: .TabPinned { tab_id, pinned } }
+            assert apply_envelope(mut state, move event)
+        } else if action == 4u64 && n > 0u64 {
+            let idx = seed % n
+            let tab_id = state.tabs[idx].id.clone()
+            let discarded = state.tabs[idx].discarded != .Some(true)
+            let event = Envelope { version: PROTOCOL_VERSION, payload: .TabDiscarded { tab_id, discarded } }
+            assert apply_envelope(mut state, move event)
+        } else if action == 5u64 && n > 0u64 {
+            let idx = seed % n
+            let tab_id = state.tabs[idx].id.clone()
+            let window_id = state.tabs[idx].window_id.clone()
+            let event = Envelope { version: PROTOCOL_VERSION, payload: .TabActivated { tab_id, window_id } }
+            assert apply_envelope(mut state, move event)
+        } else if action == 6u64 && n > 0u64 {
+            let idx = seed % n
+            let tab_id = state.tabs[idx].id.clone()
+            let window_id = if state.tabs[idx].window_id == "w1" { "w2" } else { "w1" }
+            let count = 0u64
+            for tab in state.tabs {
+                if tab.window_id == window_id { count += 1u64 }
+            }
+            let event = Envelope { version: PROTOCOL_VERSION, payload: .TabMoved { tab_id, window_id, index: count } }
+            assert apply_envelope(mut state, move event)
+        } else if action == 7u64 {
+            let selector = step % 6u64
+            state.query = if selector == 0u64 { "" } else if selector == 1u64 { "example" } else if selector == 2u64 { "domain:example.com" } else if selector == 3u64 { "github" } else if selector == 4u64 { "localhost" } else { "zzz" }
+            rebuild_visible(mut state)
+        } else if action == 8u64 && state.domain_tree.nodes.len() > 0u64 {
+            let target = seed % state.domain_tree.nodes.len()
+            let _ = domain_tree_move_to_node(mut state, target)
+            let node = state.domain_tree.nodes[state.domain_tree.selected_node]
+            if node.kind is .Group {
+                let _ = domain_tree_toggle_selected_group(mut state)
+            } else {
+                let _ = domain_tree_collapse_or_parent(mut state)
+            }
+        }
+        dt_assert_tree_invariants(state)
+    }
+    assert state.domain_tree.rebuilds > 1u64
+}
+
+test "domain tree leaf activation and leaf actions reuse operations" {
+    let tabs: Vec<Tab> = Vec.with_capacity<Tab>(2u64)
+    tabs.push(dt_tab("e1", "b1", "w1", 0u64, "First Leaf", .Some("https://a.example.com/"), .Some("a.example.com")))
+    tabs.push(dt_tab("e2", "b1", "w1", 1u64, "Second Leaf", .Some("https://b.example.com/"), .Some("b.example.com")))
+    let state = dt_state_with_tabs(move tabs, "b1")
+    assert set_view_mode(mut state, .DomainTree)
+    assert dt_press(mut state, 'l') == .Redraw
+    let node = state.domain_tree.nodes[state.domain_tree.selected_node]
+    assert node.kind is .Tab
+    let leaf_id = state.tabs[node.tab_index].id.clone()
+    assert dt_press(mut state, terminal.KEY_ENTER) == .Redraw
+    assert state.pending.len() == 1u64
+    assert state.pending[0u64].kind is .Activate
+    assert state.pending[0u64].tab_id == leaf_id
+    assert state.outbound.len() == 1u64
+    let req = state.pending[0u64].request_id
+    let activated = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabActivated { tab_id: leaf_id.clone(), window_id: "w1" }
+    }
+    assert apply_envelope(mut state, move activated)
+    let response = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .CommandResponse { ok: true, message: .None }
+        request_id: .Some(req)
+    }
+    assert apply_envelope(mut state, move response)
+    assert state.pending.len() == 0u64
+    assert state.status_kind is .Success
+    assert state.status_message.contains("Activated First Leaf")
+    // Leaf mark toggle only marks the leaf tab, not the whole group.
+    assert dt_press(mut state, ' ') == .Redraw
+    assert state.marked.len() == 1u64
+    assert state.marked.contains(leaf_id)
+    // Leaf close dispatches a single close without group confirmation.
+    assert dt_press(mut state, 'x') == .Redraw
+    assert !state.confirm_open
+    assert state.pending.len() == 1u64
+    assert state.pending[0u64].kind is .Close
+    assert state.pending[0u64].tab_id == leaf_id
+}

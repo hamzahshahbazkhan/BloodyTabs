@@ -81,6 +81,7 @@ priv fn clear_tabs(mut state: AppState) {
     state.metrics_sampling_active = false
     clear_resource_metrics(mut state)
     clear_reconciliation_caches(mut state)
+    reset_domain_tree_cache(mut state)
     close_interaction_overlays(mut state)
     if previous_tabs >= 1024u64 {
         let _ = std.mem.trim_heap()
@@ -158,6 +159,7 @@ priv fn remap_tab_references(mut state: AppState, old_tab_id: str, new_tab_id: s
     if state.filter_return_id == old_tab_id {
         state.filter_return_id = new_tab_id.clone()
     }
+    domain_tree_remap_tab_reference(mut state, old_tab_id, new_tab_id)
     for i in 0..state.marked.len() {
         if state.marked[i] == old_tab_id {
             state.marked[i] = new_tab_id.clone()
@@ -574,6 +576,14 @@ priv fn reconcile_move_indices(
 /// Returns whether visible state changed. Keeps existing tabs on disconnection
 /// so the TUI remains responsive and can show the last known snapshot.
 pub fn apply_envelope(mut state: AppState, move envelope: Envelope) -> bool {
+    let changed = apply_envelope_inner(mut state, move envelope)
+    if state.view_mode is .DomainTree {
+        sync_domain_tree_after_state_change(mut state)
+    }
+    changed
+}
+
+priv fn apply_envelope_inner(mut state: AppState, move envelope: Envelope) -> bool {
     if !is_supported_version(envelope.version) {
         state.last_error = .Some(ProtocolError {
             code: .UnsupportedProtocolVersion
@@ -729,6 +739,13 @@ pub fn apply_envelope(mut state: AppState, move envelope: Envelope) -> bool {
                     state.tabs[index] = tab
                     refresh_row_fields(mut state, index, old_tab)
                     adjust_window_pinned_count(mut state, new_window.clone(), old_pinned, new_pinned)
+                    domain_tree_note_pin(mut state, index, old_pinned, new_pinned)
+                    let old_active = old_tab.active == .Some(true)
+                    let now_active = state.tabs[index].active == .Some(true)
+                    domain_tree_note_active(mut state, index, old_active, now_active)
+                    let old_discarded = old_tab.discarded == .Some(true)
+                    let now_discarded = state.tabs[index].discarded == .Some(true)
+                    domain_tree_note_discarded(mut state, index, old_discarded, now_discarded)
                     if active_changed {
                         refresh_active_tab_window_fallback(mut state)
                     }
@@ -781,8 +798,11 @@ pub fn apply_envelope(mut state: AppState, move envelope: Envelope) -> bool {
                 if state.tabs[i].window_id == window_id {
                     let new_active: Option<bool> = .Some(state.tabs[i].id == active_id)
                     if state.tabs[i].active != new_active {
+                        let was_active = state.tabs[i].active == .Some(true)
+                        let now_active = new_active == .Some(true)
                         state.tabs[i].active = new_active
                         refresh_row_status(mut state, i)
+                        domain_tree_note_active(mut state, i, was_active, now_active)
                         active_changed = true
                     }
                 }
@@ -893,6 +913,7 @@ pub fn apply_envelope(mut state: AppState, move envelope: Envelope) -> bool {
                     let window_id = state.tabs[found].window_id.clone()
                     refresh_row_pin(mut state, found)
                     adjust_window_pinned_count(mut state, window_id, old_pinned, new_pinned)
+                    domain_tree_note_pin(mut state, found, old_pinned, new_pinned)
                     let query_relevant = query_relevant_for_changes(
                         state,
                         false,
@@ -928,8 +949,10 @@ pub fn apply_envelope(mut state: AppState, move envelope: Envelope) -> bool {
             }
             let old_discarded = state.tabs[found].discarded
             if old_discarded != .Some(discarded) {
+                let was_discarded = old_discarded == .Some(true)
                 state.tabs[found].discarded = .Some(discarded)
                 refresh_row_status(mut state, found)
+                domain_tree_note_discarded(mut state, found, was_discarded, discarded)
                 let query_relevant = query_relevant_for_changes(
                     state,
                     false,

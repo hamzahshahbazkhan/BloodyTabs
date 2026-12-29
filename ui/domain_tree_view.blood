@@ -1,0 +1,127 @@
+namespace bloodytabs
+
+priv fn tree_status_color(status: TabStatus, th: tui.Theme) -> tui.Color {
+    match status {
+        .Active => th.ok.foreground
+        .Idle => th.text.foreground
+        .Sleeping => th.faint.foreground
+        .Audible => th.accent.foreground
+        .Loading => th.warn.foreground
+        .Unknown => th.faint.foreground
+    }
+}
+
+priv fn tree_status_live(status: TabStatus) -> bool {
+    match status {
+        .Active => true
+        .Audible => true
+        .Loading => true
+        .Idle => false
+        .Sleeping => false
+        .Unknown => false
+    }
+}
+
+priv fn tree_scroll_start(state: AppState, body_rows: u64) -> u64 {
+    let total = state.domain_tree.nodes.len()
+    if body_rows == 0u64 || total <= body_rows {
+        return 0u64
+    }
+    let selected = std.num.min<u64>(state.domain_tree.selected_node, total - 1u64)
+    let half = body_rows / 2u64
+    let desired = if selected > half { selected - half } else { 0u64 }
+    std.num.min<u64>(desired, total - body_rows)
+}
+
+pub fn draw_domain_tree_header(mut v: tui.View<Msg>, state: AppState) {
+    let th = v.theme()
+    let width = v.width()
+    v.row_keyed("tree_header", width: .Fill, height: .fixed(1), background: th.raised, padding: .x(1), gap: 1) { mut v =>
+        v.text("DOMAIN TREE", foreground: th.accent.foreground, bold: true)
+        v.text_untrusted(state.domain_tree.domains_label, foreground: th.text.foreground)
+        v.spacer(.Fill, .fixed(1))
+        if width >= 70u16 {
+            v.text("folders = domains · leaves = tabs", foreground: th.faint.foreground, dim: true)
+        }
+    }
+}
+
+priv fn draw_tree_empty(mut v: tui.View<Msg>, state: AppState) {
+    let th = v.theme()
+    v.col_keyed("tree_empty", width: .Fill, height: .Fill, padding: .xy(2, 1), gap: 1) { mut v =>
+        if state.search_error.len() > 0u64 {
+            v.row(width: .Fill, height: .fixed(1)) { mut v =>
+                v.rich { mut v =>
+                    v.span("Invalid filter: ", tui.Style { foreground: th.danger.foreground, bold: true })
+                    v.span(safe_text(state.search_error), tui.Style { foreground: th.warn.foreground, bold: true })
+                }
+            }
+            v.text("Supported: is:pinned/active/discarded/audible/loading, domain:, window:", width: .Fill, height: .fixed(1), cut: .Right, foreground: th.faint.foreground, dim: true)
+        } else if state.tabs.len() == 0u64 {
+            v.text("No tabs to group", foreground: th.text.foreground, bold: true)
+            v.text("Open tabs or return to the flat list with Esc or t.", foreground: th.faint.foreground, dim: true)
+        } else if state.query.len() > 0u64 {
+            v.text("No domains or tabs match the current filter", foreground: th.text.foreground, bold: true)
+            v.text("Try another title, domain, or status; Esc clears the filter.", foreground: th.faint.foreground, dim: true)
+        } else {
+            v.text("No domains available", foreground: th.text.foreground, bold: true)
+        }
+    }
+}
+
+pub fn draw_domain_tree_body(mut v: tui.View<Msg>, state: AppState, body_rows: u64) {
+    let total = state.domain_tree.nodes.len()
+    if total == 0u64 {
+        draw_tree_empty(mut v, state)
+        return
+    }
+    let th = v.theme()
+    let width = v.width()
+    let start = tree_scroll_start(state, body_rows)
+    let end = std.num.min<u64>(start + body_rows, total)
+    v.col_keyed("tree_body", width: .Fill, height: .Fill, gap: 0) { mut v =>
+        for pos in start..end {
+            let node = state.domain_tree.nodes[pos]
+            let chosen = pos == state.domain_tree.selected_node
+            if node.kind is .Group {
+                let group = state.domain_tree.groups[node.group_index]
+                let collapsed = state.domain_tree.collapsed.contains(group.id)
+                v.indexed(pos) { mut v =>
+                    v.row_keyed("tree_group", width: .Fill, height: .fixed(1), gap: 1, padding: .x(1), selected: chosen, hover_background: if chosen { tui.Color.default() } else { th.overlay }) { mut v =>
+                        v.text(if chosen { "▸" } else { " " }, width: .fixed(1), height: .fixed(1), foreground: th.accent.foreground, bold: true)
+                        v.text(if collapsed { "▸" } else { "▾" }, width: .fixed(1), height: .fixed(1), foreground: th.quiet.foreground, bold: true)
+                        v.text_untrusted(group.label, width: .Fill, height: .fixed(1), cut: .Right, foreground: th.text.foreground, bold: true)
+                        if width >= 44u16 {
+                            v.text_untrusted(group.counts_text, width: .fixed(18), height: .fixed(1), cut: .Right, foreground: th.accent.foreground, bold: chosen)
+                        }
+                        if width >= 96u16 {
+                            v.text_untrusted(group.meta_text, width: .fixed(32), height: .fixed(1), cut: .Right, foreground: th.warn.foreground)
+                        }
+                    }
+                }
+            } else {
+                let tab_index = node.tab_index
+                if tab_index >= state.rows.len() || tab_index >= state.tabs.len() {
+                    continue
+                }
+                let row = state.rows[tab_index]
+                let marked = state.marked.contains(state.tabs[tab_index].id)
+                v.indexed(pos) { mut v =>
+                    v.row_keyed("tree_tab", width: .Fill, height: .fixed(1), gap: 1, padding: .x(1), selected: chosen, hover_background: if chosen { tui.Color.default() } else { th.overlay }) { mut v =>
+                        v.text(if chosen { "▸" } else { " " }, width: .fixed(1), height: .fixed(1), foreground: th.accent.foreground, bold: true)
+                        v.text("  ", width: .fixed(2), height: .fixed(1))
+                        v.text(if marked { "●" } else { " " }, width: .fixed(1), height: .fixed(1), foreground: th.warn.foreground, bold: marked)
+                        v.text(if row.pinned { "★" } else { " " }, width: .fixed(1), height: .fixed(1), foreground: th.warn.foreground, bold: true)
+                        v.text_untrusted(row.title, width: .Fill, height: .fixed(1), cut: .Right, foreground: th.text.foreground, bold: chosen)
+                        if width >= 80u16 {
+                            v.text_untrusted(row.domain, width: .fixed(24), height: .fixed(1), cut: .Right, foreground: th.quiet.foreground)
+                        }
+                        if width >= 60u16 {
+                            v.text(status_text(row.status), width: .fixed(9), height: .fixed(1), cut: .Right, foreground: tree_status_color(row.status, th), bold: tree_status_live(row.status))
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

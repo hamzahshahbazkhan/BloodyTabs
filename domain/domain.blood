@@ -1,0 +1,215 @@
+namespace bloodytabs
+
+/// How a tab's normalized domain identity is grouped in Domain Tree Mode.
+@derive(Copy, Eq, Show)
+pub enum DomainGroupKind {
+    Registrable,
+    Ip,
+    Localhost,
+    Scheme,
+    Unknown,
+}
+
+@derive(Eq, Show)
+pub struct DomainIdentity {
+    pub key: str
+    pub kind: DomainGroupKind
+}
+
+priv fn unknown_domain() -> DomainIdentity {
+    DomainIdentity { key: "", kind: .Unknown }
+}
+
+priv fn parse_url(raw: str) -> Option<std.url.Url> {
+    let result: Result<std.url.Url, ()> = try {
+        .Ok(std.url.parse(raw)?)
+    } catch {
+        std.Malformed { .. } => .Err(())
+    }
+    match result {
+        .Ok(url) => .Some(url)
+        .Err(_) => .None
+    }
+}
+
+priv fn strip_trailing_dots(raw: str) -> str {
+    let end = raw.len()
+    while end > 0u64 && raw.byte(end - 1u64) == 46u8 {
+        end -= 1u64
+    }
+    if end == raw.len() {
+        raw.clone()
+    } else if end == 0u64 {
+        ""
+    } else {
+        raw[0u64..end].clone()
+    }
+}
+
+priv fn is_ipv4_host(host: str) -> Option<str> {
+    let result: Result<std.sys.Ipv4Addr, ()> = try {
+        .Ok(std.sys.Ipv4Addr.parse(host)?)
+    } catch {
+        std.Malformed { .. } => .Err(())
+    }
+    match result {
+        .Ok(ip) => .Some(ip.text())
+        .Err(_) => .None
+    }
+}
+
+priv fn is_ipv6_host(host: str) -> Option<str> {
+    let inner = if host.len() >= 2u64 && host.starts_with("[") && host.ends_with("]") {
+        host[1u64..host.len() - 1u64]
+    } else {
+        host
+    }
+    let result: Result<std.sys.Ipv6Addr, ()> = try {
+        .Ok(std.sys.Ipv6Addr.parse(inner)?)
+    } catch {
+        std.Malformed { .. } => .Err(())
+    }
+    match result {
+        .Ok(ip) => {
+            let text = "["
+            text.push(ip.text())
+            text.push("]")
+            .Some(text)
+        }
+        .Err(_) => .None
+    }
+}
+
+/// Curated multi-label public/private suffix pairs. This is intentionally a
+/// compact built-in table rather than a full Public Suffix List dependency;
+/// unknown multi-label suffixes fall back deterministically to the last two
+/// labels. See docs/DOMAIN_TREE.md for the supported scope and limitations.
+priv fn multi_label_suffix(a: str, b: str) -> bool {
+    (a == "co" && (b == "uk" || b == "jp" || b == "in" || b == "nz" || b == "za" || b == "kr" || b == "id" || b == "th" || b == "il" || b == "ke" || b == "zw" || b == "ae")) ||
+    (a == "org" && (b == "uk" || b == "au" || b == "nz" || b == "za" || b == "br" || b == "hk" || b == "tw" || b == "sg" || b == "my" || b == "ph" || b == "vn" || b == "ar" || b == "co" || b == "pe" || b == "ua" || b == "il" || b == "eg" || b == "sa" || b == "pk" || b == "bd" || b == "ng" || b == "pl" || b == "es" || b == "pt" || b == "gr" || b == "ro" || b == "ru" || b == "mt")) ||
+    (a == "ac" && (b == "uk" || b == "jp" || b == "cn" || b == "in" || b == "nz" || b == "za" || b == "kr" || b == "id" || b == "th" || b == "il" || b == "ke" || b == "ae" || b == "cy")) ||
+    (a == "gov" && (b == "uk" || b == "au" || b == "cn" || b == "br" || b == "in" || b == "tr" || b == "hk" || b == "tw" || b == "sg" || b == "my" || b == "ph" || b == "vn" || b == "ar" || b == "co" || b == "pe" || b == "ua" || b == "il" || b == "eg" || b == "sa" || b == "ae" || b == "pk" || b == "bd" || b == "ng" || b == "zw" || b == "pl" || b == "es" || b == "pt" || b == "gr" || b == "cy")) ||
+    (a == "gob" && (b == "mx" || b == "ar" || b == "pe" || b == "es")) ||
+    (a == "edu" && (b == "au" || b == "cn" || b == "br" || b == "mx" || b == "in" || b == "tr" || b == "hk" || b == "tw" || b == "sg" || b == "my" || b == "ph" || b == "vn" || b == "ar" || b == "co" || b == "pe" || b == "ua" || b == "il" || b == "eg" || b == "sa" || b == "pk" || b == "bd" || b == "ng" || b == "pl" || b == "es" || b == "pt" || b == "gr" || b == "mt")) ||
+    (a == "net" && (b == "au" || b == "uk" || b == "cn" || b == "br" || b == "mx" || b == "in" || b == "nz" || b == "za" || b == "tr" || b == "hk" || b == "tw" || b == "sg" || b == "my" || b == "ph" || b == "vn" || b == "co" || b == "pe" || b == "ua" || b == "il" || b == "eg" || b == "sa" || b == "ae" || b == "pk" || b == "bd" || b == "ng" || b == "pl" || b == "pt" || b == "gr" || b == "ro" || b == "ru" || b == "cy" || b == "mt")) ||
+    (a == "com" && (b == "au" || b == "cn" || b == "br" || b == "mx" || b == "tr" || b == "hk" || b == "tw" || b == "sg" || b == "my" || b == "ph" || b == "vn" || b == "ar" || b == "co" || b == "pe" || b == "ua" || b == "eg" || b == "sa" || b == "pk" || b == "bd" || b == "ng" || b == "pl" || b == "es" || b == "pt" || b == "gr" || b == "ro" || b == "ru" || b == "cy" || b == "mt")) ||
+    (a == "ne" && (b == "jp" || b == "kr" || b == "ke")) ||
+    (a == "or" && (b == "jp" || b == "kr" || b == "id" || b == "th" || b == "ke")) ||
+    (a == "go" && (b == "jp" || b == "id" || b == "kr" || b == "th")) ||
+    (a == "github" && b == "io") ||
+    (a == "gitlab" && b == "io") ||
+    (a == "pages" && b == "dev") ||
+    (a == "workers" && b == "dev") ||
+    (a == "vercel" && b == "app") ||
+    (a == "netlify" && b == "app") ||
+    (a == "appspot" && b == "com") ||
+    (a == "blogspot" && b == "com") ||
+    (a == "herokuapp" && b == "com") ||
+    (a == "cloudfront" && b == "net") ||
+    (a == "fly" && b == "dev") ||
+    (a == "onrender" && b == "com") ||
+    (a == "railway" && b == "app") ||
+    (a == "glitch" && b == "me") ||
+    (a == "web" && b == "app") ||
+    (a == "firebaseapp" && b == "com") ||
+    (a == "azurewebsites" && b == "net")
+}
+
+priv fn registrable_domain(host: str) -> str {
+    let normalized = strip_trailing_dots(std.text.lower(host))
+    if normalized.len() == 0u64 {
+        return ""
+    }
+    let labels = normalized.split(".")
+    if labels.len() <= 1u64 {
+        return normalized
+    }
+    let suffix_at = labels.len() - 2u64
+    let suffix_labels = if multi_label_suffix(labels[suffix_at], labels[suffix_at + 1u64]) && labels.len() >= 3u64 {
+        2u64
+    } else {
+        1u64
+    }
+    if labels.len() <= suffix_labels {
+        return normalized
+    }
+    let start_label = labels.len() - suffix_labels - 1u64
+    let result = ""
+    for i in start_label..labels.len() {
+        if i > start_label {
+            result.push(".")
+        }
+        result.push(labels[i])
+    }
+    result
+}
+
+priv fn domain_identity_for_host(host: str) -> DomainIdentity {
+    let normalized = strip_trailing_dots(std.text.lower(host))
+    if normalized.len() == 0u64 {
+        return unknown_domain()
+    }
+    if normalized == "localhost" || normalized.ends_with(".localhost") {
+        return DomainIdentity { key: "localhost", kind: .Localhost }
+    }
+    let ipv6 = is_ipv6_host(normalized)
+    if ipv6 is .Some(value) {
+        return DomainIdentity { key: value, kind: .Ip }
+    }
+    let ipv4 = is_ipv4_host(normalized)
+    if ipv4 is .Some(value) {
+        return DomainIdentity { key: value, kind: .Ip }
+    }
+    DomainIdentity { key: registrable_domain(normalized), kind: .Registrable }
+}
+
+priv fn classify_parsed_url(url: std.url.Url) -> DomainIdentity {
+    let scheme = std.text.lower(url.scheme)
+    if scheme == "http" || scheme == "https" {
+        if url.host.len() > 0u64 {
+            let identity = domain_identity_for_host(url.host)
+            if identity.kind != .Unknown {
+                return identity
+            }
+        }
+        return unknown_domain()
+    }
+    if scheme.len() > 0u64 {
+        return DomainIdentity { key: scheme, kind: .Scheme }
+    }
+    unknown_domain()
+}
+
+priv fn classify_domain(url: Option<str>, domain: Option<str>) -> DomainIdentity {
+    match url {
+        .Some(raw) => if raw.len() > 0u64 {
+            match parse_url(raw) {
+                .Some(parsed) => {
+                    let identity = classify_parsed_url(parsed)
+                    let scheme = std.text.lower(parsed.scheme)
+                    let web_scheme = scheme == "http" || scheme == "https"
+                    if identity.kind != .Unknown || !web_scheme {
+                        return identity
+                    }
+                }
+                .None => ()
+            }
+        }
+        .None => ()
+    }
+    match domain {
+        .Some(raw_domain) => if raw_domain.len() > 0u64 {
+            let synthetic = "http://${std.text.lower(raw_domain)}/"
+            match parse_url(synthetic) {
+                .Some(parsed) => {
+                    if parsed.host.len() > 0u64 {
+                        return domain_identity_for_host(parsed.host)
+                    }
+                }
+                .None => ()
+            }
+        }
+        .None => ()
+    }
+    unknown_domain()
+}

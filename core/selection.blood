@@ -432,13 +432,10 @@ pub fn clear_marked(mut state: AppState) -> bool {
     true
 }
 
-pub fn toggle_mark_selected(mut state: AppState) -> bool {
-    let tab_id = match selected_tab_id(state) {
-        .Some(id) => id
-        .None => {
-            set_status(mut state, .Error, "No tab selected")
-            return true
-        }
+pub fn toggle_mark_tab(mut state: AppState, tab_id: str) -> bool {
+    if find_tab_index(state, tab_id).is_none() {
+        set_status(mut state, .Error, "Tab no longer exists")
+        return true
     }
     let title = tab_title(state, tab_id)
     let removed = false
@@ -467,4 +464,15 @@ pub fn toggle_mark_selected(mut state: AppState) -> bool {
         set_status(mut state, .Info, "Selected ${title} · ${count} selected")
     }
     true
+}
+
+pub fn toggle_mark_selected(mut state: AppState) -> bool {
+    let tab_id = match selected_tab_id(state) {
+        .Some(id) => id
+        .None => {
+            set_status(mut state, .Error, "No tab selected")
+            return true
+        }
+    }
+    toggle_mark_tab(mut state, tab_id)
 }

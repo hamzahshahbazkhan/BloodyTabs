@@ -885,6 +885,14 @@ pub fn dispatch_activate(mut state: AppState, wake: bool) -> bool {
             return true
         }
     }
+    dispatch_activate_tab(mut state, tab_id, wake)
+}
+
+pub fn dispatch_activate_tab(mut state: AppState, tab_id: str, wake: bool) -> bool {
+    let kind = if wake { OperationKind.Wake } else { OperationKind.Activate }
+    if !require_ready(mut state, kind) {
+        return true
+    }
     let index = match require_tab(mut state, tab_id) {
         .Some(i) => i
         .None => return true

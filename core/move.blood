@@ -893,13 +893,6 @@ pub fn move_overlay_layout(state: AppState, total_rows: u64) -> MoveOverlayLayou
 }
 
 pub fn open_move_overlay(mut state: AppState) -> bool {
-    if !require_ready(mut state, .Move) {
-        return true
-    }
-    if has_active_move_sequence(state) {
-        set_status(mut state, .Info, "Move operation already pending")
-        return true
-    }
     let selected = effective_selection_ids(state)
     let raw_ids: Vec<str> = Vec.with_capacity<str>(selected.len() + 1u64)
     for id in selected {
@@ -908,11 +901,19 @@ pub fn open_move_overlay(mut state: AppState) -> bool {
     if raw_ids.len() == 0u64 {
         match selected_tab_id(state) {
             .Some(id) => raw_ids.push(id),
-            .None => {
-                set_status(mut state, .Error, "No tab selected")
-                return true
-            }
+            .None => ()
         }
+    }
+    open_move_overlay_for_ids(mut state, raw_ids)
+}
+
+pub fn open_move_overlay_for_ids(mut state: AppState, raw_ids: Vec<str>) -> bool {
+    if !require_ready(mut state, .Move) {
+        return true
+    }
+    if has_active_move_sequence(state) {
+        set_status(mut state, .Info, "Move operation already pending")
+        return true
     }
     let ids = selection_ids_physical_order(state, raw_ids)
     if ids.len() == 0u64 {
@@ -925,12 +926,16 @@ pub fn open_move_overlay(mut state: AppState) -> bool {
             return true
         }
     }
-    let source_id = match selected_tab_id(state) {
-        .Some(id) if ids.contains(id) => id,
-        _ => ids[0u64].clone()
+    let source_id = if state.view_mode is .DomainTree {
+        ids[0u64].clone()
+    } else {
+        match selected_tab_id(state) {
+            .Some(id) if ids.contains(id) => id,
+            _ => ids[0u64].clone()
+        }
     }
     let index = match find_tab_index(state, source_id) {
-        .Some(i) => i
+        .Some(i) => i,
         .None => {
             set_status(mut state, .Error, "No tab selected")
             return true

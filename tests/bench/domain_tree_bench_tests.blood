@@ -1,0 +1,194 @@
+namespace bloodytabs
+
+priv fn tree_bench_tab(index: u64, domain_slots: u64, windows: u64) -> Tab {
+    let id = "tree-bench-"
+    std.text.push_u64(mut id, index)
+    let title = "Domain Tree Bench Tab "
+    std.text.push_u64(mut title, index)
+    let domain_index = index % domain_slots
+    let sub = index % 5u64
+    let host = "sub${sub}.example${domain_index}.com"
+    let window = "window-"
+    std.text.push_u64(mut window, (index % windows) + 1u64)
+    Tab {
+        id
+        browser_id: MOCK_BROWSER_ID
+        window_id: window
+        index: .Some(index / windows)
+        title: .Some(title)
+        url: .Some("https://${host}/resource/${index}")
+        domain: .Some(host)
+        active: .Some(index == 0u64)
+        pinned: .Some(index % 11u64 == 0u64)
+        discarded: .Some(index % 13u64 == 0u64)
+        audible: .Some(false)
+        loading: .Some(false)
+        last_accessed_ms: .Some(1_700_000_000_000u64 + index)
+    }
+}
+
+priv fn tree_bench_state(count: u64, domain_slots: u64) -> AppState {
+    let tabs: Vec<Tab> = Vec.with_capacity<Tab>(count)
+    for i in 0..count {
+        tabs.push(tree_bench_tab(i, domain_slots, 8u64))
+    }
+    let state = AppState.new()
+    state.connected = true
+    state.connection_label = "connected"
+    state.browser_id = MOCK_BROWSER_ID
+    state.browser_label = MOCK_BROWSER_NAME
+    state.adapter_label = MOCK_ADAPTER_NAME
+    state.capabilities = .Some(Capabilities.full())
+    state.tabs = tabs
+    refresh_rows(mut state)
+    rebuild_visible(mut state)
+    state
+}
+
+priv fn tree_bench_now() -> u64 needs { std.sys.Clock } {
+    std.sys.Clock.now()
+}
+
+priv fn tree_bench_push(mut output: str, label: str, value: u64) {
+    output.push(" ")
+    output.push(label)
+    output.push("=")
+    std.text.push_u64(mut output, value)
+}
+
+@tag("bench")
+test "domain tree construction updates filtering navigation and rendering" {
+    provide { std.sys.Clock.Live, std.sys.SystemStdio } {
+        let sizes = [100u64, 1000u64, 5000u64, 10000u64]
+        for n in sizes {
+            let domain_slots = if n / 4u64 > 0u64 { n / 4u64 } else { 1u64 }
+            let state = tree_bench_state(n, domain_slots)
+            let t0 = tree_bench_now()
+            let _ = set_view_mode(mut state, .DomainTree)
+            let build_cold_us = (tree_bench_now() - t0) / 1000u64
+            assert state.domain_tree.groups.len() == domain_slots
+            assert state.domain_tree.nodes.len() == n + domain_slots
+            assert state.domain_tree.rebuilds == 1u64
+
+            let rebuild_iters = 5u64
+            let r0 = tree_bench_now()
+            for _ in 0..rebuild_iters {
+                rebuild_domain_tree(mut state)
+            }
+            let rebuild_us = (tree_bench_now() - r0) / (rebuild_iters * 1000u64)
+            let rebuilds_before_pin = state.domain_tree.rebuilds
+
+            // Incremental pin events must not rebuild the whole tree.
+            let pin_iters = 200u64
+            let pin_id = state.tabs[1u64].id.clone()
+            let p0 = tree_bench_now()
+            for i in 0..pin_iters {
+                let event = Envelope {
+                    version: PROTOCOL_VERSION
+                    payload: .TabPinned { tab_id: pin_id.clone(), pinned: i % 2u64 == 0u64 }
+                }
+                let _ = apply_envelope(mut state, move event)
+            }
+            let pin_event_us = (tree_bench_now() - p0) / (pin_iters * 1000u64)
+            assert state.domain_tree.rebuilds == rebuilds_before_pin
+            assert state.domain_tree.groups[0u64].counts_text.len() > 0u64
+
+            // Filtering rebuilds only visible tree membership/counts.
+            state.query = "domain:example10.com"
+            rebuild_visible(mut state)
+            let filter_iters = 10u64
+            let f0 = tree_bench_now()
+            for _ in 0..filter_iters {
+                state.query = "domain:example10.com"
+                rebuild_visible(mut state)
+            }
+            let filter_us = (tree_bench_now() - f0) / (filter_iters * 1000u64)
+            assert state.domain_tree.visible_groups == 1u64
+
+            // Navigation uses the flattened visible node cache.
+            state.query = ""
+            rebuild_visible(mut state)
+            let nav_iters = 2000u64
+            let n0 = tree_bench_now()
+            for _ in 0..nav_iters {
+                let _ = domain_tree_move(mut state, 1i64)
+                let _ = domain_tree_move(mut state, -1i64)
+            }
+            let nav_ns = (tree_bench_now() - n0) / (nav_iters * 2u64)
+            let _ = domain_tree_move_last(mut state)
+            let _ = domain_tree_move_first(mut state)
+            let page_iters = 500u64
+            let g0 = tree_bench_now()
+            for _ in 0..page_iters {
+                let _ = domain_tree_move_page(mut state, 1i64)
+                let _ = domain_tree_move_page(mut state, -1i64)
+            }
+            let page_ns = (tree_bench_now() - g0) / (page_iters * 2u64)
+            let _ = domain_tree_move_first(mut state)
+
+            // Rendering walks only the viewport slice.
+            let app = tui.TestApp.new<Msg>(120u16, 40u16)
+            let _ = app.draw { mut v => draw(mut v, state) }
+            let render_iters = 30u64
+            let d0 = tree_bench_now()
+            for _ in 0..render_iters {
+                let _ = app.draw { mut v => draw(mut v, state) }
+            }
+            let render_us = (tree_bench_now() - d0) / (render_iters * 1000u64)
+
+            // Expand/collapse of a group updates only the flattened nodes.
+            let _ = domain_tree_move_first(mut state)
+            let toggle_iters = 200u64
+            let c0 = tree_bench_now()
+            for _ in 0..toggle_iters {
+                let _ = domain_tree_toggle_selected_group(mut state)
+                let _ = domain_tree_toggle_selected_group(mut state)
+            }
+            let toggle_ns = (tree_bench_now() - c0) / (toggle_iters * 2u64)
+            let _ = domain_tree_move_first(mut state)
+
+            let line = "BENCH tree_tabs=${n}"
+            tree_bench_push(mut line, "domains", domain_slots)
+            tree_bench_push(mut line, "build_cold_us", build_cold_us)
+            tree_bench_push(mut line, "rebuild_us", rebuild_us)
+            tree_bench_push(mut line, "pin_event_us", pin_event_us)
+            tree_bench_push(mut line, "filter_us", filter_us)
+            tree_bench_push(mut line, "nav_ns", nav_ns)
+            tree_bench_push(mut line, "page_ns", page_ns)
+            tree_bench_push(mut line, "toggle_ns", toggle_ns)
+            tree_bench_push(mut line, "render_us", render_us)
+            std.sys.Stdio.eprintln(line)
+            assert state.domain_tree.nodes.len() > 0u64
+        }
+
+        // Large-tab groups: 10,000 tabs clustered into 10 domains.
+        let heavy = tree_bench_state(10000u64, 10u64)
+        let h0 = tree_bench_now()
+        let _ = set_view_mode(mut heavy, .DomainTree)
+        let heavy_build_us = (tree_bench_now() - h0) / 1000u64
+        heavy.query = "domain:example3.com"
+        heavy.query = "domain:example3.com"
+        rebuild_visible(mut heavy)
+        let hf0 = tree_bench_now()
+        for _ in 0..5u64 {
+            heavy.query = "domain:example3.com"
+            rebuild_visible(mut heavy)
+        }
+        let heavy_filter_us = (tree_bench_now() - hf0) / (5u64 * 1000u64)
+        let app = tui.TestApp.new<Msg>(120u16, 40u16)
+        let _ = app.draw { mut v => draw(mut v, heavy) }
+        let hd0 = tree_bench_now()
+        for _ in 0..20u64 {
+            let _ = app.draw { mut v => draw(mut v, heavy) }
+        }
+        let heavy_render_us = (tree_bench_now() - hd0) / (20u64 * 1000u64)
+        let line = "BENCH tree_heavy_tabs=10000"
+        tree_bench_push(mut line, "domains", 10u64)
+        tree_bench_push(mut line, "build_cold_us", heavy_build_us)
+        tree_bench_push(mut line, "filter_us", heavy_filter_us)
+        tree_bench_push(mut line, "render_us", heavy_render_us)
+        tree_bench_push(mut line, "visible_groups", heavy.domain_tree.visible_groups)
+        std.sys.Stdio.eprintln(line)
+        assert heavy.domain_tree.groups.len() == 10u64
+    }
+}
