@@ -7,6 +7,7 @@ pub enum SortMode {
     NameDesc,
     Domain,
     Recent,
+    Oldest,
     Pinned,
     Active,
 }
@@ -216,7 +217,8 @@ pub fn sort_label(sort: SortMode) -> str {
         .NameAsc => "name A-Z"
         .NameDesc => "name Z-A"
         .Domain => "domain"
-        .Recent => "recent"
+        .Recent => "recent ↓"
+        .Oldest => "oldest ↑"
         .Pinned => "pinned"
         .Active => "active"
     }
@@ -495,6 +497,14 @@ pub fn compare_sort_indices(
         .Recent => match (tabs[left].last_accessed_ms, tabs[right].last_accessed_ms) {
             (.Some(a), .Some(b)) => {
                 if a > b { .Less } else if a < b { .Greater } else { compare_manual_order(rows, tabs, left, right) }
+            }
+            (.Some(_), .None) => .Less
+            (.None, .Some(_)) => .Greater
+            (.None, .None) => compare_manual_order(rows, tabs, left, right)
+        }
+        .Oldest => match (tabs[left].last_accessed_ms, tabs[right].last_accessed_ms) {
+            (.Some(a), .Some(b)) => {
+                if a < b { .Less } else if a > b { .Greater } else { compare_manual_order(rows, tabs, left, right) }
             }
             (.Some(_), .None) => .Less
             (.None, .Some(_)) => .Greater
@@ -816,17 +826,23 @@ pub fn select_row(mut state: AppState, tab_index: u64) -> bool {
     }
 }
 
+pub fn set_sort(mut state: AppState, mode: SortMode) {
+    state.sort = mode
+    rebuild_visible(mut state)
+}
+
 pub fn cycle_sort(mut state: AppState) {
-    state.sort = match state.sort {
+    let next: SortMode = match state.sort {
         .Manual => .NameAsc
         .NameAsc => .NameDesc
         .NameDesc => .Domain
         .Domain => .Recent
-        .Recent => .Pinned
+        .Recent => .Oldest
+        .Oldest => .Pinned
         .Pinned => .Active
         .Active => .Manual
     }
-    rebuild_visible(mut state)
+    set_sort(mut state, next)
 }
 
 pub fn enter_search(mut state: AppState) {

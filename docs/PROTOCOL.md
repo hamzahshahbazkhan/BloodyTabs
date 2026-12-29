@@ -180,6 +180,14 @@ All other fields are optional and decode as `None` when absent or `null`:
 - `active`, `pinned`, `discarded`, `audible`, `loading`
 - `last_accessed_ms`, `metrics`
 
+`last_accessed_ms` is an optional browser-supplied last-access timestamp (not
+tab creation time); Chromium maps it from `chrome.tabs.Tab.lastAccessed`, and
+adapters must leave it absent/`null` when unavailable rather than inventing a
+local clock value. Fresh snapshots and `tab_updated` records carry refreshed
+values; `tab_activated` carries only IDs, so the core preserves the last known
+timestamp until an authoritative update/snapshot unless an adapter explicitly
+supplies a newer value.
+
 Unavailable information is never replaced with fabricated defaults. The TUI
 displays placeholders such as `Untitled` and `—` when optional data is absent.
 Metric absence is also `None`; an absent metric is distinct from a measured

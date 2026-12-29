@@ -34,6 +34,7 @@ Chromium tests remain local/manual checks as described later in this guide.
 | `tests/unit/model_tests.blood` | Tab model, selection, sorting, snapshot state |
 | `tests/unit/search_tests.blood` | Fuzzy matching, filters, sorting, navigation |
 | `tests/unit/navigation_tests.blood` | First/last, page, visual, filtered, window/event and overlay navigation regressions |
+| `tests/unit/sort_tests.blood` | Chronological directions, timestamps, ties/missing values, pinned boundaries, event updates and 5000-tab sorting |
 | `tests/unit/operations_tests.blood` | Async commands, bulk operations, overlays, protocol confirmations |
 | `tests/unit/move_operations_tests.blood` | Bulk move/reorder, visual actions, move sequences |
 | `tests/unit/stabilization_tests.blood` | Visual mode, discard/wake, layout and lifecycle regressions |
@@ -48,6 +49,7 @@ Benchmarks live in `tests/bench/`:
 
 ```sh
 blood test --release -k "search and sorting latency" --show-output
+blood test --release -k "chronological sorting latency" --show-output
 blood test --release -k "snapshot and event" --show-output
 blood test --release -k "navigation latency" --show-output
 ```
@@ -63,6 +65,7 @@ personal browser profile.
 python3 tests/integration/chromium_adapter_smoke.py ./bloodytabs-host
 python3 tests/integration/stabilization_chromium_smoke.py ./bloodytabs-host
 python3 tests/integration/external_discard_wake_chromium_smoke.py ./bloodytabs-host
+python3 tests/integration/sort_timestamps_chromium_smoke.py ./bloodytabs-host
 python3 tests/integration/chromium_metrics_smoke.py ./bloodytabs-host
 python3 tests/integration/tui_chromium_pty_smoke.py
 python3 tests/integration/tui_search_sort_chromium_pty_smoke.py

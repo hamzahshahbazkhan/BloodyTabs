@@ -122,7 +122,7 @@ connects when the extension/native host connects.
 | `J`/`K` | Move tab/selection down/up in browser order |
 | `Space` | Toggle independent multi-selection mark |
 | `v` | Toggle visual selection mode; direct `x p s m u J/K` act on range |
-| `n` | Cycle sort mode |
+| `n` | Cycle sort mode (manual/name/domain/recent ↓/oldest ↑/pinned/active) |
 | `u` | Undo last closed tab/window (Chromium `sessions.restore`) |
 | `r` | Toggle resource monitor dashboard (`m`/`c`/`t` sort processes) |
 | `?` | Toggle help overlay |

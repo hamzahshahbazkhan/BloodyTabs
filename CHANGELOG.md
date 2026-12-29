@@ -11,6 +11,12 @@ No tagged releases have been published yet. The application package is currently
 
 ### Added
 
+- Bidirectional chronological tab sorting using browser `lastAccessed` values:
+  `Recent` (`recent ↓`, newest→oldest) and new `Oldest` (`oldest ↑`,
+  oldest→newest), with deterministic physical-order ties, missing timestamps
+  last, clear UI labels/help, filtered-search compatibility, stable selection
+  under visual/Space marks, 5000-tab coverage, real Chromium timestamp
+  verification and a dedicated sort benchmark.
 - Navigation polish: `gg`/`G` and Home/End first/last visible jumps,
   viewport-derived overlapping PageUp/PageDown movement (including visual
   ranges and move-picker navigation), terminal resize-aware layout height,

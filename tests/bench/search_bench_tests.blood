@@ -105,7 +105,7 @@ test "search and sorting latency across synthetic tab collections" {
 
             state.query = ""
             rebuild_visible(mut state)
-            let SORT_ITER = 7u64
+            let SORT_ITER = 8u64
             let s0 = bench_now()
             for _ in 0..SORT_ITER {
                 cycle_sort(mut state)

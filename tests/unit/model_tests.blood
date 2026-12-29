@@ -152,6 +152,9 @@ test "name sort updates ordering without corrupting selected record" {
     assert state.sort == .Recent
     assert state.selected_id == selected_id
     cycle_sort(mut state)
+    assert state.sort == .Oldest
+    assert state.selected_id == selected_id
+    cycle_sort(mut state)
     assert state.sort == .Pinned
     assert state.selected_id == selected_id
     cycle_sort(mut state)

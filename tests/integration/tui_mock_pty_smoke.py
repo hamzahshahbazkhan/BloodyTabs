@@ -305,6 +305,8 @@ def main():
         send(b"n")
         wait_for(b"SORT recent")
         send(b"n")
+        wait_for(b"SORT oldest")
+        send(b"n")
         wait_for(b"SORT pinned")
         send(b"n")
         wait_for(b"SORT active")

@@ -1,0 +1,396 @@
+namespace bloodytabs
+
+priv fn sort_test_tab(
+    id: str,
+    window_id: str,
+    index: u64,
+    title: str,
+    pinned: bool,
+    timestamp: Option<u64>,
+) -> Tab {
+    Tab {
+        id: id.clone()
+        browser_id: MOCK_BROWSER_ID
+        window_id: window_id.clone()
+        index: .Some(index)
+        title: .Some(title.clone())
+        url: .Some("https://example.test/${id}")
+        domain: .Some("example.test")
+        active: .Some(false)
+        pinned: .Some(pinned)
+        discarded: .Some(false)
+        audible: .Some(false)
+        loading: .Some(false)
+        last_accessed_ms: timestamp
+    }
+}
+
+priv fn sort_test_state(move tabs: Vec<Tab>) -> AppState {
+    let state = AppState.new()
+    state.connected = true
+    state.connection_label = "connected"
+    state.browser_id = MOCK_BROWSER_ID
+    state.browser_label = MOCK_BROWSER_NAME
+    state.adapter_label = MOCK_ADAPTER_NAME
+    state.capabilities = .Some(Capabilities.full())
+    state.tabs = tabs
+    refresh_rows(mut state)
+    rebuild_visible(mut state)
+    state
+}
+
+priv fn sort_test_ids(state: AppState) -> Vec<str> {
+    let ids: Vec<str> = Vec.with_capacity<str>(state.visible.len())
+    for i in 0..state.visible.len() {
+        ids.push(state.tabs[state.visible[i]].id.clone())
+    }
+    ids
+}
+
+priv fn sort_test_file_state() -> AppState {
+    let tabs: Vec<Tab> = Vec.with_capacity<Tab>(5u64)
+    tabs.push(sort_test_tab("mid", "window-1", 0u64, "Mid", false, .Some(500u64)))
+    tabs.push(sort_test_tab("old", "window-1", 1u64, "Old", false, .Some(100u64)))
+    tabs.push(sort_test_tab("new", "window-1", 2u64, "New", false, .Some(300u64)))
+    tabs.push(sort_test_tab("missing", "window-1", 3u64, "Missing", false, .None))
+    tabs.push(sort_test_tab("zero", "window-1", 4u64, "Zero", false, .Some(0u64)))
+    sort_test_state(move tabs)
+}
+
+priv fn sort_press_help(mut state: AppState) -> tui.Action {
+    let ev = terminal.Event.Key { code: 63u32, mods: 0u8, kind: terminal.KEY_PRESS }
+    handle_key(mut state, ev)
+}
+
+test "newest first and oldest first order valid timestamps with missing last" {
+    let state = sort_test_file_state()
+    set_sort(mut state, .Recent)
+    assert sort_test_ids(state) == ["mid", "new", "old", "zero", "missing"]
+    set_sort(mut state, .Oldest)
+    assert sort_test_ids(state) == ["zero", "old", "new", "mid", "missing"]
+    // Zero is a valid oldest timestamp and stays before missing values.
+    assert state.tabs[state.visible[0u64]].id == "zero"
+    assert state.tabs[state.visible[4u64]].id == "missing"
+    // Recent remains the existing newest-first last-accessed meaning.
+    set_sort(mut state, .Recent)
+    assert sort_test_ids(state) == ["mid", "new", "old", "zero", "missing"]
+}
+
+test "equal timestamps use physical manual order and update after external moves" {
+    let tabs: Vec<Tab> = Vec.with_capacity<Tab>(4u64)
+    tabs.push(sort_test_tab("idx2", "window-1", 2u64, "Two", false, .Some(1000u64)))
+    tabs.push(sort_test_tab("idx0", "window-1", 0u64, "Zero", false, .Some(1000u64)))
+    tabs.push(sort_test_tab("idx1", "window-1", 1u64, "One", false, .Some(1000u64)))
+    tabs.push(sort_test_tab("idx3", "window-1", 3u64, "Three", false, .Some(1000u64)))
+    let state = sort_test_state(move tabs)
+    assert sort_test_ids(state) == ["idx0", "idx1", "idx2", "idx3"]
+    assert select_row(mut state, 0u64) // idx2
+    assert state.selected_id == "idx2"
+    set_sort(mut state, .Recent)
+    assert sort_test_ids(state) == ["idx0", "idx1", "idx2", "idx3"]
+    assert state.selected_id == "idx2"
+    set_sort(mut state, .Oldest)
+    assert sort_test_ids(state) == ["idx0", "idx1", "idx2", "idx3"]
+    assert state.selected_id == "idx2"
+    // External move changes physical tie order for both chronological directions.
+    let moved = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabMoved { tab_id: "idx2", window_id: "window-1", index: 0u64 }
+    }
+    assert apply_envelope(mut state, move moved)
+    assert sort_test_ids(state) == ["idx2", "idx0", "idx1", "idx3"]
+    assert state.selected_id == "idx2"
+    set_sort(mut state, .Recent)
+    assert sort_test_ids(state) == ["idx2", "idx0", "idx1", "idx3"]
+    set_sort(mut state, .Oldest)
+    assert sort_test_ids(state) == ["idx2", "idx0", "idx1", "idx3"]
+    assert state.selected_id == "idx2"
+}
+
+test "missing timestamps fall back deterministically without crashes" {
+    let tabs: Vec<Tab> = Vec.with_capacity<Tab>(3u64)
+    tabs.push(sort_test_tab("m1", "window-1", 0u64, "Missing One", false, .None))
+    tabs.push(sort_test_tab("m2", "window-1", 1u64, "Missing Two", false, .None))
+    tabs.push(sort_test_tab("m3", "window-1", 2u64, "Missing Three", false, .None))
+    let state = sort_test_state(move tabs)
+    set_sort(mut state, .Recent)
+    assert sort_test_ids(state) == ["m1", "m2", "m3"]
+    set_sort(mut state, .Oldest)
+    assert sort_test_ids(state) == ["m1", "m2", "m3"]
+    // Some(0) is a real timestamp, distinct from missing.
+    state.tabs[1u64].last_accessed_ms = .Some(0u64)
+    rebuild_visible(mut state)
+    set_sort(mut state, .Recent)
+    assert sort_test_ids(state) == ["m2", "m1", "m3"]
+    set_sort(mut state, .Oldest)
+    assert sort_test_ids(state) == ["m2", "m1", "m3"]
+}
+
+test "chronological sorting preserves cursor visual range and independent marks" {
+    let state = sort_test_file_state()
+    assert select_row(mut state, 1u64) // old
+    state.marked.push("old")
+    state.marked.push("zero")
+    let marked_before = state.marked.clone()
+    assert start_or_exit_visual(mut state)
+    assert move_selection(mut state, 1i64) // new
+    assert state.selected_id == "new"
+    assert state.visual_selected == ["old", "new"]
+    let visual_before = state.visual_selected.clone()
+    set_sort(mut state, .Recent)
+    assert state.selected_id == "new"
+    assert state.visible[state.selected_slot] == state.selected
+    assert state.visual_active
+    assert state.visual_selected == visual_before
+    assert state.marked == marked_before
+    set_sort(mut state, .Oldest)
+    assert state.selected_id == "new"
+    assert state.visible[state.selected_slot] == state.selected
+    assert state.visual_active
+    assert state.visual_selected == visual_before
+    assert state.marked == marked_before
+    assert effective_selection_count(state) == 3u64
+    set_sort(mut state, .Recent)
+    assert state.visual_selected == visual_before
+    assert state.marked == marked_before
+    assert state.selected_id == "new"
+}
+
+test "chronological sorting respects filtered and fuzzy-search results" {
+    let tabs: Vec<Tab> = Vec.with_capacity<Tab>(5u64)
+    tabs.push(sort_test_tab("gh-old", "window-1", 0u64, "GitHub Old", false, .Some(100u64)))
+    tabs.push(sort_test_tab("gh-new", "window-1", 1u64, "GitHub New", false, .Some(400u64)))
+    tabs.push(sort_test_tab("gh-missing", "window-1", 2u64, "GitHub Missing", false, .None))
+    tabs.push(sort_test_tab("other", "window-1", 3u64, "YouTube", false, .Some(900u64)))
+    tabs.push(sort_test_tab("gh-zero", "window-1", 4u64, "GitHub Zero", false, .Some(0u64)))
+    let state = sort_test_state(move tabs)
+    state.query = "domain:example.test is:pinned"
+    rebuild_visible(mut state)
+    assert state.visible.len() == 0u64
+    state.tabs[4u64].pinned = .Some(true)
+    refresh_rows(mut state)
+    rebuild_visible(mut state)
+    assert state.visible.len() == 1u64
+    state.query = "github is:pinned"
+    rebuild_visible(mut state)
+    assert state.visible.len() == 1u64
+    assert state.tabs[state.visible[0u64]].id == "gh-zero"
+    // Fuzzy-text query with multiple matches sorted by active chronological mode.
+    state.query = "github"
+    rebuild_visible(mut state)
+    assert state.visible.len() == 4u64
+    set_sort(mut state, .Recent)
+    assert sort_test_ids(state) == ["gh-new", "gh-old", "gh-zero", "gh-missing"]
+    set_sort(mut state, .Oldest)
+    assert sort_test_ids(state) == ["gh-zero", "gh-old", "gh-new", "gh-missing"]
+    assert !state.visible.contains(3u64)
+    // Changing query while chronological sort active retains the sort mode.
+    state.query = "is:pinned"
+    rebuild_visible(mut state)
+    assert state.sort == .Oldest
+    assert sort_test_ids(state) == ["gh-zero"]
+    state.query = ""
+    rebuild_visible(mut state)
+    assert state.sort == .Oldest
+    assert sort_test_ids(state) == ["gh-zero", "gh-old", "gh-new", "other", "gh-missing"]
+}
+
+test "mixed pinned and unpinned tabs preserve pinned state and pinned mode boundary" {
+    let tabs: Vec<Tab> = Vec.with_capacity<Tab>(4u64)
+    tabs.push(sort_test_tab("pin-new", "window-1", 0u64, "Pinned New", true, .Some(500u64)))
+    tabs.push(sort_test_tab("pin-old", "window-1", 1u64, "Pinned Old", true, .Some(100u64)))
+    tabs.push(sort_test_tab("free-new", "window-1", 2u64, "Free New", false, .Some(400u64)))
+    tabs.push(sort_test_tab("free-old", "window-1", 3u64, "Free Old", false, .Some(200u64)))
+    let state = sort_test_state(move tabs)
+    set_sort(mut state, .Recent)
+    // Existing architecture sorts all tabs by timestamp; only Pinned mode groups.
+    assert sort_test_ids(state) == ["pin-new", "free-new", "free-old", "pin-old"]
+    set_sort(mut state, .Oldest)
+    assert sort_test_ids(state) == ["pin-old", "free-old", "free-new", "pin-new"]
+    assert state.tabs[0u64].pinned == .Some(true)
+    assert state.tabs[1u64].pinned == .Some(true)
+    assert state.tabs[2u64].pinned == .Some(false)
+    assert state.tabs[3u64].pinned == .Some(false)
+    assert state.tabs[0u64].id == "pin-new"
+    assert state.tabs[1u64].id == "pin-old"
+    set_sort(mut state, .Pinned)
+    assert sort_test_ids(state) == ["pin-new", "pin-old", "free-new", "free-old"]
+    set_sort(mut state, .Manual)
+    assert sort_test_ids(state) == ["pin-new", "pin-old", "free-new", "free-old"]
+}
+
+test "timestamp events update ordering and activation does not fabricate timestamps" {
+    let tabs: Vec<Tab> = Vec.with_capacity<Tab>(3u64)
+    tabs.push(sort_test_tab("a", "window-1", 0u64, "Alpha", false, .Some(100u64)))
+    tabs.push(sort_test_tab("b", "window-1", 1u64, "Beta", false, .Some(200u64)))
+    tabs.push(sort_test_tab("c", "window-1", 2u64, "Gamma", false, .None))
+    let state = sort_test_state(move tabs)
+    set_sort(mut state, .Recent)
+    assert sort_test_ids(state) == ["b", "a", "c"]
+    // TabUpdated carries authoritative timestamp and re-sorts immediately.
+    let updated_tab = sort_test_tab("a", "window-1", 0u64, "Alpha", false, .Some(900u64))
+    let updated = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabUpdated { tab: updated_tab }
+    }
+    assert apply_envelope(mut state, move updated)
+    assert sort_test_ids(state) == ["a", "b", "c"]
+    assert state.tabs[0u64].last_accessed_ms == .Some(900u64)
+    // TabActivated has no timestamp; it preserves the last known timestamp.
+    let activated = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabActivated { tab_id: "b", window_id: "window-1" }
+    }
+    assert apply_envelope(mut state, move activated)
+    assert state.tabs[1u64].last_accessed_ms == .Some(200u64)
+    assert sort_test_ids(state) == ["a", "b", "c"]
+    // Snapshot reconciliation replaces timestamps and ordering authoritatively.
+    let snap_tabs: Vec<Tab> = Vec.with_capacity<Tab>(3u64)
+    snap_tabs.push(sort_test_tab("a", "window-1", 0u64, "Alpha", false, .Some(50u64)))
+    snap_tabs.push(sort_test_tab("b", "window-1", 1u64, "Beta", false, .Some(950u64)))
+    snap_tabs.push(sort_test_tab("c", "window-1", 2u64, "Gamma", false, .Some(500u64)))
+    let snapshot = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabSnapshot { tabs: snap_tabs }
+    }
+    assert apply_envelope(mut state, move snapshot)
+    assert sort_test_ids(state) == ["b", "c", "a"]
+    set_sort(mut state, .Oldest)
+    assert sort_test_ids(state) == ["a", "c", "b"]
+    // New tab creation with a valid timestamp enters chronological order.
+    let created = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabCreated { tab: sort_test_tab("d", "window-1", 3u64, "Delta", false, .Some(10u64)) }
+    }
+    assert apply_envelope(mut state, move created)
+    assert sort_test_ids(state) == ["d", "a", "c", "b"]
+    // Tab replacement preserves timestamp and remaps selection ID.
+    assert select_row(mut state, 1u64) // b
+    let replaced = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabReplaced { old_tab_id: "b", new_tab_id: "b-new" }
+    }
+    assert apply_envelope(mut state, move replaced)
+    assert state.selected_id == "b-new"
+    let b_index = match find_tab_index(state, "b-new") { .Some(i) => i, .None => 0u64 }
+    assert state.tabs[b_index].last_accessed_ms == .Some(950u64)
+    assert sort_test_ids(state) == ["d", "a", "c", "b-new"]
+}
+
+test "mock restore preserves adapter timestamp metadata without inventing time" {
+    let t = ops_connected_transport()
+    let state = ops_standard_state(mut t)
+    let original_ts = state.tabs[0u64].last_accessed_ms
+    let missing_ts = state.tabs[2u64].last_accessed_ms
+    assert original_ts is .Some(_)
+    assert missing_ts is .None
+    assert state.selected_id == "tab-1"
+    assert ops_press(mut state, 'x') == .Redraw
+    ops_run_until_idle(mut state, mut t)
+    assert find_tab_index(state, "tab-1").is_none()
+    // Restore closed tab-1: mock returns the captured synthetic tab record.
+    assert ops_press(mut state, 'u') == .Redraw
+    ops_run_until_idle(mut state, mut t)
+    let restored_index = match find_tab_index(state, "tab-1") { .Some(i) => i, .None => 0u64 }
+    assert state.tabs[restored_index].last_accessed_ms == original_ts
+    // Close/restore the missing-timestamp fixture tab: remains missing.
+    let i3 = match find_tab_index(state, "tab-3") { .Some(i) => i, .None => 0u64 }
+    assert state.tabs[i3].last_accessed_ms == missing_ts
+    assert select_row(mut state, i3)
+    assert ops_press(mut state, 'x') == .Redraw
+    ops_run_until_idle(mut state, mut t)
+    assert ops_press(mut state, 'u') == .Redraw
+    ops_run_until_idle(mut state, mut t)
+    let restored_i3 = match find_tab_index(state, "tab-3") { .Some(i) => i, .None => 0u64 }
+    assert state.tabs[restored_i3].last_accessed_ms is .None
+}
+
+test "chronological sort cycle is bidirectional deterministic and repeatable" {
+    let state = sort_test_file_state()
+    let modes: [SortMode] = [.Manual, .NameAsc, .NameDesc, .Domain, .Recent, .Oldest, .Pinned, .Active]
+    for expected in modes {
+        assert state.sort == expected
+        cycle_sort(mut state)
+    }
+    assert state.sort == .Manual
+    // Repeated direction switching produces stable order with no stale state.
+    let tabs: Vec<Tab> = Vec.with_capacity<Tab>(4u64)
+    tabs.push(sort_test_tab("a", "window-1", 0u64, "A", false, .Some(100u64)))
+    tabs.push(sort_test_tab("b", "window-1", 1u64, "B", false, .Some(100u64)))
+    tabs.push(sort_test_tab("c", "window-1", 2u64, "C", false, .Some(200u64)))
+    tabs.push(sort_test_tab("d", "window-1", 3u64, "D", false, .None))
+    let stable = sort_test_state(move tabs)
+    set_sort(mut stable, .Recent)
+    let newest_order = sort_test_ids(stable)
+    assert newest_order == ["c", "a", "b", "d"]
+    for _ in 0..25u64 {
+        set_sort(mut stable, .Oldest)
+        assert sort_test_ids(stable) == ["a", "b", "c", "d"]
+        set_sort(mut stable, .Recent)
+        assert sort_test_ids(stable) == newest_order
+    }
+    assert stable.visible.len() == 4u64
+}
+
+test "large 5000-tab chronological sorting is stable in both directions" {
+    let tabs: Vec<Tab> = Vec.with_capacity<Tab>(5000u64)
+    for i in 0..5000u64 {
+        let id = "sort-tab-"
+        std.text.push_u64(mut id, i)
+        let title = "Sort Tab "
+        std.text.push_u64(mut title, i)
+        let timestamp: Option<u64> = if i % 11u64 == 0u64 {
+            .None
+        } else if i % 7u64 == 0u64 {
+            .Some(0u64)
+        } else {
+            .Some(1_700_000_000_000u64 + i * 10u64)
+        }
+        let window = "window-"
+        std.text.push_u64(mut window, (i % 3u64) + 1u64)
+        tabs.push(sort_test_tab(id, window, i / 3u64, title, i % 13u64 == 0u64, timestamp))
+    }
+    let state = sort_test_state(move tabs)
+    assert state.visible.len() == 5000u64
+    assert select_row(mut state, 123u64)
+    let selected_id = state.selected_id.clone()
+    set_sort(mut state, .Recent)
+    let first_new = state.tabs[state.visible[0u64]].last_accessed_ms
+    let last_new = state.tabs[state.visible[state.visible.len() - 1u64]].last_accessed_ms
+    assert first_new == .Some(1_700_000_000_000u64 + 4999u64 * 10u64)
+    assert last_new is .None
+    assert state.selected_id == selected_id
+    assert state.visible[state.selected_slot] == state.selected
+    let recent_order = sort_test_ids(state)
+    set_sort(mut state, .Oldest)
+    let first_old = state.tabs[state.visible[0u64]].last_accessed_ms
+    let last_old = state.tabs[state.visible[state.visible.len() - 1u64]].last_accessed_ms
+    assert first_old == .Some(0u64)
+    assert last_old is .None
+    assert state.selected_id == selected_id
+    assert state.visible[state.selected_slot] == state.selected
+    let oldest_order = sort_test_ids(state)
+    assert recent_order[0u64] == "sort-tab-4999"
+    assert recent_order[recent_order.len() - 1u64] == oldest_order[oldest_order.len() - 1u64]
+    set_sort(mut state, .Recent)
+    assert sort_test_ids(state) == recent_order
+    set_sort(mut state, .Oldest)
+    assert sort_test_ids(state) == oldest_order
+}
+
+test "chronological sort labels and help document direction clearly" {
+    let state = sort_test_file_state()
+    let app = tui.TestApp.new<Msg>(100u16, 34u16)
+    set_sort(mut state, .Recent)
+    let _ = app.draw { mut v => draw(mut v, state) }
+    assert app.contains("recent ↓")
+    assert tui.lint_layout(app.rt.view.decl, app.rt.laid).len() == 0u64
+    set_sort(mut state, .Oldest)
+    let _ = app.draw { mut v => draw(mut v, state) }
+    assert app.contains("oldest ↑")
+    assert tui.lint_layout(app.rt.view.decl, app.rt.laid).len() == 0u64
+    assert sort_press_help(mut state) == .Redraw
+    let _ = app.draw { mut v => draw(mut v, state) }
+    assert app.contains("recent↓/oldest↑")
+    assert tui.lint_layout(app.rt.view.decl, app.rt.laid).len() == 0u64
+}

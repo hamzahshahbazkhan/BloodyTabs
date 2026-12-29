@@ -472,7 +472,7 @@ priv fn draw_help(mut v: tui.View<Msg>) {
             draw_help_line(mut v, "/", "Search title, domain, or status", th)
         }
         if content_rows >= 18u64 {
-            draw_help_line(mut v, "n", "Sort: manual/name/domain/recent/pinned/active", th)
+            draw_help_line(mut v, "n", "Sort: manual/name/domain/recent↓/oldest↑/pinned/active", th)
         }
         if content_rows >= 19u64 {
             draw_help_line(mut v, "u", "Undo last closed tab/window", th)

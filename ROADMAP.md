@@ -1074,11 +1074,32 @@ records an honest performance baseline for Milestone 9.
 
 #### Milestone 8.5 — Chronological sorting in both directions
 
+**Status: COMPLETE**
+
 - Add clear oldest-to-latest and newest-to-oldest chronological sorting based
   on available timestamps, in addition to preserving existing sort modes.
 - Missing timestamps sort consistently last; ties use physical browser order
   and never mutate browser tab order or selection IDs.
 - Document sort labels/keys/help and update search/sort tests and benchmarks.
+- **Completed:** Audited timestamp semantics: chronological sorting uses the
+  optional browser-supplied `last_accessed_ms` (`chrome.tabs.Tab.lastAccessed`
+  in Chromium), not a creation timestamp, and never fabricates missing values.
+  Preserved existing `Recent` newest-first meaning with clearer `recent ↓`
+  label and added `Oldest` oldest-first `oldest ↑` immediately after it in the
+  `n` cycle (`manual → name A-Z → name Z-A → domain → recent ↓ → oldest ↑ →
+  pinned → active → manual`). Both directions use physical manual order as
+  deterministic tie-breaker and place missing timestamps last (`Some(0)` valid).
+  Sorting remains view-only: cursor/visual/Space-mark identities survive,
+  pinned flags/order are untouched (only Pinned mode groups pinned tabs first),
+  filtered/fuzzy results respect active mode, and no separators/creation-time
+  mode were added. Audit found Chromium refreshes `lastAccessed` on
+  activation/restore in authoritative snapshots while `tab_activated` carries
+  no timestamp; no extra browser calls or fabricated timestamps were added
+  (documented as BUG-035 deferred). Added `tests/unit/sort_tests.blood`,
+  `tests/bench/sort_bench_tests.blood`, real Chromium
+  `tests/integration/sort_timestamps_chromium_smoke.py`, updated existing
+  cycle/PTY expectations and docs. See `BUGS.md` BUG-034/BUG-035 and
+  `docs/SEARCH.md`/`docs/PERFORMANCE.md`.
 
 #### Milestone 8.6 — Window separators
 
@@ -1134,6 +1155,11 @@ records an honest performance baseline for Milestone 9.
   benchmark), `blood lint`, builds, mock and navigation-key PTY tests,
   protocol/native integration, real Chromium PTY regression suites and
   before/after performance comparisons recorded in `docs/PERFORMANCE.md`.
+- Milestone 8.5 chronological sorting verified with `blood check`,
+  `blood test` (including `sort_tests.blood` and release chronological sort
+  benchmark), `blood lint`, TUI/host builds, mock PTY sort cycle, real Chromium
+  sorting/timestamp integration and PTY regression suites, and recorded
+  100–5000-tab benchmark results in `docs/PERFORMANCE.md`.
 - Licensing: MIT selected by maintainer, `LICENSE` added with exact
   copyright-holder placeholder, dependency/source/binary notice policy audited
   and documented; copyright-holder legal name confirmation still pending.
@@ -1153,7 +1179,7 @@ records an honest performance baseline for Milestone 9.
       pending maintainer confirmation (8.2).
 - [x] Selection lifecycle correctness audited and covered (8.3).
 - [x] Navigation improvements implemented and tested (8.4).
-- [ ] Chronological sorting both directions implemented (8.5).
+- [x] Chronological sorting both directions implemented (8.5).
 - [ ] Window separators implemented without breaking selectable rows (8.6).
 - [ ] Move window picker consistent and covered (8.7).
 - [x] Initial performance baseline recorded with repeatable commands/results
@@ -1161,7 +1187,7 @@ records an honest performance baseline for Milestone 9.
 - [ ] Existing tab/multi-tab/visual/search/sort/metrics behavior preserved
       through remaining Milestone 8 changes.
 - [x] `blood check`, `blood test`, `blood lint`, builds and integration tests
-      pass for completed 8.1/8.2/8.3/8.4 work.
+      pass for completed 8.1/8.2/8.3/8.4/8.5 work.
 - [x] Git commit(s) created for completed work.
 
 ---
@@ -1755,14 +1781,14 @@ Verify the actual interface and keyboard interactions, not just compilation.
 Milestone 8.1 (external discard/wake reliability), Milestone 8.2
 implementation (project foundations, modularization, open-source documentation,
 CI, versioning policy and licensing audit), Milestone 8.3 (selection lifecycle
-correctness) and Milestone 8.4 (navigation improvements) are complete. The MIT
-`LICENSE` still contains the explicit placeholder
+correctness), Milestone 8.4 (navigation improvements) and Milestone 8.5
+(chronological sorting in both directions) are complete. The MIT `LICENSE`
+still contains the explicit placeholder
 `[COPYRIGHT HOLDER — MAINTAINER CONFIRMATION REQUIRED]` awaiting maintainer
 confirmation before the license is finalized.
 
-Next implement **Milestone 8.5 — Chronological sorting in both directions**,
-then window separators, move-picker consistency and remaining
-performance-baseline/refactor observations in Milestone 8.6–8.8. Preserve all
-completed Milestone 1–7 behavior, including stabilized mock/Chromium
-operations, visual/multi-tab actions, search/sorting, navigation and honest
-resource monitoring.
+Next implement **Milestone 8.6 — Window separators**, then move-picker
+consistency and remaining performance-baseline/refactor observations in
+Milestone 8.7–8.8. Preserve all completed Milestone 1–7 behavior, including
+stabilized mock/Chromium operations, visual/multi-tab actions, search/sorting,
+navigation and honest resource monitoring.

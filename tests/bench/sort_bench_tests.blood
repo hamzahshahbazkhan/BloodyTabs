@@ -1,0 +1,165 @@
+namespace bloodytabs
+
+priv fn sort_bench_tab(index: u64) -> Tab {
+    let id = "sort-bench-"
+    std.text.push_u64(mut id, index)
+    let title = "Sort Bench Tab "
+    std.text.push_u64(mut title, index)
+    let window = "window-"
+    std.text.push_u64(mut window, (index % 4u64) + 1u64)
+    let domain = if index % 2u64 == 0u64 { "github.com" } else { "docs.rust-lang.org" }
+    let timestamp: Option<u64> = if index % 13u64 == 0u64 {
+        .None
+    } else if index % 17u64 == 0u64 {
+        .Some(0u64)
+    } else {
+        .Some(1_700_000_000_000u64 + index * 1000u64)
+    }
+    Tab {
+        id
+        browser_id: MOCK_BROWSER_ID
+        window_id: window
+        index: .Some(index / 4u64)
+        title: .Some(title)
+        url: .Some("https://sort-bench.example/${index}")
+        domain: .Some(domain)
+        active: .Some(index == 0u64)
+        pinned: .Some(index % 9u64 == 0u64)
+        discarded: .Some(index % 13u64 == 0u64)
+        audible: .Some(false)
+        loading: .Some(false)
+        last_accessed_ms: timestamp
+    }
+}
+
+priv fn sort_bench_state(count: u64) -> AppState {
+    let tabs: Vec<Tab> = Vec.with_capacity<Tab>(count)
+    for i in 0..count {
+        tabs.push(sort_bench_tab(i))
+    }
+    let state = AppState.new()
+    state.connected = true
+    state.connection_label = "connected"
+    state.browser_id = MOCK_BROWSER_ID
+    state.browser_label = MOCK_BROWSER_NAME
+    state.adapter_label = MOCK_ADAPTER_NAME
+    state.capabilities = .Some(Capabilities.full())
+    state.tabs = tabs
+    refresh_rows(mut state)
+    rebuild_visible(mut state)
+    state
+}
+
+priv fn sort_bench_now() -> u64 needs { std.sys.Clock } {
+    std.sys.Clock.now()
+}
+
+priv fn sort_bench_push(mut output: str, label: str, us: u64) {
+    output.push(" ")
+    output.push(label)
+    output.push("=")
+    std.text.push_u64(mut output, us)
+}
+
+@tag("bench")
+test "chronological sorting latency across synthetic tab collections" {
+    provide { std.sys.Clock.Live, std.sys.SystemStdio } {
+        let sizes = [100u64, 500u64, 1000u64, 5000u64]
+        for n in sizes {
+            let state = sort_bench_state(n)
+            let pinned_count = 0u64
+            for tab in state.tabs {
+                if tab.pinned == .Some(true) {
+                    pinned_count += 1u64
+                }
+            }
+            assert pinned_count > 0u64
+            assert pinned_count < n
+            let selected_id = state.selected_id.clone()
+
+            // Warm comparator/visible buffers.
+            set_sort(mut state, .Recent)
+            set_sort(mut state, .Oldest)
+            assert state.visible.len() == n
+
+            let ITER = 9u64
+            let r0 = sort_bench_now()
+            for _ in 0..ITER {
+                set_sort(mut state, .Recent)
+            }
+            let recent_ns = (sort_bench_now() - r0) / ITER
+            let o0 = sort_bench_now()
+            for _ in 0..ITER {
+                set_sort(mut state, .Oldest)
+            }
+            let oldest_ns = (sort_bench_now() - o0) / ITER
+
+            // Repeated direction switching.
+            let switches = 16u64
+            let w0 = sort_bench_now()
+            for i in 0..switches {
+                if i % 2u64 == 0u64 {
+                    set_sort(mut state, .Recent)
+                } else {
+                    set_sort(mut state, .Oldest)
+                }
+            }
+            let switch_ns = (sort_bench_now() - w0) / switches
+
+            // Sorting with an active filter/search query.
+            state.query = "domain:github.com"
+            rebuild_visible(mut state)
+            assert state.visible.len() > 0u64 && state.visible.len() < n
+            let sr0 = sort_bench_now()
+            for _ in 0..ITER {
+                set_sort(mut state, .Recent)
+            }
+            let search_recent_ns = (sort_bench_now() - sr0) / ITER
+            let so0 = sort_bench_now()
+            for _ in 0..ITER {
+                set_sort(mut state, .Oldest)
+            }
+            let search_oldest_ns = (sort_bench_now() - so0) / ITER
+
+            // Sorting while a visual range is active.
+            state.query = ""
+            rebuild_visible(mut state)
+            let _ = move_selection_first(mut state)
+            let _ = start_or_exit_visual(mut state)
+            let visual_steps = std.num.min<u64>(n - 1u64, 64u64)
+            for _ in 0..visual_steps {
+                let _ = move_selection(mut state, 1i64)
+            }
+            assert state.visual_active
+            let visual_before = state.visual_selected.len()
+            let visual_selected_id = state.selected_id.clone()
+            let vr0 = sort_bench_now()
+            for _ in 0..ITER {
+                set_sort(mut state, .Recent)
+            }
+            let visual_recent_ns = (sort_bench_now() - vr0) / ITER
+            let vo0 = sort_bench_now()
+            for _ in 0..ITER {
+                set_sort(mut state, .Oldest)
+            }
+            let visual_oldest_ns = (sort_bench_now() - vo0) / ITER
+            assert state.visual_active
+            assert state.visual_selected.len() == visual_before
+            assert state.selected_id == visual_selected_id
+            let _ = cancel_visual_selection(mut state)
+            assert state.selected_id == visual_selected_id
+            assert selected_id.len() > 0u64
+
+            let line = "BENCH sort_tabs=${n}"
+            sort_bench_push(mut line, "recent_us", recent_ns / 1000u64)
+            sort_bench_push(mut line, "oldest_us", oldest_ns / 1000u64)
+            sort_bench_push(mut line, "switch_us", switch_ns / 1000u64)
+            sort_bench_push(mut line, "search_recent_us", search_recent_ns / 1000u64)
+            sort_bench_push(mut line, "search_oldest_us", search_oldest_ns / 1000u64)
+            sort_bench_push(mut line, "visual_recent_us", visual_recent_ns / 1000u64)
+            sort_bench_push(mut line, "visual_oldest_us", visual_oldest_ns / 1000u64)
+            std.sys.Stdio.eprintln(line)
+            assert state.visible.len() == n
+        }
+    }
+}

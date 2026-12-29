@@ -305,6 +305,12 @@ def main():
 
         send(b"n")
         wait_for("SORT recent")
+        wait_for("recent ↓")
+        assert "YouTube Music" in selected_line()
+
+        send(b"n")
+        wait_for("SORT oldest")
+        wait_for("oldest ↑")
         assert "YouTube Music" in selected_line()
 
         send(b"n")

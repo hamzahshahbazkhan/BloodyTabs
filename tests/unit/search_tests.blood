@@ -269,6 +269,13 @@ test "sorting modes produce deterministic order and preserve selection and marks
     assert state.marked == marked_before
 
     cycle_sort(mut state)
+    assert state.sort == .Oldest
+    // Equal timestamps fall back to manual physical order; missing stays last.
+    assert_visible_order(state, [0u64, 1u64, 3u64, 4u64, 5u64, 6u64, 7u64, 8u64, 9u64, 10u64, 11u64, 2u64])
+    assert state.selected_id == selected_id
+    assert state.marked == marked_before
+
+    cycle_sort(mut state)
     assert state.sort == .Pinned
     assert_visible_order(state, [0u64, 1u64, 2u64, 3u64, 4u64, 5u64, 6u64, 7u64, 8u64, 9u64, 10u64, 11u64])
     assert state.selected_id == selected_id
@@ -311,6 +318,8 @@ test "sorting handles deterministic ties and unavailable metadata honestly" {
     assert_visible_order(state, [3u64, 1u64, 2u64, 0u64])
     cycle_sort(mut state) // Recent: 300, 100, 0, missing last (not treated as zero)
     assert_visible_order(state, [1u64, 0u64, 3u64, 2u64])
+    cycle_sort(mut state) // Oldest: 0, 100, 300, missing last (not treated as zero)
+    assert_visible_order(state, [3u64, 0u64, 1u64, 2u64])
     cycle_sort(mut state) // Pinned: true tabs in manual order, then the rest
     assert_visible_order(state, [1u64, 3u64, 0u64, 2u64])
     cycle_sort(mut state) // Active: true tabs in manual order, then the rest
@@ -529,7 +538,7 @@ test "help overlay and empty states document search filters and sort modes" {
     assert app.contains("domain:github.com")
     assert app.contains("window:2")
     assert app.contains("is:pinned")
-    assert app.contains("manual/name/domain/recent/pinned/active")
+    assert app.contains("manual/name/domain/recent↓/oldest↑/pinned/active")
     assert tui.lint_layout(app.rt.view.decl, app.rt.laid).len() == 0u64
     assert search_press(mut state, terminal.KEY_ESCAPE) == .Redraw
     search_query(mut state, "no-such-tab")

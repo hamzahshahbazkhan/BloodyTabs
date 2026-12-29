@@ -89,21 +89,53 @@ plain fuzzy text (including URLs and punctuation such as `c++` or `std::vec`).
 ## Sorting modes
 
 `n` cycles deterministically through:
+`manual → name A-Z → name Z-A → domain → recent ↓ → oldest ↑ → pinned → active → manual`.
 
 | Mode | Ordering |
 | --- | --- |
 | Manual | Browser snapshot order; browser tab order is never mutated |
 | Name A-Z / Z-A | Case-insensitive title order |
 | Domain | Domain ascending (missing domains last), then title, then manual index |
-| Recent | `last_accessed_ms` newest first; missing timestamps always sort last (never treated as zero) |
+| Recent (`recent ↓`) | Newest → oldest by `last_accessed_ms` (last access/activation time); missing timestamps last |
+| Oldest (`oldest ↑`) | Oldest → newest by `last_accessed_ms`; missing timestamps last |
 | Pinned | Pinned tabs first, then manual order |
 | Active | Active tabs first, then manual order |
 
-Every mode uses physical manual order (window order then tab index) as its final
-deterministic tie-breaker.
-Selection and multi-selection remain bound to stable tab IDs and survive every
-sort change. When a query has fuzzy text terms, fuzzy score is the primary
+Every mode uses physical manual order (window order then browser tab index, then
+arrival order) as its final deterministic tie-breaker. Equal timestamps
+therefore follow deterministic physical manual order, and `Some(0)` is a valid
+oldest timestamp distinct from missing (`None`); missing timestamps sort last in
+both chronological directions and never become zero or a fabricated time.
+Repeated sort changes rebuild from the current tab model with no retained
+stale ordering state. Selection and multi-selection remain bound to stable tab
+IDs and survive every sort change; visual ranges and independent Space marks
+remain intact. When a query has fuzzy text terms, fuzzy score is the primary
 order and the selected sort mode breaks equal-score ties.
+
+### Timestamp semantics and origin
+
+- Chronological modes sort `Tab.last_accessed_ms`, an optional browser-supplied
+  last-access timestamp. In Chromium it is mapped from
+  `chrome.tabs.Tab.lastAccessed`; in the mock adapter it is deterministic
+  fixture/event metadata. It is **not** a creation timestamp.
+- Chromium updates `lastAccessed` in authoritative snapshots (including after
+  activation, creation, window movement, discard replacement, restore and
+  reconnect) and in `tab_updated` events when the browser provides it.
+  `tab_activated` itself carries only tab/window IDs, so Blood preserves the
+  last known timestamp on that event instead of inventing the current time.
+  The adapter does not add extra browser calls solely to refresh sorting data;
+  the next authoritative `tab_updated` or snapshot reconciles the timestamp.
+- Chromium's extension API does not expose a reliable tab creation timestamp;
+  no separate creation-time sort mode is added, and no local observation time
+  is substituted for one.
+- Restored tabs use the timestamp supplied by the adapter: Chromium returns a
+  fresh browser `lastAccessed` in snapshots/events, while the mock restore path
+  preserves the closed tab's captured synthetic metadata (including missing).
+- Pinned tabs: chronological modes order all visible tabs by timestamp exactly
+  like the existing Recent mode; pinned state does not form a separate section
+  in these modes (only the Pinned sort mode groups pinned tabs first). Sorting
+  is view-only and never changes pinned flags or physical browser order, and it
+  does not add window separators.
 
 ## Navigation and presentation
 
@@ -204,4 +236,5 @@ results live in `docs/PERFORMANCE.md`. Run:
 
 ```sh
 blood test --release -k "search and sorting latency" --show-output
+blood test --release -k "chronological sorting latency" --show-output
 ```

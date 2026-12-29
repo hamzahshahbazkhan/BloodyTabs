@@ -24,6 +24,7 @@ python3 tests/integration/native_host_pipe_smoke.py ./bloodytabs-host
 python3 tests/integration/protocol_compat_smoke.py
 python3 tests/integration/chromium_adapter_smoke.py ./bloodytabs-host
 python3 tests/integration/external_discard_wake_chromium_smoke.py ./bloodytabs-host
+python3 tests/integration/sort_timestamps_chromium_smoke.py ./bloodytabs-host
 python3 tests/integration/chromium_metrics_smoke.py ./bloodytabs-host
 python3 tests/integration/tui_chromium_pty_smoke.py
 python3 tests/integration/tui_mock_pty_smoke.py
@@ -276,8 +277,19 @@ table presentation are implemented in Blood (`docs/SEARCH.md`). They operate on
 the same cached protocol tab snapshot/events as mock mode and do not add
 browser calls or snapshots. `tui_search_sort_chromium_pty_smoke.py` verifies
 fuzzy search, Backspace editing, `is:pinned` and `domain:` filters,
-Enter-to-activate, all sort modes, selection stability, and terminal
-restoration against real Chromium tabs served from two local HTTP origins.
+Enter-to-activate, all sort modes (including `recent ↓` newest-first and
+`oldest ↑` oldest-first), selection stability, and terminal restoration against
+real Chromium tabs served from two local HTTP origins.
+
+Chronological modes use Chromium's `lastAccessed` value mapped to
+`last_accessed_ms` (last access/activation time, not tab creation time).
+`sort_timestamps_chromium_smoke.py` verifies real Chromium 159 snapshots,
+created/updated events, activation refresh, window movement, discard ID
+replacement, close/restore timestamps, stable consecutive snapshots, and
+reconnect snapshots. `chrome.tabs.onActivated` supplies only IDs, so
+`tab_activated` intentionally carries no fabricated timestamp; the cached value
+refreshes on the next authoritative `tab_updated` or snapshot. No extra
+browser query is added solely for sorting.
 
 ## Resource monitoring (Milestone 7)
 

@@ -172,6 +172,12 @@ test "sorting by name keeps the selected record and updates the header" {
     assert app.contains("domain")
     assert press_key(mut state, 'n') == .Redraw
     assert state.sort == .Recent
+    let _ = app.draw { mut v => draw(mut v, state) }
+    assert app.contains("recent ↓")
+    assert press_key(mut state, 'n') == .Redraw
+    assert state.sort == .Oldest
+    let _ = app.draw { mut v => draw(mut v, state) }
+    assert app.contains("oldest ↑")
     assert press_key(mut state, 'n') == .Redraw
     assert state.sort == .Pinned
     assert press_key(mut state, 'n') == .Redraw

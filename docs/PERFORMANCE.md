@@ -25,6 +25,7 @@ python3 tests/integration/performance_baseline.py
 blood test --release -k "search and sorting latency" --show-output
 blood test --release -k "snapshot and event" --show-output
 blood test --release -k "navigation latency" --show-output
+blood test --release -k "chronological sorting latency" --show-output
 METRICS_TEST_INTERVAL_MS=2000 python3 tests/integration/chromium_metrics_smoke.py
 ```
 
@@ -153,6 +154,37 @@ ranges. Interactive mock baseline runs recorded startup 12.5–12.9 ms, idle RSS
 4.18–4.23 MB, 0.00% idle CPU and input-to-render avg 2.13–2.82 ms / p95
 2.78–3.21 ms (three runs; shared-machine variance overlaps the earlier
 observed range, no improvement claimed).
+
+## Milestone 8.5 chronological sorting benchmark
+
+`tests/bench/sort_bench_tests.blood` (release, same host) builds synthetic
+mixed pinned/unpinned tabs with mixed valid/zero/missing timestamps and measures
+full `rebuild_visible` chronological sort time (µs per sort) for newest-first
+(`Recent`), oldest-first (`Oldest`), repeated direction switching, sorting with
+an active `domain:github.com` query, and sorting while a 64-tab visual range is
+active. Values are one release run and sub-millisecond/machine-noise variance
+applies; they are recorded as a baseline, not an optimization claim.
+
+| Tabs | Recent (newest) | Oldest (oldest) | Repeated switch | Search Recent | Search Oldest | Visual Recent | Visual Oldest |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 100 | 19 µs | 10 µs | 12 µs | 10 µs | 11 µs | 10 µs | 10 µs |
+| 500 | 65 µs | 66 µs | 65 µs | 57 µs | 56 µs | 66 µs | 64 µs |
+| 1000 | 149 µs | 155 µs | 150 µs | 121 µs | 144 µs | 150 µs | 146 µs |
+| 5000 | 981 µs | 973 µs | 1001 µs | 745 µs | 698 µs | 1034 µs | 993 µs |
+
+An earlier same-session run varied (~17–342 µs for 100–1000 tabs and ~1.0–1.3 ms
+at 5000) because the shared host is noisy; both runs show roughly linear
+scaling without a direction-specific penalty. Sorting uses the existing cached
+`TabRow`/`Tab` comparison path, clears/reuses `visible`/`search_hits` buffers,
+and performs no timestamp recomputation or snapshot I/O. The mixed
+pinned/unpinned state is asserted in the benchmark. The existing `search and
+sorting latency` average sort-mode baseline was re-run with the added `Oldest`
+mode included; final single-run values at 5000 tabs were ~1584 µs average sort
+mode, ~1687 µs fuzzy search and ~72 µs filter, overlapping prior noisy ranges.
+Navigation keypath behavior is unaffected because sorting is never performed on
+`j`/`k`/page movement. Final shared-host baseline sanity runs recorded startup
+13.3–13.6 ms, idle RSS 4.21–4.22 MB, 0.00% idle CPU and input-to-render avg
+2.68–2.89 ms; no optimization is claimed from these measurements.
 
 ## Scope notes
 

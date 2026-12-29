@@ -823,6 +823,73 @@ general bug-fixing pass.
   keypress-to-render latency at 100/500/1000/5000 tabs.
 - **Status:** fixed (Milestone 8.4)
 
+### BUG-034 — Chronological sorting lacked oldest-first direction and clear direction labels
+
+- **Severity:** P2 — UX/sorting completeness (user note: "sorting could be
+  oldtest to latest as well")
+- **Description:** The only chronological sort was `Recent`, which used
+  `last_accessed_ms` newest-first. There was no oldest-first mode and the
+  single-word `recent` label did not state its timestamp meaning or direction.
+- **Expected behavior:** Both chronological directions use the existing
+  `last_accessed_ms` (last access/activation time, not creation time)
+  semantics; newest-first and oldest-first are discoverable and clearly
+  labelled; equal timestamps use deterministic physical manual tie-breaking;
+  missing timestamps sort last in both directions and are never treated as
+  zero or fabricated; sorting preserves stable cursor/visual/Space-mark
+  identity, works with search/filtering, does not mutate pinned flags or
+  browser order, and does not add window separators or grouping.
+- **Reproduced/regression coverage:** Deterministic tests in
+  `tests/unit/sort_tests.blood` cover newest/oldest order including `Some(0)`,
+  missing timestamps, equal-timestamp physical tie-breaking and external
+  moves, cursor/visual/Space-mark preservation, filtered and fuzzy queries,
+  mixed pinned/unpinned behavior and Pinned mode boundary, `tab_updated` /
+  `tab_created` / `tab_replaced` / `tab_activated` / snapshot timestamp
+  behavior, mock restore metadata, cycle order, repeated direction switching,
+  5000-tab sorting, and UI labels/help. Existing model/app/search/navigation
+  tests and mock/Chromium PTY sort cycles were updated for the extra mode.
+  Real Chromium integration `tests/integration/sort_timestamps_chromium_smoke.py`
+  verifies snapshot, create/update, activation refresh, window move,
+  replacement, close/restore, consecutive snapshot and reconnect timestamp
+  behavior. `tests/bench/sort_bench_tests.blood` measures both directions,
+  repeated switching, active search, visual selection and mixed pinned state
+  at 100/500/1000/5000 tabs.
+- **Fix:** Added `SortMode.Oldest` (`oldest ↑`) after `Recent` (`recent ↓`) in
+  the `n` cycle with ascending `last_accessed_ms` comparator and missing last;
+  kept physical manual tie-break and existing mode semantics; exposed
+  `set_sort` helper; updated help/README/SEARCH/CHROMIUM docs and benchmarks.
+  No new keybinding or UI framework was added.
+- **Remaining limitation:** See BUG-035 for Chromium activation event timestamp
+  refresh behavior and unavailable creation timestamps.
+- **Status:** fixed (Milestone 8.5)
+
+### BUG-035 — Chromium activation/replacement events do not carry refreshed lastAccessed timestamps
+
+- **Severity:** P3 — Timestamp freshness limitation (deferred; no fabrication)
+- **Description:** Real Chromium 159 probe and integration
+  `sort_timestamps_chromium_smoke.py` confirm Chromium updates
+  `chrome.tabs.Tab.lastAccessed` on activation (and activation caused by
+  moving to a new window) and gives restored tabs fresh browser timestamps, but
+  `chrome.tabs.onActivated` supplies only `tabId`/`windowId`; the extension's
+  `tab_activated` event carries no timestamp, and `tab_replaced` carries only
+  old/new IDs. The core therefore preserves the last known
+  `last_accessed_ms` on those events rather than inventing one.
+- **Expected behavior:** Keep browser-provided timestamps accurate without
+  fabricating values or adding unnecessary browser calls; users should know
+  that the authoritative snapshot/next `tab_updated` reconciles refreshed
+  timestamps.
+- **Reproduction/verification:** Real Chromium probe and
+  `sort_timestamps_chromium_smoke.py`: activating a tab changes snapshot
+  `last_accessed_ms` while `tab_activated` has no timestamp; restore supplies a
+  new timestamp; consecutive snapshots are stable; reconnect snapshot carries
+  values.
+- **Workaround:** Request/refresh snapshot or reconnect to reconcile latest
+  browser values; sorting with existing cached timestamps remains
+  deterministic. Chromium's extension API does not expose a reliable tab
+  creation timestamp, so no separate creation-time mode is offered.
+- **Status:** deferred — intentionally no extra `chrome.tabs.get` polling/call
+  solely for sorting data; revisit only if protocol carries optional event
+  timestamps or Chromium supplies them in activation/replacement events.
+
 ## Known limitations observed in code and tests
 
 These are not confirmed defects; they are honest current limitations recorded

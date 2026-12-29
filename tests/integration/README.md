@@ -8,12 +8,14 @@ profile and unpacked extension; never use a personal profile.
 - `protocol_compat_smoke.py` — static protocol/capability compatibility
 - `native_host_pipe_smoke.py` — native host framing/bridge + metrics control
 - `tui_mock_pty_smoke.py` — mock TUI operations through a real PTY
+- `tui_navigation_mock_pty_smoke.py` — G/gg, Home/End, PageUp/PageDown and filter cursor PTY
 
 ## Local Linux + Chromium (requires `chromium` or `CHROMIUM_BIN`)
 
 - `chromium_adapter_smoke.py` — adapter commands/events/reconnect
 - `stabilization_chromium_smoke.py` — discard/replacement/reorder/undo
 - `external_discard_wake_chromium_smoke.py` — external active/background discard wake
+- `sort_timestamps_chromium_smoke.py` — real `lastAccessed` snapshot/event/restore timestamps
 - `chromium_metrics_smoke.py` — real Linux `/proc` resource metrics + overhead
 - `tui_chromium_pty_smoke.py` — basic real Chromium TUI
 - `tui_search_sort_chromium_pty_smoke.py` — search/filter/sort PTY
