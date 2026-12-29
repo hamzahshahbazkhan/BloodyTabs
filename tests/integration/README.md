@@ -30,5 +30,10 @@ profile and unpacked extension; never use a personal profile.
 
 - `performance_baseline.py` — mock TUI startup/idle/input-to-render baseline
   (measurement script, no performance threshold assertions)
+- `performance_audit.py` — M9.1 lifecycle/input/visual/picker/resource PTY audit
+  with idle soak and rapid-interaction stress (measurement-only)
+- `performance_ipc_audit.py` — M9.1 fake-bridge Chromium-mode snapshot/event/
+  response/delayed-response/reconnect IPC audit against the real TUI
+  (measurement-only; synthetic protocol data, not real Chromium)
 
 See `docs/TESTING.md` and `docs/CHROMIUM.md` for commands and setup.

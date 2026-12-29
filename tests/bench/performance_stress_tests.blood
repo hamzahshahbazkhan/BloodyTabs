@@ -1,0 +1,345 @@
+namespace bloodytabs
+
+priv fn stress_tab(index: u64, windows: u64) -> Tab {
+    let id = "stress-tab-"
+    std.text.push_u64(mut id, index)
+    let title = "Stress Audit Tab "
+    std.text.push_u64(mut title, index)
+    let window = "window-"
+    std.text.push_u64(mut window, (index % windows) + 1u64)
+    Tab {
+        id
+        browser_id: MOCK_BROWSER_ID
+        window_id: window
+        index: .Some(index / windows)
+        title: .Some(title)
+        url: .Some("https://stress.example/${index}")
+        domain: .Some("stress.example")
+        active: .Some(index == 0u64)
+        pinned: .Some(index % 11u64 == 0u64)
+        discarded: .Some(index % 13u64 == 0u64)
+        audible: .Some(false)
+        loading: .Some(false)
+        last_accessed_ms: .Some(1_700_000_000_000u64 + index * 1000u64)
+    }
+}
+
+priv fn stress_state(count: u64, windows: u64) -> AppState {
+    let tabs: Vec<Tab> = Vec.with_capacity<Tab>(count)
+    for i in 0..count {
+        tabs.push(stress_tab(i, windows))
+    }
+    let state = AppState.new()
+    state.connected = true
+    state.connection_label = "connected"
+    state.browser_id = MOCK_BROWSER_ID
+    state.browser_label = MOCK_BROWSER_NAME
+    state.adapter_label = MOCK_ADAPTER_NAME
+    state.capabilities = .Some(Capabilities.full())
+    state.now_ms = 1_700_000_000_000u64
+    state.tabs = tabs
+    refresh_rows(mut state)
+    rebuild_visible(mut state)
+    state
+}
+
+priv fn stress_assert(state: AppState, expected_windows: u64) {
+    assert state.rows.len() == state.tabs.len()
+    assert state.window_order.len() == expected_windows
+    assert state.window_tab_counts.len() == expected_windows
+    assert state.window_pinned_counts.len() == expected_windows
+    assert state.display_rows.len() == state.visible.len() + state.window_sections.len()
+    if state.tabs.len() > 0u64 {
+        assert state.selected_id.len() > 0u64
+        assert find_tab_index(state, state.selected_id) is .Some(_)
+    }
+}
+
+priv fn stress_metrics(count: u64, timestamp_ms: u64) -> ResourceMetrics {
+    let processes: Vec<ProcessMetrics> = Vec.with_capacity<ProcessMetrics>(count)
+    for i in 0..count {
+        processes.push(ProcessMetrics {
+            pid: 20_000u64 + i
+            process_type: "renderer"
+            memory: .Some(MetricSample {
+                value: 32u64 * 1024u64 * 1024u64 + i * 1024u64 * 1024u64
+                unit: .Bytes
+                scope: .Process
+                timestamp_ms
+                estimated: false
+                shared: true
+            })
+            cpu: .Some(MetricSample {
+                value: i * 10u64
+                unit: .Permille
+                scope: .Process
+                timestamp_ms
+                estimated: false
+                shared: true
+            })
+        })
+    }
+    ResourceMetrics {
+        timestamp_ms
+        browser_memory: .Some(MetricSample {
+            value: 512u64 * 1024u64 * 1024u64
+            unit: .Bytes
+            scope: .Browser
+            timestamp_ms
+            estimated: true
+            shared: true
+        })
+        browser_cpu: .Some(MetricSample {
+            value: 50u64
+            unit: .Permille
+            scope: .Browser
+            timestamp_ms
+            estimated: false
+            shared: true
+        })
+        process_count: .Some(count)
+        processes
+    }
+}
+
+priv fn stress_us(end_ns: u64, start_ns: u64) -> u64 {
+    (end_ns - start_ns) / 1_000u64
+}
+
+@tag("bench")
+test "performance audit stress event churn and invariant preservation" {
+    provide { std.sys.Clock.Live, std.sys.SystemStdio } {
+        let state = stress_state(1000u64, 20u64)
+        let baseline_tabs = state.tabs.len()
+
+        // Rapid tab creation and closure.
+        let c0 = std.sys.Clock.now()
+        for i in 0..40u64 {
+            let id = "stress-created-"
+            std.text.push_u64(mut id, i)
+            let title = "Created Stress Tab "
+            std.text.push_u64(mut title, i)
+            let _ = apply_envelope(mut state, Envelope {
+                version: PROTOCOL_VERSION
+                payload: .TabCreated { tab: Tab {
+                    id
+                    browser_id: MOCK_BROWSER_ID
+                    window_id: "window-1"
+                    index: .Some(0u64)
+                    title: .Some(title)
+                    url: .Some("https://stress.example/created")
+                    domain: .Some("stress.example")
+                    active: .Some(false)
+                    pinned: .Some(false)
+                    discarded: .Some(false)
+                    audible: .Some(false)
+                    loading: .Some(false)
+                    last_accessed_ms: .Some(1_700_000_000_000u64)
+                } }
+            })
+        }
+        for i in 0..40u64 {
+            let id = "stress-created-"
+            std.text.push_u64(mut id, i)
+            let _ = apply_envelope(mut state, Envelope {
+                version: PROTOCOL_VERSION
+                payload: .TabClosed { tab_id: id }
+            })
+        }
+        let create_close_ms = stress_us(std.sys.Clock.now(), c0)
+        assert state.tabs.len() == baseline_tabs
+        stress_assert(state, 20u64)
+
+        // Rapid activation changes.
+        let a0 = std.sys.Clock.now()
+        for i in 0..100u64 {
+            let idx = (i * 9u64) % baseline_tabs
+            let tab = state.tabs[idx]
+            let _ = apply_envelope(mut state, Envelope {
+                version: PROTOCOL_VERSION
+                payload: .TabActivated { tab_id: tab.id.clone(), window_id: tab.window_id.clone() }
+            })
+        }
+        let activation_ms = stress_us(std.sys.Clock.now(), a0)
+        stress_assert(state, 20u64)
+
+        // Frequent pin/unpin.
+        let p0 = std.sys.Clock.now()
+        for i in 0..100u64 {
+            let idx = (i * 7u64 + 1u64) % baseline_tabs
+            let tab = state.tabs[idx]
+            let _ = apply_envelope(mut state, Envelope {
+                version: PROTOCOL_VERSION
+                payload: .TabPinned { tab_id: tab.id.clone(), pinned: i % 2u64 == 0u64 }
+            })
+        }
+        let pin_ms = stress_us(std.sys.Clock.now(), p0)
+        stress_assert(state, 20u64)
+
+        // External tab moves across windows/indices.
+        let m0 = std.sys.Clock.now()
+        for i in 0..40u64 {
+            let idx = (i * 11u64) % baseline_tabs
+            let tab_id = state.tabs[idx].id.clone()
+            let window = "window-"
+            std.text.push_u64(mut window, (i % 20u64) + 1u64)
+            let _ = apply_envelope(mut state, Envelope {
+                version: PROTOCOL_VERSION
+                payload: .TabMoved { tab_id, window_id: window, index: i % 7u64 }
+            })
+        }
+        let move_ms = stress_us(std.sys.Clock.now(), m0)
+        stress_assert(state, 20u64)
+
+        // Frequent discard/wake.
+        let d0 = std.sys.Clock.now()
+        for i in 0..100u64 {
+            let idx = (i * 13u64 + 2u64) % baseline_tabs
+            let tab = state.tabs[idx]
+            let _ = apply_envelope(mut state, Envelope {
+                version: PROTOCOL_VERSION
+                payload: .TabDiscarded { tab_id: tab.id.clone(), discarded: i % 2u64 == 0u64 }
+            })
+        }
+        let discard_ms = stress_us(std.sys.Clock.now(), d0)
+        stress_assert(state, 20u64)
+
+        // Large event burst.
+        let e0 = std.sys.Clock.now()
+        for i in 0..100u64 {
+            let idx = (i * 17u64) % baseline_tabs
+            let tab = state.tabs[idx].clone()
+            let title = "Stress Burst Title "
+            std.text.push_u64(mut title, i)
+            tab.title = .Some(title)
+            let _ = apply_envelope(mut state, Envelope {
+                version: PROTOCOL_VERSION
+                payload: .TabUpdated { tab }
+            })
+        }
+        let burst_ms = stress_us(std.sys.Clock.now(), e0)
+        stress_assert(state, 20u64)
+
+        // Rapid search query changes and clearing.
+        let queries = ["gh", "ghpr", "domain:github.com", "is:pinned", "window:2", "rust", "is:discarded", ""]
+        let q0 = std.sys.Clock.now()
+        for i in 0..64u64 {
+            state.query = queries[i % 8u64].clone()
+            rebuild_visible(mut state)
+            assert state.visible.len() <= state.tabs.len()
+        }
+        state.query = ""
+        rebuild_visible(mut state)
+        let search_ms = stress_us(std.sys.Clock.now(), q0)
+        stress_assert(state, 20u64)
+
+        // Rapid sort changes.
+        let s0 = std.sys.Clock.now()
+        for _ in 0..64u64 {
+            cycle_sort(mut state)
+        }
+        let sort_ms = stress_us(std.sys.Clock.now(), s0)
+        assert state.sort == .Manual
+        assert state.visible.len() == baseline_tabs
+        stress_assert(state, 20u64)
+
+        // Large visual selection and cancellation.
+        let v0 = std.sys.Clock.now()
+        let _ = move_selection_first(mut state)
+        let _ = start_or_exit_visual(mut state)
+        let _ = move_selection_last(mut state)
+        assert state.visual_selected.len() == baseline_tabs
+        let _ = cancel_visual_selection(mut state)
+        assert !state.visual_active
+        assert state.visual_selected.len() == 0u64
+        let visual_ms = stress_us(std.sys.Clock.now(), v0)
+        stress_assert(state, 20u64)
+
+        // Repeated move-picker open/close without changing cursor identity.
+        let mid_slot = state.visible.len() / 2u64
+        let mid_tab = state.visible[mid_slot]
+        let _ = select_row(mut state, mid_tab)
+        let selected = state.selected_id.clone()
+        let mp0 = std.sys.Clock.now()
+        for _ in 0..50u64 {
+            let _ = open_move_overlay(mut state)
+            assert state.move_open
+            close_move_overlay(mut state)
+            assert !state.move_open
+            assert state.selected_id == selected
+        }
+        let picker_ms = stress_us(std.sys.Clock.now(), mp0)
+        stress_assert(state, 20u64)
+
+        // Resource monitor toggling and synthetic metric snapshots.
+        let r0 = std.sys.Clock.now()
+        let metrics = stress_metrics(32u64, state.now_ms)
+        for i in 0..50u64 {
+            let _ = set_resource_view(mut state, true)
+            assert state.resource_view
+            if i % 5u64 == 0u64 {
+                let _ = apply_metrics_snapshot(mut state, metrics.clone())
+            }
+            let _ = set_resource_view(mut state, false)
+            assert !state.resource_view
+            assert !state.metrics_sampling_active
+        }
+        state.outbound.clear()
+        let resource_ms = stress_us(std.sys.Clock.now(), r0)
+        stress_assert(state, 20u64)
+
+        // Repeated disconnect/reconnect with authoritative snapshots.
+        let tabs_snapshot = state.tabs.clone()
+        let rc0 = std.sys.Clock.now()
+        for _ in 0..5u64 {
+            let _ = mark_adapter_disconnected(mut state)
+            assert !state.connected
+            assert state.tabs.len() == baseline_tabs
+            let _ = apply_envelope(mut state, Envelope {
+                version: PROTOCOL_VERSION
+                payload: .BrowserConnected {
+                    browser_id: MOCK_BROWSER_ID
+                    browser_name: MOCK_BROWSER_NAME
+                    adapter_name: MOCK_ADAPTER_NAME
+                    capabilities: Capabilities.full()
+                }
+            })
+            let _ = apply_envelope(mut state, Envelope {
+                version: PROTOCOL_VERSION
+                payload: .TabSnapshot { tabs: tabs_snapshot.clone() }
+            })
+            assert state.connected
+            stress_assert(state, 20u64)
+        }
+        let reconnect_ms = stress_us(std.sys.Clock.now(), rc0)
+
+        let line = "BENCH audit_stress tabs=1000 windows=20"
+        line.push(" create_close_80_us=")
+        std.text.push_u64(mut line, create_close_ms)
+        line.push(" activation_100_us=")
+        std.text.push_u64(mut line, activation_ms)
+        line.push(" pin_100_us=")
+        std.text.push_u64(mut line, pin_ms)
+        line.push(" move_40_us=")
+        std.text.push_u64(mut line, move_ms)
+        line.push(" discard_100_us=")
+        std.text.push_u64(mut line, discard_ms)
+        line.push(" burst_100_us=")
+        std.text.push_u64(mut line, burst_ms)
+        line.push(" search_65_us=")
+        std.text.push_u64(mut line, search_ms)
+        line.push(" sort_64_us=")
+        std.text.push_u64(mut line, sort_ms)
+        line.push(" visual_all_us=")
+        std.text.push_u64(mut line, visual_ms)
+        line.push(" picker_50_us=")
+        std.text.push_u64(mut line, picker_ms)
+        line.push(" resource_50_us=")
+        std.text.push_u64(mut line, resource_ms)
+        line.push(" reconnect_5_us=")
+        std.text.push_u64(mut line, reconnect_ms)
+        std.sys.Stdio.eprintln(line)
+        assert state.metrics_sampling_active == false
+        stress_assert(state, 20u64)
+    }
+}

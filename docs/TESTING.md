@@ -56,8 +56,17 @@ blood test --release -k "search and sorting latency" --show-output
 blood test --release -k "chronological sorting latency" --show-output
 blood test --release -k "window sections rendering" --show-output
 blood test --release -k "move picker opening" --show-output
+blood test --release -k "performance audit" --show-output
 blood test --release -k "snapshot and event" --show-output
 blood test --release -k "navigation latency" --show-output
+```
+
+Interactive and IPC audit harnesses (measurement-only; built binary required):
+
+```sh
+python3 tests/integration/performance_baseline.py
+python3 tests/integration/performance_audit.py
+python3 tests/integration/performance_ipc_audit.py
 ```
 
 ## Local real-Chromium integration tests (Linux)

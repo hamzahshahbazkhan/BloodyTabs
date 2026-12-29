@@ -267,6 +267,464 @@ at 5000 tabs, window-section render/navigation measured 224–274 µs / 235–26
 across the two matching invocations and navigation keypress+render measured
 304 µs, all within the prior sub-millisecond range; no regression is claimed.
 
+## Milestone 9.1 comprehensive performance audit
+
+### Environment and methodology
+
+Measured on 2026-12-29 on the same shared host:
+
+- Host: Arch Linux x86-64, Linux `7.3.11-arch1-2`, Intel Core i5-8350U
+  (4 cores / 8 threads, CPU frequency scaling active), 7.5 GiB RAM.
+- Blood: `0.0.23` (`#304e45c1`, store vintage `#ce5d0f30`).
+- Chromium for integration checks: `159.0.8154.112`.
+- Interactive audit binary: `blood build` (the same default build used by the
+  existing interactive baseline), not `--release`. Synthetic data/rendering
+  benchmarks: `blood test --release`.
+- No root/cache-drop control was available: "coldish" means the first launch in
+  this benchmark process, and warm launches reuse the OS page cache.
+
+This section is an audit only. No production optimization was performed and no
+improvement is claimed. Earlier Milestone 8 results above are preserved
+unchanged as historical baselines.
+
+Audit commands:
+
+```sh
+blood build
+blood build bloodytabs.host.main -o bloodytabs-host
+python3 tests/integration/performance_baseline.py
+python3 tests/integration/performance_audit.py
+python3 tests/integration/performance_ipc_audit.py
+blood test --release -k "performance audit" --show-output
+blood test --release -k "performance audit data processing" --show-output
+blood test --release -k "performance audit window count" --show-output
+blood test --release -k "performance audit workload shapes" --show-output
+blood test --release -k "performance audit large visual" --show-output
+blood test --release -k "performance audit metrics aggregation" --show-output
+blood test --release -k "performance audit rendering and input" --show-output
+blood test --release -k "performance audit stress" --show-output
+blood test --release -k "performance audit protocol" --show-output
+blood test --release -k "search and sorting latency" --show-output
+blood test --release -k "snapshot and event reconciliation" --show-output
+blood test --release -k "chronological sorting latency" --show-output
+blood test --release -k "window sections rendering" --show-output
+blood test --release -k "navigation latency across synthetic" --show-output
+blood test --release -k "move picker opening" --show-output
+METRICS_TEST_INTERVAL_MS=2000 python3 tests/integration/chromium_metrics_smoke.py ./bloodytabs-host
+```
+
+Workloads:
+
+- Synthetic tab scales: 100, 500, 1000, 5000, 10000 tabs.
+- Window scales: 1, 5, 20, 100 windows at 5000 tabs.
+- Shape variants at 5000 tabs / 20 windows: mixed, short titles, long
+  titles/URLs, repeated domains, pinned-heavy (~95%), discarded-heavy (~95%).
+- Active search queries, every sort mode, 1000-tab and full-list visual ranges,
+  64/256-tab selections, 16–1024 process metric snapshots.
+- Real built TUI in a PTY with the 12-tab deterministic mock fixture, plus a
+  fake Unix-socket bridge driving the actual `--chromium` TUI path with
+  synthetic protocol messages. The fake bridge is **not** real Chromium; real
+  Chromium suites remain separate correctness/integration checks.
+
+Shared-host timing variance was material (often 20–50% for microsecond
+measurements, with occasional first-scenario outliers). Tables below are one
+clean sequential measurement pass; repeated runs are cited where they informed
+an interpretation. These are baselines, not thresholds.
+
+### Existing Milestone 8 baseline reproduction
+
+The existing baseline scripts/benchmarks were rerun without changing their
+methodology. Representative comparison (prior baseline in parentheses):
+
+| Existing measurement | Milestone 9.1 reproduced |
+| --- | ---: |
+| Mock startup (`performance_baseline.py`, 13.3 ms) | 13.1 ms |
+| Idle RSS (`performance_baseline.py`, 4.16 MB) | 4.21 MB |
+| Idle CPU (`performance_baseline.py`, 0.00%) | 0.00% |
+| Input-to-render avg / p95 (2.02 / 2.33 ms) | 2.84 / 3.28 ms |
+| Search 5000 tabs fuzzy (1438 µs) | 1491 µs |
+| Search 5000 tabs filter (56 µs) | 60 µs |
+| Search 5000 tabs average sort mode (1476 µs) | 2385 µs |
+| 1000-tab snapshot apply (3525 µs) | 3935 µs |
+| 1000-tab single tab event (517 µs) | 533 µs |
+| 5000-tab Recent / Oldest sort (981 / 973 µs) | 1720 / 1683 µs |
+| 5000-tab window-section render / nav+render (194 / 220 µs) | 196 / 226 µs |
+| 5000-tab navigation keypress+render (207 µs) | 272 µs |
+| Move-picker 5000-tab open / save switch render (4 / 347 µs) | 4 / 307 µs |
+
+The interactive baseline remains functionally equivalent; timing differences
+are within observed shared-host variance and the earlier documented drift.
+No performance improvement is claimed.
+
+### Application lifecycle, idle and real PTY input audit
+
+`tests/integration/performance_audit.py` (built mock TUI in a real PTY):
+
+| Measurement | Result |
+| --- | ---: |
+| First launch first frame / usable frame | 7.31 / 7.47 ms |
+| Warm launches usable frame (4 runs) | 7.51–16.55 ms |
+| Mock shutdown after `q` | 33.8–49.9 ms across sessions |
+| Idle mock soak (10.05 s) | 0.20% of one core, RSS 4.25 MB (delta 0.00 MB), 3 threads, 9 fds, 0 output bytes |
+| Stress run (20 search cycles, 4 sort cycles, 20 visual, 25 picker open/nav/close, 20 resource toggles, 15 G/gg) | 2.71 s total, RSS 4.25 → 4.30 MB (+0.05 MB), fds 9 → 9, threads 3 → 3, 375,785 output bytes, post-stress response 0.95 ms |
+| Post-stress idle (2 s) | 0.50% CPU (one tick), RSS 4.30 MB |
+| Idle connected fake-Chromium bridge (5 s, 1000 tabs) | 0.20% CPU, RSS 30.12 MB, 0 idle output bytes |
+| Chromium-bridge shutdown after `q` | 5.7–8.2 ms |
+
+The mock shutdown delay (~34–50 ms) is noticeably longer than the
+Chromium-bridge path (~6–8 ms). The mock worker blocks in a 50 ms
+`MOCK_WORKER_WAIT_NS` receive timeout; Chromium mode wakes the worker during
+shutdown. The idle CPU figure is bounded by Linux tick resolution (one tick in
+10 s is 0.10% of one core) and by the mock runtime's 200 ms tick.
+
+Input latency through the real PTY (14×100 terminal; mock fixture):
+
+| Action | Latency |
+| --- | ---: |
+| Line move `j`/`k` (22 samples) | avg 2.10 ms, p95 3.23 ms, max 3.26 ms |
+| `G` / `gg` | avg 2.57 / 2.80 ms |
+| End / Home | 2.37 / 1.62 ms |
+| PageDown / PageUp | 1.70 / 1.64 ms |
+| Search open | 0.96 ms |
+| Search typing per character | avg 1.09 ms, max 2.14 ms (6 chars 6.52 ms total) |
+| Search clear (`Esc`) | 27.55 ms |
+| Visual open / per-step `j` | 1.24 / 1.43 ms avg |
+| Visual cancel (`Esc`) | 26.27 ms |
+| Move-picker open / navigation | 4.43 / 1.15 ms avg |
+| Move-picker close (`Esc`) | 28.43 ms |
+| Resource-monitor open / close | 3.90 / 4.04 ms |
+
+Lone `Esc` measurements consistently add ~26–29 ms (search clear, visual
+cancel, move-picker close), whereas ordinary keys are ~1–3 ms. This is
+consistent with terminal escape-sequence disambiguation timeout in the input
+layer rather than core state work; the underlying terminal library is outside
+this Blood package. This is recorded as a user-visible interaction finding and
+an investigation item, not fabricated core work.
+
+### Data processing, selection and scale (Blood release benchmarks)
+
+`tests/bench/performance_audit_bench_tests.blood` — tab scale at 20 windows
+(mixed workload; times in µs except burst totals):
+
+| Tabs | rows | rebuild | fuzzy | filter | sort Name | sort Recent | ws rebuild | snapshot initial | snapshot reapply | event | burst event |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 100 | 67 | 16 | 41 | 2 | 39 | 28 | 4 | 161 | 141 | 82 | 78 (64-event burst 5.0 ms) |
+| 500 | 389 | 107 | 238 | 8 | 257 | 160 | 10 | 909 | 937 | 432 | 377 (24.2 ms) |
+| 1000 | 617 | 169 | 448 | 13 | 497 | 361 | 15 | 1898 | 3844 | 859 | 965 (61.8 ms) |
+| 5000 | 3814 | 1033 | 2150 | 76 | 5172 | 2045 | 68 | 7259 | 80159 | 5136 | 5259 (32 events, 168.3 ms) |
+| 10000 | 7706 | 2951 | 4521 | 175 | 13248 | 7834 | 182 | 18283 | 328765 | 10641 | 11896 (16 events, 190.3 ms) |
+
+All sort modes at 5000 / 10000 tabs (µs): Manual 945 / 2153, Name A-Z 5172 /
+13248, Name Z-A 4949 / 12780, Domain 4242 / 11288, Recent 2045 / 7834, Oldest
+1745 / 5476, Pinned 1173 / 2761, Active 1867 / 2571. The snapshot reapply
+column includes the harness `tabs.clone()` in each iteration (matching the
+existing snapshot benchmark); the initial-snapshot column is measured from an
+empty state. The gap between initial and reapply is the key evidence for the
+replacement-inference hotspot.
+
+Selection and visual-range behavior:
+
+| Tabs | visual step | visual draw (1000 selected) | full-list visual draw | prune 256 marks | effective 256 | remove 128 |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1000 | 2 µs | 447 µs | 374 µs | 441 µs | 149 µs | 134 µs |
+| 5000 | 2 µs | 363 µs | 1170 µs | 3859 µs | 155 µs | 123 µs |
+| 10000 | 3 µs | 365 µs | 2109 µs | 7429 µs | 164 µs | 145 µs |
+
+Window-count scaling at 5000 tabs (µs):
+
+| Windows | rows | rebuild | fuzzy | ws rebuild | move open | move refresh | event |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 3427 | 361 | 2237 | 72 | 78 | 44 | 3440 |
+| 5 | 2734 | 1027 | 1968 | 70 | 69 | 41 | 4631 |
+| 20 | 3934 | 1108 | 2131 | 136 | 3 | 3 | 5515 |
+| 100 | 6431 | 989 | 1996 | 123 | 15 | 15 | 7866 |
+
+Move-picker open/refresh variance is explained by stable-ID linear lookup: with
+manual window grouping the selected slot maps to tab index ~10 for 20 windows
+(fast lookup, 3 µs) versus index ~2500 for 1/5 windows (slow lookup, 69–78 µs);
+100 windows also adds target construction. This is evidence for the linear
+stable-ID index issue, not a window-metadata rebuild.
+
+Workload shapes at 5000 tabs / 20 windows (µs):
+
+| Shape | rows | fuzzy | filter | sort Name | sort Recent | draw |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| mixed | 3721 | 1853 | 72 | 4240 | 2304 | 257 |
+| short titles | 2276 | 901 | 39 | 1246 | 2337 | 207 |
+| long titles/URLs | 5787 | 4420 | 57 | 3539 | 1790 | 478 |
+| repeated domains | 4023 | 1561 | 210 | 3255 | 2387 | 325 |
+| pinned-heavy | 4065 | 2328 | 494 | 6679 | 2287 | 334 |
+| discarded-heavy | 3867 | 2433 | 84 | 4383 | 2629 | 324 |
+
+Long titles/URLs increase row construction and fuzzy search substantially;
+pinned-heavy increases the already-broad `is:pinned domain:github.com` match
+work. Repeated domains do not slow fuzzy search relative to mixed, while short
+titles are much cheaper.
+
+### Rendering and view-switch measurements (Blood release benchmarks)
+
+`tests/bench/performance_audit_bench_tests.blood` full `TestApp` draw
+(120×40; µs):
+
+| Tabs | initial | steady | nav + draw | jump + draw | page + draw | search | visual | window | move picker | resource | resize | narrow |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 100 | 697 | 263 | 273 | 451 | 278 | 296 | 247 | 205 | 339 | 75 | 72 | 53 |
+| 1000 | 380 | 213 | 303 | 289 | 250 | 203 | 237 | 176 | 294 | 104 | 98 | 53 |
+| 5000 | 733 | 206 | 262 | 296 | 310 | 256 | 255 | 215 | 344 | 88 | 95 | 110 |
+| 10000 | 607 | 241 | 267 | 421 | 273 | 224 | 256 | 260 | 367 | 81 | 77 | 157 |
+
+Rendering is effectively flat across tab scale because only the viewport slice
+is drawn; normal per-frame draw is ~0.2–0.3 ms in the synthetic harness. The
+visual-selection full-list draw hotspot (above) is the notable exception.
+
+Resource monitor aggregation/rendering (µs):
+
+| Processes | sort PID | sort Memory | sort CPU | apply snapshot | resource draw |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 16 | 0 | 0 | 0 | 0 | 50 |
+| 64 | 0 | 3 | 3 | 1 | 70 |
+| 256 | 1 | 18 | 15 | 4 | 70 |
+| 1024 | 9 | 91 | 104 | 48 | 73 |
+
+Real Chromium test host had 11 processes; metrics aggregation is microseconds
+at realistic scale. Broad resource-monitor optimization is not justified by
+these measurements.
+
+### Protocol serialization and real TUI IPC audit
+
+Blood protocol serialization (`performance_audit_bench_tests.blood`):
+
+| Tabs | snapshot frame bytes | encode | decode | event encode* | event decode |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 100 | 35,745 | 61 µs | 249 µs | 1.9 µs | 3.2 µs |
+| 1000 | 360,764 | 588 µs | 2833 µs | 19.1 µs | 3.7 µs |
+| 5000 | 1,820,720 | 3587 µs | 13,903 µs | 51.2 µs | 3.8 µs |
+| 10000 | 3,646,915 | 8762 µs | 30,439 µs | 99.4 µs | 3.9 µs |
+
+\*Event encode includes harness cloning of the tab/envelope per iteration.
+Snapshot encode/decode is a substantial part of large reconnect/snapshot work.
+
+`tests/integration/performance_ipc_audit.py` (real built TUI, fake bridge):
+
+| Measurement | Result |
+| --- | ---: |
+| Snapshot ingest 100 / 1000 / 5000 / 10000 tabs | 2.24 / 4.77 / 18.42 / 37.96 ms |
+| RSS after snapshot 100 / 1000 / 5000 / 10000 tabs | 4.38 / 5.43 / 13.06 / 25.68 MB |
+| 5000-tab tab-updated event delivery | avg 4.04 ms, p95 5.52 ms, max 5.61 ms |
+| 5000-tab 101-event burst | 335.29 ms total, 3.32 ms/event |
+| Activation round trip (5000 tabs, outbound / total) | 0.27 / 4.24 ms avg |
+| Delayed response (200 ms): pending navigation / confirm after response / total | 0.75 / 14.22 / 215.59 ms |
+| Same-browser reconnect + 1000-tab snapshot | avg 7.38 ms (min 6.42, max 8.73) |
+| Idle connected bridge (5 s) | 0.20% CPU, RSS 30.12 MB (includes 1000-tab state), 0 idle output |
+| Bridge-mode shutdown | 8.21 ms |
+
+Memory scaling is measured in one re-used TUI process with successive snapshot
+scales; values include allocator high-water/retained behavior but show clear
+per-tab growth beyond the ~4 MB empty process footprint.
+
+### Stress and soak observations
+
+- Blood deterministic churn stress (`performance audit stress ...`, 1000 tabs /
+  20 windows): 80 create+close events 60.3 ms; 100 activations 75.9 ms; 100
+  pin/unpin 80.5 ms; 40 external moves 32.4 ms; 100 discard/wake 85.7 ms; 100
+  tab-updated burst 82.9 ms; 65 search rebuilds 8.4 ms; 64 sort cycles 22.8 ms;
+  full-list visual select/cancel 12 µs; 50 picker open/close 192 µs; 50
+  resource toggles 48 µs; 5 reconnect+snapshot cycles 20.6 ms. All cache and
+  selection invariants remained valid; no stale window/display rows.
+- Real PTY 10 s idle: zero PTY output bytes, CPU at Linux tick noise (0.1–0.2%
+  of one core), RSS flat at ~4.25 MB, threads/fds unchanged.
+- Real PTY stress (2.71 s interactive sequence): RSS +0.05 MB, fds 9→9,
+  threads 3→3, post-stress key response 0.95 ms; no selection/visual/overlay
+  state leakage, and the process remained responsive. No long-duration
+  multi-hour soak was run; the measured window is 10 s idle + 2.7 s churn.
+- Real TUI fake-bridge reconnect/idle/burst runs preserved connection state,
+  delivered all burst events in order, kept pending UI navigation responsive
+  during a delayed response, and left no pending operations at shutdown.
+- No duplicate dispatches, stale caches, queue growth, timer/thread leaks or
+  delayed input handling were observed in these stress runs. Correctness race
+  coverage remains in the deterministic unit/integration suites.
+
+### Identified bottlenecks (evidence-ranked)
+
+1. **Quadratic snapshot re-application** — `core/events.blood`
+   `infer_snapshot_replacements` calls `tab_id_in_list` per old tab (O(n²)
+   string scans) even when IDs are unchanged. Evidence: initial vs reapply
+   snapshot 7.3→80.2 ms at 5000 tabs and 18.3→328.8 ms at 10000 tabs; IPC
+   snapshot reapply/reconnect path. Impact: seconds-class stalls can appear as
+   tab counts grow on frequent snapshots or same-browser reconnect. Proposed:
+   build an ID set/map once and only check missing IDs; preserve replacement
+   alias/deferred-discard semantics. Risk: discard-ID replacement and
+   out-of-order reconciliation; validate reconciliation/selection/stabilization
+   tests plus snapshot audit benchmarks.
+2. **Full row/cache rebuild and string churn on every tab event** —
+   `core/events.blood` event branches + `core/state.blood` `refresh_rows`,
+   `build_row`, `rebuild_visible`, `rebuild_window_view`, `sync_selection`.
+   `refresh_rows` scans all tabs/windows (`window_order.contains` and nested
+   rank lookup = O(tabs×windows)) and re-lowercases/clones title, URL, domain,
+   window labels for every tab; every `TabUpdated`/`TabPinned`/`TabDiscarded`/
+   `TabActivated`/`TabMoved`/`TabClosed` triggers full row + visible + window
+   rebuild. Evidence: rows 3.8 ms at 5000, 7.7 ms at 10000; rows 3.4→6.4 ms as
+   windows 1→100; single event 5.1 ms at 5000 and 10.6 ms at 10000; IPC
+   5000-tab event avg 4.04 ms; 100-event burst 335 ms. Impact: every browser
+   event and event burst is expensive at scale. Proposed: cached id→index +
+   rank maps, incremental row updates for non-structural fields, reuse
+   unchanged rows/labels, incremental window counts/display rows. Risk: row
+   caches, search lowercase fields, event ordering, window headers and
+   replacement/close reconciliation; validate event/snapshot/reconciliation/
+   selection tests + audit data/window/stress and IPC event benchmarks.
+3. **Sorting and search rebuild entire list with expensive comparators** —
+   `core/state.blood` `rebuild_visible`, `compare_sort_indices`,
+   `compare_lower_bytes`; `core/search.blood` `parse_search`,
+   `field_match_quality`, `best_field_score`, `score_tab_text`. Empty-query
+   rebuild still sorts; Manual sort goes through sort_by; every keystroke
+   reparses query, lowercases browser text, scans all tabs and scores multiple
+   fields with substring loops, then sorts hits. Evidence: at 5000/10000 tabs
+   fuzzy 2.15/4.52 ms (long titles 4.42/6.15 ms at 5000 in repeated runs);
+   Name/Domain sorts 4.2–5.2/11.3–16.4 ms; Manual 0.9–1.3/2.2–5.1 ms; Recent
+   2.0–2.8/4.8–7.8 ms. Impact: sort cycling and fast typing/search filtering
+   become visibly laggy at 5k–10k tabs, especially long fields. Proposed:
+   avoid unnecessary Manual/no-op sorting, precompute compact sort keys/order
+   where semantics allow, cheap filter conjunction before fuzzy scoring, cache
+   browser text/parsed query, reduce string allocations in hot loops. Risk:
+   exact tiers/weights/ties/missing/pinned/chronological semantics; validate
+   extensive search/sort/window tests + audit fuzzy/sort/shape/protocol
+   benchmarks.
+4. **Stable-ID lookup is linear and selection cleanup is O(k×n)** —
+   `core/selection.blood` `find_tab_index` (used by `prune_marked`,
+   `selected_tab_id`, move/selection paths), `core/move.blood`
+   `selection_ids_physical_order`, `open_move_overlay`, `refresh_move_targets`.
+   Evidence: prune 256 marks 3.86 ms at 5000 and 7.43 ms at 10000; prune 64
+   marks 0.86/2.1 ms; move-picker open/refresh 69–78 µs when selected tab is
+   at index ~2500 vs 3 µs at index ~10. Impact: large marks, bulk actions,
+   move picker refresh, window changes with selections. Proposed: maintain
+   cached id→index map or build one index pass per operation; update on tab
+   add/close/move/replacement; use it for selection/move/alias paths. Risk:
+   alias remapping, deferred closures and mutation invalidation; validate all
+   selection/reconciliation/move tests + audit selection/stress + IPC.
+5. **Visual/mark membership checks scan selection vectors per visible row** —
+   `ui/app.blood` `draw_tab_row` calls `is_visual_tab`/`is_marked_tab` which
+   call `Vec.contains`; draw is O(viewport×selection size). Evidence:
+   full-list visual draw 1.17 ms at 5000 and 2.11 ms at 10000 vs normal ~0.21–
+   0.24 ms; 1000-selected draw ~0.36–0.45 ms. Impact: large visual ranges make
+   every frame/movement noticeably heavier. Proposed: id set/map or per-row
+   membership bits/flags updated on selection changes. Risk: visual vs
+   independent Space mark precedence, range extension/cancel lifecycle;
+   validate visual/selection tests + audit selection/render + PTY.
+6. **Large snapshot protocol serialization cost** — `protocol/protocol.blood`
+   JSON encode/decode and `core/events.blood` decode/apply path. Evidence:
+   10000-tab snapshot frame 3.65 MB, encode 8.8–10.7 ms, decode 30.4–33.1 ms;
+   real fake-bridge ingest 37.96 ms at 10000 tabs (frame build excluded from
+   timing). Impact: reconnect/initial full snapshot wall time and memory
+   copies; protocol v1 compatibility constrains wire format. Proposed: profile
+   decode allocations/copies and avoid duplicate envelope/tab copies; consider
+   lighter internal representation only if protocol-compatible and measured.
+   Risk: protocol validation/schema compatibility; validate protocol tests,
+   protocol compat smoke, IPC audit and real Chromium reconnect suites.
+7. **Memory footprint grows materially with cached tab rows and live state** —
+   fake-bridge TUI RSS after snapshots: 4.38 MB (100), 5.43 MB (1000), 13.06 MB
+   (5000), 25.68 MB (10000); ~2.1 KB/tab above empty footprint. TabRow caches
+   multiple cloned/lowercased strings per tab and snapshot reapply/pending
+   allocations can retain allocator high-water. Impact: large tab counts have
+   higher than ideal resident memory; actual Chromium process-tree RSS is much
+   larger, so this is secondary to browser footprint. Proposed: audit string
+   ownership/lazy lower/URL/window caches, reduce duplicate protocol/state
+   copies, measure RSS after a clean fresh session per scale. Risk: search/sort
+   cached field semantics; validate 5000/10000 audit memory + full tests.
+8. **Mock shutdown wait and idle ticker** — `adapters/mock/runtime.blood`
+   `MOCK_WORKER_WAIT_NS = 50 ms` and 200 ms tick. Evidence: mock shutdown
+   33.8–49.9 ms vs Chromium-bridge 5.7–8.2 ms; idle mock CPU tick noise
+   0.1–0.2% over 10 s. Impact: mock mode quit latency and tiny idle wakeups;
+   real Chromium mode not shown to have this 50 ms wait. Proposed: interruptible
+   worker shutdown (finite short wait or wake/close channel) and reduce
+   unnecessary ticks; risk: worker-loop join races; validate mock/host lifecycle
+   and real Chromium shutdown.
+9. **Lone-Esc input latency** — PTY measurements show ~26–29 ms for lone Esc
+   actions vs ~1–3 ms ordinary keys. This is terminal escape-disambiguation
+   latency in the terminal input path, not core state computation; it affects
+   perceived search-clear, visual-cancel and picker-cancel responsiveness.
+   Proposed: investigate whether the Blood terminal layer exposes/configures
+   an escape timeout or mode; if not configurable, document and defer rather
+   than hack core input. Risk: arrow/alt-key parsing regressions; validate PTY
+   key tests across terminals.
+10. **Resource monitor realistic path is already cheap** — 16–64 processes sort
+    / apply / draw are tens of microseconds (0.07 ms draw); even 1024
+    processes sort is ~0.1 ms. No broad optimization proposed for M9.2–M9.5;
+    keep formatting out of per-row loops if touched incidentally.
+
+### Prioritized M9.2–M9.5 optimization plan
+
+Ranked by user-visible responsiveness and idle footprint, with evidence and
+validation for each milestone:
+
+1. **M9.2 (highest) — Snapshot/event reconciliation and row-cache pipeline.**
+   Fix quadratic snapshot replacement inference; add cached id→index/window-rank
+   mappings; make non-structural events update rows/counts incrementally and
+   avoid unnecessary per-event full visible/window rebuilds and string churn.
+   Evidence: bottlenecks 1–2. Expected impact: event latency 5–11 ms → targeted
+   low-millisecond/sub-ms at 5k–10k; snapshot reapply near linear instead of
+   80/329 ms; burst stall reduction. Complexity: high; regression risk: high
+   (replacement aliases, event ordering, header cache consistency). Validate:
+   audit data/window/stress benchmarks, reconciliation/stabilization/unit
+   suites, IPC snapshot/event/burst, real Chromium integration.
+2. **M9.3 — Stable-ID index and selection/visual membership.**
+   Add/maintain O(1) tab-id lookup and use it for selection prune/removal,
+   move-picker open/refresh and bulk physical ordering; replace per-row vector
+   membership scans in draw with set/bitset/row flags. Evidence: bottlenecks
+   4–5. Expected impact: prune 256 marks 3.9–7.4 ms → substantially lower;
+   move-picker refresh independent of tab position; full visual draw at 5k/10k
+   approaches ordinary draw. Complexity: medium/high; regression risk: high
+   (stable-ID lifecycle, visual/Space distinction, move sequence ordering).
+   Validate: selection/reconciliation/move/visual tests, audit selection/stress,
+   PTY picker, real Chromium move suites.
+3. **M9.4 — Search/filter/sort hot-path allocation reduction.**
+   Avoid sorting Manual/unchanged lists, precompute/cache sort keys or ordering
+   where semantics permit, evaluate cheap filters before fuzzy scoring, reuse
+   parsed query/browser lowercase text and reduce allocations in
+   `field_match_quality`/comparators. Evidence: bottlenecks 3. Expected impact:
+   large-tab typing and sort cycling responsiveness; preserve exact match
+   tiers, deterministic ties, pinned/chronological/pinned-mode behavior.
+   Complexity: medium; regression risk: medium/high (search scoring semantics).
+   Validate: search/sort/window/selection tests, audit fuzzy/sort/shape/render,
+   real Chromium search/sort PTYs.
+4. **M9.5 — Lifecycle, protocol/memory and remaining polish.**
+   Reduce mock worker shutdown wait/idle wakes; profile snapshot JSON
+   decode/string ownership and cached-row memory; investigate lone-Esc terminal
+   timeout configurability; keep resource monitor optimization opportunistic
+   only if measured. Evidence: bottlenecks 6–9. Expected impact: faster mock
+   quit, lower per-tab RSS and reconnect overhead; document any terminal-layer
+   limitation honestly. Complexity: medium; regression risk: medium (protocol
+   v1/schema, worker shutdown races, cache semantics). Validate: lifecycle/soak
+   and IPC audits, protocol compatibility/native host/mock PTY, real Chromium
+   lifecycle/reconnect/metrics suites.
+
+Deferred: risky protocol/framing changes, multi-browser architecture work, and
+any per-tab resource metric invention. Before/after figures for every M9.2+
+change must use the reproducible audit commands above and preserve these M9.1
+baseline numbers.
+
+### Measurement limitations
+
+- Shared host load and CPU frequency scaling caused run-to-run variance; single
+  runs are not claims of exact precision. Repeat benchmarks for before/after.
+- No root cache-drop was available, so startup "coldish" is not a truly cold
+  disk/page-cache measurement.
+- Interactive binary measurements use `blood build` (default profile) while
+  data/render benchmarks use `blood test --release`; do not mix the two.
+- Fake-bridge IPC measurements exercise the real TUI socket/worker/protocol path
+  but not Chromium extension scheduling, IPC, or browser latency. Real Chromium
+  PTY/adapter suites are correctness/integration checks, not this timing
+  baseline.
+- RSS is VmRSS (not PSS), sampled at discrete points; repeated snapshot scales
+  share one process and allocator high-water. No heap profiler attribution was
+  used; complexity findings are supported by controlled scale measurements and
+  code inspection.
+- PTY input latency includes terminal output parsing in the Python harness and
+  terminal escape disambiguation; it is end-to-end perceived latency rather
+  than isolated core handler time.
+- Stress/soak duration is bounded (10 s idle + 2.7 s interactive churn + 5 s
+  burst/reconnect runs), not a multi-hour leak soak; correctness races remain
+  covered by deterministic unit/integration tests.
+
 ## Scope notes
 
 - This baseline covers startup, idle resource usage, input-to-render latency,

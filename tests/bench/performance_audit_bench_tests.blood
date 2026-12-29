@@ -1,0 +1,850 @@
+namespace bloodytabs
+
+@derive(Copy, Eq)
+enum AuditShape {
+    Mixed,
+    ShortTitles,
+    LongTitles,
+    RepeatedDomains,
+    PinnedHeavy,
+    DiscardedHeavy,
+}
+
+priv fn audit_audit_tab(index: u64, windows: u64, shape: AuditShape) -> Tab {
+    let id = "audit-tab-"
+    std.text.push_u64(mut id, index)
+    let window_index = index % windows
+    let window = "window-"
+    std.text.push_u64(mut window, window_index + 1u64)
+    let title = ""
+    let domain = ""
+    let url = ""
+    match shape {
+        .ShortTitles => {
+            title.push("T")
+            std.text.push_u64(mut title, index)
+            domain.push("a.co")
+            url.push("https://a.co/")
+            std.text.push_u64(mut url, index)
+        }
+        .LongTitles => {
+            title.push("Long performance audit tab title with descriptive words ")
+            for _ in 0..3u64 {
+                title.push("extended context segment ")
+            }
+            std.text.push_u64(mut title, index)
+            domain.push("performance-audit-subdomain.example.com")
+            url.push("https://performance-audit-subdomain.example.com/")
+            for _ in 0..4u64 {
+                url.push("very/long/path/segment/")
+            }
+            url.push("resource-")
+            std.text.push_u64(mut url, index)
+            url.push("?query=value&another=parameter&third=details")
+        }
+        .RepeatedDomains => {
+            title.push("Repeated Domain Tab ")
+            std.text.push_u64(mut title, index)
+            domain.push("github.com")
+            url.push("https://github.com/anomalyco/blood/pull/")
+            std.text.push_u64(mut url, index)
+        }
+        _ => {
+            match index % 4u64 {
+                0u64 => title.push("GitHub Pull Requests")
+                1u64 => title.push("Rust Standard Library Collections")
+                2u64 => title.push("News and Discussion Thread")
+                _ => title.push("Documentation Reference Page")
+            }
+            title.push(" ")
+            std.text.push_u64(mut title, index)
+            match index % 5u64 {
+                0u64 => domain.push("github.com")
+                1u64 => domain.push("docs.rust-lang.org")
+                2u64 => domain.push("news.ycombinator.com")
+                3u64 => domain.push("performance.example.org")
+                _ => domain.push("developer.mozilla.org")
+            }
+            url.push("https://")
+            url.push(domain)
+            url.push("/resource/")
+            std.text.push_u64(mut url, index)
+            url.push("?tab=details")
+        }
+    }
+    let pinned = match shape {
+        .PinnedHeavy => index % 20u64 != 0u64
+        _ => index % 11u64 == 0u64
+    }
+    let discarded = match shape {
+        .DiscardedHeavy => index % 20u64 != 0u64
+        _ => index % 13u64 == 0u64
+    }
+    let timestamp: Option<u64> = if index % 13u64 == 0u64 {
+        .None
+    } else {
+        .Some(1_700_000_000_000u64 + index * 1000u64)
+    }
+    Tab {
+        id
+        browser_id: MOCK_BROWSER_ID
+        window_id: window
+        index: .Some(index / windows)
+        title: .Some(title)
+        url: .Some(url)
+        domain: .Some(domain)
+        active: .Some(index == 0u64)
+        pinned: .Some(pinned)
+        discarded: .Some(discarded)
+        audible: .Some(false)
+        loading: .Some(false)
+        last_accessed_ms: timestamp
+    }
+}
+
+priv fn audit_state(count: u64, windows: u64, shape: AuditShape) -> AppState {
+    let tabs: Vec<Tab> = Vec.with_capacity<Tab>(count)
+    for i in 0..count {
+        tabs.push(audit_audit_tab(i, windows, shape))
+    }
+    let state = AppState.new()
+    state.connected = true
+    state.connection_label = "connected"
+    state.browser_id = MOCK_BROWSER_ID
+    state.browser_label = MOCK_BROWSER_NAME
+    state.adapter_label = MOCK_ADAPTER_NAME
+    state.capabilities = .Some(Capabilities.full())
+    state.tabs = tabs
+    refresh_rows(mut state)
+    rebuild_visible(mut state)
+    state
+}
+
+priv fn audit_assert_cache_consistency(state: AppState) {
+    assert state.rows.len() == state.tabs.len()
+    assert state.visible.len() <= state.tabs.len()
+    assert state.window_tab_counts.len() == state.window_order.len()
+    assert state.window_pinned_counts.len() == state.window_order.len()
+    assert state.display_rows.len() == state.visible.len() + state.window_sections.len()
+}
+
+priv fn audit_measure_rows(mut state: AppState, iterations: u64) -> u64 needs { std.sys.Clock } {
+    let t0 = std.sys.Clock.now()
+    for _ in 0..iterations {
+        refresh_rows(mut state)
+    }
+    (std.sys.Clock.now() - t0) / iterations
+}
+
+priv fn audit_measure_rebuild(mut state: AppState, iterations: u64) -> u64 needs { std.sys.Clock } {
+    let t0 = std.sys.Clock.now()
+    for _ in 0..iterations {
+        rebuild_visible(mut state)
+    }
+    (std.sys.Clock.now() - t0) / iterations
+}
+
+priv fn audit_measure_sort(
+    mut state: AppState,
+    mode: SortMode,
+    iterations: u64,
+) -> u64 needs { std.sys.Clock } {
+    let _ = set_sort(mut state, mode)
+    let t0 = std.sys.Clock.now()
+    for _ in 0..iterations {
+        set_sort(mut state, mode)
+    }
+    (std.sys.Clock.now() - t0) / iterations
+}
+
+priv fn audit_measure_window_sections(mut state: AppState, iterations: u64) -> u64 needs { std.sys.Clock } {
+    let t0 = std.sys.Clock.now()
+    for _ in 0..iterations {
+        rebuild_window_view(mut state)
+    }
+    (std.sys.Clock.now() - t0) / iterations
+}
+
+priv fn audit_measure_move_refresh(mut state: AppState, iterations: u64) -> u64 needs { std.sys.Clock } {
+    let _ = open_move_overlay(mut state)
+    assert state.move_open
+    let t0 = std.sys.Clock.now()
+    for _ in 0..iterations {
+        refresh_move_targets(mut state)
+    }
+    let elapsed = std.sys.Clock.now() - t0
+    close_move_overlay(mut state)
+    elapsed / iterations
+}
+
+priv fn audit_metrics(process_count: u64, timestamp_ms: u64) -> ResourceMetrics {
+    let processes: Vec<ProcessMetrics> = Vec.with_capacity<ProcessMetrics>(process_count)
+    for i in 0..process_count {
+        let pid = 10_000u64 + i * 7u64
+        let process_type = if i % 3u64 == 0u64 {
+            "renderer"
+        } else if i % 3u64 == 1u64 {
+            "gpu"
+        } else {
+            "utility"
+        }
+        let memory: Option<MetricSample> = if i % 17u64 == 0u64 {
+            .None
+        } else {
+            .Some(MetricSample {
+                value: 40u64 * 1024u64 * 1024u64 + i * 512u64 * 1024u64
+                unit: .Bytes
+                scope: .Process
+                timestamp_ms
+                estimated: false
+                shared: true
+            })
+        }
+        let cpu: Option<MetricSample> = if i % 19u64 == 0u64 {
+            .None
+        } else {
+            .Some(MetricSample {
+                value: (i % 100u64) * 10u64
+                unit: .Permille
+                scope: .Process
+                timestamp_ms
+                estimated: false
+                shared: true
+            })
+        }
+        processes.push(ProcessMetrics {
+            pid
+            process_type: process_type.clone()
+            memory
+            cpu
+        })
+    }
+    ResourceMetrics {
+        timestamp_ms
+        browser_memory: .Some(MetricSample {
+            value: 1_500u64 * 1024u64 * 1024u64 + process_count * 1024u64 * 1024u64
+            unit: .Bytes
+            scope: .Browser
+            timestamp_ms
+            estimated: true
+            shared: true
+        })
+        browser_cpu: .Some(MetricSample {
+            value: 120u64
+            unit: .Permille
+            scope: .Browser
+            timestamp_ms
+            estimated: false
+            shared: true
+        })
+        process_count: .Some(process_count)
+        processes
+    }
+}
+
+priv fn audit_metrics_state(process_count: u64) -> AppState {
+    let timestamp = 1_700_000_000_000u64
+    let state = AppState.new()
+    state.connected = true
+    state.connection_label = "connected"
+    state.browser_id = MOCK_BROWSER_ID
+    state.browser_label = MOCK_BROWSER_NAME
+    state.adapter_label = MOCK_ADAPTER_NAME
+    state.capabilities = .Some(Capabilities.full())
+    state.now_ms = timestamp
+    state.metrics = .Some(audit_metrics(process_count, timestamp))
+    state.process_sort = .Memory
+    rebuild_process_order(mut state)
+    state.resource_view = true
+    state
+}
+
+priv fn audit_push(mut output: str, label: str, value: u64) {
+    output.push(" ")
+    output.push(label)
+    output.push("=")
+    std.text.push_u64(mut output, value)
+}
+
+@tag("bench")
+test "performance audit data processing across tab scales" {
+    provide { std.sys.Clock.Live, std.sys.SystemStdio } {
+        let sizes = [100u64, 500u64, 1000u64, 5000u64, 10000u64]
+        for n in sizes {
+            let state = audit_state(n, 20u64, .Mixed)
+            audit_assert_cache_consistency(state)
+            let iter = if n >= 10000u64 { 2u64 } else if n >= 5000u64 { 3u64 } else { 5u64 }
+            let row_ns = audit_measure_rows(mut state, iter)
+            state.query = ""
+            state.sort = .Manual
+            let rebuild_ns = audit_measure_rebuild(mut state, iter)
+
+            state.query = "ghpr"
+            rebuild_visible(mut state)
+            let fuzzy_hits = state.visible.len()
+            let fuzzy_ns = audit_measure_rebuild(mut state, iter)
+
+            state.query = "is:pinned domain:github.com"
+            rebuild_visible(mut state)
+            let filter_hits = state.visible.len()
+            let filter_ns = audit_measure_rebuild(mut state, iter)
+
+            state.query = ""
+            rebuild_visible(mut state)
+            let sort_iter = if n >= 10000u64 { 1u64 } else if n >= 5000u64 { 2u64 } else { 3u64 }
+            let sort_manual_ns = audit_measure_sort(mut state, .Manual, sort_iter)
+            let sort_name_asc_ns = audit_measure_sort(mut state, .NameAsc, sort_iter)
+            let sort_name_desc_ns = audit_measure_sort(mut state, .NameDesc, sort_iter)
+            let sort_domain_ns = audit_measure_sort(mut state, .Domain, sort_iter)
+            let sort_recent_ns = audit_measure_sort(mut state, .Recent, sort_iter)
+            let sort_oldest_ns = audit_measure_sort(mut state, .Oldest, sort_iter)
+            let sort_pinned_ns = audit_measure_sort(mut state, .Pinned, sort_iter)
+            let sort_active_ns = audit_measure_sort(mut state, .Active, sort_iter)
+            let _ = set_sort(mut state, .Manual)
+            audit_assert_cache_consistency(state)
+
+            let ws_ns = audit_measure_window_sections(mut state, iter)
+
+            state.marked.clear()
+            for i in 0..64u64 {
+                let idx = (i * (n / 64u64)) % n
+                state.marked.push(state.tabs[idx].id.clone())
+            }
+            let prune_ns = 0u64
+            let prune_iter = if n >= 10000u64 { 2u64 } else { 3u64 }
+            for _ in 0..prune_iter {
+                let t0 = std.sys.Clock.now()
+                prune_marked(mut state)
+                prune_ns += std.sys.Clock.now() - t0
+            }
+            let prune_avg = prune_ns / prune_iter
+            state.marked.clear()
+
+            let mid_slot = state.visible.len() / 2u64
+            let mid_tab = state.visible[mid_slot]
+            let _ = select_row(mut state, mid_tab)
+            let move_refresh_ns = audit_measure_move_refresh(mut state, iter)
+
+            let burst_count = if n >= 10000u64 { 16u64 } else if n >= 5000u64 { 32u64 } else { 64u64 }
+            let event_state = audit_state(n, 20u64, .Mixed)
+            let event_tab = event_state.tabs[n / 2u64].clone()
+            let event_iter = if n >= 10000u64 { 4u64 } else if n >= 5000u64 { 8u64 } else { 16u64 }
+            let e0 = std.sys.Clock.now()
+            for _ in 0..event_iter {
+                let _ = apply_envelope(mut event_state, Envelope {
+                    version: PROTOCOL_VERSION
+                    payload: .TabUpdated { tab: event_tab.clone() }
+                })
+            }
+            let event_ns = (std.sys.Clock.now() - e0) / event_iter
+            let b0 = std.sys.Clock.now()
+            for j in 0..burst_count {
+                let idx = (j * 7u64) % n
+                let tab = event_state.tabs[idx].clone()
+                let _ = apply_envelope(mut event_state, Envelope {
+                    version: PROTOCOL_VERSION
+                    payload: .TabUpdated { tab }
+                })
+            }
+            let burst_ns = std.sys.Clock.now() - b0
+            audit_assert_cache_consistency(event_state)
+
+            let snap_state = audit_state(n, 20u64, .Mixed)
+            let snap_source = snap_state.tabs.clone()
+            let snap_iter = if n >= 10000u64 { 1u64 } else if n >= 5000u64 { 2u64 } else { 3u64 }
+            let initial_state = AppState.new()
+            initial_state.connected = true
+            initial_state.browser_id = MOCK_BROWSER_ID
+            initial_state.browser_label = MOCK_BROWSER_NAME
+            initial_state.adapter_label = MOCK_ADAPTER_NAME
+            initial_state.capabilities = .Some(Capabilities.full())
+            let is0 = std.sys.Clock.now()
+            let _ = apply_envelope(mut initial_state, Envelope {
+                version: PROTOCOL_VERSION
+                payload: .TabSnapshot { tabs: snap_source.clone() }
+            })
+            let initial_snapshot_ns = std.sys.Clock.now() - is0
+            audit_assert_cache_consistency(initial_state)
+            let s0 = std.sys.Clock.now()
+            for _ in 0..snap_iter {
+                let _ = apply_envelope(mut snap_state, Envelope {
+                    version: PROTOCOL_VERSION
+                    payload: .TabSnapshot { tabs: snap_source.clone() }
+                })
+            }
+            let snapshot_ns = (std.sys.Clock.now() - s0) / snap_iter
+            audit_assert_cache_consistency(snap_state)
+
+            let line = "BENCH audit_data tabs=${n} windows=20"
+            audit_push(mut line, "rows_us", row_ns / 1000u64)
+            audit_push(mut line, "rebuild_us", rebuild_ns / 1000u64)
+            audit_push(mut line, "fuzzy_us", fuzzy_ns / 1000u64)
+            audit_push(mut line, "filter_us", filter_ns / 1000u64)
+            audit_push(mut line, "fuzzy_hits", fuzzy_hits)
+            audit_push(mut line, "filter_hits", filter_hits)
+            audit_push(mut line, "sort_manual_us", sort_manual_ns / 1000u64)
+            audit_push(mut line, "sort_name_asc_us", sort_name_asc_ns / 1000u64)
+            audit_push(mut line, "sort_name_desc_us", sort_name_desc_ns / 1000u64)
+            audit_push(mut line, "sort_domain_us", sort_domain_ns / 1000u64)
+            audit_push(mut line, "sort_recent_us", sort_recent_ns / 1000u64)
+            audit_push(mut line, "sort_oldest_us", sort_oldest_ns / 1000u64)
+            audit_push(mut line, "sort_pinned_us", sort_pinned_ns / 1000u64)
+            audit_push(mut line, "sort_active_us", sort_active_ns / 1000u64)
+            audit_push(mut line, "ws_rebuild_us", ws_ns / 1000u64)
+            audit_push(mut line, "prune64_us", prune_avg / 1000u64)
+            audit_push(mut line, "move_refresh_us", move_refresh_ns / 1000u64)
+            audit_push(mut line, "snapshot_initial_us", initial_snapshot_ns / 1000u64)
+            audit_push(mut line, "snapshot_us", snapshot_ns / 1000u64)
+            audit_push(mut line, "event_us", event_ns / 1000u64)
+            audit_push(mut line, "burst_count", burst_count)
+            audit_push(mut line, "burst_total_us", burst_ns / 1000u64)
+            audit_push(mut line, "burst_event_us", (burst_ns / burst_count) / 1000u64)
+            std.sys.Stdio.eprintln(line)
+            assert fuzzy_hits > 0u64
+            assert filter_hits > 0u64
+            assert state.tabs.len() == n
+        }
+    }
+}
+
+@tag("bench")
+test "performance audit window count scaling" {
+    provide { std.sys.Clock.Live, std.sys.SystemStdio } {
+        let window_counts = [1u64, 5u64, 20u64, 100u64]
+        for windows in window_counts {
+            let state = audit_state(5000u64, windows, .Mixed)
+            assert state.window_order.len() == windows
+            let row_ns = audit_measure_rows(mut state, 3u64)
+            state.query = ""
+            state.sort = .Manual
+            let rebuild_ns = audit_measure_rebuild(mut state, 3u64)
+            state.query = "ghpr"
+            rebuild_visible(mut state)
+            let fuzzy_ns = audit_measure_rebuild(mut state, 3u64)
+            state.query = ""
+            let _ = set_sort(mut state, .Manual)
+            let ws_ns = audit_measure_window_sections(mut state, 3u64)
+            let mid_slot = state.visible.len() / 2u64
+            let mid_tab = state.visible[mid_slot]
+            let _ = select_row(mut state, mid_tab)
+            let open_iter = 40u64
+            let o0 = std.sys.Clock.now()
+            for _ in 0..open_iter {
+                let _ = open_move_overlay(mut state)
+                close_move_overlay(mut state)
+            }
+            let open_ns = (std.sys.Clock.now() - o0) / open_iter
+            let move_refresh_ns = audit_measure_move_refresh(mut state, 3u64)
+
+            let event_state = audit_state(5000u64, windows, .Mixed)
+            let event_tab = event_state.tabs[2500u64].clone()
+            let e0 = std.sys.Clock.now()
+            for _ in 0..6u64 {
+                let _ = apply_envelope(mut event_state, Envelope {
+                    version: PROTOCOL_VERSION
+                    payload: .TabUpdated { tab: event_tab.clone() }
+                })
+            }
+            let event_ns = (std.sys.Clock.now() - e0) / 6u64
+            audit_assert_cache_consistency(event_state)
+            audit_assert_cache_consistency(state)
+
+            let line = "BENCH audit_windows windows=${windows} tabs=5000"
+            audit_push(mut line, "rows_us", row_ns / 1000u64)
+            audit_push(mut line, "rebuild_us", rebuild_ns / 1000u64)
+            audit_push(mut line, "fuzzy_us", fuzzy_ns / 1000u64)
+            audit_push(mut line, "ws_rebuild_us", ws_ns / 1000u64)
+            audit_push(mut line, "move_open_us", open_ns / 1000u64)
+            audit_push(mut line, "move_refresh_us", move_refresh_ns / 1000u64)
+            audit_push(mut line, "event_us", event_ns / 1000u64)
+            std.sys.Stdio.eprintln(line)
+        }
+    }
+}
+
+@tag("bench")
+test "performance audit workload shapes" {
+    provide { std.sys.Clock.Live, std.sys.SystemStdio } {
+        let names = ["mixed", "short_titles", "long_titles", "repeated_domains", "pinned_heavy", "discarded_heavy"]
+        let shapes: [AuditShape] = [.Mixed, .ShortTitles, .LongTitles, .RepeatedDomains, .PinnedHeavy, .DiscardedHeavy]
+        for p in 0..6u64 {
+            let shape = shapes[p]
+            let state = audit_state(5000u64, 20u64, shape)
+            audit_assert_cache_consistency(state)
+            let row_ns = audit_measure_rows(mut state, 3u64)
+            state.query = "ghpr"
+            rebuild_visible(mut state)
+            let fuzzy_ns = audit_measure_rebuild(mut state, 3u64)
+            state.query = "is:pinned domain:github.com"
+            rebuild_visible(mut state)
+            let filter_ns = audit_measure_rebuild(mut state, 3u64)
+            state.query = ""
+            rebuild_visible(mut state)
+            let sort_name_ns = audit_measure_sort(mut state, .NameAsc, 2u64)
+            let sort_recent_ns = audit_measure_sort(mut state, .Recent, 2u64)
+            let _ = set_sort(mut state, .Manual)
+            let app = tui.TestApp.new<Msg>(120u16, 40u16)
+            let _ = app.draw { mut v => draw(mut v, state) }
+            let draw_iter = 15u64
+            let d0 = std.sys.Clock.now()
+            for _ in 0..draw_iter {
+                let _ = app.draw { mut v => draw(mut v, state) }
+            }
+            let draw_ns = (std.sys.Clock.now() - d0) / draw_iter
+
+            let line = "BENCH audit_shape profile=${names[p]} tabs=5000 windows=20"
+            audit_push(mut line, "rows_us", row_ns / 1000u64)
+            audit_push(mut line, "fuzzy_us", fuzzy_ns / 1000u64)
+            audit_push(mut line, "filter_us", filter_ns / 1000u64)
+            audit_push(mut line, "sort_name_us", sort_name_ns / 1000u64)
+            audit_push(mut line, "sort_recent_us", sort_recent_ns / 1000u64)
+            audit_push(mut line, "draw_us", draw_ns / 1000u64)
+            std.sys.Stdio.eprintln(line)
+        }
+    }
+}
+
+@tag("bench")
+test "performance audit large visual selection and reconciliation" {
+    provide { std.sys.Clock.Live, std.sys.SystemStdio } {
+        let sizes = [1000u64, 5000u64, 10000u64]
+        for n in sizes {
+            let state = audit_state(n, 20u64, .Mixed)
+            let _ = move_selection_first(mut state)
+            let _ = start_or_exit_visual(mut state)
+            assert state.visual_active
+            let steps = std.num.min<u64>(n - 1u64, 1000u64)
+            let t0 = std.sys.Clock.now()
+            for _ in 0..steps {
+                let _ = move_selection(mut state, 1i64)
+            }
+            let extend_ns = (std.sys.Clock.now() - t0) / steps
+            assert state.visual_selected.len() == steps + 1u64
+
+            let app = tui.TestApp.new<Msg>(120u16, 40u16)
+            let _ = app.draw { mut v => draw(mut v, state) }
+            let draw_iter = 10u64
+            let d0 = std.sys.Clock.now()
+            for _ in 0..draw_iter {
+                let _ = app.draw { mut v => draw(mut v, state) }
+            }
+            let visual_draw_ns = (std.sys.Clock.now() - d0) / draw_iter
+
+            let _ = move_selection_last(mut state)
+            assert state.visual_selected.len() == state.visible.len()
+            let fd0 = std.sys.Clock.now()
+            for _ in 0..draw_iter {
+                let _ = app.draw { mut v => draw(mut v, state) }
+            }
+            let full_visual_draw_ns = (std.sys.Clock.now() - fd0) / draw_iter
+
+            let _ = cancel_visual_selection(mut state)
+            state.marked.clear()
+            for i in 0..256u64 {
+                let idx = (i * (n / 256u64)) % n
+                state.marked.push(state.tabs[idx].id.clone())
+            }
+            let prune_ns = 0u64
+            for _ in 0..3u64 {
+                let p0 = std.sys.Clock.now()
+                prune_marked(mut state)
+                prune_ns += std.sys.Clock.now() - p0
+            }
+            let prune_us = (prune_ns / 3u64) / 1000u64
+
+            let eff_iter = 5u64
+            let ef0 = std.sys.Clock.now()
+            for _ in 0..eff_iter {
+                let ids = effective_selection_ids(state)
+                assert ids.len() == 256u64
+            }
+            let effective_ns = (std.sys.Clock.now() - ef0) / eff_iter
+
+            let consumed: Vec<str> = Vec.with_capacity<str>(128u64)
+            for i in 0..128u64 {
+                consumed.push(state.marked[i].clone())
+            }
+            let rm0 = std.sys.Clock.now()
+            remove_selection_ids(mut state, consumed)
+            let remove_ns = std.sys.Clock.now() - rm0
+            assert state.marked.len() == 128u64
+
+            let line = "BENCH audit_selection tabs=${n} windows=20"
+            audit_push(mut line, "visual_extend_steps", steps)
+            audit_push(mut line, "visual_extend_us", extend_ns / 1000u64)
+            audit_push(mut line, "visual_draw_us", visual_draw_ns / 1000u64)
+            audit_push(mut line, "full_visual_draw_us", full_visual_draw_ns / 1000u64)
+            audit_push(mut line, "prune256_us", prune_us)
+            audit_push(mut line, "effective256_us", effective_ns / 1000u64)
+            audit_push(mut line, "remove128_us", remove_ns / 1000u64)
+            std.sys.Stdio.eprintln(line)
+        }
+    }
+}
+
+@tag("bench")
+test "performance audit metrics aggregation and resource rendering" {
+    provide { std.sys.Clock.Live, std.sys.SystemStdio } {
+        let counts = [16u64, 64u64, 256u64, 1024u64]
+        let timestamp = 1_700_000_000_000u64
+        for count in counts {
+            let state = audit_metrics_state(count)
+            assert state.process_order.len() == count
+            let iter = if count >= 1024u64 { 4u64 } else { 10u64 }
+            state.process_sort = .Memory
+            let m0 = std.sys.Clock.now()
+            for _ in 0..iter {
+                rebuild_process_order(mut state)
+            }
+            let memory_ns = (std.sys.Clock.now() - m0) / iter
+            state.process_sort = .Cpu
+            let c0 = std.sys.Clock.now()
+            for _ in 0..iter {
+                rebuild_process_order(mut state)
+            }
+            let cpu_ns = (std.sys.Clock.now() - c0) / iter
+            state.process_sort = .Pid
+            let p0 = std.sys.Clock.now()
+            for _ in 0..iter {
+                rebuild_process_order(mut state)
+            }
+            let pid_ns = (std.sys.Clock.now() - p0) / iter
+
+            let snapshot = audit_metrics(count, timestamp)
+            let a0 = std.sys.Clock.now()
+            for _ in 0..iter {
+                let _ = apply_metrics_snapshot(mut state, snapshot.clone())
+            }
+            let apply_ns = (std.sys.Clock.now() - a0) / iter
+
+            state.process_sort = .Memory
+            rebuild_process_order(mut state)
+            let app = tui.TestApp.new<Msg>(120u16, 40u16)
+            let _ = app.draw { mut v => draw(mut v, state) }
+            let draw_iter = 15u64
+            let d0 = std.sys.Clock.now()
+            for _ in 0..draw_iter {
+                let _ = app.draw { mut v => draw(mut v, state) }
+            }
+            let draw_ns = (std.sys.Clock.now() - d0) / draw_iter
+
+            let line = "BENCH audit_metrics processes=${count}"
+            audit_push(mut line, "sort_pid_us", pid_ns / 1000u64)
+            audit_push(mut line, "sort_memory_us", memory_ns / 1000u64)
+            audit_push(mut line, "sort_cpu_us", cpu_ns / 1000u64)
+            audit_push(mut line, "apply_us", apply_ns / 1000u64)
+            audit_push(mut line, "resource_draw_us", draw_ns / 1000u64)
+            std.sys.Stdio.eprintln(line)
+        }
+    }
+}
+
+@tag("bench")
+test "performance audit rendering and input across views" {
+    provide { std.sys.Clock.Live, std.sys.SystemStdio } {
+        let sizes = [100u64, 1000u64, 5000u64, 10000u64]
+        for n in sizes {
+            let state = audit_state(n, 20u64, .Mixed)
+            let mid_slot = state.visible.len() / 2u64
+            let mid_tab = state.visible[mid_slot]
+            let _ = select_row(mut state, mid_tab)
+            let app = tui.TestApp.new<Msg>(120u16, 40u16)
+
+            let i0 = std.sys.Clock.now()
+            let _ = app.draw { mut v => draw(mut v, state) }
+            let initial_draw_ns = std.sys.Clock.now() - i0
+
+            let draw_iter = 20u64
+            let d0 = std.sys.Clock.now()
+            for _ in 0..draw_iter {
+                let _ = app.draw { mut v => draw(mut v, state) }
+            }
+            let steady_draw_ns = (std.sys.Clock.now() - d0) / draw_iter
+
+            let ev_j = terminal.Event.Key { code: 106u32, mods: 0u8, kind: terminal.KEY_PRESS }
+            let ev_k = terminal.Event.Key { code: 107u32, mods: 0u8, kind: terminal.KEY_PRESS }
+            let nr0 = std.sys.Clock.now()
+            for _ in 0..draw_iter {
+                let _ = handle_key(mut state, ev_j)
+                let _ = app.draw { mut v => draw(mut v, state) }
+                let _ = handle_key(mut state, ev_k)
+                let _ = app.draw { mut v => draw(mut v, state) }
+            }
+            let nav_render_ns = (std.sys.Clock.now() - nr0) / (draw_iter * 2u64)
+
+            let ev_g = terminal.Event.Key { code: 103u32, mods: 0u8, kind: terminal.KEY_PRESS }
+            let ev_G = terminal.Event.Key { code: 71u32, mods: terminal.MOD_SHIFT, kind: terminal.KEY_PRESS }
+            let gg0 = std.sys.Clock.now()
+            for _ in 0..10u64 {
+                let _ = handle_key(mut state, ev_G)
+                let _ = app.draw { mut v => draw(mut v, state) }
+                let _ = handle_key(mut state, ev_g)
+                let _ = handle_key(mut state, ev_g)
+                let _ = app.draw { mut v => draw(mut v, state) }
+            }
+            let jumps_render_ns = (std.sys.Clock.now() - gg0) / 20u64
+
+            let ev_pd = terminal.Event.Key { code: terminal.KEY_PAGE_DOWN, mods: 0u8, kind: terminal.KEY_PRESS }
+            let ev_pu = terminal.Event.Key { code: terminal.KEY_PAGE_UP, mods: 0u8, kind: terminal.KEY_PRESS }
+            let pg0 = std.sys.Clock.now()
+            for _ in 0..draw_iter {
+                let _ = handle_key(mut state, ev_pd)
+                let _ = app.draw { mut v => draw(mut v, state) }
+                let _ = handle_key(mut state, ev_pu)
+                let _ = app.draw { mut v => draw(mut v, state) }
+            }
+            let page_render_ns = (std.sys.Clock.now() - pg0) / (draw_iter * 2u64)
+
+            state.query = "ghpr"
+            rebuild_visible(mut state)
+            state.searching = false
+            let search_visible = state.visible.len()
+            let sr0 = std.sys.Clock.now()
+            for _ in 0..draw_iter {
+                let _ = app.draw { mut v => draw(mut v, state) }
+            }
+            let search_render_ns = (std.sys.Clock.now() - sr0) / draw_iter
+
+            state.query = ""
+            state.searching = false
+            rebuild_visible(mut state)
+            let _ = move_selection_first(mut state)
+            let _ = start_or_exit_visual(mut state)
+            for _ in 0..std.num.min<u64>(n - 1u64, 64u64) {
+                let _ = move_selection(mut state, 1i64)
+            }
+            let vr0 = std.sys.Clock.now()
+            for _ in 0..draw_iter {
+                let _ = app.draw { mut v => draw(mut v, state) }
+            }
+            let visual_render_ns = (std.sys.Clock.now() - vr0) / draw_iter
+            let _ = cancel_visual_selection(mut state)
+
+            let _ = set_sort(mut state, .NameAsc)
+            let wr0 = std.sys.Clock.now()
+            for _ in 0..draw_iter {
+                let _ = app.draw { mut v => draw(mut v, state) }
+            }
+            let window_render_ns = (std.sys.Clock.now() - wr0) / draw_iter
+            let _ = set_sort(mut state, .Manual)
+
+            let _ = open_move_overlay(mut state)
+            assert state.move_open
+            let mr0 = std.sys.Clock.now()
+            for _ in 0..draw_iter {
+                let _ = app.draw { mut v => draw(mut v, state) }
+            }
+            let move_render_ns = (std.sys.Clock.now() - mr0) / draw_iter
+            close_move_overlay(mut state)
+
+            let metrics = audit_metrics(64u64, state.now_ms + 1_000_000u64)
+            state.metrics = .Some(metrics)
+            state.process_sort = .Memory
+            rebuild_process_order(mut state)
+            state.resource_view = true
+            let rr0 = std.sys.Clock.now()
+            for _ in 0..draw_iter {
+                let _ = app.draw { mut v => draw(mut v, state) }
+            }
+            let resource_render_ns = (std.sys.Clock.now() - rr0) / draw_iter
+
+            let resize_ev = terminal.Event.Resize {
+                cols: 120u32
+                rows: 30u32
+                width: 1200u32
+                height: 600u32
+                inband: false
+            }
+            let rz0 = std.sys.Clock.now()
+            for _ in 0..draw_iter {
+                let _ = handle_key(mut state, resize_ev)
+                let _ = app.draw { mut v => draw(mut v, state) }
+            }
+            let resize_render_ns = (std.sys.Clock.now() - rz0) / draw_iter
+
+            let narrow = tui.TestApp.new<Msg>(70u16, 24u16)
+            let _ = narrow.draw { mut v => draw(mut v, state) }
+            let n0 = std.sys.Clock.now()
+            for _ in 0..draw_iter {
+                let _ = narrow.draw { mut v => draw(mut v, state) }
+            }
+            let narrow_render_ns = (std.sys.Clock.now() - n0) / draw_iter
+
+            let line = "BENCH audit_render tabs=${n} windows=20"
+            audit_push(mut line, "initial_draw_us", initial_draw_ns / 1000u64)
+            audit_push(mut line, "steady_draw_us", steady_draw_ns / 1000u64)
+            audit_push(mut line, "nav_render_us", nav_render_ns / 1000u64)
+            audit_push(mut line, "jump_render_us", jumps_render_ns / 1000u64)
+            audit_push(mut line, "page_render_us", page_render_ns / 1000u64)
+            audit_push(mut line, "search_render_us", search_render_ns / 1000u64)
+            audit_push(mut line, "search_hits", search_visible)
+            audit_push(mut line, "visual_render_us", visual_render_ns / 1000u64)
+            audit_push(mut line, "window_render_us", window_render_ns / 1000u64)
+            audit_push(mut line, "move_render_us", move_render_ns / 1000u64)
+            audit_push(mut line, "resource_render_us", resource_render_ns / 1000u64)
+            audit_push(mut line, "resize_render_us", resize_render_ns / 1000u64)
+            audit_push(mut line, "narrow_render_us", narrow_render_ns / 1000u64)
+            std.sys.Stdio.eprintln(line)
+        }
+    }
+}
+
+@tag("bench")
+test "performance audit protocol serialization" {
+    provide { std.sys.Clock.Live, std.sys.SystemStdio } {
+        let sizes = [100u64, 1000u64, 5000u64, 10000u64]
+        for n in sizes {
+            let state = audit_state(n, 20u64, .Mixed)
+            let envelope = Envelope {
+                version: PROTOCOL_VERSION
+                payload: .TabSnapshot { tabs: state.tabs.clone() }
+            }
+            let encoded = encode_message(envelope)
+            let iter = if n >= 10000u64 { 1u64 } else { 3u64 }
+            let e0 = std.sys.Clock.now()
+            for _ in 0..iter {
+                let text = encode_message(envelope)
+                assert text.len() > 0u64
+            }
+            let encode_ns = (std.sys.Clock.now() - e0) / iter
+            let d0 = std.sys.Clock.now()
+            for _ in 0..iter {
+                match decode_message(encoded) {
+                    .Ok(decoded) => match decoded.payload {
+                        .TabSnapshot { tabs } => assert tabs.len() == n
+                        _ => assert false
+                    }
+                    .Err(_) => assert false
+                }
+            }
+            let decode_ns = (std.sys.Clock.now() - d0) / iter
+            let compact = encode_message(Envelope {
+                version: PROTOCOL_VERSION
+                payload: .TabUpdated { tab: state.tabs[n / 2u64].clone() }
+            })
+            let ev_iter = 20u64
+            let ce0 = std.sys.Clock.now()
+            for _ in 0..ev_iter {
+                let _ = encode_message(Envelope {
+                    version: PROTOCOL_VERSION
+                    payload: .TabUpdated { tab: state.tabs[n / 2u64].clone() }
+                })
+            }
+            let event_encode_ns = (std.sys.Clock.now() - ce0) / ev_iter
+            let cd0 = std.sys.Clock.now()
+            for _ in 0..ev_iter {
+                match decode_message(compact) {
+                    .Ok(_) => ()
+                    .Err(_) => assert false
+                }
+            }
+            let event_decode_ns = (std.sys.Clock.now() - cd0) / ev_iter
+            let line = "BENCH audit_protocol tabs=${n} bytes=${encoded.len()}"
+            audit_push(mut line, "encode_us", encode_ns / 1000u64)
+            audit_push(mut line, "decode_us", decode_ns / 1000u64)
+            audit_push(mut line, "event_encode_ns", event_encode_ns)
+            audit_push(mut line, "event_decode_ns", event_decode_ns)
+            std.sys.Stdio.eprintln(line)
+        }
+    }
+}

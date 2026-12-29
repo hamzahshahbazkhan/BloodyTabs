@@ -11,6 +11,13 @@ No tagged releases have been published yet. The application package is currently
 
 ### Added
 
+- Comprehensive Milestone 9.1 performance audit harnesses: release Blood
+  benchmarks across 100–10000 tabs, 1–100 windows, workload shapes, rendering,
+  selection, metrics, protocol and deterministic churn; a built-binary PTY
+  lifecycle/input/soak audit; and a fake-bridge TUI IPC audit for snapshots,
+  events, bursts, delayed responses and reconnects. Baseline results,
+  identified bottlenecks, limitations and the prioritized M9.2–M9.5 plan are
+  recorded in `docs/PERFORMANCE.md` and `ROADMAP.md`.
 - Refined move-window picker with consistent aligned destination rows for
   existing windows and `New Window`, stable destination identity, source/active
   context, cached tab/pinned counts, responsive narrow layouts, full picker

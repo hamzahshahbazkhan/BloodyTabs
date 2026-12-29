@@ -1248,7 +1248,7 @@ records an honest performance baseline for Milestone 9.
 
 # Milestone 9 — Performance Engineering
 
-**Status: PLANNED**
+**Status: IN PROGRESS — Milestone 9.1 audit complete; M9.2–M9.5 planned**
 
 ### Objective
 
@@ -1305,14 +1305,109 @@ honest metric scoping.
 
 ### Completion criteria
 
-- [ ] Performance baseline from Milestone 8 reproduced and compared.
-- [ ] Major bottlenecks profiled.
-- [ ] Measured optimizations implemented.
-- [ ] Before-and-after benchmarks recorded.
+- [x] Performance baseline from Milestone 8 reproduced and compared (M9.1).
+- [x] Major bottlenecks profiled (M9.1).
+- [ ] Measured optimizations implemented (M9.2–M9.5).
+- [ ] Before-and-after benchmarks recorded for every optimization.
 - [ ] No regressions in correctness, async confirmation or UI behavior.
-- [ ] Large tab collections tested.
-- [ ] Idle overhead and input-to-render latency measured.
-- [ ] Git commit(s) created.
+- [x] Large tab collections tested (100/500/1000/5000/10000-tab M9.1 baseline;
+      revalidate after each optimization).
+- [x] Idle overhead and input-to-render latency measured (M9.1).
+- [x] Git commit(s) created for completed work (M9.1 audit).
+
+#### Milestone 9.1 — Comprehensive Performance Audit and Profiling
+
+**Status: COMPLETE**
+
+- **Completed audit:** Inspected the hot paths in `core/state.blood`,
+  `core/events.blood`, `core/operations.blood`, `core/selection.blood`,
+  `core/move.blood`, `core/search.blood`, `core/metrics.blood`, `ui/app.blood`,
+  `ui/input.blood`, `ui/resource_view.blood`, transport/IPC and mock runtime;
+  added measurement-only Blood benchmarks, a real-PTY lifecycle/input/soak
+  harness and a fake-bridge TUI IPC harness; reproduced the Milestone 8
+  baseline and recorded all results/methodology/limitations in
+  `docs/PERFORMANCE.md`.
+- **Measured findings:** Snapshot re-application is quadratic (`infer_snapshot_replacements`
+  O(n²); 5k tabs ~80 ms vs ~7 ms initial; 10k ~329 ms vs ~18 ms). Every tab
+  event rebuilds all rows/labels and visible/window caches (5k event ~5 ms,
+  10k ~11 ms; real IPC 5k event avg ~4 ms; 100-event burst ~335 ms). Sort/search
+  over full lists costs ~2–16 ms at 5k–10k tabs depending on mode/shape.
+  Stable-ID lookup is linear causing O(k×n) selection cleanup (256 marks
+  3.9/7.4 ms at 5k/10k) and position-dependent move-picker latency. Full-list
+  visual draw is 1.2/2.1 ms vs ~0.2–0.3 ms normal. Large snapshot protocol
+  decode is 30–33 ms at 10k. Realistic resource metrics are already cheap;
+  normal rendering is effectively flat across tab scales. PTY lone-Esc actions
+  show ~26–29 ms terminal escape-disambiguation latency; mock shutdown waits
+  ~34–50 ms due to a 50 ms worker timeout. Idle RSS/cpu/threads/fds are stable
+  with zero idle output bytes in mock and fake-bridge sessions.
+- **Deliverables:** `tests/bench/performance_audit_bench_tests.blood`,
+  `tests/bench/performance_stress_tests.blood`,
+  `tests/integration/performance_audit.py`,
+  `tests/integration/performance_ipc_audit.py`, and the M9.1 evidence/plan
+  section in `docs/PERFORMANCE.md`. No production optimization was performed
+  in this audit milestone.
+- **Evidence-backed priorities:** See M9.2–M9.5 below and the detailed ranking,
+  evidence, complexity/risk and validation matrix in `docs/PERFORMANCE.md`.
+
+#### Milestone 9.2 — Snapshot/event reconciliation and row-cache pipeline (planned)
+
+**Status: PLANNED — highest priority after M9.1 review**
+
+- Make snapshot replacement inference linear (one ID index/set pass; avoid
+  O(n²) scans on unchanged snapshots).
+- Cache tab id→index and window rank; update non-structural `TabUpdated`/
+  pinned/discarded/activated events incrementally instead of rebuilding every
+  row, label and visible/window cache from scratch.
+- Avoid repeated per-tab lowercase/label allocations in `refresh_rows` and
+  nested tab×window rank scans.
+- Validate with audit data/window/stress benchmarks, reconciliation/
+  selection/stabilization tests, fake-bridge IPC snapshot/event/burst runs and
+  real Chromium integration suites. Preserve replacement/discard alias and
+  authoritative confirmation semantics.
+
+#### Milestone 9.3 — Stable-ID index, selection and visual membership (planned)
+
+**Status: PLANNED**
+
+- Use a maintained id→index index or single-pass index build for selection
+  pruning/removal, move-picker open/refresh and bulk physical ordering instead
+  of O(k×n) `find_tab_index` scans.
+- Replace per-row `visual_selected.contains`/`marked.contains` scans in draw
+  with set/bitset or row membership flags while preserving visual-vs-Space mark
+  semantics.
+- Validate selection/reconciliation/move/visual tests, audit selection/stress
+  benchmarks, PTY picker behavior and real Chromium move suites. Target
+  selection cleanup independent of tab count per mark and full-list visual draw
+  near ordinary draw.
+
+#### Milestone 9.4 — Search, filter and sort hot paths (planned)
+
+**Status: PLANNED**
+
+- Avoid unnecessary full sorting on Manual/unchanged rebuilds; reduce
+  comparator/search allocations (cached browser lowercase text, parsed
+  query reuse where safe, cheap filters before fuzzy scoring, compact sort
+  keys/order where semantics permit).
+- Preserve exact match tiers/weights, deterministic ties, missing/zero
+  timestamps, pinned chronological semantics and window-section behavior.
+- Validate search/sort/window/selection tests, audit fuzzy/sort/shape/render
+  benchmarks, real Chromium search/sort PTYs and 5k–10k workloads. Target
+  typing/sort latency reduction without benchmark-only hacks.
+
+#### Milestone 9.5 — Lifecycle, protocol/memory and polish (planned)
+
+**Status: PLANNED**
+
+- Reduce mock worker shutdown wait (~34–50 ms) and evaluate idle wakeups;
+  keep Chromium shutdown path interruptible.
+- Profile/optimize large snapshot JSON decode and cached-row memory footprint
+  while keeping protocol v1 compatibility; re-measure RSS in fresh sessions
+  per scale and re-run IPC/protocol benchmarks.
+- Investigate whether lone-Esc terminal timeout (~26–29 ms) is configurable;
+  otherwise document and defer without core hacks.
+- Keep resource-monitor changes opportunistic only if new measurements justify
+  them. Validate lifecycle/soak/IPC/protocol/native-host/mock-PTY suites and
+  real Chromium lifecycle/reconnect/metrics integration.
 
 ---
 
@@ -1837,13 +1932,16 @@ implementation (project foundations, modularization, open-source documentation,
 CI, versioning policy and licensing audit), Milestone 8.3 (selection lifecycle
 correctness), Milestone 8.4 (navigation improvements), Milestone 8.5
 (chronological sorting in both directions), Milestone 8.6 (window sections) and
-Milestone 8.7 (move window picker consistency) are complete. The MIT `LICENSE`
+Milestone 8.7 (move window picker consistency) and Milestone 9.1
+(comprehensive performance audit/profile) are complete. The MIT `LICENSE`
 still contains the explicit placeholder
 `[COPYRIGHT HOLDER — MAINTAINER CONFIRMATION REQUIRED]` awaiting maintainer
 confirmation before the license is finalized.
 
-Next implement **Milestone 8.8 — Performance baseline measurements** for
-remaining redraw/broader scenarios, then continue to Milestone 9.
-Preserve all completed Milestone 1–7 and 8.1–8.7 behavior, including stabilized
+Review the M9.1 findings in `docs/PERFORMANCE.md` and the M9.2–M9.5 plan in
+`ROADMAP.md`, then implement **Milestone 9.2 — Snapshot/event reconciliation
+and row-cache pipeline** before proceeding through M9.3–M9.5 with before/after
+measurements.
+Preserve all completed Milestone 1–8 behavior, including stabilized
 mock/Chromium operations, visual/multi-tab actions, move picker, search/sorting,
 navigation, window sections and honest resource monitoring.
