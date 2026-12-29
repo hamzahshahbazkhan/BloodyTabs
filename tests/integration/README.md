@@ -7,7 +7,9 @@ profile and unpacked extension; never use a personal profile.
 
 - `protocol_compat_smoke.py` — static protocol/capability compatibility
 - `native_host_pipe_smoke.py` — native host framing/bridge + metrics control
+- `transport_resilience_smoke.py` — socket path safety and worker reconnect after malformed frame
 - `tui_mock_pty_smoke.py` — mock TUI operations through a real PTY
+- `tui_domain_tree_mock_pty_smoke.py` — Domain Tree mode navigation/collapse/filter/group ops PTY
 - `tui_navigation_mock_pty_smoke.py` — G/gg, Home/End, PageUp/PageDown and filter cursor PTY
 - `tui_window_sections_mock_pty_smoke.py` — window headers/counts/active/continued and move/filter PTY
 - `tui_move_picker_mock_pty_smoke.py` — move picker rows/navigation/cancel/single+bulk moves/narrow layout PTY
@@ -24,6 +26,7 @@ profile and unpacked extension; never use a personal profile.
 - `tui_operations_chromium_pty_smoke.py` — tab operations PTY
 - `tui_stabilization_chromium_pty_smoke.py` — visual/discard/reorder/undo PTY
 - `tui_multitab_chromium_pty_smoke.py` — visual bulk operations PTY
+- `tui_domain_tree_chromium_pty_smoke.py` — Domain Tree grouping/group ops PTY
 - `tui_metrics_chromium_pty_smoke.py` — resource dashboard PTY
 
 ## Measurement-only baseline
