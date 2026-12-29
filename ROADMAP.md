@@ -1248,7 +1248,7 @@ records an honest performance baseline for Milestone 9.
 
 # Milestone 9 — Performance Engineering
 
-**Status: IN PROGRESS — Milestones 9.1–9.3 complete; M9.4–M9.5 planned**
+**Status: IN PROGRESS — Milestones 9.1–9.4 complete; M9.5 planned**
 
 ### Objective
 
@@ -1307,7 +1307,7 @@ honest metric scoping.
 
 - [x] Performance baseline from Milestone 8 reproduced and compared (M9.1).
 - [x] Major bottlenecks profiled (M9.1).
-- [ ] Measured optimizations implemented (M9.2–M9.3 complete; M9.4–M9.5 remaining).
+- [ ] Measured optimizations implemented (M9.2–M9.4 complete; M9.5 remaining).
 - [ ] Before-and-after benchmarks recorded for every optimization.
 - [ ] No regressions in correctness, async confirmation or UI behavior.
 - [x] Large tab collections tested (100/500/1000/5000/10000-tab M9.1 baseline;
@@ -1420,19 +1420,43 @@ honest metric scoping.
   `is_visual_tab`/`is_marked_tab` calls remain O(k) (render path is optimized);
   visual range extension still materializes ranges per step.
 
-#### Milestone 9.4 — Search, filter and sort hot paths (planned)
+#### Milestone 9.4 — Search, filter and sort hot paths
 
-**Status: PLANNED**
+**Status: COMPLETE**
 
-- Avoid unnecessary full sorting on Manual/unchanged rebuilds; reduce
-  comparator/search allocations (cached browser lowercase text, parsed
-  query reuse where safe, cheap filters before fuzzy scoring, compact sort
-  keys/order where semantics permit).
-- Preserve exact match tiers/weights, deterministic ties, missing/zero
-  timestamps, pinned chronological semantics and window-section behavior.
-- Validate search/sort/window/selection tests, audit fuzzy/sort/shape/render
-  benchmarks, real Chromium search/sort PTYs and 5k–10k workloads. Target
-  typing/sort latency reduction without benchmark-only hacks.
+- **Completed:** cached exact query/SearchPlan reuse in `AppState` without
+  caching tab-dependent results; precomputed per-window filter matches and
+  cheap status/domain/window filtering before fuzzy scoring; fast empty-query
+  path; tier-preserving scoring shortcuts (title dominance, URL-only
+  substring scanning, early field exits, first/last-byte substring prechecks)
+  and per-rebuild browser/status/window score preparation; compact title/domain
+  prefix keys with exact byte fallback and lazily cached rank groups; sortedness
+  prechecks to skip already-sorted sorts; explicit per-field query relevance for
+  active-search `TabUpdated`/`TabPinned`/`TabActivated`/`TabDiscarded` events.
+  Preserved exact match tiers/weights, deterministic ties, missing/zero
+  timestamps, pinned/active/chronological ordering, stable selection and
+  window-section behavior; no protocol or dependency changes.
+- **Measured results (M9.1/M9.4 baseline vs M9.4, release 1000–10000 tabs):**
+  multi-term/substring/subsequence/no-match search improved ~1.7–2.7× and
+  repeated/typing improved ~1.7–2.2× at 5k–10k; browser ~1.4–1.5×, URL
+  ~1.6–1.8×; long fuzzy 10k 9.94→4.64 ms, long URL 10.75→7.73 ms, domain text
+  8.52→5.78 ms. Name/domain sorting improved ~2.0–3.8× at 5k–10k with exact
+  tie semantics; chronological/pinned/active modes were neutral within shared
+  host variance. Active-search irrelevant timestamp/audible events at 5000
+  dropped ~1.4–1.5 ms→~1.1–1.4 µs, irrelevant pin toggles ~1.6 ms→~26 µs,
+  while relevant title updates still re-rank (~1.66→0.95 ms). Simple operator
+  filters and parse microbenchmarks stayed within shared-host noise; no
+  benchmark-only hacks were added. Full tables/caveats/commands are in
+  `docs/PERFORMANCE.md`.
+- **Validation:** `tests/unit/search_sort_optimization_tests.blood` and
+  `tests/bench/search_sort_bench_tests.blood` plus all unit/protocol/mock tests
+  (244 passed), `blood lint` (0 findings), builds, version check,
+  protocol/native-host/mock PTY suites, all 11 real Chromium suites, IPC/PTY/
+  baseline audits, and M9.1–M9.3 search/sort, reconciliation and selection
+  benchmarks.
+- **Deferred/remaining:** structural lifecycle events still use full row/
+  visible reconciliation; long cached-string scans and single-filter operator
+  paths remain; lifecycle/shutdown, protocol/memory polish are M9.5.
 
 #### Milestone 9.5 — Lifecycle, protocol/memory and polish (planned)
 
@@ -1974,15 +1998,16 @@ correctness), Milestone 8.4 (navigation improvements), Milestone 8.5
 (chronological sorting in both directions), Milestone 8.6 (window sections) and
 Milestone 8.7 (move window picker consistency), Milestone 9.1
 (comprehensive performance audit/profile), Milestone 9.2 (snapshot/event
-reconciliation and row-cache pipeline) and Milestone 9.3 (stable-ID indexing
-and selection/visual membership) are complete. The MIT `LICENSE` still
+reconciliation and row-cache pipeline), Milestone 9.3 (stable-ID indexing
+and selection/visual membership) and Milestone 9.4 (search, filtering and
+sorting hot paths) are complete. The MIT `LICENSE` still
 contains the explicit placeholder
 `[COPYRIGHT HOLDER — MAINTAINER CONFIRMATION REQUIRED]` awaiting maintainer
 confirmation before the license is finalized.
 
-Review the M9.3 results in `docs/PERFORMANCE.md` and the M9.4–M9.5 plan in
-`ROADMAP.md`, then implement **Milestone 9.4 — Search, filter and sort hot
-paths** with before/after measurements.
+Review the M9.4 results in `docs/PERFORMANCE.md` and the M9.5 plan in
+`ROADMAP.md`, then implement **Milestone 9.5 — Lifecycle, protocol/memory and
+polish** with before/after measurements.
 Preserve all completed Milestone 1–8 behavior, including stabilized
 mock/Chromium operations, visual/multi-tab actions, move picker, search/sorting,
 navigation, window sections and honest resource monitoring.

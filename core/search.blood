@@ -30,9 +30,9 @@ pub struct SearchPlan {
 
 pub fn SearchPlan.empty() -> SearchPlan {
     SearchPlan {
-        text: Vec.with_capacity<str>(4u64)
-        domains: Vec.with_capacity<str>(2u64)
-        windows: Vec.with_capacity<str>(2u64)
+        text: Vec.new<str>()
+        domains: Vec.new<str>()
+        windows: Vec.new<str>()
         require_pinned: false
         require_active: false
         require_discarded: false
@@ -44,6 +44,26 @@ pub fn SearchPlan.empty() -> SearchPlan {
 
 pub fn plan_has_text(plan: SearchPlan) -> bool {
     plan.text.len() > 0u64
+}
+
+pub fn plan_matches_everything(plan: SearchPlan) -> bool {
+    plan.text.len() == 0u64
+        && plan.domains.len() == 0u64
+        && plan.windows.len() == 0u64
+        && !plan.require_pinned
+        && !plan.require_active
+        && !plan.require_discarded
+        && !plan.require_audible
+        && !plan.require_loading
+        && plan.error.len() == 0u64
+}
+
+@derive(Eq, Show)
+pub struct SearchScoringContext {
+    pub browser_scores: Vec<u64>,
+    pub status_scores: Vec<u64>,
+    pub window_scores: Vec<u64>,
+    pub window_count: u64,
 }
 
 pub fn short_window_id(window_id: str) -> str {
@@ -102,7 +122,7 @@ pub fn parse_search(query: str) -> SearchPlan {
         while i < bytes.len() && !is_space_byte(bytes[i]) {
             i += 1u64
         }
-        let token = query[start..i].clone()
+        let token = query[start..i]
         if starts_with_ci(token, "is:") {
             let raw = token[3u64..token.len()]
             let value = std.text.lower(raw)
@@ -156,6 +176,61 @@ pub fn status_search_text(status: TabStatus) -> str {
         .Loading => "loading"
         .Unknown => "unknown"
     }
+}
+
+pub fn prepare_window_filter_matches(plan: SearchPlan, window_order: Vec<str>) -> Vec<bool> {
+    let matches: Vec<bool> = Vec.with_capacity<bool>(window_order.len())
+    if plan.windows.len() == 0u64 {
+        return matches
+    }
+    for window_id in window_order {
+        let short = short_window_id(window_id)
+        let full_lower = std.text.lower(window_id)
+        let short_lower = std.text.lower(short)
+        let matched = for window_filter in plan.windows {
+            if short_lower != window_filter && full_lower != window_filter {
+                break false
+            }
+        } else {
+            true
+        }
+        matches.push(matched)
+    }
+    matches
+}
+
+pub fn plan_matches_tab_prepared(
+    plan: SearchPlan,
+    tab: Tab,
+    row: TabRow,
+    window_matches: Vec<bool>,
+) -> bool {
+    if plan.require_pinned && tab.pinned != .Some(true) {
+        return false
+    }
+    if plan.require_active && tab.active != .Some(true) {
+        return false
+    }
+    if plan.require_discarded && tab.discarded != .Some(true) {
+        return false
+    }
+    if plan.require_audible && tab.audible != .Some(true) {
+        return false
+    }
+    if plan.require_loading && tab.loading != .Some(true) {
+        return false
+    }
+    for domain in plan.domains {
+        if row.domain_lower.len() == 0u64 || !row.domain_lower.contains(domain) {
+            return false
+        }
+    }
+    if plan.windows.len() > 0u64 {
+        if row.window_rank >= window_matches.len() || !window_matches[row.window_rank] {
+            return false
+        }
+    }
+    true
 }
 
 pub fn plan_matches_tab(plan: SearchPlan, tab: Tab, row: TabRow) -> bool {
@@ -227,7 +302,12 @@ pub fn field_match_quality(haystack: str, needle: str) -> u64 {
         return MATCH_PREFIX
     }
     let last_start = h.len() - n.len()
+    let last_needle_byte = n[n.len() - 1u64]
+    let first_needle_byte = n[0u64]
     for start in 0..=last_start {
+        if h[start + n.len() - 1u64] != last_needle_byte || h[start] != first_needle_byte {
+            continue
+        }
         let same = for j in 0..n.len() {
             if h[start + j] != n[j] {
                 break false
@@ -277,26 +357,157 @@ pub fn score_field(haystack: str, needle: str, weight: u64) -> u64 {
     if quality == 0u64 { 0u64 } else { quality * weight }
 }
 
+/// URL scoring only accepts substring-or-better matches; subsequence scanning
+/// is therefore unnecessary and cannot change the URL contribution.
+priv fn field_match_quality_until_substring(haystack: str, needle: str) -> u64 {
+    if needle.len() == 0u64 {
+        return 0u64
+    }
+    let h: [u8] = haystack
+    let n: [u8] = needle
+    if h.len() == 0u64 || n.len() > h.len() {
+        return 0u64
+    }
+    if n.len() == h.len() {
+        let same = for i in 0..n.len() {
+            if h[i] != n[i] {
+                break false
+            }
+        } else {
+            true
+        }
+        if same {
+            return MATCH_EXACT
+        }
+    }
+    let prefix = for i in 0..n.len() {
+        if h[i] != n[i] {
+            break false
+        }
+    } else {
+        true
+    }
+    if prefix {
+        return MATCH_PREFIX
+    }
+    let last_start = h.len() - n.len()
+    let last_needle_byte = n[n.len() - 1u64]
+    let first_needle_byte = n[0u64]
+    for start in 0..=last_start {
+        if h[start + n.len() - 1u64] != last_needle_byte || h[start] != first_needle_byte {
+            continue
+        }
+        let same = for j in 0..n.len() {
+            if h[start + j] != n[j] {
+                break false
+            }
+        } else {
+            true
+        }
+        if same {
+            let boundary = start == 0u64 || !is_word_byte(h[start - 1u64])
+            let word_bonus = if boundary { 200u64 } else { 0u64 }
+            let position_bonus = if start < 32u64 { (32u64 - start) * 6u64 } else { 0u64 }
+            return MATCH_SUBSTRING + word_bonus + position_bonus
+        }
+    }
+    0u64
+}
+
+priv fn max_side_field_score() -> u64 {
+    std.num.max<u64>(BROWSER_WEIGHT, WINDOW_WEIGHT) * MATCH_EXACT
+}
+
+/// Exact best-field score for one token. A title match always beats every
+/// other field because TITLE_WEIGHT*MATCH_SUBSEQUENCE (625,000) is greater than
+/// DOMAIN_WEIGHT*MATCH_EXACT (600,000) and all other field maxima.
 priv fn best_field_score(token: str, row: TabRow, browser_lower: str) -> u64 {
-    let best = 0u64
-    let title_score = score_field(row.title_lower, token, TITLE_WEIGHT)
-    if title_score > best { best = title_score }
-    let domain_score = score_field(row.domain_lower, token, DOMAIN_WEIGHT)
-    if domain_score > best { best = domain_score }
-    let url_quality = field_match_quality(row.url_lower, token)
+    let title_quality = field_match_quality(row.title_lower, token)
+    if title_quality > 0u64 {
+        return title_quality * TITLE_WEIGHT
+    }
+    let domain_quality = field_match_quality(row.domain_lower, token)
+    let best = domain_quality * DOMAIN_WEIGHT
+    if best > URL_WEIGHT * MATCH_EXACT {
+        return best
+    }
+    let url_quality = field_match_quality_until_substring(row.url_lower, token)
+    let updated = best
     if url_quality >= MATCH_SUBSTRING {
         let url_score = url_quality * URL_WEIGHT
-        if url_score > best { best = url_score }
+        if url_score > updated {
+            updated = url_score
+        }
     }
-    let status_score = score_field(status_search_text(row.status), token, STATUS_WEIGHT)
-    if status_score > best { best = status_score }
-    let browser_score = score_field(browser_lower, token, BROWSER_WEIGHT)
-    if browser_score > best { best = browser_score }
-    let window_score = score_field(row.window_lower, token, WINDOW_WEIGHT)
-    if window_score > best { best = window_score }
-    let short_window_score = score_field(row.window_short_lower, token, WINDOW_WEIGHT)
-    if short_window_score > best { best = short_window_score }
-    best
+    if updated > STATUS_WEIGHT * MATCH_EXACT {
+        return updated
+    }
+    let status_quality = field_match_quality(status_search_text(row.status), token)
+    let status_score = status_quality * STATUS_WEIGHT
+    if status_score > updated {
+        updated = status_score
+    }
+    if updated > max_side_field_score() {
+        return updated
+    }
+    let browser_quality = field_match_quality(browser_lower, token)
+    let browser_score = browser_quality * BROWSER_WEIGHT
+    if browser_score > updated {
+        updated = browser_score
+    }
+    let window_quality = field_match_quality(row.window_lower, token)
+    let window_score = window_quality * WINDOW_WEIGHT
+    if window_score > updated {
+        updated = window_score
+    }
+    let short_quality = field_match_quality(row.window_short_lower, token)
+    let short_score = short_quality * WINDOW_WEIGHT
+    if short_score > updated {
+        updated = short_score
+    }
+    updated
+}
+
+priv fn best_field_score_prepared(
+    token: str,
+    row: TabRow,
+    browser_score: u64,
+    status_score: u64,
+    window_score: u64,
+) -> u64 {
+    let title_quality = field_match_quality(row.title_lower, token)
+    if title_quality > 0u64 {
+        return title_quality * TITLE_WEIGHT
+    }
+    let domain_quality = field_match_quality(row.domain_lower, token)
+    let best = domain_quality * DOMAIN_WEIGHT
+    if best > URL_WEIGHT * MATCH_EXACT {
+        return best
+    }
+    let url_quality = field_match_quality_until_substring(row.url_lower, token)
+    let updated = best
+    if url_quality >= MATCH_SUBSTRING {
+        let url_score = url_quality * URL_WEIGHT
+        if url_score > updated {
+            updated = url_score
+        }
+    }
+    if updated > STATUS_WEIGHT * MATCH_EXACT {
+        return updated
+    }
+    if status_score > updated {
+        updated = status_score
+    }
+    if updated > max_side_field_score() {
+        return updated
+    }
+    if browser_score > updated {
+        updated = browser_score
+    }
+    if window_score > updated {
+        updated = window_score
+    }
+    updated
 }
 
 pub fn score_tab_text(plan: SearchPlan, row: TabRow, browser_lower: str) -> u64 {
@@ -312,4 +523,133 @@ pub fn score_tab_text(plan: SearchPlan, row: TabRow, browser_lower: str) -> u64 
         total += token_score
     }
     total
+}
+
+pub fn prepare_search_scoring(
+    plan: SearchPlan,
+    browser_lower: str,
+    window_order: Vec<str>,
+) -> SearchScoringContext {
+    let token_count = plan.text.len()
+    let browser_scores: Vec<u64> = Vec.with_capacity<u64>(token_count)
+    let status_texts = ["active", "idle", "sleeping", "audible", "loading", "unknown"]
+    let status_scores: Vec<u64> = Vec.with_capacity<u64>(token_count * 6u64)
+    for token in plan.text {
+        browser_scores.push(score_field(browser_lower, token, BROWSER_WEIGHT))
+        for status_text in status_texts {
+            status_scores.push(score_field(status_text, token, STATUS_WEIGHT))
+        }
+    }
+    let window_count = window_order.len()
+    let window_lowers: Vec<str> = Vec.with_capacity<str>(window_count)
+    let window_short_lowers: Vec<str> = Vec.with_capacity<str>(window_count)
+    for window_id in window_order {
+        let short = short_window_id(window_id)
+        window_lowers.push(std.text.lower(window_id))
+        window_short_lowers.push(std.text.lower(short))
+    }
+    let window_scores: Vec<u64> = Vec.with_capacity<u64>(token_count * window_count)
+    for token in plan.text {
+        for rank in 0..window_count {
+            let full_score = score_field(window_lowers[rank], token, WINDOW_WEIGHT)
+            let short_score = score_field(window_short_lowers[rank], token, WINDOW_WEIGHT)
+            window_scores.push(if short_score > full_score { short_score } else { full_score })
+        }
+    }
+    SearchScoringContext {
+        browser_scores
+        status_scores
+        window_scores
+        window_count
+    }
+}
+
+priv fn status_score_index(status: TabStatus) -> u64 {
+    match status {
+        .Active => 0u64
+        .Idle => 1u64
+        .Sleeping => 2u64
+        .Audible => 3u64
+        .Loading => 4u64
+        .Unknown => 5u64
+    }
+}
+
+pub fn score_tab_text_prepared(plan: SearchPlan, row: TabRow, scoring: SearchScoringContext) -> u64 {
+    if plan.text.len() == 0u64 {
+        return 1u64
+    }
+    let status_idx = status_score_index(row.status)
+    let total = 0u64
+    for ti in 0..plan.text.len() {
+        let token = plan.text[ti]
+        let browser_score = if ti < scoring.browser_scores.len() { scoring.browser_scores[ti] } else { 0u64 }
+        let status_offset = ti * 6u64 + status_idx
+        let status_score = if status_offset < scoring.status_scores.len() { scoring.status_scores[status_offset] } else { 0u64 }
+        let window_offset = ti * scoring.window_count + row.window_rank
+        let window_score = if row.window_rank < scoring.window_count && window_offset < scoring.window_scores.len() {
+            scoring.window_scores[window_offset]
+        } else {
+            0u64
+        }
+        let token_score = best_field_score_prepared(token, row, browser_score, status_score, window_score)
+        if token_score == 0u64 {
+            return 0u64
+        }
+        total += token_score
+    }
+    total
+}
+
+priv fn search_plan_for_state(state: AppState) -> SearchPlan {
+    if state.cached_search_query == state.query {
+        state.cached_search_plan.clone()
+    } else {
+        parse_search(state.query)
+    }
+}
+
+pub fn plan_matches_status_text(plan: SearchPlan) -> bool {
+    if plan.text.len() == 0u64 {
+        return false
+    }
+    let statuses = ["active", "idle", "sleeping", "audible", "loading", "unknown"]
+    for token in plan.text {
+        for status_text in statuses {
+            if field_match_quality(status_text, token) > 0u64 {
+                return true
+            }
+        }
+    }
+    false
+}
+
+priv fn query_relevant_for_changes(
+    state: AppState,
+    title_changed: bool,
+    domain_changed: bool,
+    url_changed: bool,
+    status_changed: bool,
+    pinned_changed: bool,
+    active_changed: bool,
+    discarded_changed: bool,
+    audible_changed: bool,
+    loading_changed: bool,
+    window_changed: bool,
+) -> bool {
+    let plan = search_plan_for_state(state)
+    if plan.error.len() > 0u64 {
+        return false
+    }
+    if plan_has_text(plan) && (title_changed || domain_changed || url_changed || window_changed || (status_changed && plan_matches_status_text(plan))) {
+        return true
+    }
+    if plan.require_pinned && pinned_changed { return true }
+    if plan.require_active && active_changed { return true }
+    if plan.require_discarded && discarded_changed { return true }
+    if plan.require_audible && audible_changed { return true }
+    if plan.require_loading && loading_changed { return true }
+    if plan.domains.len() > 0u64 && domain_changed { return true }
+    if plan.windows.len() > 0u64 && window_changed { return true }
+    false
 }

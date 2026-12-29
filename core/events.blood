@@ -48,6 +48,8 @@ priv fn clear_tabs(mut state: AppState) {
     state.tabs.clear()
     state.tab_indices.clear()
     state.rows.clear()
+    state.title_ranks_valid = false
+    state.domain_ranks_valid = false
     state.visible.clear()
     state.selected = 0u64
     state.selected_id = ""
@@ -632,10 +634,15 @@ pub fn apply_envelope(mut state: AppState, move envelope: Envelope) -> bool {
                 let new_pinned = tab.pinned == .Some(true)
                 let title_changed = old_tab.title != tab.title
                 let domain_changed = old_tab.domain != tab.domain
+                let url_changed = old_tab.url != tab.url
                 let timestamp_changed = old_tab.last_accessed_ms != tab.last_accessed_ms
                 let pinned_changed = old_pinned != new_pinned
                 let active_changed = old_tab.active != tab.active
-                let needs_visible_rebuild = state.query.len() > 0u64 || match state.sort {
+                let discarded_changed = old_tab.discarded != tab.discarded
+                let audible_changed = old_tab.audible != tab.audible
+                let loading_changed = old_tab.loading != tab.loading
+                let status_changed = active_changed || discarded_changed || audible_changed || loading_changed
+                let sort_relevant = match state.sort {
                     .Manual => false
                     .NameAsc | .NameDesc => title_changed
                     .Domain => title_changed || domain_changed
@@ -643,6 +650,20 @@ pub fn apply_envelope(mut state: AppState, move envelope: Envelope) -> bool {
                     .Pinned => pinned_changed
                     .Active => active_changed
                 }
+                let query_relevant = query_relevant_for_changes(
+                    state,
+                    title_changed,
+                    domain_changed,
+                    url_changed,
+                    status_changed,
+                    pinned_changed,
+                    active_changed,
+                    discarded_changed,
+                    audible_changed,
+                    loading_changed,
+                    false,
+                )
+                let needs_visible_rebuild = sort_relevant || query_relevant
                 let unchanged = old_tab == tab
                 if !unchanged {
                     state.tabs[index] = tab
@@ -712,7 +733,20 @@ pub fn apply_envelope(mut state: AppState, move envelope: Envelope) -> bool {
             if active_changed {
                 refresh_active_tab_window_fallback(mut state)
             }
-            if state.query.len() > 0u64 || state.sort is .Active {
+            let query_relevant = query_relevant_for_changes(
+                state,
+                false,
+                false,
+                false,
+                active_changed,
+                false,
+                active_changed,
+                false,
+                false,
+                false,
+                false,
+            )
+            if (active_changed && state.sort is .Active) || query_relevant {
                 rebuild_visible(mut state)
             } else {
                 refresh_window_section_activity(mut state)
@@ -801,7 +835,20 @@ pub fn apply_envelope(mut state: AppState, move envelope: Envelope) -> bool {
                     let window_id = state.tabs[found].window_id.clone()
                     refresh_row_pin(mut state, found)
                     adjust_window_pinned_count(mut state, window_id, old_pinned, new_pinned)
-                    if state.query.len() > 0u64 || state.sort is .Pinned {
+                    let query_relevant = query_relevant_for_changes(
+                        state,
+                        false,
+                        false,
+                        false,
+                        false,
+                        true,
+                        false,
+                        false,
+                        false,
+                        false,
+                        false,
+                    )
+                    if state.sort is .Pinned || query_relevant {
                         rebuild_visible(mut state)
                     } else {
                         rebuild_window_view(mut state)
@@ -825,7 +872,20 @@ pub fn apply_envelope(mut state: AppState, move envelope: Envelope) -> bool {
             if old_discarded != .Some(discarded) {
                 state.tabs[found].discarded = .Some(discarded)
                 refresh_row_status(mut state, found)
-                if state.query.len() > 0u64 {
+                let query_relevant = query_relevant_for_changes(
+                    state,
+                    false,
+                    false,
+                    false,
+                    true,
+                    false,
+                    false,
+                    true,
+                    false,
+                    false,
+                    false,
+                )
+                if query_relevant {
                     rebuild_visible(mut state)
                 }
             }

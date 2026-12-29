@@ -1,0 +1,426 @@
+namespace bloodytabs
+
+priv fn ss_tab(index: u64, windows: u64) -> Tab {
+    let id = "ss-tab-"
+    std.text.push_u64(mut id, index)
+    let pattern = index % 8u64
+    let title = match pattern {
+        0u64 => "GitHub"
+        1u64 => "GitHub Pull Requests"
+        2u64 => "My GitHub Page"
+        3u64 => "Git Hub"
+        4u64 => "Rust Standard Library Collections"
+        5u64 => "GitHub Rust Tooling"
+        6u64 => "News and Discussion Thread"
+        _ => "Documentation Reference Page"
+    }
+    let domain = match pattern {
+        0u64 => "github.com"
+        1u64 => "github.com"
+        2u64 => "example.org"
+        3u64 => "example.org"
+        4u64 => "docs.rust-lang.org"
+        5u64 => "github.com"
+        6u64 => "news.ycombinator.com"
+        _ => "developer.mozilla.org"
+    }
+    let window = "window-"
+    std.text.push_u64(mut window, (index % windows) + 1u64)
+    let timestamp: Option<u64> = if index % 13u64 == 0u64 {
+        .None
+    } else if index % 17u64 == 0u64 {
+        .Some(0u64)
+    } else if index % 11u64 == 0u64 {
+        .Some(1_700_000_000_123u64)
+    } else {
+        .Some(1_700_000_000_000u64 + index * 1000u64)
+    }
+    Tab {
+        id
+        browser_id: MOCK_BROWSER_ID
+        window_id: window
+        index: .Some(index / windows)
+        title: .Some(short_or_owned(title))
+        url: .Some("https://${domain}/resource/${index}?tab=details")
+        domain: .Some(domain.clone())
+        active: .Some(index == 0u64 || index % 97u64 == 0u64)
+        pinned: .Some(index % 9u64 == 0u64)
+        discarded: .Some(index % 13u64 == 0u64)
+        audible: .Some(index % 17u64 == 0u64)
+        loading: .Some(index % 23u64 == 0u64)
+        last_accessed_ms: timestamp
+    }
+}
+
+priv fn short_or_owned(value: str) -> str {
+    value.clone()
+}
+
+priv fn ss_long_tab(index: u64, windows: u64) -> Tab {
+    let id = "ss-long-"
+    std.text.push_u64(mut id, index)
+    let title = "Long performance audit GitHub Pull Requests title with descriptive words "
+    for _ in 0..3u64 {
+        title.push("extended context segment ")
+    }
+    std.text.push_u64(mut title, index)
+    let window = "window-"
+    std.text.push_u64(mut window, (index % windows) + 1u64)
+    let url = "https://performance-audit-subdomain.example.com/"
+    for _ in 0..5u64 {
+        url.push("very/long/path/segment/")
+    }
+    url.push("resource-")
+    std.text.push_u64(mut url, index)
+    url.push("?query=value&another=parameter&third=details")
+    let timestamp: Option<u64> = if index % 13u64 == 0u64 {
+        .None
+    } else {
+        .Some(1_700_000_000_000u64 + index * 1000u64)
+    }
+    Tab {
+        id
+        browser_id: MOCK_BROWSER_ID
+        window_id: window
+        index: .Some(index / windows)
+        title: .Some(title)
+        url: .Some(url)
+        domain: .Some("performance-audit-subdomain.example.com")
+        active: .Some(index == 0u64)
+        pinned: .Some(index % 9u64 == 0u64)
+        discarded: .Some(index % 13u64 == 0u64)
+        audible: .Some(index % 17u64 == 0u64)
+        loading: .Some(index % 23u64 == 0u64)
+        last_accessed_ms: timestamp
+    }
+}
+
+priv fn ss_state_with(move tabs: Vec<Tab>) -> AppState {
+    let state = AppState.new()
+    state.connected = true
+    state.connection_label = "connected"
+    state.browser_id = MOCK_BROWSER_ID
+    state.browser_label = MOCK_BROWSER_NAME
+    state.adapter_label = MOCK_ADAPTER_NAME
+    state.capabilities = .Some(Capabilities.full())
+    state.tabs = tabs
+    refresh_rows(mut state)
+    rebuild_visible(mut state)
+    state
+}
+
+priv fn ss_state(count: u64) -> AppState {
+    let tabs: Vec<Tab> = Vec.with_capacity<Tab>(count)
+    for i in 0..count {
+        tabs.push(ss_tab(i, 20u64))
+    }
+    ss_state_with(move tabs)
+}
+
+priv fn ss_long_state(count: u64) -> AppState {
+    let tabs: Vec<Tab> = Vec.with_capacity<Tab>(count)
+    for i in 0..count {
+        tabs.push(ss_long_tab(i, 20u64))
+    }
+    ss_state_with(move tabs)
+}
+
+priv fn ss_push(mut output: str, label: str, value: u64) {
+    output.push(" ")
+    output.push(label)
+    output.push("=")
+    std.text.push_u64(mut output, value)
+}
+
+priv fn ss_percentiles(samples: Vec<u64>) -> Vec<u64> {
+    let sorted = samples.clone()
+    sorted.sort()
+    let p50_idx = (sorted.len() - 1u64) / 2u64
+    let p95_raw = (sorted.len() * 95u64 + 99u64) / 100u64
+    let p95_idx = std.num.min<u64>(sorted.len() - 1u64, if p95_raw > 0u64 { p95_raw - 1u64 } else { 0u64 })
+    let res: Vec<u64> = Vec.with_capacity<u64>(2u64)
+    res.push(sorted[p50_idx])
+    res.push(sorted[p95_idx])
+    res
+}
+
+priv fn ss_measure_query(mut state: AppState, query: str, samples_count: u64) -> Vec<u64> needs { std.sys.Clock } {
+    state.query = query.clone()
+    rebuild_visible(mut state)
+    let samples: Vec<u64> = Vec.with_capacity<u64>(samples_count)
+    for _ in 0..samples_count {
+        state.query = query.clone()
+        let t0 = std.sys.Clock.now()
+        rebuild_visible(mut state)
+        samples.push(std.sys.Clock.now() - t0)
+    }
+    let result: Vec<u64> = Vec.with_capacity<u64>(3u64)
+    let pcts = ss_percentiles(samples)
+    result.push(pcts[0u64])
+    result.push(pcts[1u64])
+    result.push(state.visible.len())
+    result
+}
+
+@tag("bench")
+test "performance audit search scenarios and parsing" {
+    provide { std.sys.Clock.Live, std.sys.SystemStdio } {
+        let queries = [
+            "",
+            "r",
+            "http",
+            "github rust",
+            "github",
+            "pull",
+            "ghpr",
+            "domain:github.com",
+            "resource/4",
+            "mock chromium",
+            "window:2",
+            "is:discarded",
+            "is:pinned domain:github.com rust",
+            "zzzz-no-match",
+        ]
+        let labels = [
+            "empty",
+            "single_char",
+            "almost_all",
+            "multi_term",
+            "exact_prefix_substring",
+            "substring",
+            "subsequence",
+            "domain_operator",
+            "url",
+            "browser",
+            "window_operator",
+            "status_operator",
+            "mixed_operators",
+            "no_match",
+        ]
+        let parse_queries = ["ghpr", "is:pinned domain:github.com github rust window:2"]
+        let parse_labels = ["simple", "complex"]
+        for qi in 0..parse_queries.len() {
+            let samples: Vec<u64> = Vec.with_capacity<u64>(201u64)
+            for _ in 0..201u64 {
+                let t0 = std.sys.Clock.now()
+                let plan = parse_search(parse_queries[qi])
+                assert plan.error.len() == 0u64
+                samples.push(std.sys.Clock.now() - t0)
+            }
+            let pcts = ss_percentiles(samples)
+            let line = "BENCH ss_parse query=${parse_labels[qi]}"
+            ss_push(mut line, "p50_ns", pcts[0u64])
+            ss_push(mut line, "p95_ns", pcts[1u64])
+            std.sys.Stdio.eprintln(line)
+        }
+
+        let sizes = [100u64, 1000u64, 5000u64, 10000u64]
+        for n in sizes {
+            let state = ss_state(n)
+            let samples_count = if n >= 10000u64 { 5u64 } else if n >= 5000u64 { 7u64 } else { 9u64 }
+            for qi in 0..queries.len() {
+                let result = ss_measure_query(mut state, queries[qi], samples_count)
+                let line = "BENCH ss_search tabs=${n} query=${labels[qi]}"
+                ss_push(mut line, "p50_ns", result[0u64])
+                ss_push(mut line, "p95_ns", result[1u64])
+                ss_push(mut line, "hits", result[2u64])
+                std.sys.Stdio.eprintln(line)
+            }
+
+            // Query updates while typing the same mixed query.
+            let typed = "github rust"
+            let bytes: [u8] = typed
+            let typing_samples: Vec<u64> = Vec.with_capacity<u64>(256u64)
+            for _ in 0..8u64 {
+                for i in 1..=bytes.len() {
+                    let prefix = typed[0u64..i]
+                    state.query = prefix.clone()
+                    let t0 = std.sys.Clock.now()
+                    rebuild_visible(mut state)
+                    typing_samples.push(std.sys.Clock.now() - t0)
+                }
+            }
+            let typing_pcts = ss_percentiles(typing_samples)
+            let line = "BENCH ss_typing tabs=${n} chars=${typed.len()}"
+            ss_push(mut line, "p50_ns", typing_pcts[0u64])
+            ss_push(mut line, "p95_ns", typing_pcts[1u64])
+            std.sys.Stdio.eprintln(line)
+
+            // Repeated unchanged query (direct rebuild path).
+            let repeat = ss_measure_query(mut state, "ghpr", samples_count)
+            let line = "BENCH ss_repeat tabs=${n} query=ghpr"
+            ss_push(mut line, "p50_ns", repeat[0u64])
+            ss_push(mut line, "p95_ns", repeat[1u64])
+            ss_push(mut line, "hits", repeat[2u64])
+            std.sys.Stdio.eprintln(line)
+        }
+
+        let long_sizes = [100u64, 1000u64, 5000u64, 10000u64]
+        for n in long_sizes {
+            let state = ss_long_state(n)
+            let long_queries = ["ghpr", "very/long/path/segment/resource", "performance-audit"]
+            let long_labels = ["fuzzy", "url", "domain_text"]
+            if n >= 5000u64 {
+                let samples = if n >= 10000u64 { 5u64 } else { 7u64 }
+                for qi in 0..long_queries.len() {
+                    let result = ss_measure_query(mut state, long_queries[qi], samples)
+                    let line = "BENCH ss_search_long tabs=${n} query=${long_labels[qi]}"
+                    ss_push(mut line, "p50_ns", result[0u64])
+                    ss_push(mut line, "p95_ns", result[1u64])
+                    ss_push(mut line, "hits", result[2u64])
+                    std.sys.Stdio.eprintln(line)
+                }
+            }
+        }
+    }
+}
+
+@tag("bench")
+test "performance audit sorting modes" {
+    provide { std.sys.Clock.Live, std.sys.SystemStdio } {
+        let modes: [SortMode] = [.Manual, .NameAsc, .NameDesc, .Domain, .Recent, .Oldest, .Pinned, .Active]
+        let mode_names = ["manual", "name_asc", "name_desc", "domain", "recent", "oldest", "pinned", "active"]
+        let sizes = [100u64, 1000u64, 5000u64, 10000u64]
+        for n in sizes {
+            let state = ss_state(n)
+            let samples_count = if n >= 10000u64 { 5u64 } else if n >= 5000u64 { 7u64 } else { 9u64 }
+            for mi in 0..modes.len() {
+                let _ = set_sort(mut state, modes[mi])
+                let samples: Vec<u64> = Vec.with_capacity<u64>(samples_count)
+                for _ in 0..samples_count {
+                    let t0 = std.sys.Clock.now()
+                    set_sort(mut state, modes[mi])
+                    samples.push(std.sys.Clock.now() - t0)
+                }
+                let pcts = ss_percentiles(samples)
+                let line = "BENCH ss_sort tabs=${n} mode=${mode_names[mi]}"
+                ss_push(mut line, "p50_ns", pcts[0u64])
+                ss_push(mut line, "p95_ns", pcts[1u64])
+                std.sys.Stdio.eprintln(line)
+            }
+            assert state.sort == .Active
+        }
+    }
+}
+
+@tag("bench")
+test "performance audit search and sort event updates" {
+    provide { std.sys.Clock.Live, std.sys.SystemStdio } {
+        let sizes = [1000u64, 5000u64]
+        for n in sizes {
+            let event_count = if n >= 5000u64 { 12u64 } else { 20u64 }
+
+            // Irrelevant timestamp update while fuzzy search is active and
+            // Manual sort is selected: search/sort results do not depend on it.
+            let state = ss_state(n)
+            state.query = "ghpr"
+            rebuild_visible(mut state)
+            let target_idx = n / 2u64
+            let base_tab = state.tabs[target_idx].clone()
+            let ts_samples: Vec<u64> = Vec.with_capacity<u64>(event_count)
+            for i in 0..event_count {
+                let updated = base_tab.clone()
+                updated.last_accessed_ms = .Some(1_800_000_000_000u64 + i)
+                let t0 = std.sys.Clock.now()
+                let _ = apply_envelope(mut state, Envelope {
+                    version: PROTOCOL_VERSION
+                    payload: .TabUpdated { tab: updated }
+                })
+                ts_samples.push(std.sys.Clock.now() - t0)
+            }
+            let ts_pcts = ss_percentiles(ts_samples)
+            let line = "BENCH ss_event tabs=${n} kind=timestamp_during_text_search"
+            ss_push(mut line, "p50_ns", ts_pcts[0u64])
+            ss_push(mut line, "p95_ns", ts_pcts[1u64])
+            std.sys.Stdio.eprintln(line)
+
+            // Passive audible status change with a query that does not match
+            // any status text.
+            let state2 = ss_state(n)
+            state2.query = "ghpr"
+            rebuild_visible(mut state2)
+            let target2 = state2.tabs[target_idx].clone()
+            let audible_samples: Vec<u64> = Vec.with_capacity<u64>(event_count)
+            for i in 0..event_count {
+                let updated = target2.clone()
+                updated.audible = .Some(i % 2u64 == 0u64)
+                let t0 = std.sys.Clock.now()
+                let _ = apply_envelope(mut state2, Envelope {
+                    version: PROTOCOL_VERSION
+                    payload: .TabUpdated { tab: updated }
+                })
+                audible_samples.push(std.sys.Clock.now() - t0)
+            }
+            let audible_pcts = ss_percentiles(audible_samples)
+            let line = "BENCH ss_event tabs=${n} kind=audible_during_text_search"
+            ss_push(mut line, "p50_ns", audible_pcts[0u64])
+            ss_push(mut line, "p95_ns", audible_pcts[1u64])
+            std.sys.Stdio.eprintln(line)
+
+            // Pin toggle with plain text search (no is:pinned filter).
+            let state3 = ss_state(n)
+            state3.query = "ghpr"
+            rebuild_visible(mut state3)
+            let pin_id = state3.tabs[target_idx].id.clone()
+            let pin_samples: Vec<u64> = Vec.with_capacity<u64>(event_count)
+            for i in 0..event_count {
+                let t0 = std.sys.Clock.now()
+                let _ = apply_envelope(mut state3, Envelope {
+                    version: PROTOCOL_VERSION
+                    payload: .TabPinned { tab_id: pin_id.clone(), pinned: i % 2u64 == 0u64 }
+                })
+                pin_samples.push(std.sys.Clock.now() - t0)
+            }
+            let pin_pcts = ss_percentiles(pin_samples)
+            let line = "BENCH ss_event tabs=${n} kind=pin_during_text_search"
+            ss_push(mut line, "p50_ns", pin_pcts[0u64])
+            ss_push(mut line, "p95_ns", pin_pcts[1u64])
+            std.sys.Stdio.eprintln(line)
+
+            // Relevant title update during fuzzy search must re-rank.
+            let state4 = ss_state(n)
+            state4.query = "ghpr"
+            rebuild_visible(mut state4)
+            let target4_idx = 0u64
+            let base4 = state4.tabs[target4_idx].clone()
+            let title_samples: Vec<u64> = Vec.with_capacity<u64>(event_count)
+            for i in 0..event_count {
+                let updated = base4.clone()
+                updated.title = .Some("GitHub Pull Request Updated ${i}")
+                let t0 = std.sys.Clock.now()
+                let _ = apply_envelope(mut state4, Envelope {
+                    version: PROTOCOL_VERSION
+                    payload: .TabUpdated { tab: updated }
+                })
+                title_samples.push(std.sys.Clock.now() - t0)
+            }
+            assert state4.visible.len() > 0u64
+            let title_pcts = ss_percentiles(title_samples)
+            let line = "BENCH ss_event tabs=${n} kind=title_during_text_search"
+            ss_push(mut line, "p50_ns", title_pcts[0u64])
+            ss_push(mut line, "p95_ns", title_pcts[1u64])
+            std.sys.Stdio.eprintln(line)
+
+            // Pin filter query requires re-evaluation when pinned state changes.
+            let state5 = ss_state(n)
+            state5.query = "is:pinned"
+            rebuild_visible(mut state5)
+            let pin5_id = state5.tabs[1u64].id.clone()
+            let filter_samples: Vec<u64> = Vec.with_capacity<u64>(event_count)
+            for i in 0..event_count {
+                let t0 = std.sys.Clock.now()
+                let _ = apply_envelope(mut state5, Envelope {
+                    version: PROTOCOL_VERSION
+                    payload: .TabPinned { tab_id: pin5_id.clone(), pinned: i % 2u64 == 0u64 }
+                })
+                filter_samples.push(std.sys.Clock.now() - t0)
+            }
+            assert state5.visible.len() > 0u64
+            let filter_pcts = ss_percentiles(filter_samples)
+            let line = "BENCH ss_event tabs=${n} kind=pin_during_pin_filter"
+            ss_push(mut line, "p50_ns", filter_pcts[0u64])
+            ss_push(mut line, "p95_ns", filter_pcts[1u64])
+            std.sys.Stdio.eprintln(line)
+        }
+    }
+}

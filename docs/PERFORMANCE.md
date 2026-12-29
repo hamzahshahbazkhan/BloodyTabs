@@ -1156,6 +1156,190 @@ full range materialization remain in entry/extend paths.
   string update; entry/extend/cancel were not the M9.3 bottleneck and remain
   candidates for later if measured to matter.
 
+## Milestone 9.4 search, filtering, sorting and active-search event optimization
+
+### What changed and why
+
+- **Query plan reuse (`core/search.blood`, `core/state.blood`):** `AppState`
+  caches the exact query string and parsed `SearchPlan`. Unchanged-query
+  rebuilds clone/reuse the plan instead of re-tokenizing and re-lowercasing
+  operators; direct callers still use `parse_search`, and query changes still
+  replace the cached plan. No tab-dependent search result cache was added, so
+  direct row/tab mutations and tests remain canonical. `parse_search` no
+  longer clones each token slice before lowering and empty plans avoid unused
+  vector reservations; the tiny parse microbenchmark remained within host
+  noise (simple ~157–198 ns, complex ~460–742 ns across runs), so no parse
+  speedup is claimed from those numbers alone.
+- **Cheap filters before fuzzy scoring (`core/search.blood`,
+  `core/state.blood`):** window-filter matching is precomputed once per rebuild
+  per `window_rank`; status/domain/window filters run in
+  `plan_matches_tab_prepared` before text scoring, and the no-text path uses
+  the same prepared checks. `plan_matches_everything` gives the empty-query
+  path a direct 0..n fill without per-tab filter work. Small tab collections
+  retain the simple matcher path. No-window filters skip the prepared window
+  map entirely so ordinary text/domain operators do not pay per-row window
+  checks.
+- **Tier-preserving fuzzy scoring (`core/search.blood`):** URL scoring skips
+  subsequence scanning because URL contributions only accept
+  `>= MATCH_SUBSTRING`; exact, prefix and substring qualities are unchanged
+  and continue to use first/last-byte checks before byte comparisons. Early
+  field exits rely on proven score dominance (`TITLE_WEIGHT * minimum title
+  subsequence > DOMAIN_WEIGHT * MATCH_EXACT`, and analogous domain/URL/status/
+  side-field bounds). Browser lowercase text, all six status scores and per-
+  window full/short scores are precomputed per token in `SearchScoringContext`
+  instead of being recomputed for every tab. A reference-equivalence test
+  compares both literal and prepared scoring with the original field formula
+  across varied tabs/queries and confirms identical hits and scores.
+- **Compact sort keys and rank caches (`core/state.blood`):** `TabRow` caches
+  the first eight lowercase bytes as a big-endian `u64` prefix key for title
+  and domain, plus lazily computed `title_rank`/`domain_rank` integer groups.
+  Prefix comparisons are only an early discriminator: equal keys always fall
+  back to exact byte comparison, preserving full lexicographic order including
+  >8-byte prefixes, NUL and embedded/terminator edge cases. Equal title/domain
+  groups share a rank, and all existing manual/index/window tie-breakers still
+  run on ties. Ranks are invalidated on full row rebuilds and on changed
+  title/domain fields; all other modes continue to use the original comparator
+  semantics (including `Some(0)` timestamps, missing timestamps last, pinned/
+  active grouping and Domain missing-last ordering). Sortedness prechecks on
+  candidates/search hits let already-sorted rebuilds skip `sort_by`.
+- **Explicit active-search event invalidation (`core/search.blood`,
+  `core/events.blood`):** non-structural `TabUpdated`, `TabPinned`,
+  `TabActivated` and `TabDiscarded` ask `query_relevant_for_changes` using the
+  cached plan. Plain text depends on title/domain/URL/window changes and
+  status changes only when a token can match a status string; each operator
+  depends only on its own field (`is:pinned`, `is:active`, `is:discarded`,
+  `is:audible`, `is:loading`, `domain:`, `window:`); sort relevance depends on
+  mode (Manual none, Name title, Domain title/domain, Recent/Oldest timestamp,
+  Pinned pinned, Active active). Irrelevant events still update the exact
+  `TabRow` fields/window pinned counts/section activity, but avoid a full
+  visible/search rebuild. Structural moves/creates/closes/replacements,
+  snapshots and query/sort edits remain conservative full rebuilds. Cached
+  search plans are keyed only by query text, while sort ranks have the explicit
+  field/row invalidation above; no stale result cache is introduced.
+
+Assertions/tests in `tests/unit/search_sort_optimization_tests.blood` cover
+reference-equivalent search scores and prepared filters, all eight sort modes
+through create/move/replace/close/update events, and active-search event
+relevance/invalidation.
+
+### Reproduction commands
+
+```sh
+blood test --release -k "performance audit search" --show-output
+blood test --release -k "performance audit sorting" --show-output
+blood test --release -k "performance audit search and sort event updates" --show-output
+blood test --release -k "performance audit search scenarios" --show-output
+```
+
+The focused benchmark is `tests/bench/search_sort_bench_tests.blood` (100–10000
+tabs). Numbers below are representative release runs on the shared host; the
+host load varied substantially between runs (later runs were 1.3–2× slower
+across the board), so comparisons use the same-session before/after pairs and
+focus on relative shape/factors rather than absolute sub-millisecond claims.
+
+### Before/after: search scenarios (p50 µs)
+
+| Tabs | Query | Before | After | Change |
+| ---: | --- | ---: | ---: | ---: |
+| 5000 | empty | 905 | 981 | neutral/noise |
+| 5000 | single char | 2048 | 1561 | ~24% faster |
+| 5000 | multi-term | 2291 | 850 | ~2.7× faster |
+| 5000 | exact/prefix/substring | 1750 | 1208 | ~31% faster |
+| 5000 | substring | 1404 | 708 | ~2.0× faster |
+| 5000 | subsequence | 1358 | 775 | ~1.75× faster |
+| 5000 | URL | 1309 | 814 | ~1.6× faster |
+| 5000 | browser | 3175 | 2278 | ~1.4× faster |
+| 5000 | no match | 998 | 465 | ~2.1× faster |
+| 5000 | repeated `ghpr` | 1401 | 721 | ~1.9× faster |
+| 5000 | typing (`github rust`) | 2040 | 1212 | ~1.7× faster |
+| 10000 | empty | 2217 | 2214 | neutral |
+| 10000 | single char | 5614 | 3513 | ~1.6× faster |
+| 10000 | multi-term | 4735 | 1850 | ~2.6× faster |
+| 10000 | exact/prefix/substring | 3876 | 2774 | ~1.4× faster |
+| 10000 | substring | 2935 | 1422 | ~2.1× faster |
+| 10000 | subsequence | 3066 | 1556 | ~2.0× faster |
+| 10000 | URL | 2538 | 1377 | ~1.8× faster |
+| 10000 | browser | 7420 | 4967 | ~1.5× faster |
+| 10000 | no match | 2042 | 928 | ~2.2× faster |
+| 10000 | repeated `ghpr` | 3318 | 1493 | ~2.2× faster |
+| 10000 | typing (`github rust`) | 4655 | 2650 | ~1.8× faster |
+
+Simple operator/filter shapes stayed within shared-host noise: window operator
+improved ~31–34% at 5k–10k (`81.6→58.6` / `176.8→116.0` µs) from precomputed
+window matches, while domain/status/mixed `is:` filters measured roughly
+`0.6–0.8 ms` at 5k and `1.2–1.8 ms` at 10k across runs with no claimed gain;
+existing operator semantics are unchanged. Long-row workloads improved as
+well (10000 tabs): fuzzy `ghpr` `9.94→4.64 ms`, long URL substring
+`10.75→7.73 ms`, domain text `8.52→5.78 ms`; these remain dominated by
+scanning long cached title/URL/domain strings.
+
+### Before/after: all sort modes (p50 µs)
+
+Clean same-host after run is shown; a later run under heavier host load
+inflated all modes proportionally (~1.4–1.7×) while retaining the same
+relative advantage for Name/Domain.
+
+| Tabs | Mode | Before | After | Change |
+| ---: | --- | ---: | ---: | ---: |
+| 5000 | Manual | 716 | 804 | noise/neutral |
+| 5000 | Name Asc | 2154 | 1082 | ~2.0× faster |
+| 5000 | Name Desc | 2596 | 1134 | ~2.3× faster |
+| 5000 | Domain | 3436 | 1431 | ~2.4× faster |
+| 5000 | Recent | 1724 | 1786 | neutral |
+| 5000 | Oldest | 1913 | 1943 | neutral |
+| 5000 | Pinned | 898 | 1142 | noise |
+| 5000 | Active | 956 | 1092 | noise |
+| 10000 | Manual | 2187 | 2436 | noise/neutral |
+| 10000 | Name Asc | 8792 | 3109 | ~2.8× faster |
+| 10000 | Name Desc | 9901 | 3095 | ~3.2× faster |
+| 10000 | Domain | 13965 | 3679 | ~3.8× faster |
+| 10000 | Recent | 4774 | 4640 | neutral |
+| 10000 | Oldest | 4514 | 5118 | noise |
+| 10000 | Pinned | 3192 | 3015 | neutral |
+| 10000 | Active | 2327 | 3279 | noise |
+
+Name/domain sorting benefits from cached keys/ranks (large reduction in
+comparator work, especially with duplicate titles/domains); chronological,
+pinned and active modes preserve their existing comparators and manual
+tie-breaks with no structural improvement claimed. The sortedness precheck
+skips sorting for already-sorted candidate orders (for example grouped
+physical window order or filtered subsets that remain ordered); the synthetic
+benchmark interleaves windows across rows, so its repeated same-mode rebuilds
+still exercise full sorting.
+
+### Before/after: active-search events (5000 tabs, p50)
+
+| Event during search | Before | After | Change |
+| --- | ---: | ---: | --- |
+| timestamp update during text search | 1379 µs | 1.1 µs | ~1250× faster (no visible rebuild) |
+| audible change (query not status text) | 1503 µs | 1.4 µs | ~1000× faster |
+| pin toggle during plain text search | 1614 µs | 25.7 µs | ~63× faster (row/window-count update only) |
+| relevant title update during text search | 1659 µs | 949 µs | ~1.75× faster (still re-ranks) |
+| pin toggle during `is:pinned` filter | 146 µs | 143 µs | neutral (re-evaluates filter) |
+
+At 1000 tabs, irrelevant timestamp/audible updates dropped from ~271 µs to
+~1.1–1.4 µs and pin-during-text-search from ~267 µs to ~6.5 µs. Relevant title
+updates still rebuild scoring/ordering and scale with tab count, as required
+for correctness.
+
+### Validation, trade-offs and remaining bottlenecks
+
+- `blood check`, `blood test` (244 passed), `blood lint` (0 findings), both
+  builds, version check, protocol/native-host/mock PTY smoke suites, all 11
+  real Chromium suites, IPC/PTY/baseline audit harnesses, and the M9.1–M9.3
+  search/sort, reconciliation and selection benchmarks passed. Reconciliation
+  `post_fuzzy` at 10000 tabs measured ~2.7 ms; selection stable-ID lookup
+  remained ~27–31 ns and visual/marked draw ~0.45/0.36 ms under shared load.
+- Trade-offs: title/domain ranks add one `u64` per row field and lazy full-row
+  rank builds on the first Name/Domain sort after relevant field changes;
+  equal-key exact fallback keeps semantics exact even for long or crafted
+  strings. Search plan reuse caches only query syntax, never tab results, so
+  direct tab/row mutations remain safe. Structural lifecycle events still do
+  full row/visible reconciliation (deferred beyond M9.4); long-string fuzzy/
+  URL scans, single-filter operators and irrelevant pin events (which still
+  rebuild window-view pinned counts) remain measured costs for M9.5 if they
+  become priorities.
+
 ## Scope notes
 
 - This baseline covers startup, idle resource usage, input-to-render latency,

@@ -1,0 +1,460 @@
+namespace bloodytabs
+
+priv fn sso_tab(
+    id: str,
+    window_id: str,
+    index: u64,
+    title: str,
+    domain: str,
+    url: str,
+    active: bool,
+    pinned: bool,
+    discarded: bool,
+    audible: bool,
+    loading: bool,
+    timestamp: Option<u64>,
+) -> Tab {
+    Tab {
+        id: id.clone()
+        browser_id: MOCK_BROWSER_ID
+        window_id: window_id.clone()
+        index: .Some(index)
+        title: .Some(title.clone())
+        url: .Some(url.clone())
+        domain: if domain.len() > 0u64 { .Some(domain.clone()) } else { .None }
+        active: .Some(active)
+        pinned: .Some(pinned)
+        discarded: .Some(discarded)
+        audible: .Some(audible)
+        loading: .Some(loading)
+        last_accessed_ms: timestamp
+    }
+}
+
+priv fn sso_state(move tabs: Vec<Tab>) -> AppState {
+    let state = AppState.new()
+    state.connected = true
+    state.connection_label = "connected"
+    state.browser_id = MOCK_BROWSER_ID
+    state.browser_label = MOCK_BROWSER_NAME
+    state.adapter_label = MOCK_ADAPTER_NAME
+    state.capabilities = .Some(Capabilities.full())
+    state.tabs = tabs
+    refresh_rows(mut state)
+    rebuild_visible(mut state)
+    state
+}
+
+priv fn sso_browser_lower() -> str {
+    let text = std.text.lower(MOCK_BROWSER_NAME)
+    text.push(" ")
+    text.push(std.text.lower(MOCK_BROWSER_ID))
+    text
+}
+
+priv fn sso_ref_score(plan: SearchPlan, row: TabRow, browser_lower: str) -> u64 {
+    if plan.text.len() == 0u64 {
+        return 1u64
+    }
+    let total = 0u64
+    for token in plan.text {
+        let best = 0u64
+        let title_score = score_field(row.title_lower, token, TITLE_WEIGHT)
+        if title_score > best { best = title_score }
+        let domain_score = score_field(row.domain_lower, token, DOMAIN_WEIGHT)
+        if domain_score > best { best = domain_score }
+        let url_quality = field_match_quality(row.url_lower, token)
+        if url_quality >= MATCH_SUBSTRING {
+            let url_score = url_quality * URL_WEIGHT
+            if url_score > best { best = url_score }
+        }
+        let status_score = score_field(status_search_text(row.status), token, STATUS_WEIGHT)
+        if status_score > best { best = status_score }
+        let browser_score = score_field(browser_lower, token, BROWSER_WEIGHT)
+        if browser_score > best { best = browser_score }
+        let window_score = score_field(row.window_lower, token, WINDOW_WEIGHT)
+        if window_score > best { best = window_score }
+        let short_score = score_field(row.window_short_lower, token, WINDOW_WEIGHT)
+        if short_score > best { best = short_score }
+        if best == 0u64 {
+            return 0u64
+        }
+        total += best
+    }
+    total
+}
+
+priv fn sso_lower_cmp(left: str, right: str) -> Ordering {
+    let a: [u8] = left
+    let b: [u8] = right
+    let common = std.num.min<u64>(a.len(), b.len())
+    for i in 0..common {
+        if a[i] < b[i] {
+            return .Less
+        }
+        if a[i] > b[i] {
+            return .Greater
+        }
+    }
+    if a.len() < b.len() {
+        .Less
+    } else if a.len() > b.len() {
+        .Greater
+    } else {
+        .Equal
+    }
+}
+
+priv fn sso_ref_manual(rows: [TabRow], tabs: [Tab], left: u64, right: u64) -> Ordering {
+    let lr = rows[left].window_rank
+    let rr = rows[right].window_rank
+    if lr < rr { return .Less }
+    if lr > rr { return .Greater }
+    match (tabs[left].index, tabs[right].index) {
+        (.Some(li), .Some(ri)) => if li < ri {
+            .Less
+        } else if li > ri {
+            .Greater
+        } else if left < right {
+            .Less
+        } else if left > right {
+            .Greater
+        } else {
+            .Equal
+        }
+        (.Some(_), .None) => .Less
+        (.None, .Some(_)) => .Greater
+        (.None, .None) => if left < right { .Less } else if left > right { .Greater } else { .Equal }
+    }
+}
+
+priv fn sso_ref_compare(rows: [TabRow], tabs: [Tab], mode: SortMode, left: u64, right: u64) -> Ordering {
+    match mode {
+        .Manual => sso_ref_manual(rows, tabs, left, right)
+        .NameAsc => {
+            let c = sso_lower_cmp(rows[left].title_lower, rows[right].title_lower)
+            if c is .Equal { sso_ref_manual(rows, tabs, left, right) } else { c }
+        }
+        .NameDesc => {
+            let c = sso_lower_cmp(rows[left].title_lower, rows[right].title_lower)
+            match c {
+                .Less => .Greater
+                .Greater => .Less
+                .Equal => sso_ref_manual(rows, tabs, left, right)
+            }
+        }
+        .Domain => {
+            let al = rows[left].domain_lower
+            let bl = rows[right].domain_lower
+            let a_missing = al.len() == 0u64
+            let b_missing = bl.len() == 0u64
+            if a_missing && !b_missing { return .Greater }
+            if !a_missing && b_missing { return .Less }
+            let dc = sso_lower_cmp(al, bl)
+            if dc != .Equal { return dc }
+            let tc = sso_lower_cmp(rows[left].title_lower, rows[right].title_lower)
+            if tc != .Equal { return tc }
+            sso_ref_manual(rows, tabs, left, right)
+        }
+        .Recent => match (tabs[left].last_accessed_ms, tabs[right].last_accessed_ms) {
+            (.Some(a), .Some(b)) => if a > b { .Less } else if a < b { .Greater } else { sso_ref_manual(rows, tabs, left, right) }
+            (.Some(_), .None) => .Less
+            (.None, .Some(_)) => .Greater
+            (.None, .None) => sso_ref_manual(rows, tabs, left, right)
+        }
+        .Oldest => match (tabs[left].last_accessed_ms, tabs[right].last_accessed_ms) {
+            (.Some(a), .Some(b)) => if a < b { .Less } else if a > b { .Greater } else { sso_ref_manual(rows, tabs, left, right) }
+            (.Some(_), .None) => .Less
+            (.None, .Some(_)) => .Greater
+            (.None, .None) => sso_ref_manual(rows, tabs, left, right)
+        }
+        .Pinned => {
+            let lp = tabs[left].pinned == .Some(true)
+            let rp = tabs[right].pinned == .Some(true)
+            if lp && !rp { .Less } else if !lp && rp { .Greater } else { sso_ref_manual(rows, tabs, left, right) }
+        }
+        .Active => {
+            let la = tabs[left].active == .Some(true)
+            let ra = tabs[right].active == .Some(true)
+            if la && !ra { .Less } else if !la && ra { .Greater } else { sso_ref_manual(rows, tabs, left, right) }
+        }
+    }
+}
+
+priv fn sso_ref_sort_ids(state: AppState, mode: SortMode) -> Vec<u64> {
+    let order: Vec<u64> = Vec.with_capacity<u64>(state.tabs.len())
+    for i in 0..state.tabs.len() {
+        order.push(i)
+    }
+    let rows: [TabRow] = state.rows.view_of()
+    let tabs: [Tab] = state.tabs.view_of()
+    order.sort_by { (a: u64, b: u64) -> Ordering => sso_ref_compare(rows, tabs, mode, a, b) }
+    order
+}
+
+priv fn sso_assert_visible_order(state: AppState, expected: Vec<u64>) {
+    assert state.visible.len() == expected.len()
+    for i in 0..expected.len() {
+        assert state.visible[i] == expected[i]
+    }
+}
+
+priv fn sso_slot_of(ids: Vec<u64>, target: u64) -> u64 {
+    for i in 0..ids.len() {
+        if ids[i] == target {
+            return i
+        }
+    }
+    ids.len()
+}
+
+priv fn sso_seed_tabs() -> Vec<Tab> {
+    let tabs: Vec<Tab> = Vec.with_capacity<Tab>(24u64)
+    tabs.push(sso_tab("t0", "window-1", 0u64, "GitHub", "github.com", "https://github.com/resource/0", true, true, false, false, false, .Some(100u64)))
+    tabs.push(sso_tab("t1", "window-1", 1u64, "GitHub Pull Requests", "github.com", "https://github.com/resource/1", false, false, false, false, false, .Some(500u64)))
+    tabs.push(sso_tab("t2", "window-1", 2u64, "My GitHub Page", "example.org", "https://example.org/resource/2", false, false, true, false, false, .None))
+    tabs.push(sso_tab("t3", "window-2", 0u64, "Git Hub", "example.org", "https://example.org/resource/3", false, false, false, true, false, .Some(0u64)))
+    tabs.push(sso_tab("t4", "window-2", 1u64, "GitHub Pull Requests", "", "https://docs.rust-lang.org/resource/4", false, true, false, false, false, .Some(500u64)))
+    tabs.push(sso_tab("t5", "window-2", 2u64, "Rust Standard Library Collections", "docs.rust-lang.org", "https://docs.rust-lang.org/resource/5", false, false, false, false, true, .Some(100u64)))
+    for i in 6..24u64 {
+        let id = "t"
+        std.text.push_u64(mut id, i)
+        let window = "window-"
+        std.text.push_u64(mut window, (i % 4u64) + 1u64)
+        let title = if i % 3u64 == 0u64 { "GitHub Pull Requests" } else if i % 3u64 == 1u64 { "News and Discussion Thread" } else { "Documentation Reference Page" }
+        let domain = match i % 4u64 {
+            0u64 => "github.com"
+            1u64 => "docs.rust-lang.org"
+            2u64 => "news.ycombinator.com"
+            _ => "example.org"
+        }
+        let timestamp: Option<u64> = if i % 5u64 == 0u64 { .None } else if i % 7u64 == 0u64 { .Some(0u64) } else { .Some(100u64 + (i % 4u64) * 100u64) }
+        tabs.push(sso_tab(id, window, i / 4u64, title, domain, "https://${domain}/resource/${i}", i % 11u64 == 0u64, i % 3u64 == 0u64, i % 6u64 == 0u64, i % 7u64 == 0u64, i % 8u64 == 0u64, timestamp))
+    }
+    tabs
+}
+
+test "optimized search scoring matches reference across varied rows and queries" {
+    let state = sso_state(move sso_seed_tabs())
+    let browser_lower = sso_browser_lower()
+    let queries = [
+        "",
+        "r",
+        "http",
+        "github",
+        "pull",
+        "ghpr",
+        "github rust",
+        "domain:github.com",
+        "resource/4",
+        "mock chromium",
+        "window:2",
+        "is:discarded",
+        "is:pinned domain:github.com rust",
+        "sleeping",
+        "zzzz-no-match",
+        "documentation reference",
+    ]
+    for query in queries {
+        let plan = parse_search(query)
+        let window_matches = prepare_window_filter_matches(plan, state.window_order)
+        let scoring = prepare_search_scoring(plan, browser_lower, state.window_order)
+        for i in 0..state.tabs.len() {
+            let tab = state.tabs[i]
+            let row = state.rows[i]
+            let reference = sso_ref_score(plan, row, browser_lower)
+            assert score_tab_text(plan, row, browser_lower) == reference
+            assert score_tab_text_prepared(plan, row, scoring) == reference
+            assert plan_matches_tab(plan, tab, row) == plan_matches_tab_prepared(plan, tab, row, window_matches)
+        }
+    }
+}
+
+test "all sort modes match reference ordering and survive structural changes" {
+    let state = sso_state(move sso_seed_tabs())
+    let modes: [SortMode] = [.Manual, .NameAsc, .NameDesc, .Domain, .Recent, .Oldest, .Pinned, .Active]
+    for mi in 0..modes.len() {
+        // Force a fresh rank cache for every mode to validate rank construction
+        // as well as cached reuse.
+        state.title_ranks_valid = false
+        state.domain_ranks_valid = false
+        set_sort(mut state, modes[mi])
+        let expected = sso_ref_sort_ids(state, modes[mi])
+        sso_assert_visible_order(state, expected)
+    }
+
+    // Title update invalidates title/tie ranks and reorders Name sort.
+    set_sort(mut state, .NameAsc)
+    let updated_title = state.tabs[0u64].clone()
+    updated_title.title = .Some("Zulu Renamed")
+    assert apply_envelope(mut state, Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabUpdated { tab: updated_title }
+    })
+    sso_assert_visible_order(state, sso_ref_sort_ids(state, .NameAsc))
+
+    // Domain update invalidates domain ranks and reorders Domain sort.
+    set_sort(mut state, .Domain)
+    let updated_domain = state.tabs[0u64].clone()
+    updated_domain.domain = .Some("aaa.example")
+    assert apply_envelope(mut state, Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabUpdated { tab: updated_domain }
+    })
+    sso_assert_visible_order(state, sso_ref_sort_ids(state, .Domain))
+
+    // Timestamp update invalidates chronological ordering.
+    set_sort(mut state, .Recent)
+    let updated_time = state.tabs[0u64].clone()
+    updated_time.last_accessed_ms = .Some(9_999_999u64)
+    assert apply_envelope(mut state, Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabUpdated { tab: updated_time }
+    })
+    sso_assert_visible_order(state, sso_ref_sort_ids(state, .Recent))
+
+    set_sort(mut state, .Pinned)
+    assert apply_envelope(mut state, Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabPinned { tab_id: "t1", pinned: true }
+    })
+    sso_assert_visible_order(state, sso_ref_sort_ids(state, .Pinned))
+
+    set_sort(mut state, .Active)
+    assert apply_envelope(mut state, Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabActivated { tab_id: "t2", window_id: "window-1" }
+    })
+    sso_assert_visible_order(state, sso_ref_sort_ids(state, .Active))
+
+    // Structural create/close/move/replace/snapshot keep ordering exact after
+    // rank caches are invalidated by refresh_rows.
+    set_sort(mut state, .NameAsc)
+    let created = sso_tab("created-x", "window-1", 0u64, "Aardvark", "example.org", "https://example.org/x", false, false, false, false, false, .Some(1u64))
+    assert apply_envelope(mut state, Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabCreated { tab: created }
+    })
+    sso_assert_visible_order(state, sso_ref_sort_ids(state, .NameAsc))
+    assert apply_envelope(mut state, Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabMoved { tab_id: "created-x", window_id: "window-2", index: 0u64 }
+    })
+    sso_assert_visible_order(state, sso_ref_sort_ids(state, .NameAsc))
+    assert apply_envelope(mut state, Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabReplaced { old_tab_id: "created-x", new_tab_id: "created-y" }
+    })
+    sso_assert_visible_order(state, sso_ref_sort_ids(state, .NameAsc))
+    assert apply_envelope(mut state, Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabClosed { tab_id: "created-y" }
+    })
+    sso_assert_visible_order(state, sso_ref_sort_ids(state, .NameAsc))
+    set_sort(mut state, .Domain)
+    sso_assert_visible_order(state, sso_ref_sort_ids(state, .Domain))
+}
+
+test "search and sort event invalidation keeps visible results exact" {
+    let state = sso_state(move sso_seed_tabs())
+    state.query = "ghpr"
+    rebuild_visible(mut state)
+    let baseline_visible = state.visible.clone()
+    // Irrelevant timestamp, metrics/pin changes under plain text search and
+    // Manual sort must not require visible rebuild and must keep results.
+    let ts_tab = state.tabs[4u64].clone()
+    ts_tab.last_accessed_ms = .Some(9_999_000u64)
+    assert apply_envelope(mut state, Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabUpdated { tab: ts_tab }
+    })
+    assert state.visible == baseline_visible
+    assert apply_envelope(mut state, Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabPinned { tab_id: "t4", pinned: false }
+    })
+    assert state.visible == baseline_visible
+    assert apply_envelope(mut state, Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabActivated { tab_id: "t2", window_id: "window-1" }
+    })
+    assert state.visible == baseline_visible
+
+    // Title update during active fuzzy search must re-rank/update results.
+    let title_tab = state.tabs[0u64].clone()
+    title_tab.title = .Some("GitHub Pull Requests")
+    assert apply_envelope(mut state, Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabUpdated { tab: title_tab }
+    })
+    assert state.visible.len() > baseline_visible.len()
+
+    // URL/domain and filter operator changes re-evaluate visible rows.
+    state.query = "resource/4"
+    rebuild_visible(mut state)
+    assert state.visible.len() > 0u64
+    let url_tab = state.tabs[0u64].clone()
+    url_tab.url = .Some("https://github.com/resource/4")
+    assert apply_envelope(mut state, Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabUpdated { tab: url_tab }
+    })
+    assert state.visible.contains(0u64)
+
+    state.query = "domain:github.com"
+    rebuild_visible(mut state)
+    assert state.visible.contains(0u64)
+    let domain_tab = state.tabs[0u64].clone()
+    domain_tab.domain = .Some("example.org")
+    assert apply_envelope(mut state, Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabUpdated { tab: domain_tab }
+    })
+    assert !state.visible.contains(0u64)
+
+    state.query = "is:pinned"
+    rebuild_visible(mut state)
+    assert state.visible.contains(0u64)
+    assert apply_envelope(mut state, Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabPinned { tab_id: "t0", pinned: false }
+    })
+    assert !state.visible.contains(0u64)
+
+    state.query = "sleeping"
+    rebuild_visible(mut state)
+    assert !state.visible.contains(0u64)
+    assert apply_envelope(mut state, Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabDiscarded { tab_id: "t0", discarded: true }
+    })
+    assert state.visible.contains(0u64)
+    assert apply_envelope(mut state, Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabDiscarded { tab_id: "t0", discarded: false }
+    })
+    assert !state.visible.contains(0u64)
+
+    state.query = "window:2"
+    rebuild_visible(mut state)
+    assert !state.visible.contains(0u64)
+    assert apply_envelope(mut state, Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabMoved { tab_id: "t0", window_id: "window-2", index: 0u64 }
+    })
+    assert state.visible.contains(0u64)
+
+    // Active sort reactivity: t0 is inactive and must move ahead of inactive
+    // peers when activated in its current window.
+    state.query = ""
+    set_sort(mut state, .Active)
+    sso_assert_visible_order(state, sso_ref_sort_ids(state, .Active))
+    let before_slot = sso_slot_of(state.visible, 0u64)
+    assert before_slot > 0u64
+    assert apply_envelope(mut state, Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabActivated { tab_id: "t0", window_id: "window-2" }
+    })
+    sso_assert_visible_order(state, sso_ref_sort_ids(state, .Active))
+    assert sso_slot_of(state.visible, 0u64) < before_slot
+}

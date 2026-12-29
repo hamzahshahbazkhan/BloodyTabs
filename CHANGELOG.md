@@ -11,6 +11,16 @@ No tagged releases have been published yet. The application package is currently
 
 ### Added
 
+- Search, filtering and sorting performance optimization: cached query plans
+  with exact-query reuse, precomputed window-filter matches, cheap filters
+  before fuzzy scoring, tier-preserving early scoring/index shortcuts and
+  per-rebuild browser/status/window score preparation, compact title/domain
+  sort keys with exact fallback and lazily cached rank groups, sortedness
+  prechecks, and explicit per-field active-search event invalidation. Preserves
+  exact match tiers/weights, deterministic ties, missing/zero timestamps,
+  pinned/active/chronological semantics, stable selection and window-section
+  behavior. Added focused search/sort optimization tests and benchmarks with
+  before/after measurements in `docs/PERFORMANCE.md`.
 - Stable tab-ID indexing and selection/membership performance optimization:
   persistent O(1) tab-ID index maintained with structural row rebuilds,
   single-pass in-place selection pruning/consumed-ID cleanup, set-based visual

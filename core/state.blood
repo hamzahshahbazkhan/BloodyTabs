@@ -57,8 +57,12 @@ pub struct TabRow {
     pub index_label: str
     pub title: str
     pub title_lower: str
+    pub title_key: u64,
+    pub title_rank: u64,
     pub domain: str
     pub domain_lower: str
+    pub domain_key: u64,
+    pub domain_rank: u64,
     pub url_lower: str
     pub window_lower: str
     pub window_short_lower: str
@@ -141,6 +145,10 @@ pub struct AppState {
     pub status_message: str,
     pub status_kind: StatusKind,
     pub search_error: str,
+    pub cached_search_query: str,
+    pub cached_search_plan: SearchPlan,
+    pub title_ranks_valid: bool,
+    pub domain_ranks_valid: bool,
     pub search_hits: Vec<SearchHit>,
     pub windows_label: str,
     pub window_order: Vec<str>,
@@ -218,6 +226,10 @@ pub fn AppState.new() -> AppState {
         status_message: ""
         status_kind: .Info
         search_error: ""
+        cached_search_query: ""
+        cached_search_plan: SearchPlan.empty()
+        title_ranks_valid: false
+        domain_ranks_valid: false
         search_hits: Vec.with_capacity<SearchHit>(16u64)
         windows_label: "0 windows"
         window_order: Vec.with_capacity<str>(4u64)
@@ -349,6 +361,18 @@ priv fn display_status(tab: Tab) -> TabStatus {
     }
 }
 
+priv fn sort_string_prefix_key(value: str) -> u64 {
+    let bytes: [u8] = value
+    let key = 0u64
+    for i in 0..8u64 {
+        key = key << 8u64
+        if i < bytes.len() {
+            key = key | bytes[i].to_u64()
+        }
+    }
+    key
+}
+
 priv fn build_row(
     tab: Tab,
     position: u64,
@@ -362,6 +386,7 @@ priv fn build_row(
         .None => "Untitled"
     }
     let title_lower = std.text.lower(title)
+    let title_key = sort_string_prefix_key(title_lower)
     let domain = match tab.domain {
         .Some(text) => if text.len() > 0 { text.clone() } else { "—" }
         .None => "—"
@@ -370,6 +395,7 @@ priv fn build_row(
         .Some(text) => if text.len() > 0 { std.text.lower(text) } else { "" }
         .None => ""
     }
+    let domain_key = sort_string_prefix_key(domain_lower)
     let url_lower = match tab.url {
         .Some(text) => std.text.lower(text)
         .None => ""
@@ -383,8 +409,12 @@ priv fn build_row(
         index_label: format_index(index_value)
         title
         title_lower
+        title_key
+        title_rank: 0u64
         domain
         domain_lower
+        domain_key
+        domain_rank: 0u64
         url_lower
         window_lower: window_lower.clone()
         window_short_lower: window_short_lower.clone()
@@ -399,6 +429,8 @@ priv fn build_row(
 }
 
 pub fn refresh_rows(mut state: AppState) {
+    state.title_ranks_valid = false
+    state.domain_ranks_valid = false
     let present: Map<str, bool> = Map.new<str, bool>()
     for tab in state.tabs {
         if !present.contains(tab.window_id) {
@@ -478,6 +510,8 @@ pub fn refresh_rows(mut state: AppState) {
 
 /// Rebuild only one cached row after a non-structural tab change.
 pub fn refresh_row_only(mut state: AppState, index: u64) {
+    state.title_ranks_valid = false
+    state.domain_ranks_valid = false
     if index >= state.tabs.len() || index >= state.rows.len() {
         return
     }
@@ -524,8 +558,11 @@ pub fn refresh_row_fields(mut state: AppState, index: u64, old_tab: Tab) {
             .None => "Untitled"
         }
         let title_lower = std.text.lower(title)
+        let title_key = sort_string_prefix_key(title_lower)
         state.rows[index].title = title
         state.rows[index].title_lower = title_lower
+        state.rows[index].title_key = title_key
+        state.title_ranks_valid = false
     }
     if old_tab.domain != new_tab.domain {
         let domain = match new_tab.domain {
@@ -536,8 +573,11 @@ pub fn refresh_row_fields(mut state: AppState, index: u64, old_tab: Tab) {
             .Some(text) => if text.len() > 0 { std.text.lower(text) } else { "" }
             .None => ""
         }
+        let domain_key = sort_string_prefix_key(domain_lower)
         state.rows[index].domain = domain
         state.rows[index].domain_lower = domain_lower
+        state.rows[index].domain_key = domain_key
+        state.domain_ranks_valid = false
     }
     if old_tab.url != new_tab.url {
         state.rows[index].url_lower = match new_tab.url {
@@ -667,21 +707,151 @@ priv fn compare_manual_order(
     }
 }
 
-pub fn compare_sort_indices(
+priv fn compare_title_order(rows: [TabRow], left: u64, right: u64) -> Ordering {
+    let left_key = rows[left].title_key
+    let right_key = rows[right].title_key
+    if left_key < right_key {
+        return .Less
+    }
+    if left_key > right_key {
+        return .Greater
+    }
+    compare_lower_bytes(rows[left].title_lower, rows[right].title_lower)
+}
+
+priv fn compare_domain_order(rows: [TabRow], left: u64, right: u64) -> Ordering {
+    let left_key = rows[left].domain_key
+    let right_key = rows[right].domain_key
+    if left_key < right_key {
+        return .Less
+    }
+    if left_key > right_key {
+        return .Greater
+    }
+    compare_lower_bytes(rows[left].domain_lower, rows[right].domain_lower)
+}
+
+priv fn compare_domain_only(rows: [TabRow], left: u64, right: u64) -> Ordering {
+    let al = rows[left].domain_lower
+    let bl = rows[right].domain_lower
+    let a_missing = al.len() == 0u64
+    let b_missing = bl.len() == 0u64
+    if a_missing && !b_missing {
+        return .Greater
+    }
+    if !a_missing && b_missing {
+        return .Less
+    }
+    compare_domain_order(rows, left, right)
+}
+
+@derive(Copy, Eq)
+struct SortRankState {
+    title: bool,
+    domain: bool,
+}
+
+priv fn compute_title_ranks(rows: [TabRow]) -> Vec<u64> {
+    let n = rows.len()
+    let order: Vec<u64> = Vec.with_capacity<u64>(n)
+    for i in 0..n {
+        order.push(i)
+    }
+    order.sort_by { (a: u64, b: u64) -> Ordering => compare_title_order(rows, a, b) }
+    let ranks: Vec<u64> = Vec.with_capacity<u64>(n)
+    for _ in 0..n {
+        ranks.push(0u64)
+    }
+    let rank = 0u64
+    for pos in 0..n {
+        if pos > 0u64 && compare_title_order(rows, order[pos - 1u64], order[pos]) != .Equal {
+            rank += 1u64
+        }
+        ranks[order[pos]] = rank
+    }
+    ranks
+}
+
+priv fn compute_domain_ranks(rows: [TabRow]) -> Vec<u64> {
+    let n = rows.len()
+    let order: Vec<u64> = Vec.with_capacity<u64>(n)
+    for i in 0..n {
+        order.push(i)
+    }
+    order.sort_by { (a: u64, b: u64) -> Ordering => compare_domain_only(rows, a, b) }
+    let ranks: Vec<u64> = Vec.with_capacity<u64>(n)
+    for _ in 0..n {
+        ranks.push(0u64)
+    }
+    let rank = 0u64
+    for pos in 0..n {
+        if pos > 0u64 && compare_domain_only(rows, order[pos - 1u64], order[pos]) != .Equal {
+            rank += 1u64
+        }
+        ranks[order[pos]] = rank
+    }
+    ranks
+}
+
+priv fn ensure_title_ranks(mut state: AppState) {
+    if state.title_ranks_valid {
+        return
+    }
+    let ranks = compute_title_ranks(state.rows.view_of())
+    for i in 0..state.rows.len() {
+        state.rows[i].title_rank = ranks[i]
+    }
+    state.title_ranks_valid = true
+}
+
+priv fn ensure_domain_ranks(mut state: AppState) {
+    if state.domain_ranks_valid {
+        return
+    }
+    let ranks = compute_domain_ranks(state.rows.view_of())
+    for i in 0..state.rows.len() {
+        state.rows[i].domain_rank = ranks[i]
+    }
+    state.domain_ranks_valid = true
+}
+
+priv fn compare_rank(left: u64, right: u64) -> Ordering {
+    if left < right { .Less } else if left > right { .Greater } else { .Equal }
+}
+
+priv fn compare_title_ranked(
+    rows: [TabRow],
+    left: u64,
+    right: u64,
+    use_title_rank: bool,
+) -> Ordering {
+    if use_title_rank {
+        compare_rank(rows[left].title_rank, rows[right].title_rank)
+    } else {
+        compare_title_order(rows, left, right)
+    }
+}
+
+priv fn compare_sort_indices_ranked(
     rows: [TabRow],
     tabs: [Tab],
     mode: SortMode,
     left: u64,
     right: u64,
+    ranks: SortRankState,
 ) -> Ordering {
     match mode {
         .Manual => compare_manual_order(rows, tabs, left, right)
         .NameAsc => {
-            let c = compare_lower_bytes(rows[left].title_lower, rows[right].title_lower)
-            if c is .Equal { compare_manual_order(rows, tabs, left, right) } else { c }
+            let c = compare_title_ranked(rows, left, right, ranks.title)
+            if c is .Equal {
+                compare_manual_order(rows, tabs, left, right)
+            } else {
+                c
+            }
         }
         .NameDesc => {
-            let c = compare_lower_bytes(rows[left].title_lower, rows[right].title_lower)
+            let c = compare_title_ranked(rows, left, right, ranks.title)
             match c {
                 .Less => .Greater
                 .Greater => .Less
@@ -689,21 +859,15 @@ pub fn compare_sort_indices(
             }
         }
         .Domain => {
-            let al = rows[left].domain_lower
-            let bl = rows[right].domain_lower
-            let a_missing = al.len() == 0u64
-            let b_missing = bl.len() == 0u64
-            if a_missing && !b_missing {
-                return .Greater
+            let domain_cmp = if ranks.domain {
+                compare_rank(rows[left].domain_rank, rows[right].domain_rank)
+            } else {
+                compare_domain_only(rows, left, right)
             }
-            if !a_missing && b_missing {
-                return .Less
-            }
-            let domain_cmp = compare_lower_bytes(al, bl)
             if domain_cmp != .Equal {
                 return domain_cmp
             }
-            let title_cmp = compare_lower_bytes(rows[left].title_lower, rows[right].title_lower)
+            let title_cmp = compare_title_ranked(rows, left, right, ranks.title)
             if title_cmp != .Equal {
                 return title_cmp
             }
@@ -711,7 +875,9 @@ pub fn compare_sort_indices(
         }
         .Recent => match (tabs[left].last_accessed_ms, tabs[right].last_accessed_ms) {
             (.Some(a), .Some(b)) => {
-                if a > b { .Less } else if a < b { .Greater } else { compare_manual_order(rows, tabs, left, right) }
+                if a > b { .Less } else if a < b { .Greater } else {
+                    compare_manual_order(rows, tabs, left, right)
+                }
             }
             (.Some(_), .None) => .Less
             (.None, .Some(_)) => .Greater
@@ -719,7 +885,9 @@ pub fn compare_sort_indices(
         }
         .Oldest => match (tabs[left].last_accessed_ms, tabs[right].last_accessed_ms) {
             (.Some(a), .Some(b)) => {
-                if a < b { .Less } else if a > b { .Greater } else { compare_manual_order(rows, tabs, left, right) }
+                if a < b { .Less } else if a > b { .Greater } else {
+                    compare_manual_order(rows, tabs, left, right)
+                }
             }
             (.Some(_), .None) => .Less
             (.None, .Some(_)) => .Greater
@@ -728,14 +896,31 @@ pub fn compare_sort_indices(
         .Pinned => {
             let lp = tabs[left].pinned == .Some(true)
             let rp = tabs[right].pinned == .Some(true)
-            if lp && !rp { .Less } else if !lp && rp { .Greater } else { compare_manual_order(rows, tabs, left, right) }
+            if lp && !rp { .Less } else if !lp && rp { .Greater } else {
+                compare_manual_order(rows, tabs, left, right)
+            }
         }
         .Active => {
             let la = tabs[left].active == .Some(true)
             let ra = tabs[right].active == .Some(true)
-            if la && !ra { .Less } else if !la && ra { .Greater } else { compare_manual_order(rows, tabs, left, right) }
+            if la && !ra { .Less } else if !la && ra { .Greater } else {
+                compare_manual_order(rows, tabs, left, right)
+            }
         }
     }
+}
+
+pub fn compare_sort_indices(
+    rows: [TabRow],
+    tabs: [Tab],
+    mode: SortMode,
+    left: u64,
+    right: u64,
+) -> Ordering {
+    compare_sort_indices_ranked(rows, tabs, mode, left, right, SortRankState {
+        title: false
+        domain: false
+    })
 }
 
 priv fn compare_search_hits(
@@ -744,6 +929,7 @@ priv fn compare_search_hits(
     mode: SortMode,
     a: SearchHit,
     b: SearchHit,
+    ranks: SortRankState,
 ) -> Ordering {
     if a.score > b.score {
         return .Less
@@ -751,7 +937,7 @@ priv fn compare_search_hits(
     if a.score < b.score {
         return .Greater
     }
-    compare_sort_indices(rows, tabs, mode, a.tab_index, b.tab_index)
+    compare_sort_indices_ranked(rows, tabs, mode, a.tab_index, b.tab_index, ranks)
 }
 
 priv fn find_slot(ids: Vec<u64>, target: u64) -> Option<u64> {
@@ -1011,9 +1197,54 @@ priv fn restore_filter_cursor(mut state: AppState) {
     }
 }
 
+priv fn visible_is_sorted(
+    rows: [TabRow],
+    tabs: [Tab],
+    mode: SortMode,
+    ids: Vec<u64>,
+    ranks: SortRankState,
+) -> bool {
+    if ids.len() < 2u64 {
+        return true
+    }
+    for i in 1..ids.len() {
+        let ordering = compare_sort_indices_ranked(rows, tabs, mode, ids[i - 1u64], ids[i], ranks)
+        if ordering is .Greater {
+            return false
+        }
+    }
+    true
+}
+
+priv fn search_hits_are_sorted(
+    rows: [TabRow],
+    tabs: [Tab],
+    mode: SortMode,
+    hits: Vec<SearchHit>,
+    ranks: SortRankState,
+) -> bool {
+    if hits.len() < 2u64 {
+        return true
+    }
+    for i in 1..hits.len() {
+        let ordering = compare_search_hits(rows, tabs, mode, hits[i - 1u64], hits[i], ranks)
+        if ordering is .Greater {
+            return false
+        }
+    }
+    true
+}
+
 pub fn rebuild_visible(mut state: AppState) {
     state.search_error = ""
-    let plan = parse_search(state.query)
+    let plan = if state.cached_search_query == state.query {
+        state.cached_search_plan.clone()
+    } else {
+        let parsed = parse_search(state.query)
+        state.cached_search_query = state.query.clone()
+        state.cached_search_plan = parsed.clone()
+        parsed
+    }
     state.visible.clear()
     state.search_hits.clear()
     if plan.error.len() > 0u64 {
@@ -1024,46 +1255,87 @@ pub fn rebuild_visible(mut state: AppState) {
         rebuild_window_view(mut state)
         return
     }
-    let browser_text = ""
-    if state.browser_label.len() > 0u64 {
-        browser_text = std.text.lower(state.browser_label)
-    }
-    if state.browser_id.len() > 0u64 {
-        let id_lower = std.text.lower(state.browser_id)
-        if browser_text.len() > 0u64 {
-            browser_text.push(" ")
-        }
-        browser_text.push(id_lower)
-    }
-    let has_text = plan_has_text(plan)
-    for i in 0..state.tabs.len() {
-        let tab = state.tabs[i]
-        let row = state.rows[i]
-        if !plan_matches_tab(plan, tab, row) {
-            continue
-        }
-        let score = if has_text { score_tab_text(plan, row, browser_text) } else { 0u64 }
-        if has_text && score == 0u64 {
-            continue
-        }
-        state.search_hits.push(SearchHit { tab_index: i, score })
-    }
-    let rows: [TabRow] = state.rows.view_of()
-    let tabs: [Tab] = state.tabs.view_of()
     let mode = state.sort
-    if has_text {
-        state.search_hits.sort_by { (a: SearchHit, b: SearchHit) -> Ordering =>
-            compare_search_hits(rows, tabs, mode, a, b)
+    let has_text = plan_has_text(plan)
+    if mode is .NameAsc || mode is .NameDesc || mode is .Domain {
+        ensure_title_ranks(mut state)
+    }
+    if mode is .Domain {
+        ensure_domain_ranks(mut state)
+    }
+    let ranks = SortRankState {
+        title: state.title_ranks_valid
+        domain: state.domain_ranks_valid
+    }
+    let window_matches = prepare_window_filter_matches(plan, state.window_order)
+    let use_prepared = state.tabs.len() > 8u64
+    if !has_text {
+        if plan_matches_everything(plan) {
+            for i in 0..state.tabs.len() {
+                state.visible.push(i)
+            }
+        } else {
+            for i in 0..state.tabs.len() {
+                let matches = if use_prepared {
+                    plan_matches_tab_prepared(plan, state.tabs[i], state.rows[i], window_matches)
+                } else {
+                    plan_matches_tab(plan, state.tabs[i], state.rows[i])
+                }
+                if matches {
+                    state.visible.push(i)
+                }
+            }
         }
-        for hit in state.search_hits {
-            state.visible.push(hit.tab_index)
+        let rows: [TabRow] = state.rows.view_of()
+        let tabs: [Tab] = state.tabs.view_of()
+        if !visible_is_sorted(rows, tabs, mode, state.visible, ranks) {
+            state.visible.sort_by { (a: u64, b: u64) -> Ordering =>
+                compare_sort_indices_ranked(rows, tabs, mode, a, b, ranks)
+            }
         }
     } else {
+        let browser_text = ""
+        if state.browser_label.len() > 0u64 {
+            browser_text = std.text.lower(state.browser_label)
+        }
+        if state.browser_id.len() > 0u64 {
+            let id_lower = std.text.lower(state.browser_id)
+            if browser_text.len() > 0u64 {
+                browser_text.push(" ")
+            }
+            browser_text.push(id_lower)
+        }
+        let scoring = prepare_search_scoring(plan, browser_text, state.window_order)
+        for i in 0..state.tabs.len() {
+            let tab = state.tabs[i]
+            let row = state.rows[i]
+            let matches = if use_prepared {
+                plan_matches_tab_prepared(plan, tab, row, window_matches)
+            } else {
+                plan_matches_tab(plan, tab, row)
+            }
+            if !matches {
+                continue
+            }
+            let score = if use_prepared {
+                score_tab_text_prepared(plan, row, scoring)
+            } else {
+                score_tab_text(plan, row, browser_text)
+            }
+            if score == 0u64 {
+                continue
+            }
+            state.search_hits.push(SearchHit { tab_index: i, score })
+        }
+        let rows: [TabRow] = state.rows.view_of()
+        let tabs: [Tab] = state.tabs.view_of()
+        if !search_hits_are_sorted(rows, tabs, mode, state.search_hits, ranks) {
+            state.search_hits.sort_by { (a: SearchHit, b: SearchHit) -> Ordering =>
+                compare_search_hits(rows, tabs, mode, a, b, ranks)
+            }
+        }
         for hit in state.search_hits {
             state.visible.push(hit.tab_index)
-        }
-        state.visible.sort_by { (a: u64, b: u64) -> Ordering =>
-            compare_sort_indices(rows, tabs, mode, a, b)
         }
     }
     restore_filter_cursor(mut state)
