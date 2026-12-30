@@ -32,12 +32,15 @@ The adapter reports:
 
 - `browser_family`: `firefox` or `zen`
 - `browser_name`: `Firefox` or `Zen Browser`
-- `browser_id`: `<family>-<profile-scoped UUID>`
+- `browser_id`: `<family>-<browser-session UUID>`
 - `adapter_name`: `bloodytabs-firefox-adapter/0.2.0`
 
-The profile-scoped UUID is persisted in `browser.storage.local`, and tab/window
-IDs are prefixed with the browser-instance ID (`<browser_id>:tab:<id>`,
-`<browser_id>:win:<id>`), matching the browser-independent protocol conventions.
+The browser-session UUID is persisted in `browser.storage.session`, matching
+Chromium's lifecycle semantics: it survives native-host/background reloads in
+the same browser session but changes on browser restart, when WebExtension tab
+IDs are reassigned. Tab/window IDs are prefixed with the browser-instance ID
+(`<browser_id>:tab:<id>`, `<browser_id>:win:<id>`), matching the
+browser-independent protocol conventions.
 
 ## Manifest and loading
 
@@ -93,14 +96,21 @@ Generated manifest:
 
 The same native host binary and manifest serve all Gecko profiles under that
 `HOME`. Each browser profile gets its own extension instance identity from
-`storage.local`; the native host inherits `BLOODYTABS_SOCKET` and connects to
-the shared TUI bridge socket. Multiple Firefox/Zen instances can therefore
-connect concurrently alongside Chromium profiles.
+`storage.session` for the browser session; the native host inherits
+`BLOODYTABS_SOCKET` and connects to the shared TUI bridge socket. Multiple
+Firefox/Zen instances can therefore connect concurrently alongside Chromium
+profiles.
 
 ## Adapter behavior on Gecko
 
 - Snapshots use `browser.tabs.query({})`; hidden/invalid IDs (`<= 0`, missing
   window ID) are omitted. Zen may legitimately return zero tabs initially.
+  Firefox snapshots are complete for the browser context. Because Zen's query
+  only returns the active workspace, the Zen path also tracks tab IDs observed
+  during this browser session in `storage.session`, verifies previously known
+  IDs with `tabs.get`, and includes still-live known tabs in snapshots (removing
+  IDs that no longer resolve). This is not workspace enumeration: tabs never
+  observed while active remain unknown (BUG-065).
 - Lifecycle events use `tabs.onCreated/onUpdated/onRemoved/onActivated/onMoved/onAttached`
   and `windows.onFocusChanged`. `tab_updated` is emitted for title, URL, favicon,
   status, audible, active, and lastAccessed changes; pin/discard changes are
@@ -112,6 +122,14 @@ connect concurrently alongside Chromium profiles.
   tab that silently ignores discard is reported as a clear failure rather than
   false success. Wake uses activation/focus and reloads if the tab remains
   discarded.
+- On Zen, operations that would mutate a tab outside the active workspace
+  through its inactive-workspace tab ID (pin, move, move to new window, create
+  group, add to group) are rejected with `command_failed` after checking
+  `tabs.query({ windowId })`; activation switches workspace and close/discard/
+  update/ungroup remain valid for known inactive tabs. Removing a group uses
+  verified tracked members so inactive groups can be removed safely; if group
+  metadata exists but no members are accessible, the adapter fails honestly
+  instead of returning success.
 - Activation uses `tabs.update({active:true})`, focuses the window, and reloads
   a still-discarded tab. Deactivation of the active tab is never relied upon.
 - `restore_closed_tab` uses `sessions.getRecentlyClosed`/`sessions.restore` with

@@ -10,6 +10,7 @@ profile and unpacked extension; never use a personal profile.
 - `transport_resilience_smoke.py` — socket path safety, replaced-socket shutdown preservation, invalid-UTF-8 close/reaccept and worker reconnect after malformed frame
 - `browser_lifecycle_smoke.py` — bridge PTY disconnect grace/reconnect/retirement, stale duplicate close suppression, Native Groups updates and new-profile independence
 - `bridge_limits_smoke.py` — deterministic connection cap, rapid connect/disconnect churn, oversized/truncated frame cleanup and slow-peer isolation
+- `zen_adapter_mock_smoke.py` — deterministic Node mock of the shared Gecko adapter: Zen tracked-tab snapshot union, reconnect/background reload, browser-session ID rotation, explicit close removal and inactive-workspace operation guards (skips if `node` is unavailable)
 - `tui_mock_pty_smoke.py` — mock TUI operations through a real PTY
 - `tui_domain_tree_mock_pty_smoke.py` — Domain Tree mode navigation/collapse/filter/group ops PTY
 - `tui_native_groups_mock_pty_smoke.py` — Native Groups mode view switching/navigation/folds/search/overlays/group actions/narrow PTY
@@ -55,7 +56,13 @@ python3 tests/integration/gecko_adapter_smoke.py firefox
 python3 tests/integration/gecko_adapter_smoke.py zen
 python3 tests/integration/native_group_gecko_smoke.py firefox
 python3 tests/integration/native_group_gecko_smoke.py zen
+python3 tests/integration/zen_workspace_smoke.py
 ```
+
+`zen_workspace_smoke.py` verifies Zen workspace snapshot retention, inactive
+tab/group operation guards, inactive group update/removal, inactive tab close,
+active-workspace pin, and a real browser restart with a fresh session
+`browser_id`; it uses only temporary profiles/HOME and local test pages.
 
 Uses temporary profiles/HOME, Marionette temporary extension install and the
 real `bloodytabs-host`; no `geckodriver`/`web-ext` dependency. See

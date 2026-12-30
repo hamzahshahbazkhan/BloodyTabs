@@ -16,7 +16,8 @@ Verified with real headless Zen 1.28b using
 - temporary unpacked extension installation through Marionette;
 - native messaging host resolution through `$HOME/.mozilla/native-messaging-hosts`
   using the shared Firefox/Zen manifest schema (`allowed_extensions`);
-- `browser_connected` with family `zen`, profile-scoped `zen-*` ID, and
+- `browser_connected` with family `zen`, browser-session-scoped `zen-*` ID (new
+  on browser restart, stable across host/background reconnect), and
   capabilities;
 - initial/empty snapshot handling and subsequent tab snapshots;
 - real tab creation/update events and `tab_created`/`tab_updated` delivery;
@@ -87,6 +88,33 @@ window-sync/workspace model:
   supported extension contract. See
   `docs/M14_CROSS_INSTANCE_AND_WORKSPACE_INVESTIGATION.md` and BUG-056/BUG-065
   for details and recommendations.
+- **M15 snapshot/reconciliation findings (verified on Zen 1.28b):** workspace
+  switching emits no `onCreated`/`onRemoved`/`onMoved`/`onDetached`/`onAttached`
+  events for existing tabs; it may emit `onActivated` for the workspace's
+  selected tab. Inactive tabs can be resolved by a previously known numeric ID
+  with `tabs.get`, and genuine closes of inactive tabs emit `onRemoved`.
+  The adapter now tracks observed tab IDs for the browser session in
+  `storage.session` and builds each snapshot from the active-workspace query
+  plus verified known tabs (`tabs.get`); tabs that no longer resolve are
+  dropped. This prevents reconnect/request snapshots from deleting known
+  inactive-workspace tabs and preserves selection, marks, pending operations,
+  group membership, and window metadata across reconnects in the same browser
+  session. It does **not** enumerate tabs that were never observed in the
+  active workspace (BUG-065 remains open). A browser restart clears
+  `storage.session`, generates a new `browser_id` (BUG-067), and replaces old
+  session state rather than reusing recycled tab IDs.
+- **Supported inactive-workspace operations (verified on Zen 1.28b):**
+  activation switches to the tab's workspace and succeeds; close emits
+  `onRemoved`; discard and wake work; updating group metadata and ungrouping
+  known tabs work; removing a group uses verified tracked member tabs.
+  Pin/unpin, move within/across windows, move to new window, create group, and
+  add tabs to a group are rejected with `command_failed` when a target tab or
+  existing group member is outside the active workspace, because Zen otherwise
+  pulls the hidden tab into active-workspace UI state or corrupts workspace
+  placement (BUG-068). Removing a group with inaccessible/unknown members fails
+  honestly instead of reporting success (BUG-069). `tabGroups.query({})` was
+  observed to return metadata for groups across workspaces even while tabs are
+  active-workspace-scoped; no workspace ID is added to the protocol.
 
 ## Installation
 

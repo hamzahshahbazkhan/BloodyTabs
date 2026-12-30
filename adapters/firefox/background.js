@@ -180,28 +180,141 @@ async function getBrowserId() {
     browserIdPromise = (async () => {
       const family = await getBrowserFamily();
       let token = null;
+      let sessionStorage = null;
       try {
-        const stored = await browserApi.storage.local.get('browserInstanceToken');
-        if (stored && typeof stored.browserInstanceToken === 'string' && stored.browserInstanceToken.length > 0) {
-          token = stored.browserInstanceToken;
-        }
+        sessionStorage = browserApi.storage && browserApi.storage.session
+          ? browserApi.storage.session
+          : null;
       } catch (_) {
-        // Fall through to a fresh profile-scoped identity.
+        sessionStorage = null;
+      }
+      if (sessionStorage && typeof sessionStorage.get === 'function') {
+        try {
+          const stored = await sessionStorage.get('browserInstanceToken');
+          if (stored && typeof stored.browserInstanceToken === 'string' && stored.browserInstanceToken.length > 0) {
+            token = stored.browserInstanceToken;
+          }
+        } catch (_) {
+          // Fall through to a fresh browser-session identity.
+        }
       }
       if (!token) {
         token = typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
           ? crypto.randomUUID()
           : `${Date.now()}-${Math.random().toString(16).slice(2)}`;
-        try {
-          await browserApi.storage.local.set({ browserInstanceToken: token });
-        } catch (_) {
-          // Local storage can be unavailable in unusual host configurations.
+        if (sessionStorage && typeof sessionStorage.set === 'function') {
+          try {
+            await sessionStorage.set({ browserInstanceToken: token });
+          } catch (_) {
+            // Session storage can be unavailable in unusual host configurations.
+          }
         }
       }
       return `${family}-${token}`;
     })();
   }
   return browserIdPromise;
+}
+
+const TRACKED_TABS_KEY = 'trackedTabIds';
+
+let trackedTabIds = null;
+let trackedTabsLoadPromise = null;
+let trackedTabsPersistQueue = Promise.resolve();
+
+function sessionStorageArea() {
+  try {
+    return browserApi.storage && browserApi.storage.session && typeof browserApi.storage.session.get === 'function'
+      ? browserApi.storage.session
+      : null;
+  } catch (_) {
+    return null;
+  }
+}
+
+function ensureTrackedTabsLoaded() {
+  if (!trackedTabsLoadPromise) {
+    trackedTabsLoadPromise = (async () => {
+      const ids = new Set();
+      const area = sessionStorageArea();
+      if (area && typeof area.get === 'function') {
+        try {
+          const stored = await area.get(TRACKED_TABS_KEY);
+          const list = stored && Array.isArray(stored[TRACKED_TABS_KEY]) ? stored[TRACKED_TABS_KEY] : [];
+          for (const id of list) {
+            if (typeof id === 'number' && Number.isSafeInteger(id) && id >= 0) ids.add(id);
+          }
+        } catch (_) {
+          // Fall back to the in-memory set only.
+        }
+      }
+      trackedTabIds = ids;
+      return ids;
+    })();
+  }
+  return trackedTabsLoadPromise;
+}
+
+function persistTrackedTabs() {
+  const snapshot = trackedTabIds ? Array.from(trackedTabIds) : [];
+  const area = sessionStorageArea();
+  if (!area || typeof area.set !== 'function') return Promise.resolve();
+  trackedTabsPersistQueue = trackedTabsPersistQueue.then(async () => {
+    try {
+      await area.set({ [TRACKED_TABS_KEY]: snapshot });
+    } catch (_) {
+      // Tracking is an optimization for Zen; in-memory tracking still works.
+    }
+  });
+  return trackedTabsPersistQueue;
+}
+
+async function trackTabId(localId) {
+  if (typeof localId !== 'number' || !Number.isSafeInteger(localId) || localId < 0) return;
+  if ((await getBrowserFamily()) !== 'zen') return;
+  const ids = await ensureTrackedTabsLoaded();
+  if (!ids.has(localId)) {
+    ids.add(localId);
+    await persistTrackedTabs();
+  }
+}
+
+async function untrackTabId(localId) {
+  if (typeof localId !== 'number' || !Number.isSafeInteger(localId) || localId < 0) return;
+  if ((await getBrowserFamily()) !== 'zen') return;
+  const ids = await ensureTrackedTabsLoaded();
+  if (ids.delete(localId)) {
+    await persistTrackedTabs();
+  }
+}
+
+async function activeTabIdsForWindow(windowId) {
+  let windowTabs;
+  try {
+    windowTabs = await browserApi.tabs.query({ windowId });
+  } catch (_) {
+    return null;
+  }
+  if (!Array.isArray(windowTabs)) return null;
+  const ids = new Set();
+  for (const tab of windowTabs) {
+    if (tab && typeof tab.id === 'number' && Number.isSafeInteger(tab.id) && tab.id >= 0) {
+      ids.add(tab.id);
+    }
+  }
+  return ids;
+}
+
+async function rejectZenTabOutsideActiveWorkspace(conn, requestId, browserId, tab, action) {
+  if ((await getBrowserFamily()) !== 'zen') return false;
+  const activeIds = await activeTabIdsForWindow(tab.windowId);
+  if (activeIds && activeIds.has(tab.id)) return false;
+  await commandFailure(conn, requestId, commandError(
+    'command_failed',
+    `cannot ${action} outside the active Zen workspace; switch to its workspace first`,
+    tabIdFor(browserId, tab.id),
+  ));
+  return true;
 }
 
 function tabIdFor(browserId, localTabId) {
@@ -321,9 +434,33 @@ function isGroupedTab(tab) {
 }
 
 async function collectGroupMemberTabs(localGroupId) {
-  const all = await browserApi.tabs.query({});
-  if (!Array.isArray(all)) return [];
-  return all.filter((tab) => tab
+  let all = await browserApi.tabs.query({});
+  if (!Array.isArray(all)) all = [];
+  let candidates = all.slice();
+  if ((await getBrowserFamily()) === 'zen') {
+    const activeIds = new Set();
+    for (const tab of all) {
+      if (tab && typeof tab.id === 'number') activeIds.add(tab.id);
+    }
+    const known = await ensureTrackedTabsLoaded();
+    const missing = Array.from(known).filter((id) => !activeIds.has(id));
+    if (missing.length > 0) {
+      const fetched = await Promise.all(missing.map(async (id) => {
+        try {
+          return await browserApi.tabs.get(id);
+        } catch (_) {
+          return null;
+        }
+      }));
+      for (const tab of fetched) {
+        if (tab && typeof tab.id === 'number' && !activeIds.has(tab.id)) {
+          activeIds.add(tab.id);
+          candidates.push(tab);
+        }
+      }
+    }
+  }
+  return candidates.filter((tab) => tab
     && typeof tab.id === 'number'
     && isGroupedTab(tab)
     && tab.groupId === localGroupId);
@@ -420,6 +557,14 @@ async function revalidateTabsInWindow(browserId, localIds, windowId) {
         ok: false,
         code: 'command_failed',
         message: 'cross-window grouping rejected: tab moved to another window',
+        tabId: tabIdFor(browserId, local),
+      };
+    }
+    if (current && (await getBrowserFamily()) === 'zen') {
+      return {
+        ok: false,
+        code: 'command_failed',
+        message: 'cannot group a tab outside the active Zen workspace; switch to its workspace first',
         tabId: tabIdFor(browserId, local),
       };
     }
@@ -582,6 +727,7 @@ async function sendConnected(conn) {
 async function sendSnapshot(conn, requestId = undefined) {
   await ensureGroupCapabilities();
   const browserId = await getBrowserId();
+  const family = await getBrowserFamily();
   let tabs;
   try {
     tabs = await browserApi.tabs.query({});
@@ -598,9 +744,47 @@ async function sendSnapshot(conn, requestId = undefined) {
   }
   if (activeConnection !== conn) return;
   const mapped = [];
-  for (const tab of tabs) {
+  const seenIds = new Set();
+  const queryTabs = Array.isArray(tabs) ? tabs : [];
+  for (const tab of queryTabs) {
     if (!tab || typeof tab.id !== 'number' || typeof tab.windowId !== 'number' || tab.windowId < 0) continue;
+    if (seenIds.has(tab.id)) continue;
+    seenIds.add(tab.id);
     mapped.push(toProtocolTab(tab, browserId));
+  }
+  if (family === 'zen') {
+    const knownIds = await ensureTrackedTabsLoaded();
+    let trackedChanged = false;
+    for (const id of seenIds) {
+      if (!knownIds.has(id)) {
+        knownIds.add(id);
+        trackedChanged = true;
+      }
+    }
+    const missing = Array.from(knownIds).filter((id) => !seenIds.has(id));
+    if (missing.length > 0) {
+      const fetched = await Promise.all(missing.map(async (id) => {
+        try {
+          const tab = await browserApi.tabs.get(id);
+          if (tab && typeof tab.id === 'number' && typeof tab.windowId === 'number' && tab.windowId >= 0) {
+            return { id, tab };
+          }
+          return { id, tab: null };
+        } catch (_) {
+          return { id, tab: null };
+        }
+      }));
+      for (const item of fetched) {
+        if (item.tab && !seenIds.has(item.id)) {
+          seenIds.add(item.id);
+          mapped.push(toProtocolTab(item.tab, browserId));
+        } else if (!item.tab) {
+          if (knownIds.delete(item.id)) trackedChanged = true;
+        }
+      }
+    }
+    if (trackedChanged) await persistTrackedTabs();
+    if (activeConnection !== conn) return;
   }
   const payload = { type: 'tab_snapshot', tabs: mapped };
   if (groupCapabilities.metadata) {
@@ -1228,6 +1412,7 @@ async function handleRemoveTabGroup(conn, browserId, payload, requestId) {
   }
   const localGroupId = resolved.localId;
   let lastError = null;
+  let ungroupAttempted = false;
   for (let attempt = 0; attempt < 4; attempt++) {
     let members;
     try {
@@ -1237,6 +1422,25 @@ async function handleRemoveTabGroup(conn, browserId, payload, requestId) {
       return;
     }
     if (!Array.isArray(members) || members.length === 0) {
+      if (!ungroupAttempted && (await getBrowserFamily()) === 'zen') {
+        let groupExists = false;
+        try {
+          const group = await browserApi.tabGroups.get(localGroupId);
+          groupExists = !!group;
+        } catch (_) {
+          groupExists = false;
+        }
+        if (groupExists) {
+          await commandFailure(conn, requestId, commandError(
+            'command_failed',
+            'group has no member tabs accessible in the active Zen workspace',
+            null,
+            null,
+            payload.group_id,
+          ));
+          return;
+        }
+      }
       // No live member tabs remain. Chromium/Gecko may delete the group
       // metadata asynchronously (Zen can lag behind the tab ungroup events),
       // so acknowledge the command and let authoritative group/tab events
@@ -1247,6 +1451,7 @@ async function handleRemoveTabGroup(conn, browserId, payload, requestId) {
     let ungroupError = null;
     try {
       await browserApi.tabs.ungroup(members.map((tab) => tab.id));
+      ungroupAttempted = true;
     } catch (err) {
       ungroupError = err;
       lastError = err;
@@ -1322,6 +1527,43 @@ async function handleAddTabsToGroup(conn, browserId, payload, requestId) {
         null,
         payload.group_id));
       return;
+    }
+  }
+  if ((await getBrowserFamily()) === 'zen') {
+    const activeIds = await activeTabIdsForWindow(groupWindow);
+    if (!activeIds) {
+      await commandFailure(conn, requestId, commandError(
+        'command_failed', 'could not verify the active Zen workspace tabs',
+        null, null, payload.group_id));
+      return;
+    }
+    for (const entry of resolvedTabs.tabs) {
+      if (!activeIds.has(entry.local)) {
+        await commandFailure(conn, requestId, commandError(
+          'command_failed',
+          'cannot group a tab outside the active Zen workspace; switch to its workspace first',
+          entry.scoped,
+          null,
+          payload.group_id));
+        return;
+      }
+    }
+    const members = await collectGroupMemberTabs(resolvedGroup.localId);
+    if (members.length === 0) {
+      await commandFailure(conn, requestId, commandError(
+        'command_failed',
+        'target group has no tabs in the active Zen workspace',
+        null, null, payload.group_id));
+      return;
+    }
+    for (const member of members) {
+      if (!activeIds.has(member.id)) {
+        await commandFailure(conn, requestId, commandError(
+          'command_failed',
+          'cannot modify a tab group that spans outside the active Zen workspace',
+          null, null, payload.group_id));
+        return;
+      }
     }
   }
   const localIds = resolvedTabs.tabs
@@ -1484,6 +1726,9 @@ async function handleCommand(conn, type, payload, requestId) {
       await commandFailure(conn, requestId, commandError(resolved.code, resolved.message, payload.tab_id));
       return;
     }
+    if (await rejectZenTabOutsideActiveWorkspace(conn, requestId, browserId, resolved.tab, 'move a tab')) {
+      return;
+    }
     try {
       const destinationWindow = await browserApi.windows.get(localWindow);
       if (!destinationWindow) {
@@ -1516,6 +1761,9 @@ async function handleCommand(conn, type, payload, requestId) {
     const resolved = await resolveTab(browserId, payload.tab_id);
     if (!resolved.ok) {
       await commandFailure(conn, requestId, commandError(resolved.code, resolved.message, payload.tab_id));
+      return;
+    }
+    if (await rejectZenTabOutsideActiveWorkspace(conn, requestId, browserId, resolved.tab, 'move a tab to a new window')) {
       return;
     }
     try {
@@ -1567,6 +1815,9 @@ async function handleCommand(conn, type, payload, requestId) {
     const resolved = await resolveTab(browserId, payload.tab_id);
     if (!resolved.ok) {
       await commandFailure(conn, requestId, commandError(resolved.code, resolved.message, payload.tab_id));
+      return;
+    }
+    if (await rejectZenTabOutsideActiveWorkspace(conn, requestId, browserId, resolved.tab, 'pin a tab')) {
       return;
     }
     try {
@@ -1723,6 +1974,7 @@ async function handleNativeMessage(conn, message) {
 function registerTabEvents() {
   browserApi.tabs.onCreated.addListener((tab) => {
     if (!tab || typeof tab.id !== 'number' || tab.id < 0 || typeof tab.windowId !== 'number' || tab.windowId < 0) return;
+    void trackTabId(tab.id);
     withConnection(async (conn) => {
       const browserId = await getBrowserId();
       postEnvelope(conn, { type: 'tab_created', tab: toProtocolTab(tab, browserId) });
@@ -1731,6 +1983,7 @@ function registerTabEvents() {
 
   browserApi.tabs.onUpdated.addListener((_tabId, changeInfo, tab) => {
     if (!tab || typeof tab.id !== 'number' || tab.id < 0 || typeof tab.windowId !== 'number' || tab.windowId < 0) return;
+    void trackTabId(tab.id);
     const change = changeInfo || {};
     const pinnedChanged = Object.prototype.hasOwnProperty.call(change, 'pinned');
     const discardedChanged = Object.prototype.hasOwnProperty.call(change, 'discarded');
@@ -1754,6 +2007,7 @@ function registerTabEvents() {
 
   browserApi.tabs.onRemoved.addListener((tabId) => {
     if (typeof tabId !== 'number' || !Number.isSafeInteger(tabId) || tabId < 0) return;
+    void untrackTabId(tabId);
     withConnection(async (conn) => {
       const browserId = await getBrowserId();
       postEnvelope(conn, { type: 'tab_closed', tab_id: tabIdFor(browserId, tabId) });
@@ -1763,6 +2017,7 @@ function registerTabEvents() {
   browserApi.tabs.onActivated.addListener((activeInfo) => {
     if (!activeInfo || typeof activeInfo.tabId !== 'number' || activeInfo.tabId < 0
         || typeof activeInfo.windowId !== 'number' || activeInfo.windowId < 0) return;
+    void trackTabId(activeInfo.tabId);
     withConnection(async (conn) => {
       const browserId = await getBrowserId();
       postEnvelope(conn, {
@@ -1776,6 +2031,10 @@ function registerTabEvents() {
   browserApi.tabs.onReplaced.addListener((addedTabId, removedTabId) => {
     if (typeof addedTabId !== 'number' || addedTabId < 0
         || typeof removedTabId !== 'number' || removedTabId < 0) return;
+    void (async () => {
+      await untrackTabId(removedTabId);
+      await trackTabId(addedTabId);
+    })();
     withConnection(async (conn) => {
       const browserId = await getBrowserId();
       postEnvelope(conn, {
@@ -1789,6 +2048,7 @@ function registerTabEvents() {
   browserApi.tabs.onMoved.addListener((tabId, moveInfo) => {
     if (typeof tabId !== 'number' || tabId < 0
         || !moveInfo || typeof moveInfo.windowId !== 'number' || typeof moveInfo.toIndex !== 'number') return;
+    void trackTabId(tabId);
     withConnection(async (conn) => {
       const browserId = await getBrowserId();
       postEnvelope(conn, {
@@ -1803,6 +2063,7 @@ function registerTabEvents() {
   browserApi.tabs.onAttached.addListener((tabId, attachInfo) => {
     if (typeof tabId !== 'number' || tabId < 0
         || !attachInfo || typeof attachInfo.newWindowId !== 'number' || typeof attachInfo.newPosition !== 'number') return;
+    void trackTabId(tabId);
     withConnection(async (conn) => {
       const browserId = await getBrowserId();
       postEnvelope(conn, {

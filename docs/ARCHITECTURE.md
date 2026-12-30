@@ -490,10 +490,11 @@ resource-safety boundaries without changing protocol v1 or feature scope.
 ### Browser instance lifecycle (BUG-063)
 
 `BrowserInstance` lifecycle states are Connected, Disconnected/grace and Retired
-(removed). Browser identity remains the adapter-supplied `browser_id`: Chromium
-uses a session-scoped UUID and Firefox/Zen use a profile-scoped local storage
-token, so reconnects with the same ID reuse cached state while a new ID/profile
-is never merged by family. Disconnect records monotonic `disconnected_at_ms` and
+(removed). Browser identity remains the adapter-supplied `browser_id`: both
+Chromium and Firefox/Zen use a browser-session-scoped UUID persisted in
+`storage.session` (Gecko behavior aligned in M15/BUG-067), so reconnects with
+the same ID reuse cached state while a new ID/profile is never merged by
+family and browser restarts cannot collide recycled tab IDs with cached tabs. Disconnect records monotonic `disconnected_at_ms` and
 `disconnect_deadline_ms = now_ms + state.disconnect_grace_ms` (default 30,000 ms;
 `BLOODYTABS_DISCONNECT_GRACE_MS`, clamped 100–3,600,000 ms). Duplicate disconnect
 events do not extend the deadline; `BrowserConnected` with the same ID clears

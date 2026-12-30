@@ -1753,13 +1753,167 @@ general bug-fixing pass.
   API exists in Zen 1.28b; internal `gZenWorkspaces`/`zen-workspace-id` state is
   not a supported extension contract. Snapshot/search/group views therefore
   cannot reliably enumerate inactive-workspace tabs through standard APIs.
-- **Mitigation/documentation:** adapter passes through the browser's actual
-  query results and does not probe IDs or scrape internal state; documented in
-  `docs/ZEN.md` and the M14 investigation report. Track upstream Zen for a
-  supported workspace API before attempting cross-workspace enumeration or
-  workspace-aware group identity.
+- **Mitigation/documentation (M14):** the adapter passed through the browser's
+  actual query results and did not probe IDs or scrape internal state;
+  documented in `docs/ZEN.md` and the M14 investigation report. Track upstream
+  Zen for a supported workspace API before attempting cross-workspace
+  enumeration or workspace-aware group identity.
+- **M15 clarification/partial mitigation:** the adapter now tracks only tab IDs
+  it has already observed during the current browser session (query results and
+  tab events) in `browser.storage.session`, verifies those known IDs with
+  `tabs.get` when building snapshots, and includes still-live known tabs even
+  when they are outside the active workspace (BUG-066). It still does not probe
+  unknown IDs, scrape internal state, or enumerate tabs never observed in the
+  active workspace, so BUG-065 remains open. Known inactive tabs stay present
+  across snapshot/request/reconnect; active-workspace-only mutations that would
+  corrupt Zen workspace placement are rejected honestly (BUG-068/BUG-069). See
+  `docs/M15_ZEN_SNAPSHOT_RECONCILIATION_AUDIT.md`.
 - **Status:** open — discovered by M14 investigation; confirmed by real Zen
-  1.28b experiment and installed source/runtime inspection
+  1.28b experiment and installed source/runtime inspection (M15 partial
+  mitigation does not close the enumeration/identity limitation)
+
+### BUG-066 — Zen active-workspace-only snapshots were treated as authoritative full replacements
+
+- **Severity:** P1 — Functional/state loss (Zen Browser 1.28b)
+- **Affected component:** `adapters/firefox/background.js` (Zen path); core
+  snapshot reconciliation consumed the resulting incomplete `tab_snapshot`
+- **Description:** In the M15 baseline, `sendSnapshot` mapped only the result of
+  `browser.tabs.query({})` into `tab_snapshot`. On Zen 1.28b that query returns
+  only the active workspace's tabs. The core correctly treats a protocol
+  `tab_snapshot` as a full replacement for its owner, so on reconnect or
+  correlated `request_snapshot` every previously known inactive-workspace tab
+  was deleted from BloodyTabs state, pruning selection/marks/visual state and
+  pending operations and dropping tab group membership for those tabs. Workspace
+  switches themselves emit no tab-creation/removal events, and the isolated
+  table queries confirmed active-only snapshots after switching.
+- **Reproduction (isolated/temporary Zen profile; verified against 1.28b):**
+  1. Create a second workspace; create tabs WS1-A in Space and WS2-A/WS2-B in
+     the second workspace.
+  2. Switch active workspace and issue a protocol `request_snapshot` (or let a
+     TUI/native-host connection trigger `client_hello`).
+  3. Observe `tab_snapshot` contains only active-workspace tabs. Feeding the
+     same sequence through core reconciliation removes the other workspace's
+     previously known tabs; after reconnect/request snapshot, marks/selection
+     referencing them are pruned.
+- **Root cause:** Zen's active-workspace-scoped enumeration was sent through a
+  protocol message whose semantics are complete replacement; the adapter did
+  not preserve/verify previously observed tabs. Core's full-snapshot semantics
+  are intentional for Chromium/Firefox and are not weakened.
+- **Fix (M15):** the shared Gecko adapter records observed Zen tab IDs in
+  `browser.storage.session` (cleared on browser restart) and updates tracking
+  from tab events, query results, and snapshots. For Zen snapshots it adds active
+  query tabs, verifies previously tracked IDs absent from the query via
+  `tabs.get`, includes those still alive, and removes IDs that no longer
+  resolve. Explicit `onRemoved` untracks IDs; Firefox/Chromium snapshot behavior
+  is unchanged. Core snapshot semantics remain full replacement (no workspace
+  ID or generic partial-snapshot field added).
+- **Regression tests:** `tests/integration/zen_adapter_mock_smoke.py`/
+  `.js` (deterministic snapshot union, hidden verified tab retention, offline
+  removal, background reload, renewed browser-session ID),
+  `tests/integration/zen_workspace_smoke.py` (real Zen 1.28b), and
+  `tests/unit/zen_workspace_tests.blood` (snapshot/reconciliation state).
+- **Status:** fixed — Milestone 15
+
+### BUG-067 — Gecko browser_id persisted across browser restarts while tab IDs were recycled
+
+- **Severity:** P1 — Functional/state correctness (Firefox 162.0.2 and Zen
+  1.28b shared adapter)
+- **Affected component:** `adapters/firefox/background.js` `getBrowserId`;
+  interaction with core reconnect/grace replacement paths
+- **Description:** The Gecko adapter stored its `browser_id` token in
+  `browser.storage.local`. WebExtension tab IDs are browser-session-scoped and
+  restart at small integers (Zen 1.28b verified: old ids 1–4 became 1–4 in a
+  new tab mapping after restart). A quick browser restart while BloodyTabs kept
+  the disconnected browser instance within its 30 s grace period reconnected
+  with the same `browser_id`; snapshot replacement reused matching raw IDs, so
+  old selection/marks/visual references could silently point at different newly
+  restored tabs, and hidden inactive tabs could retain stale session IDs.
+- **Reproduction (verified on Zen 1.28b; shared adapter path also affects
+  Firefox 162):** in one temp profile create two workspaces/tabs, mark/select a
+  tab, quit and restart the same profile with session restore within the grace
+  window, then compare browser-connects/snapshots. Pre-fix the same `browser_id`
+  and recycled raw tab IDs were reported; post-fix a fresh browser-session token
+  is generated and old cached tabs are retired/replaced by ownership rather than
+  raw ID collision.
+- **Fix (M15):** store `browserInstanceToken` in `browser.storage.session`
+  (same lifecycle semantics as Chromium), ignore the old `storage.local` token,
+  and keep the token stable across native-host/background reloads within the
+  same browser session. Existing core new-ID replacement/grace-retirement paths
+  handle old state safely. Documentation updated in `docs/FIREFOX.md`,
+  `docs/ZEN.md`, `docs/PROTOCOL.md`, `docs/ARCHITECTURE.md`.
+- **Regression tests:** `tests/integration/zen_adapter_mock_smoke.js`
+  (stable ID across background reload; fresh ID on cleared storage session),
+  `tests/integration/zen_workspace_smoke.py` (real Zen restart),
+  `tests/unit/zen_workspace_tests.blood` (new browser ID with recycled raw IDs
+  does not remap marks/selection/visual/pending). Existing lifecycle tests pass.
+- **Status:** fixed — Milestone 15
+
+### BUG-068 — Zen inactive-workspace tab/group mutations could cross workspaces or misreport errors
+
+- **Severity:** P1 — Functional/workspace placement correctness (Zen 1.28b)
+- **Affected component:** `adapters/firefox/background.js` command handlers
+  (`set_pinned`, `move_tab`, `move_tab_to_new_window`, group create/add)
+- **Description:** M15 real Zen experiments showed that operating on a known
+  inactive-workspace tab through `tabs.get` often succeeded at the WebExtension
+  layer but produced unsafe browser state:
+  - pinning an inactive tab made it appear in the active workspace query and
+    disappear from its own workspace query;
+  - `tabs.move` on an inactive tab pulled it into the active workspace tab
+    surface/index; moving it to a new window rewrote its internal workspace
+    attribute to the active workspace;
+  - adding an active-workspace tab to an inactive-workspace group succeeded and
+    hid/moved the active tab under the inactive group, creating a group spanning
+    workspaces;
+  - creating a group on an inactive tab was rejected as `stale_tab_id`
+    ("tab no longer exists") because window revalidation used `tabs.query({
+    windowId })`, which omits inactive-workspace tabs, even though the tab
+    existed.
+- **Reproduction:** in a temp Zen 1.28b profile create WS1 and WS2 tabs plus a
+  WS2 group; switch to WS1; send `set_pinned`, `move_tab`,
+  `move_tab_to_new_window`, `create_tab_group` with a known WS2 scoped tab id,
+  and `add_tabs_to_group` adding a WS1 tab to the WS2 group. Pre-fix inspect
+  adapter `ok` responses and subsequent snapshots/internal workspace tabs.
+- **Fix (M15):** Zen-specific active-workspace guards use
+  `tabs.query({ windowId })` to verify a target tab is present in its window's
+  active workspace before pin/move/move-to-new-window; group create window
+  revalidation returns `command_failed` (not `stale_tab_id`) for an existing
+  hidden tab; add-tabs-to-group rejects targets or existing group members
+  outside the active workspace and rejects groups with no active members.
+  Firefox/Chromium paths are unchanged. Safe inactive operations remain
+  supported: activate (switches workspace), close, discard/wake, group metadata
+  update, ungroup known tabs, and tracked-member group removal.
+- **Regression tests:** `tests/integration/zen_workspace_smoke.py` (real Zen:
+  guards fail `command_failed` without state change; active pin still works),
+  `tests/integration/zen_adapter_mock_smoke.js` (deterministic verification no
+  unsafe browser `tabs.group` call), existing Firefox/Zen native group smokes.
+- **Status:** fixed — Milestone 15
+
+### BUG-069 — `remove_tab_group` on an inactive Zen workspace group returned false success
+
+- **Severity:** P2 — Functional/honest failure (Zen 1.28b)
+- **Affected component:** `adapters/firefox/background.js`
+  `collectGroupMemberTabs` / `handleRemoveTabGroup`
+- **Description:** Group member discovery used `tabs.query({})`, which on Zen
+  returns only active-workspace tabs. For a group in an inactive workspace,
+  members were reported empty, so `handleRemoveTabGroup` answered
+  `command_response ok:true` without ungrouping any tabs or removing the group.
+  Core reconciliation would wait for the group to disappear and time out, but
+  the adapter had already claimed success.
+- **Reproduction:** temp Zen 1.28b profile; create a group containing WS2-A,
+  switch to WS1, send `remove_tab_group` for the WS2 group's scoped ID. Pre-fix
+  response was `ok:true` while the group and membership remained unchanged.
+- **Fix (M15):** `collectGroupMemberTabs` now augments the active query with
+  verified previously tracked Zen tab IDs via `tabs.get`, so removing an
+  inactive group ungroups its known member tabs (verified real Zen operation).
+  If group metadata still exists but no member tabs are accessible (for example
+  an inactive group with unknown members after a browser restart), the adapter
+  returns `command_failed` instead of false success; the existing Zen metadata
+  lag path after a successful ungroup still acknowledges success.
+- **Regression tests:** `tests/integration/zen_workspace_smoke.py` (real Zen:
+  inactive group update and removal keep member tabs open; mock test asserts
+  `tabs.ungroup` called with tracked hidden members). Existing gecko native
+  group smokes confirm active group behavior unchanged.
+- **Status:** fixed — Milestone 15
 
 ## Known limitations observed in code and tests
 

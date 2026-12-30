@@ -556,10 +556,12 @@ rejected as `stale_tab_id` and stale browser IDs are ignored by the core model.
 Multiple Chromium profiles simultaneously use distinct instance IDs.
 
 Firefox/Zen adapters form matching scoped IDs
-(`<family>-<profile-token>:tab:<local>`, `<family>-<profile-token>:win:<local>`)
-with the token persisted in `browser.storage.local`; `browser_family` is
-`firefox` or `zen` based on `runtime.getBrowserInfo().zen`. See
-`docs/FIREFOX.md` and `docs/ZEN.md`.
+(`<family>-<session-token>:tab:<local>`, `<family>-<session-token>:win:<local>`)
+with the token persisted in `browser.storage.session`; `browser_family` is
+`firefox` or `zen` based on `runtime.getBrowserInfo().zen`. Like Chromium,
+Gecko `storage.session` survives host/background reconnects within one browser
+session but clears on browser restart, when WebExtension tab IDs are
+reassigned. See `docs/FIREFOX.md` and `docs/ZEN.md`.
 
 
 ## 8. Chromium adapter compatibility matrix (Milestone 6.1)
@@ -642,7 +644,7 @@ for Firefox and Zen.
 | --- | --- | --- |
 | Wire protocol | v1, all payload types | Same v1 payloads; no protocol fork |
 | `browser_family` | `chromium` | `firefox` or `zen` |
-| Instance ID storage | `chrome.storage.session` | `browser.storage.local` |
+| Instance ID storage | `chrome.storage.session` | `browser.storage.session` |
 | Background | MV3 `service_worker` | MV3 `background.scripts` (Gecko rejects service_worker) |
 | Native manifest | `allowed_origins` | `allowed_extensions: ["bloodytabs@bloodytabs.dev"]` |
 | Pin | `tabs.update({pinned})` | `tabs.update({pinned})` (`tabs.pin` absent) |

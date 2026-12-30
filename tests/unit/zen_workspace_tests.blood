@@ -1,0 +1,209 @@
+namespace bloodytabs
+
+priv fn zw_tab(
+    id: str,
+    browser_id: str,
+    window_id: str,
+    index: u64,
+    title: str,
+    active: bool,
+    group_id: Option<str>,
+) -> Tab {
+    let tab = Tab {
+        id: id.clone()
+        browser_id: browser_id.clone()
+        window_id: window_id.clone()
+        index: .Some(index)
+        title: .Some(title.clone())
+        url: .Some("https://${browser_id}.test/${id}")
+        domain: .Some("${browser_id}.test")
+        active: .Some(active)
+        pinned: .Some(false)
+        discarded: .Some(false)
+        audible: .Some(false)
+        loading: .Some(false)
+        last_accessed_ms: .Some(1_700_000_000_000u64 + index)
+    }
+    tab.group_id = group_id.clone()
+    tab
+}
+
+priv fn zw_connected(browser_id: str, family: str) -> Envelope {
+    Envelope {
+        version: PROTOCOL_VERSION
+        payload: .BrowserConnected {
+            browser_id: browser_id.clone()
+            browser_name: if family == "zen" { "Zen Browser" } else { "Firefox" }
+            adapter_name: "zen-workspace-test-adapter"
+            browser_family: .Some(family.clone())
+            capabilities: Capabilities.full()
+        }
+    }
+}
+
+priv fn zw_snapshot(
+    move tabs: Vec<Tab>,
+    move groups: Option<Vec<NativeTabGroup>>,
+) -> Envelope {
+    Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabSnapshot { tabs, groups }
+    }
+}
+
+priv fn zw_disconnected() -> Envelope {
+    Envelope {
+        version: PROTOCOL_VERSION
+        payload: .Disconnected { reason: .BrowserClosed, detail: .None }
+    }
+}
+
+test "zen adapter snapshot union preserves inactive workspace tabs selection marks groups and pending" {
+    let state = AppState.new()
+    assert apply_envelope(mut state, zw_connected("zen-1", "zen"))
+    let tabs: Vec<Tab> = Vec.with_capacity<Tab>(2u64)
+    tabs.push(zw_tab("1", "zen-1", "win-1", 0u64, "WS1-A", true, .None))
+    tabs.push(zw_tab("3", "zen-1", "win-1", 0u64, "WS2-A", false, .Some("grp-1")))
+    let groups: Vec<NativeTabGroup> = Vec.with_capacity<NativeTabGroup>(1u64)
+    groups.push(NativeTabGroup {
+        id: "grp-1"
+        browser_id: "zen-1"
+        window_id: "win-1"
+        title: .Some("Inactive Group")
+        color: .Some(.Green)
+        collapsed: .Some(false)
+    })
+    assert apply_envelope(mut state, zw_snapshot(move tabs, .Some(groups)))
+    assert state.tabs.len() == 2u64
+    assert state.native_groups.len() == 1u64
+    let hidden_index = match find_tab_index_for_browser(state, "zen-1", "3") {
+        .Some(index) => index
+        .None => {
+            assert false
+            0u64
+        }
+    }
+    assert select_row(mut state, hidden_index)
+    state.marked.push("3")
+    state.visual_active = true
+    state.visual_anchor_id = "3"
+    state.visual_selected.push("3")
+    assert dispatch_pin_tabs(mut state, ["3"], .Some(true))
+    assert state.pending.len() == 1u64
+
+    // A reconnect/request snapshot from the fixed Zen adapter includes both
+    // active and verified known inactive-workspace tabs as a full snapshot.
+    let refreshed: Vec<Tab> = Vec.with_capacity<Tab>(2u64)
+    refreshed.push(zw_tab("1", "zen-1", "win-1", 0u64, "WS1-A", true, .None))
+    refreshed.push(zw_tab("3", "zen-1", "win-1", 0u64, "WS2-A Read", false, .Some("grp-1")))
+    let refreshed_groups: Vec<NativeTabGroup> = Vec.with_capacity<NativeTabGroup>(1u64)
+    refreshed_groups.push(NativeTabGroup {
+        id: "grp-1"
+        browser_id: "zen-1"
+        window_id: "win-1"
+        title: .Some("Inactive Group")
+        color: .Some(.Green)
+        collapsed: .Some(false)
+    })
+    assert apply_envelope(mut state, zw_snapshot(move refreshed, .Some(refreshed_groups)))
+    assert state.tabs.len() == 2u64
+    assert state.selected_id == "3"
+    assert state.marked == ["3"]
+    assert state.visual_active
+    assert state.visual_selected == ["3"]
+    assert state.pending.len() == 1u64
+    assert state.native_groups.len() == 1u64
+    let hidden_after = find_tab_index_for_browser(state, "zen-1", "3") ?? 0u64
+    assert state.tabs[hidden_after].title == .Some("WS2-A Read")
+    assert state.tabs[hidden_after].group_id == .Some("grp-1")
+
+    // Explicit close events retire inactive tabs and clean their selected/mark/
+    // visual/pending references; a later full snapshot does not resurrect them.
+    assert apply_envelope(mut state, Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabClosed { tab_id: "3" }
+    })
+    assert find_tab_index_for_browser(state, "zen-1", "3").is_none()
+    assert state.marked.len() == 0u64
+    assert !state.visual_active
+    assert state.pending.len() == 0u64
+    let final_tabs: Vec<Tab> = Vec.with_capacity<Tab>(1u64)
+    final_tabs.push(zw_tab("1", "zen-1", "win-1", 0u64, "WS1-A", true, .None))
+    let final_groups: Vec<NativeTabGroup> = Vec.with_capacity<NativeTabGroup>(0u64)
+    assert apply_envelope(mut state, zw_snapshot(move final_tabs, .Some(final_groups)))
+    assert state.tabs.len() == 1u64
+    assert state.native_groups.len() == 0u64
+}
+
+test "gecko session restart with a new browser id does not remap state onto recycled raw ids" {
+    let state = AppState.new()
+    state.now_ms = 1000u64
+    state.disconnect_grace_ms = 500u64
+    assert apply_envelope(mut state, zw_connected("zen-session-a", "zen"))
+    let old_tabs: Vec<Tab> = Vec.with_capacity<Tab>(2u64)
+    old_tabs.push(zw_tab("1", "zen-session-a", "win-1", 0u64, "Old WS2 Tab", true, .None))
+    old_tabs.push(zw_tab("2", "zen-session-a", "win-1", 1u64, "Old WS1 Tab", false, .None))
+    assert apply_envelope(mut state, zw_snapshot(move old_tabs, .None))
+    assert state.selected_id == "1"
+    state.marked.push("1")
+    state.visual_active = true
+    state.visual_anchor_id = "1"
+    state.visual_selected.push("1")
+    assert dispatch_pin_tabs(mut state, ["1"], .Some(true))
+    assert state.pending.len() == 1u64
+
+    // Browser restart: session-scoped browser_id changes; raw tab id 1 is
+    // reused by a different tab after session restore.
+    assert apply_envelope(mut state, zw_disconnected())
+    assert apply_envelope(mut state, zw_connected("zen-session-b", "zen"))
+    let new_tabs: Vec<Tab> = Vec.with_capacity<Tab>(2u64)
+    new_tabs.push(zw_tab("1", "zen-session-b", "win-1", 0u64, "New Restored Tab", true, .None))
+    new_tabs.push(zw_tab("2", "zen-session-b", "win-1", 1u64, "New Restored Other", false, .None))
+    assert apply_envelope(mut state, zw_snapshot(move new_tabs, .None))
+    assert state.tabs.len() == 2u64
+    assert state.browsers.len() == 1u64
+    assert state.browsers[0u64].id == "zen-session-b"
+    assert find_tab_index_for_browser(state, "zen-session-a", "1").is_none()
+    assert find_tab_index_for_browser(state, "zen-session-b", "1") is .Some(_)
+    assert state.marked.len() == 0u64
+    assert !state.visual_active
+    assert state.visual_selected.len() == 0u64
+    assert state.pending.len() == 0u64
+    assert state.tabs[0u64].title == .Some("New Restored Tab")
+}
+
+test "failed inactive tab operation preserves selection and marks for honest retry" {
+    let state = AppState.new()
+    assert apply_envelope(mut state, zw_connected("zen-1", "zen"))
+    let tabs: Vec<Tab> = Vec.with_capacity<Tab>(2u64)
+    tabs.push(zw_tab("1", "zen-1", "win-1", 0u64, "Active", true, .None))
+    tabs.push(zw_tab("2", "zen-1", "win-1", 1u64, "Inactive", false, .None))
+    assert apply_envelope(mut state, zw_snapshot(move tabs, .None))
+    assert select_row(mut state, 1u64)
+    state.marked.push("2")
+    assert dispatch_pin_tabs(mut state, ["2"], .Some(true))
+    assert state.pending.len() == 1u64
+    let request_id = state.pending[0u64].request_id
+    let failure = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .CommandResponse {
+            ok: false
+            message: .Some("cannot pin a tab outside the active Zen workspace; switch to its workspace first")
+        }
+        request_id: .Some(request_id)
+        error: .Some(ProtocolError {
+            code: .CommandFailed
+            message: "cannot pin a tab outside the active Zen workspace; switch to its workspace first"
+            tab_id: .Some("2")
+            group_id: .None
+            field: .None
+        })
+    }
+    assert apply_envelope(mut state, failure)
+    assert state.pending.len() == 0u64
+    assert state.status_kind is .Error
+    assert state.selected_id == "2"
+    assert state.marked == ["2"]
+    assert state.tabs.len() == 2u64
+    assert state.tabs[1u64].pinned == .Some(false)
+}
