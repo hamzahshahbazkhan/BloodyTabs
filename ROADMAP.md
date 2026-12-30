@@ -45,6 +45,10 @@ The application must manage real browser tabs, not just display information.
 | 13        | Action history and undo                          | PLANNED  |
 | 14        | Platform support and distribution                | PLANNED  |
 
+The post-M12 engineering milestone M13 (Lifecycle and Resource-Bound
+Reliability, BUG-063/BUG-064) is **COMPLETE**. Planned Milestone 13 — Action
+History and Undo remains **PLANNED** and was not started.
+
 ### Upcoming roadmap revision (confirmed after Milestone 7)
 
 The upcoming sequence prioritizes reliability and measured performance before
@@ -1781,6 +1785,28 @@ them distinct from BloodyTabs' virtual Domain Tree (Milestone 10).
 
 ---
 
+# Post-M12 Engineering Milestone 13 — Lifecycle and Resource-Bound Reliability
+
+**Status: COMPLETE (stabilization; no feature milestone)**
+
+- Resolved BUG-063: explicit browser Connected/Disconnected-grace/Retired
+  lifecycle with monotonic deadlines, same-instance reconnect recovery, bounded
+  retirement cleanup and duplicate-raw-ID isolation. Default grace 30,000 ms
+  (`BLOODYTABS_DISCONNECT_GRACE_MS`, clamped 100–3,600,000 ms).
+- Resolved BUG-064: hard bridge limits for live connections (default 16,
+  `BLOODYTABS_MAX_BRIDGE_CONNECTIONS`, clamped 2–64) and per-connection queued
+  outgoing bytes (default 2 MiB, `BLOODYTABS_MAX_BRIDGE_QUEUED_BYTES`, clamped
+  4 KiB–64 MiB), bounded accept/outbound work, chunked input reads, existing
+  16 MiB frame limit documented, slow-peer disconnect isolation and cleanup.
+- Added deterministic Blood unit tests (`browser_lifecycle_tests.blood`,
+  `bridge_limits_tests.blood`), framing boundary tests and controlled-socket
+  PTY integration smokes; preserved protocol v1, multi-browser isolation, real
+  Chromium/Firefox/Zen behavior and no new feature work. BUG-056 and BUG-057
+  remain unchanged documented limitations. Planned Milestone 13 Action History
+  and Undo remains PLANNED and was not started.
+
+---
+
 # Milestone 13 — Action History and Undo
 
 **Status: PLANNED**
@@ -2172,7 +2198,8 @@ native-group ambiguity/overlay safety, protocol validator alignment and
 transport/native-host lifecycle resilience) with regression tests and refreshed
 performance/memory measurements; BUG-056 (Zen workspace mirroring) and BUG-057
 (cross-instance move/reorder skip limitation) remain documented, and newly
-recorded open resource-lifecycle limitations are BUG-063 (retired disconnected
-instances retained) and BUG-064 (bridge connection/outgoing queue hard caps).
-Preserve all completed Milestone 1–12 behavior. Milestone 13 (Action History
-popup) remains planned and was not started in this milestone.
+subsequent post-M12 engineering milestone M13 (Lifecycle and Resource-Bound
+Reliability) closed BUG-063 and BUG-064 with deterministic browser grace/
+retirement and hard bridge connection/queue bounds. Preserve all completed
+Milestone 1–12 behavior. Planned Milestone 13 (Action History popup) remains
+planned and was not started.

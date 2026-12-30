@@ -1638,33 +1638,88 @@ general bug-fixing pass.
 ### BUG-063 — Retired disconnected browser instances and cached tabs are retained
 
 - **Severity:** P2 — Resource/resource-lifecycle limitation
-- **Affected component:** `core/events.blood` multi-browser connection lifecycle
+- **Affected component:** `core/browsers.blood`, `core/events.blood`, `core/state.blood`, `core/operations.blood`, `core/move.blood`, UI tick handling
 - **Description:** Preserving a disconnected instance and its tabs is useful
   for status/cached viewing, but when a browser restarts with a new
   `browser_id` while another instance remains present, the old disconnected
-  instance and its cached tabs remain in state/browser filters until process
-  exit. Only the single-browser restart replacement path retires the old
-  instance. Owner-scoped checks prevent wrong-target operations, but repeated
-  restarts can accumulate stale entries/memory.
-- **Recommended fix:** define an explicit retire/prune policy (for example
-  user dismissal or bounded disconnect retirement) with cached-state and
-  selection tests; do not silently discard disconnected tabs without a UX
-  decision.
-- **Status:** open — recorded by post-M12 audit, no behavior change made
+  instance and its cached tabs remained in state/browser filters until process
+  exit. Only the single-browser restart replacement path retired the old
+  instance. Owner-scoped checks prevented wrong-target operations, but repeated
+  restarts could accumulate stale entries/memory.
+- **Resolution (Milestone 13):** added explicit Connected → Disconnected grace
+  → Retired lifecycle. `BrowserInstance` records `disconnected_at_ms` and a
+  monotonic `disconnect_deadline_ms`; disconnect starts a default 30,000 ms
+  grace period (`BLOODYTABS_DISCONNECT_GRACE_MS`, clamped 100–3,600,000 ms;
+  malformed/missing uses default). Duplicate disconnect events do not extend the
+  deadline. A reconnect with the exact `browser_id` before retirement clears the
+  deadline and preserves cached tabs/groups/capabilities/selection; a reconnect
+  after retirement starts a fresh instance and does not merge old state. The
+  existing periodic 200 ms UI tick runs `tick_browser_lifecycle`; on expiry
+  `retire_browser_instance` atomically cancels/fails owned pending operations,
+  move sequences and outbound frames, closes owned overlays, removes owned tabs,
+  groups, tombstones, aliases/deferred events, metrics/browser entry and stale
+  filter/return/selection references, then rebuilds rows, visible state, Domain
+  Tree and Native Groups caches. Other browser instances and duplicate raw IDs
+  are untouched. Legacy single-browser replacement remains immediate for
+  compatibility; distinct browser IDs of the same family stay independent.
+- **Regression tests:** `tests/unit/browser_lifecycle_tests.blood` (grace
+  retention/expiry, before/exact/after reconnect, duplicate disconnect, changed
+  snapshot reconciliation, cleanup of marks/visual/aliases/deferred/outbound/
+  move sequences/filter/views, two same-family profiles, 25 rapid restart and
+  reload cycles, Domain Tree rebuild + Tick redraw, pending-operation failure)
+  and `tests/integration/browser_lifecycle_smoke.py` (real TUI bridge PTY:
+  duplicate replacement connection, stale close suppression, grace visibility,
+  reconnect recovery, retirement disappearance, Native Groups updates, new
+  profile independence).
+- **Status:** fixed — Milestone 13
 
 ### BUG-064 — Bridge worker has no hard cap on live connections or queued outgoing bytes
 
 - **Severity:** P2 — Resource/availability limitation
-- **Affected component:** `transport/chromium_client.blood`
-- **Description:** Accepted Unix peers are restricted to the current UID and
-  dead connections are removed each poll, but the worker's live connection
-  vector and each connection's `outgoing` byte buffer have no hard upper bound.
-  A local same-UID process that connects repeatedly or stops reading could
+- **Affected component:** `transport/chromium_client.blood`, `transport/bridge_limits.blood`, `transport/framing.blood`, `core/config.blood`
+- **Description:** Accepted Unix peers were restricted to the current UID and
+  dead connections were removed each poll, but the worker's live connection
+  vector and each connection's outgoing byte buffer had no hard upper bound.
+  A local same-UID process that connected repeatedly or stopped reading could
   cause descriptor/memory growth. Normal native-host traffic is small and
   bounded per frame.
-- **Recommended fix:** add conservative live-connection and per-connection
-  queued-byte caps with explicit close/error handling and resilience tests.
-- **Status:** open — recorded by post-M12 audit, no behavior change made
+- **Resolution (Milestone 13):**
+  - **Connections:** default maximum **16** live bridge connections
+    (`BLOODYTABS_MAX_BRIDGE_CONNECTIONS`, clamped **2–64**; malformed/missing
+    uses default). Excess accepted peers are closed immediately without evicting
+    healthy existing browsers; live count is computed from connection state on
+    every accept; accepts are bounded to 64 per poll iteration.
+  - **Queued outgoing bytes:** per-connection hard maximum default **2 MiB**
+    (`BLOODYTABS_MAX_BRIDGE_QUEUED_BYTES`, clamped **4 KiB–64 MiB**).
+    `BridgeOutgoingQueue` accounts only unsent bytes (including partial frames),
+    uses overflow-safe admission, rejects an entire frame when adding it would
+    exceed the limit, updates accounting after short writes, compacts consumed
+    prefixes after WouldBlock, and clears on dead-connection removal. A queue
+    overflow disconnects only that slow/stalled peer; the existing disconnect
+    notification fails its owned pending work and unrelated browsers continue.
+  - **Frames/input:** existing hard limits remain `NATIVE_INCOMING_LIMIT` 16 MiB
+    (browser→TUI; 10,000-tab snapshot measured 2,888,349 bytes) and
+    `NATIVE_OUTGOING_LIMIT` 1 MiB (TUI→browser). `pop_frame` rejects zero/oversized
+    declared lengths before payload allocation; worker reads into a reusable
+    64 KiB scratch buffer so an invalid length header cannot force a large
+    allocation, and marks invalid length/UTF-8 peers dead for cleanup.
+  - **Fairness/cleanup:** outbound routing is bounded to 256 frames per poll
+    iteration with zero-timeout continuation for remaining internal queues;
+    partial writes/WouldBlock/errors, EOF, malformed UTF-8/length, duplicate
+    browser connections, replaced sockets and worker shutdown all close peers
+    and clear counters/queues through the existing poll/close path.
+- **Regression tests:** `tests/unit/bridge_limits_tests.blood` (defaults/clamps/
+  overflow parsing for all three env vars, connection-limit boundaries, queue
+  below/at/above limit, partial writes, WouldBlock, compaction/recovery/cleanup,
+  slow vs healthy queue isolation and repeated growth attempts),
+  `tests/protocol/framing_tests.blood` (oversized declared length rejected
+  without payload, truncated buffer preserved as NeedMore), and
+  `tests/integration/bridge_limits_smoke.py` (controlled Unix socket PTY:
+  connection cap rejection without eviction, slot release, 64 rapid
+  connect/disconnect cycles, oversized header close before payload, truncated
+  frame cleanup, slow non-reading peer with healthy peer updates, clean
+  shutdown).
+- **Status:** fixed — Milestone 13
 
 ## Known limitations observed in code and tests
 
@@ -1695,10 +1750,14 @@ for follow-up planning.
 - Zen Browser 1.28b basic adapter path is verified, but default window-sync/
   workspace behavior is experimental (BUG-056); Firefox/Zen permanent unsigned
   installation is not supported in release Firefox.
-- Multi-browser disconnected instances/tabs are intentionally retained with
-  cached state, but retired instances are not automatically pruned after
-  repeated restart (BUG-063); bridge live connections/outgoing byte queues are
-  likewise not hard-capped yet (BUG-064).
+- Browser disconnect grace defaults to 30 seconds and is tick-driven (~200 ms
+  UI poll cadence); retirement therefore occurs at the first lifecycle tick at
+  or after the deadline. Grace and bridge limits are configurable only through
+  environment variables (no in-app settings UI).
+- Bridge resource limits default to 16 live connections and 2 MiB queued bytes
+  per connection; same-UID local peers are still trusted to some degree within
+  those bounds, and large valid frames remain bounded by the existing 16 MiB
+  protocol frame limit.
 - Resource metrics are collected per browser instance (native host parent
   process tree) and the dashboard displays the selected/current instance rather
   than a combined all-browser total. No cross-browser aggregate is inferred.

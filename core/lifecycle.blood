@@ -1,0 +1,32 @@
+namespace bloodytabs
+
+/// Default grace period before a disconnected browser instance is retired.
+/// Cached tabs/groups/capabilities/metrics remain available during this window
+/// and an exact browser_id reconnect cancels retirement.
+pub const BROWSER_DISCONNECT_GRACE_MS: u64 = 30000u64
+pub const BROWSER_DISCONNECT_GRACE_MIN_MS: u64 = 100u64
+pub const BROWSER_DISCONNECT_GRACE_MAX_MS: u64 = 3600000u64
+
+pub fn parse_browser_disconnect_grace_ms(text: str) -> u64 {
+    parse_bounded_config_u64(
+        text,
+        BROWSER_DISCONNECT_GRACE_MS,
+        BROWSER_DISCONNECT_GRACE_MIN_MS,
+        BROWSER_DISCONNECT_GRACE_MAX_MS,
+    )
+}
+
+pub fn configured_browser_disconnect_grace_ms() -> u64 needs { std.sys.Env } {
+    match std.sys.Env.var("BLOODYTABS_DISCONNECT_GRACE_MS") {
+        .Some(text) => parse_browser_disconnect_grace_ms(text)
+        .None => BROWSER_DISCONNECT_GRACE_MS
+    }
+}
+
+/// Overflow-safe deadline for a disconnect started at `now_ms`.
+pub fn browser_lifecycle_deadline(now_ms: u64, grace_ms: u64) -> u64 {
+    if grace_ms == 0u64 || now_ms > std.u64.MAX - grace_ms {
+        return std.u64.MAX
+    }
+    now_ms + grace_ms
+}

@@ -8,6 +8,8 @@ profile and unpacked extension; never use a personal profile.
 - `protocol_compat_smoke.py` — protocol/capability and strict extension-validator compatibility
 - `native_host_pipe_smoke.py` — native host framing/bridge + metrics control, malformed TUI frame and TUI write-failure reconnect without host exit
 - `transport_resilience_smoke.py` — socket path safety, replaced-socket shutdown preservation, invalid-UTF-8 close/reaccept and worker reconnect after malformed frame
+- `browser_lifecycle_smoke.py` — bridge PTY disconnect grace/reconnect/retirement, stale duplicate close suppression, Native Groups updates and new-profile independence
+- `bridge_limits_smoke.py` — deterministic connection cap, rapid connect/disconnect churn, oversized/truncated frame cleanup and slow-peer isolation
 - `tui_mock_pty_smoke.py` — mock TUI operations through a real PTY
 - `tui_domain_tree_mock_pty_smoke.py` — Domain Tree mode navigation/collapse/filter/group ops PTY
 - `tui_native_groups_mock_pty_smoke.py` — Native Groups mode view switching/navigation/folds/search/overlays/group actions/narrow PTY

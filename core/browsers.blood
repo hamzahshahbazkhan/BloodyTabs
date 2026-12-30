@@ -13,6 +13,8 @@ pub struct BrowserInstance {
     pub capabilities: Option<Capabilities>,
     pub connected: bool
     pub connection_label: str
+    pub disconnected_at_ms: Option<u64>,
+    pub disconnect_deadline_ms: Option<u64>,
     pub focused_window: Option<str>,
     pub last_error: Option<ProtocolError>,
     pub metrics: Option<ResourceMetrics>,
@@ -35,6 +37,8 @@ pub fn BrowserInstance.new(meta: BrowserDescriptor, capabilities: Option<Capabil
         capabilities
         connected: false
         connection_label: "offline"
+        disconnected_at_ms: .None
+        disconnect_deadline_ms: .None
         focused_window: .None
         last_error: .None
         metrics: .None

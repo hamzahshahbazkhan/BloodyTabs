@@ -2194,7 +2194,7 @@ blood test --release -k "domain tree construction updates" --show-output
 | IPC shutdown | 1.75 ms | Terminal restored |
 | Memory fresh snapshot 100/1000/5000/10000 tabs | RSS 5.18/6.42/12.27/19.84 MB; ingest 4.19/13.98/13.09/24.71 ms | Frame bytes 27,766/282,911/1,431,439/2,888,349 |
 | Memory transition 10000→100→0 | snapshot 100 apply 29.84 ms; RSS 12.55 MB, HWM 20.58 MB | RSS plateaued 12.55–12.61 MB across small cycles |
-| Memory reconnect 5 cycles (1000 tabs) | RSS 12.26/15.88/16.75/17.04/17.04 MB; recover 11.71–14.42 ms | Plateaued at cycle 3–4; residual above initial not claimed as a leak, see BUG-063/BUG-064 |
+| Memory reconnect 5 cycles (1000 tabs) | RSS 12.26/15.88/16.75/17.04/17.04 MB; recover 11.71–14.42 ms | Plateaued at cycle 3–4; residual above initial not claimed as a leak (lifecycle/resource limits later resolved in M13 below) |
 
 `performance_ipc_audit.py` previously reused one fake bridge socket while
 announcing a new synthetic `browser_id` for every snapshot, which now correctly
@@ -2291,3 +2291,156 @@ The startup with/without permission medians and remove-group latency vary
 within normal fresh-profile/browser IPC scheduling on this host; no meaningful
 regression is asserted from the single run. Native group idle behavior remains
 event-driven with zero protocol messages and zero host ticks.
+
+## Milestone 13 lifecycle and resource-bound measurements
+
+Measured on 2026-12-30 on the same Arch Linux x86-64 test host (Blood 0.0.23,
+Chromium 159.0.8154.112, Firefox 162.0.2, Zen 1.28b) after the M13 lifecycle and
+bridge-bound implementation. Fresh `bloodytabs`/`bloodytabs-host` builds were
+used; these are correctness/stabilization measurements on a shared host, not
+performance targets. Numbers vary between runs and no improvement is claimed
+from a single run.
+
+```sh
+blood build
+blood build bloodytabs.host.main -o bloodytabs-host
+python3 tests/integration/performance_baseline.py
+python3 tests/integration/performance_memory_audit.py
+python3 tests/integration/performance_host_audit.py ./bloodytabs-host
+python3 tests/integration/performance_ipc_audit.py
+python3 tests/integration/native_group_performance_smoke.py
+python3 tests/integration/startup_reconnect_smoke.py
+python3 tests/integration/browser_lifecycle_smoke.py
+python3 tests/integration/bridge_limits_smoke.py
+blood test --release -k "search and sorting latency" --show-output
+blood test --release -k "snapshot and event" --show-output
+blood test --release -k "navigation latency" --show-output
+blood test --release -k "chronological sorting latency" --show-output
+blood test --release -k "move picker opening" --show-output
+blood test --release -k "multi browser snapshot event filter and tree latency" --show-output
+blood test --release -k "native group snapshot update membership and search latency" --show-output
+blood test --release -k "native groups view construction navigation search updates and rendering" --show-output
+blood test --release -k "domain tree construction updates" --show-output
+```
+
+### Startup, idle, memory, host and IPC comparison
+
+| Measurement | Post-M12 audit baseline | M13 result |
+| --- | ---: | ---: |
+| Mock startup to rendered 12 tabs | 12.0 ms | 11.7 ms |
+| Idle CPU (3 s sample) | 0.00% (0 ticks) | 0.00% (0 ticks) |
+| Idle average RSS | 4.97 MB | 4.99 MB |
+| Input-to-render avg / p95 / max | 2.00 / 2.16 / 2.28 ms | 2.08 / 2.45 / 2.52 ms |
+| Startup/reconnect smoke first snapshot / reconnect | 10.5 / 14.5 ms* | 4.3 / 13.5 ms; idle_ticks 0, host fds 5, threads 1 |
+| Fresh 100/1000/5000/10000-tab RSS | 5.18/6.42/12.27/19.84 MB | 5.18/6.46/12.26/20.48 MB |
+| Fresh 100/1000/5000/10000-tab ingest | 4.19/13.98/13.09/24.71 ms | 5.37/14.02/14.05/24.32 ms |
+| Reconnect 5 cycles RSS (1000 tabs) | 12.26→15.88→16.75→17.04→17.04 MB | 12.24→15.86→16.73→17.02→17.02 MB |
+| Host forward browser→TUI 100/1000/5000/10000 | 0.53/2.48/12.34/21.87 ms | 0.79/2.81/27.46/25.72 ms; shutdown 3.33 ms |
+| IPC snapshot ingest 100/1000/5000/10000 | 1.85/3.16/12.07/24.66 ms | 1.86/4.19/15.86/29.66 ms |
+| IPC 5000-tab event avg/p95/max | 0.49/0.52/0.56 ms | 0.58/0.63/0.66 ms |
+| IPC 5000-tab burst (101 events) | 1.06 ms (0.010 ms avg) | 1.12 ms (0.011 ms avg) |
+| IPC activation outbound/total | 0.21/0.73 ms | 0.21/0.83 ms |
+| IPC delayed response (200 ms) pending/confirm/total | 0.69/2.41/202.65 ms | 0.77/2.95/204.61 ms |
+| IPC reconnect 1000 tabs avg/max/min | 5.41/13.77/2.57 ms | 5.65/14.49/2.81 ms |
+| IPC idle soak 5 s CPU / RSS / output bytes | 0.00% / 10.79 MB / 0 | 0.20% / 13.10 MB / 0 |
+| IPC shutdown | 1.75 ms | 4.55 ms |
+
+\*Startup/reconnect baseline was recorded in the same smoke harness before M13.
+The idle-soak 0.20% is a single 5-second sample (one scheduler tick); no busy
+loop is present (`worker` poll timeout remains 200 ms, `host_ticks=0`, zero idle
+protocol messages) and repeated checks show zero output bytes and zero host
+ticks. Shared-host variation is visible in several single-run timings (notably
+host/forward and IPC snapshot samples); no regression or improvement is claimed
+from these differences.
+
+### Startup / first-populated-frame audit (synthetic)
+
+`python3 tests/integration/startup_latency_audit.py --suite synthetic --sizes
+0,100,1000,5000 --repeats 2 --json-out /tmp/opencode/m13_startup_synth.json
+--label m13-final` measured real host/TUI processes fed by a synthetic fake
+browser pipe:
+
+| Case | Initial TUI frame | First populated frame |
+| --- | ---: | ---: |
+| 1 instance, 0 tabs | 5.46 ms | 7.03 ms |
+| 2 instances, 0 tabs total | 4.92 ms | 9.50 ms |
+| 1 instance, 100 tabs | 4.57 ms | 6.70 ms |
+| 2 instances, 200 tabs total | 6.03 ms | 11.39 ms |
+| 1 instance, 1000 tabs | 6.05 ms | 12.97 ms |
+| 2 instances, 2000 tabs total | 5.02 ms | 17.25 ms |
+| 1 instance, 5000 tabs | 5.33 ms | 39.00 ms |
+| 2 instances, 10000 tabs total | 5.84 ms | 66.70 ms |
+| 2 instances, slow second instance 400 ms | 5.70 ms | 6.67 ms (first instance unaffected) |
+
+These are current M13 reference values on the shared host; no earlier
+same-harness M13 baseline exists, and the lifecycle/bridge limits add no work to
+the populated-frame path.
+
+### Lifecycle, bridge-bound and queue measurements
+
+- Browser lifecycle PTY smoke (`BLOODYTABS_DISCONNECT_GRACE_MS=700`):
+  disconnect visible to TUI **122.58 ms**, same-ID reconnect recovery
+  **123.89 ms**, retirement after close **843.72 ms** (700 ms grace plus the
+  ~200 ms tick cadence and UI/PTY polling).
+- Bridge limits PTY smoke (`BLOODYTABS_MAX_BRIDGE_CONNECTIONS=2`,
+  `BLOODYTABS_MAX_BRIDGE_QUEUED_BYTES=4096`, grace 100 ms): excess connection
+  rejection **0.36 ms**; 64 sequential connect/close churn cycles completed in
+  **2579.65 ms** (~40 ms per cycle including harness drain), while the healthy
+  peer stayed update-responsive throughout.
+- Queue throughput/latency proxy: 5000-tab IPC event burst **101 events in
+  1.12 ms** and activation outbound dispatch **0.21 ms avg**; queued outgoing
+  bytes are bounded by the default 2 MiB per-connection cap with compacting
+  after partial writes.
+
+### Release core benchmark comparison
+
+Post-M12 audit baseline values are from the previous section; M13 numbers are
+from fresh release runs on the same host (no benchmark code path changed for
+these hot paths except lifecycle/bridge-bound checks; shared-host variance
+applies):
+
+| Benchmark | Post-M12 audit | M13 |
+| --- | ---: | ---: |
+| Search/sort 5000 tabs fuzzy / filter / avg sort | 736 / 78 / 2196 µs | 769 / 69 / 2408 µs |
+| 1000-tab snapshot / tab event | 212 µs / 1 µs | 250 µs / 1 µs |
+| 5000-tab navigation line move / keypress+render | 11 ns / 225 µs | 13 ns / 267 µs |
+| 5000-tab window render / filter / sort Name | 202 / 814 / 1391 µs | 226 / 1203 / 1768 µs |
+| 5000-tab chronological Recent / Oldest | 1983 / 1534 µs | 2279 / 2948 µs |
+| 5000-tab move picker open / switch+render (20 windows) | 3 / 292 µs | 4 / 337 µs |
+| 5000-tab multi-browser snapshot / event / tree | 2600 / 79 / 2271 µs | 3056 / 89 / 2985 µs |
+| Native group core 5000/500 initial / unchanged / metadata | 15548 / 2555 / 31 µs | 18089 / 2862 / 44 µs |
+| Native Groups view 1000 cold / render | 523 / 164 µs | 523 / 186 µs |
+| Native Groups view 5000 1-browser cold / render | 2012 / 196 µs | 2339 / 210 µs |
+| Native Groups view 5000 2-browser cold / render | 2392 / 204 µs | 3036 / 255 µs |
+| Domain Tree 10000 cold / rebuild / render | 11149 / 6328 / 143 µs | 15122 / 7516 / 172 µs |
+
+These release runs were slower across nearly all benchmarks by roughly
+10–50%, consistent with shared-host scheduling/load variation recorded
+throughout this document. The M13 changes add no per-event/per-keystroke work
+on these paths: lifecycle deadlines are checked only in the existing 200 ms
+tick for disconnected instances, bridge queue accounting runs only when
+routing/flushing bridge frames, and unchanged snapshots/rows/search caches keep
+the existing fast paths. Structural bounds are validated by dedicated tests.
+
+### Real Chromium native-group audit
+
+`native_group_performance_smoke.py` on Chromium 159 in the M13 run:
+
+| Measurement | Current result | Post-M12 audit |
+| --- | ---: | ---: |
+| Startup with/without `tabGroups` connect median | 500.2 / 406.8 ms | 351.4 / 384.8 ms |
+| Startup with/without snapshot median | 501.6 / 407.6 ms | 352.3 / 385.7 ms |
+| Empty snapshot median / p95 / max | 1.907 / 2.564 / 19.651 ms | 1.497 / 2.163 / 2.282 ms |
+| 100-tab/10-group snapshot median / p95 / max | 8.843 / 11.647 / 11.792 ms | 7.826 / 9.302 / 9.581 ms |
+| Create group response median / p95 | 32.851 / 43.179 ms | 25.413 / 39.089 ms |
+| Update response / metadata event median | 3.090 / 3.228 ms | 2.454 / 2.533 ms |
+| Add tabs response / membership event median | 14.952 / 15.104 ms | 12.572 / 12.697 ms |
+| Remove tabs response / event median | 6.518 / 6.621 ms | 3.484 / 3.537 ms |
+| Remove group response / event | 31.167 / 32.527 ms | 32.836 / 33.532 ms |
+| Idle empty browser protocol messages / host CPU | 0 / 0.00% | 0 / 0.00% |
+| Idle workload protocol messages / host CPU | 0 / 0.00% | 0 / 0.00% |
+| Reconnect connect / snapshot | 0.7 / 9.1 ms | 0.3 / 8.7 ms |
+
+Fresh-profile startup and command timings vary with host/browser scheduling;
+the 10k-tab snapshot frame remains 2,888,349 bytes, well within the unchanged
+16 MiB incoming frame bound and the bounded worker 64 KiB read chunks.

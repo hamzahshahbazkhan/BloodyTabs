@@ -133,3 +133,33 @@ test "native framing enforces outgoing size limit and empty payload" {
         _ => assert false
     }
 }
+
+test "native framing rejects oversized incoming snapshot length before payload" {
+    let at_limit = std.bytes.Bytes.with_capacity(8u64)
+    at_limit.push_u32_le(NATIVE_INCOMING_LIMIT.to_u32())
+    // A valid maximum length is accepted as incomplete until its payload arrives;
+    // no payload allocation is required to decide.
+    match pop_frame(mut at_limit, NATIVE_INCOMING_LIMIT) {
+        .NeedMore => ()
+        _ => assert false
+    }
+    assert at_limit.len() == 4u64
+
+    let oversized = std.bytes.Bytes.with_capacity(8u64)
+    oversized.push_u32_le((NATIVE_INCOMING_LIMIT + 1u64).to_u32())
+    match pop_frame(mut oversized, NATIVE_INCOMING_LIMIT) {
+        .InvalidLength { length } => assert length == NATIVE_INCOMING_LIMIT + 1u64
+        _ => assert false
+    }
+    // Invalid header is rejected without consuming/allocation of declared body.
+    assert oversized.len() == 4u64
+
+    let truncated = std.bytes.Bytes.with_capacity(16u64)
+    truncated.push_u32_le(100u32)
+    truncated.push_bytes([1u8, 2u8, 3u8])
+    match pop_frame(mut truncated, NATIVE_INCOMING_LIMIT) {
+        .NeedMore => ()
+        _ => assert false
+    }
+    assert truncated.len() == 7u64
+}

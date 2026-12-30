@@ -17,7 +17,11 @@ safe asynchronous operations and minimal runtime overhead.
   work/metrics, source-attributed concurrent bridge connections, browser-instance
   filtering (`b`) and browser ownership badges (`[chr1]`, `[ffx2]`). Initial
   snapshots, live lifecycle events, reconnects, and asynchronous commands are
-  confirmed by browser events/snapshots.
+  confirmed by browser events/snapshots. Disconnected instances keep cached
+  state during a bounded configurable grace period (default 30 s), recover on
+  exact same-ID reconnect, and are deterministically retired afterwards; the
+  TUI bridge enforces configurable live-connection (default 16) and per-peer
+  queued-byte (default 2 MiB) bounds with slow/malformed-peer isolation.
 - **Tab operations:** activate/focus window, close, pin/unpin, discard/sleep,
   wake, move to another window, move to a new window, undo closed tab/window,
   and physical tab reorder (`J`/`K`).
@@ -186,6 +190,9 @@ shows `LINK n/m connected`, and `b` cycles the browser-instance filter.
 | `BLOODYTABS_ADAPTER=mock\|multi\|chromium` | Default adapter mode (CLI flags override; `chromium` is a legacy alias for `multi`) |
 | `BLOODYTABS_SOCKET=/path/to/sock` | Bridge Unix socket shared by TUI and native host |
 | `BLOODYTABS_METRICS_INTERVAL_MS=<ms>` | Linux host metrics sampling interval (default 2000 ms, clamped 500–60000 ms) |
+| `BLOODYTABS_DISCONNECT_GRACE_MS=<ms>` | Disconnected browser instance grace period before retirement (default 30000 ms, clamped 100–3600000 ms) |
+| `BLOODYTABS_MAX_BRIDGE_CONNECTIONS=<n>` | Hard maximum live TUI bridge connections (default 16, clamped 2–64; excess peers are closed without evicting healthy browsers) |
+| `BLOODYTABS_MAX_BRIDGE_QUEUED_BYTES=<bytes>` | Hard maximum pending outgoing bytes per bridge connection (default 2 MiB, clamped 4 KiB–64 MiB; overflow disconnects only the slow peer) |
 | `BLOODYTABS_CHROMIUM_PROFILE=<profile>` | Profile directory used by `scripts/install-chromium-host.sh` for manifest placement |
 | `BLOODYTABS_FIREFOX_HOME=<home>` | Optional HOME root used by Firefox/Zen host install script (manifest at `<home>/.mozilla/native-messaging-hosts`) |
 

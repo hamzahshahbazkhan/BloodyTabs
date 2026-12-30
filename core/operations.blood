@@ -1454,7 +1454,9 @@ pub fn fail_pending_for_browser(mut state: AppState, browser_id: str, detail: st
     }
     let i = 0u64
     while i < state.pending.len() {
-        if state.pending[i].browser_id == browser_id {
+        let owns = state.pending[i].browser_id == browser_id
+            || (state.pending[i].browser_id.len() == 0u64 && browser_id == current_browser_id(state))
+        if owns {
             finish_pending_at(mut state, i, .Failure, detail)
         } else {
             i += 1u64

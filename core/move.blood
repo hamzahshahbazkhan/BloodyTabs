@@ -128,6 +128,23 @@ pub fn dispatch_move_to_new_window(mut state: AppState, tab_id: str) -> bool {
     true
 }
 
+pub fn drop_move_sequences_for_browser(mut state: AppState, browser_id: str) -> bool {
+    if browser_id.len() == 0u64 {
+        return false
+    }
+    let dropped = false
+    let i = 0u64
+    while i < state.move_sequences.len() {
+        if state.move_sequences[i].browser_id == browser_id {
+            let _ = state.move_sequences.remove(i) ?? empty_move_sequence()
+            dropped = true
+        } else {
+            i += 1u64
+        }
+    }
+    dropped
+}
+
 pub fn has_active_move_sequence(state: AppState) -> bool {
     state.move_sequences.len() > 0u64
 }

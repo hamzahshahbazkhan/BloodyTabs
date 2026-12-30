@@ -203,6 +203,8 @@ priv fn apply_disconnect_state(
     }
     state.browsers[index].connected = false
     state.browsers[index].connection_label = "disconnected"
+    state.browsers[index].disconnected_at_ms = .Some(state.now_ms)
+    state.browsers[index].disconnect_deadline_ms = .Some(browser_lifecycle_deadline(state.now_ms, state.disconnect_grace_ms))
     state.browsers[index].metrics_sampling_active = false
     state.browsers[index].metrics = .None
     let single = state.browsers.len() <= 1u64
@@ -302,6 +304,8 @@ pub fn mark_adapter_disconnected_for(mut state: AppState, browser_id: str) -> bo
     }
     state.browsers[index].connected = false
     state.browsers[index].connection_label = "disconnected"
+    state.browsers[index].disconnected_at_ms = .Some(state.now_ms)
+    state.browsers[index].disconnect_deadline_ms = .Some(browser_lifecycle_deadline(state.now_ms, state.disconnect_grace_ms))
     state.browsers[index].metrics_sampling_active = false
     state.browsers[index].metrics = .None
     let browser_name = state.browsers[index].name.clone()
@@ -341,11 +345,8 @@ pub fn mark_adapter_disconnected_for(mut state: AppState, browser_id: str) -> bo
 priv fn close_overlays_for_browser_if_needed(mut state: AppState, browser_id: str) {
     if state.move_open {
         let affects = for tab_id in state.move_selected_ids {
-            match find_tab_index(state, tab_id) {
-                .Some(index) => if state.tabs[index].browser_id == browser_id {
-                    break true
-                }
-                .None => ()
+            if find_tab_index_for_browser(state, browser_id, tab_id) is .Some(_) {
+                break true
             }
         } else {
             false
@@ -358,11 +359,8 @@ priv fn close_overlays_for_browser_if_needed(mut state: AppState, browser_id: st
     }
     if state.confirm_open {
         let affects = for tab_id in state.confirm_ids {
-            match find_tab_index(state, tab_id) {
-                .Some(index) => if state.tabs[index].browser_id == browser_id {
-                    break true
-                }
-                .None => ()
+            if find_tab_index_for_browser(state, browser_id, tab_id) is .Some(_) {
+                break true
             }
         } else {
             false
@@ -475,6 +473,134 @@ priv fn clear_reconciliation_caches_for_browser(mut state: AppState, browser_id:
             ai += 1u64
         }
     }
+}
+
+/// Retires one disconnected browser instance and every piece of derived state
+/// owned by it, without touching other instances or duplicate raw IDs.
+pub fn retire_browser_instance(mut state: AppState, browser_id: str) -> bool {
+    if browser_id.len() == 0u64 {
+        return false
+    }
+    let browser_index = match browser_find_index(state, browser_id) {
+        .Some(index) => index,
+        .None => return false
+    }
+    if state.browsers[browser_index].connected {
+        return false
+    }
+    // Fail/cancel work owned by this instance before removing its tabs so
+    // confirmations cannot dispatch follow-up commands into a retired peer.
+    if pending_count_for_browser(state, browser_id) > 0u64 {
+        fail_pending_for_browser(mut state, browser_id, "browser disconnected and retired")
+    } else {
+        remove_outbound_for_browser(mut state, browser_id)
+    }
+    let _ = drop_move_sequences_for_browser(mut state, browser_id)
+    close_overlays_for_browser_if_needed(mut state, browser_id)
+    if state.move_open && state.move_source_browser == browser_id {
+        close_move_overlay(mut state)
+    }
+    if state.move_source_browser == browser_id {
+        state.move_source_browser = ""
+    }
+    if native_group_overlay_active(state) && state.group_overlay.browser_id == browser_id {
+        clear_native_group_overlay(mut state)
+    }
+    if state.confirm_open {
+        let ci = 0u64
+        while ci < state.confirm_ids.len() {
+            if find_tab_index_for_browser(state, browser_id, state.confirm_ids[ci]) is .Some(_) {
+                let _ = state.confirm_ids.remove(ci) ?? ""
+            } else {
+                ci += 1u64
+            }
+        }
+        if state.confirm_ids.len() == 0u64 {
+            state.confirm_open = false
+            state.confirm_ids.clear()
+        }
+    }
+
+    // Remove tabs and native group metadata owned by the retired instance.
+    let kept_tabs: Vec<Tab> = Vec.with_capacity<Tab>(state.tabs.len())
+    for tab in state.tabs {
+        if tab.browser_id != browser_id {
+            kept_tabs.push(tab.clone())
+        }
+    }
+    state.tabs = kept_tabs
+    let _ = clear_native_groups_for_browser(mut state, browser_id)
+    clear_native_group_removed_for_browser(mut state, browser_id)
+    clear_reconciliation_caches_for_browser(mut state, browser_id)
+
+    if state.browser_filter_id == browser_id {
+        state.browser_filter_id = ""
+    }
+    let _ = state.browsers.remove(browser_index) ?? BrowserInstance.new(
+        BrowserDescriptor { id: "", family: "unknown", name: "", adapter_name: "" },
+        .None,
+    )
+    if state.browsers.len() == 0u64 {
+        state.browser_id = ""
+        state.browser_label = ""
+        state.adapter_label = ""
+        state.capabilities = .None
+        state.focused_window = .None
+        state.last_error = .None
+        state.connected = false
+        state.connection_label = "offline"
+        state.metrics_sampling_active = false
+        clear_resource_metrics(mut state)
+    } else {
+        sync_legacy_browser_mirror(mut state)
+        let _ = sync_metrics_subscription(mut state)
+    }
+
+    refresh_rows(mut state)
+    if state.selected_id.len() > 0u64 && find_tab_index(state, state.selected_id) is .None {
+        state.selected_id = ""
+    }
+    if state.filter_return_id.len() > 0u64 && find_tab_index(state, state.filter_return_id) is .None {
+        state.filter_return_id = ""
+    }
+    rebuild_visible(mut state)
+    prune_marked(mut state)
+    if state.filter_return_id.len() > 0u64 && find_tab_index(state, state.filter_return_id) is .None {
+        state.filter_return_id = ""
+    }
+    prune_confirm_ids(mut state)
+    refresh_move_targets(mut state)
+    rebuild_domain_tree(mut state)
+    rebuild_native_groups_view(mut state)
+    true
+}
+
+/// Retires disconnected instances whose bounded grace period has expired.
+/// Connected instances are never retired, and reconnect events clear the
+/// deadline before the next tick. Deterministic with fake `now_ms` in tests.
+pub fn tick_browser_lifecycle(mut state: AppState, now_ms: u64) -> bool {
+    if now_ms > state.now_ms {
+        state.now_ms = now_ms
+    }
+    let retire_ids: Vec<str> = Vec.with_capacity<str>(2u64)
+    for browser in state.browsers {
+        if browser.connected {
+            continue
+        }
+        match browser.disconnect_deadline_ms {
+            .Some(deadline) => if now_ms >= deadline {
+                retire_ids.push(browser.id.clone())
+            }
+            .None => ()
+        }
+    }
+    let changed = false
+    for browser_id in retire_ids {
+        if retire_browser_instance(mut state, browser_id) {
+            changed = true
+        }
+    }
+    changed
 }
 
 priv fn clear_deferred_events(mut state: AppState) {
@@ -1068,15 +1194,16 @@ priv fn apply_envelope_inner(
                 old_single_id = state.browser_id.clone()
             }
             if replace_old_single {
-                if pending_count_for_browser(state, old_single_id) > 0u64 {
-                    fail_pending_for_browser(mut state, old_single_id, "browser restarted before operation completed")
-                }
-                if state.browser_filter_id == old_single_id {
-                    state.browser_filter_id = ""
-                }
-                clear_tabs(mut state)
-                if state.browsers.len() > 0u64 {
-                    let _ = state.browsers.remove(0u64) ?? BrowserInstance.new(BrowserDescriptor { id: "", family: "unknown", name: "", adapter_name: "" }, .None)
+                if browser_find_index(state, old_single_id) is .Some(_) {
+                    let _ = retire_browser_instance(mut state, old_single_id)
+                } else {
+                    if pending_count_for_browser(state, old_single_id) > 0u64 {
+                        fail_pending_for_browser(mut state, old_single_id, "browser restarted before operation completed")
+                    }
+                    if state.browser_filter_id == old_single_id {
+                        state.browser_filter_id = ""
+                    }
+                    clear_tabs(mut state)
                 }
             }
             let had_session = match existing {
@@ -1102,6 +1229,8 @@ priv fn apply_envelope_inner(
             )
             state.browsers[index].connected = true
             state.browsers[index].connection_label = "connected"
+            state.browsers[index].disconnected_at_ms = .None
+            state.browsers[index].disconnect_deadline_ms = .None
             state.browsers[index].capabilities = .Some(capabilities)
             state.browsers[index].last_error = .None
             if had_session || replace_old_single {

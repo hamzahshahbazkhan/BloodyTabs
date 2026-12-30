@@ -475,8 +475,54 @@ feature layer or protocol version:
   keep the native host alive across TUI bridge failures and avoid unlinking a
   replaced socket path on shutdown. Worker poll idle timeout is 200 ms; dead
   connections are reaped each poll.
-- Remaining resource-lifecycle boundaries are documented rather than silently
-  changed: retired disconnected browser instances/cached tabs are retained
-  (BUG-063), and bridge live-connection/outgoing-byte buffers have no hard cap
-  yet (BUG-064). Zen workspace mirroring (BUG-056) and cross-instance
+- The two resource-lifecycle limitations recorded at the end of the post-M12
+  audit (BUG-063 retained disconnected browser instances/cached tabs and
+  BUG-064 uncapped bridge connections/outgoing bytes) were subsequently resolved
+  in Milestone 13 below. Zen workspace mirroring (BUG-056) and cross-instance
   move/reorder skips (BUG-057) remain documented limitations.
+
+
+## Milestone 13 lifecycle and resource-bound reliability
+
+The post-M12 engineering milestone (BUG-063/BUG-064) adds two separate
+resource-safety boundaries without changing protocol v1 or feature scope.
+
+### Browser instance lifecycle (BUG-063)
+
+`BrowserInstance` lifecycle states are Connected, Disconnected/grace and Retired
+(removed). Browser identity remains the adapter-supplied `browser_id`: Chromium
+uses a session-scoped UUID and Firefox/Zen use a profile-scoped local storage
+token, so reconnects with the same ID reuse cached state while a new ID/profile
+is never merged by family. Disconnect records monotonic `disconnected_at_ms` and
+`disconnect_deadline_ms = now_ms + state.disconnect_grace_ms` (default 30,000 ms;
+`BLOODYTABS_DISCONNECT_GRACE_MS`, clamped 100–3,600,000 ms). Duplicate disconnect
+events do not extend the deadline; `BrowserConnected` with the same ID clears
+the deadline and cancels retirement, preserving cached tabs/groups/capabilities/
+selection until authoritative snapshots arrive. The existing 200 ms UI tick
+calls `tick_browser_lifecycle`; an expired disconnected instance is retired by
+`retire_browser_instance`, which fails/cancels owned pending work, move
+sequences and outbound frames, closes owned overlays, removes owned tabs,
+native groups/tombstones, aliases/deferred events, metrics and browser entry,
+clears stale filter/selection references, and rebuilds rows/visible/domain/native
+view caches before the next draw. Other instances and duplicate raw IDs are
+untouched. Legacy single-browser replacement remains immediate; in multi-browser
+sessions a new ID remains independent during the old instance's grace period.
+
+### Bridge worker resource bounds (BUG-064)
+
+`transport/bridge_limits.blood` defines hard caps and testable queue accounting.
+The worker (`transport/chromium_client.blood`) allows at most 16 live bridge
+connections by default (`BLOODYTABS_MAX_BRIDGE_CONNECTIONS`, clamped 2–64);
+excess accepted peers are closed immediately and healthy peers are never
+evicted. Each connection has a bounded `BridgeOutgoingQueue` of unsent bytes
+(default 2 MiB, `BLOODYTABS_MAX_BRIDGE_QUEUED_BYTES`, clamped 4 KiB–64 MiB),
+including partially written frames; successful writes advance/compact pending
+accounting, WouldBlock leaves only unsent bytes, and overflow disconnects only
+that slow connection so its existing disconnect notification fails owned
+pending work while other browsers continue. Socket reads use a reusable 64 KiB
+scratch buffer before the existing 16 MiB `NATIVE_INCOMING_LIMIT` framing check
+(10,000-tab snapshot measured 2,888,349 bytes), so oversized declared lengths
+are rejected without allocating their payload. Accept and outbound routing work
+per poll iteration are bounded (64 accepts/256 frames with immediate continuation
+for outbound backlog), preserving event-driven/idle behavior. See BUGS.md,
+docs/PROTOCOL.md and docs/PERFORMANCE.md.

@@ -11,6 +11,22 @@ No tagged releases have been published yet. The application package is currently
 
 ### Fixed
 
+- Milestone 13 lifecycle and resource-bound reliability (BUG-063/BUG-064):
+  browser instances now use explicit Connected → Disconnected grace → Retired
+  lifecycle with deterministic monotonic deadlines (default 30 s, env
+  `BLOODYTABS_DISCONNECT_GRACE_MS`, clamped 100 ms–1 h), same-ID reconnect
+  cancellation, bounded retirement cleanup of tabs/groups/pending/outbound/
+  move/overlay/selection/cache state, duplicate-raw-ID isolation and
+  independent-family-profile preservation. The TUI bridge worker now hard-caps
+  live connections (default 16, env `BLOODYTABS_MAX_BRIDGE_CONNECTIONS`,
+  clamped 2–64) and per-connection pending outgoing bytes (default 2 MiB, env
+  `BLOODYTABS_MAX_BRIDGE_QUEUED_BYTES`, clamped 4 KiB–64 MiB) with overflow-safe
+  accounting, partial-write/WouldBlock compaction, slow-peer-only disconnect,
+  bounded accept/outbound work per poll, 64 KiB chunked input reads against the
+  existing 16 MiB frame limit and cleanup on all close/error paths. Added
+  `browser_lifecycle_tests.blood`, `bridge_limits_tests.blood`, framing boundary
+  coverage, `browser_lifecycle_smoke.py` and `bridge_limits_smoke.py`; updated
+  architecture/protocol/testing/performance/browser lifecycle docs.
 - Post-Milestone 12 reliability and product audit (BUG-058–BUG-062):
   owner-scoped browser identity/reconciliation and pending/error/selection
   handling across duplicate raw tab/window/group IDs; targeted snapshot
@@ -30,9 +46,10 @@ No tagged releases have been published yet. The application package is currently
   real-browser/PTY/performance measurements in `docs/PERFORMANCE.md` and
   backlog status in `BUGS.md`/`ROADMAP.md`. Existing BUG-056 Zen workspace
   limitation remains open and BUG-057 cross-instance move/reorder skip
-  semantics are preserved; newly recorded open limitations are BUG-063
-  (retired disconnected instances retained) and BUG-064 (bridge connection/
-  outgoing-queue hard caps).
+  semantics are preserved; the two limitations recorded at that audit
+  (BUG-063 retired disconnected instances retained and BUG-064 bridge
+  connection/outgoing-queue hard caps) were subsequently resolved in Milestone
+  13.
 
 ### Added
 

@@ -21,6 +21,8 @@ python3 tests/integration/protocol_compat_smoke.py
 python3 tests/integration/native_host_pipe_smoke.py ./bloodytabs-host
 python3 tests/integration/transport_resilience_smoke.py
 python3 tests/integration/multi_browser_worker_smoke.py
+python3 tests/integration/browser_lifecycle_smoke.py
+python3 tests/integration/bridge_limits_smoke.py
 python3 tests/integration/startup_reconnect_smoke.py
 python3 tests/integration/tui_mock_pty_smoke.py
 python3 tests/integration/tui_navigation_mock_pty_smoke.py
@@ -59,6 +61,8 @@ Chromium tests remain local/manual checks as described later in this guide.
 | `tests/unit/product_regression_audit_tests.blood` | Deterministic randomized mixed events/search/sort cache and ordering invariants across 400 operations |
 | `tests/unit/domain_tree_tests.blood` | Domain normalization/edge hosts, grouping, navigation/collapse, rendering/empty states, search counts, incremental cache invalidation, group operations, pending-cap skips and randomized tree invariants |
 | `tests/unit/native_groups_view_tests.blood` | Native Groups hierarchy/order/mixed sections, unknown/orphan/ambiguous groups, duplicate browser-scoped IDs, metadata-unavailable membership-only flows, TUI vs native folding, pending state, selection/search/replacement stability, visual/mark actions, capability gating, disconnect/reconnect, empty states, narrow layouts and overlays |
+| `tests/unit/browser_lifecycle_tests.blood` | Browser Connected/disconnected-grace/retired lifecycle, exact-before/at/after reconnect races, duplicate disconnect deadline stability, forgotten-state cleanup (pending/outbound/move/overlay/selection/marks/visual/aliases/deferred/groups/filter/views), same-family profile isolation, rapid restart/reload bounds, Domain Tree/Native Groups rebuild and Tick redraw |
+| `tests/unit/bridge_limits_tests.blood` | Bridge/lifecycle environment config defaults/clamps/overflow, connection-limit boundary, outgoing queue byte accounting, exact-limit admission/overflow rejection, partial writes, WouldBlock, compaction/recovery/cleanup and slow-vs-healthy peer isolation |
 | `tests/unit/metrics_tests.blood` | CPU deltas, metric freshness/units, `/proc` parsers, mock metrics, dashboard/sorting |
 | `tests/unit/app_tests.blood` | TUI rendering, key handling and layout |
 | `tests/protocol/protocol_tests.blood` | Protocol round-trips, validation, request tracker |
@@ -84,7 +88,13 @@ including Node error-code cases when Node is available;
 `native_host_pipe_smoke.py` covers TUI frame/write failure reconnect without
 host exit; `transport_resilience_smoke.py` covers invalid UTF-8 close/reaccept
 and replaced-socket shutdown preservation; `multi_browser_worker_smoke.py`
-covers unnamed-probe close and duplicate same-browser reconnect semantics.
+covers unnamed-probe close and duplicate same-browser reconnect semantics;
+`browser_lifecycle_smoke.py` covers duplicate replacement connection/stale-close
+suppression, grace visibility, reconnect recovery, retirement disappearance,
+Native Groups updates and independent new profiles through the real bridge PTY;
+`bridge_limits_smoke.py` covers the live connection cap, slot release, rapid
+connect/disconnect churn, oversized header rejection before payload allocation,
+truncated frame cleanup, slow-peer isolation and healthy-peer updates.
 
 Benchmarks live in `tests/bench/`:
 

@@ -1,0 +1,125 @@
+namespace bloodytabs
+
+/// Hard resource bounds for the TUI bridge worker (BUG-064).
+///
+/// Defaults allow realistic multi-browser sessions while bounding per-peer
+/// memory/FD use. We do not evict healthy browser connections to accept new
+/// ones; excess connections are closed immediately and excess queued bytes
+/// disconnect the slow/stalled consumer only.
+pub const BRIDGE_DEFAULT_MAX_CONNECTIONS: u64 = 16u64
+pub const BRIDGE_MIN_MAX_CONNECTIONS: u64 = 2u64
+pub const BRIDGE_MAX_MAX_CONNECTIONS: u64 = 64u64
+
+pub const BRIDGE_DEFAULT_MAX_QUEUED_BYTES: u64 = 2097152u64
+pub const BRIDGE_MIN_MAX_QUEUED_BYTES: u64 = 4096u64
+pub const BRIDGE_MAX_MAX_QUEUED_BYTES: u64 = 67108864u64
+
+/// Bound each socket read into a reusable scratch buffer so a malicious length
+/// prefix cannot force an oversized allocation before framing validation.
+pub const BRIDGE_INCOMING_CHUNK_BYTES: u64 = 65536u64
+
+pub fn parse_bridge_max_connections(text: str) -> u64 {
+    parse_bounded_config_u64(
+        text,
+        BRIDGE_DEFAULT_MAX_CONNECTIONS,
+        BRIDGE_MIN_MAX_CONNECTIONS,
+        BRIDGE_MAX_MAX_CONNECTIONS,
+    )
+}
+
+pub fn parse_bridge_max_queued_bytes(text: str) -> u64 {
+    parse_bounded_config_u64(
+        text,
+        BRIDGE_DEFAULT_MAX_QUEUED_BYTES,
+        BRIDGE_MIN_MAX_QUEUED_BYTES,
+        BRIDGE_MAX_MAX_QUEUED_BYTES,
+    )
+}
+
+pub fn configured_bridge_max_connections() -> u64 needs { std.sys.Env } {
+    match std.sys.Env.var("BLOODYTABS_MAX_BRIDGE_CONNECTIONS") {
+        .Some(text) => parse_bridge_max_connections(text)
+        .None => BRIDGE_DEFAULT_MAX_CONNECTIONS
+    }
+}
+
+pub fn configured_bridge_max_queued_bytes() -> u64 needs { std.sys.Env } {
+    match std.sys.Env.var("BLOODYTABS_MAX_BRIDGE_QUEUED_BYTES") {
+        .Some(text) => parse_bridge_max_queued_bytes(text)
+        .None => BRIDGE_DEFAULT_MAX_QUEUED_BYTES
+    }
+}
+
+/// A bounded per-connection outgoing byte queue. `bytes` retains only unsent
+/// bytes after compaction; `offset` is the current write cursor within it.
+pub struct BridgeOutgoingQueue {
+    pub bytes: std.bytes.Bytes
+    pub offset: u64
+}
+
+pub fn bridge_outgoing_queue_new() -> BridgeOutgoingQueue {
+    BridgeOutgoingQueue {
+        bytes: std.bytes.Bytes.with_capacity(4096u64)
+        offset: 0u64
+    }
+}
+
+pub fn bridge_outgoing_queue_len(q: BridgeOutgoingQueue) -> u64 {
+    if q.offset >= q.bytes.len() {
+        0u64
+    } else {
+        q.bytes.len() - q.offset
+    }
+}
+
+/// Overflow-safe admission check for adding `frame_len` pending bytes.
+pub fn bridge_outgoing_queue_allows(q: BridgeOutgoingQueue, frame_len: u64, limit: u64) -> bool {
+    let pending = bridge_outgoing_queue_len(q)
+    if frame_len > limit {
+        return false
+    }
+    pending <= limit - frame_len
+}
+
+/// Appends a complete frame only if the hard queue limit will not be exceeded.
+/// Messages are never partially enqueued or silently truncated.
+pub fn bridge_outgoing_queue_push(mut q: BridgeOutgoingQueue, frame: [u8], limit: u64) -> bool {
+    if !bridge_outgoing_queue_allows(q, frame.len(), limit) {
+        return false
+    }
+    q.bytes.push_bytes(frame)
+    true
+}
+
+pub fn bridge_outgoing_queue_record_sent(mut q: BridgeOutgoingQueue, sent: u64) {
+    if sent == 0u64 {
+        return
+    }
+    let pending = bridge_outgoing_queue_len(q)
+    let actual = std.num.min<u64>(sent, pending)
+    q.offset += actual
+}
+
+/// Drops successfully written prefix so accounting and retained memory reflect
+/// only bytes still pending after a short write or WouldBlock.
+pub fn bridge_outgoing_queue_compact(mut q: BridgeOutgoingQueue) {
+    if q.offset == 0u64 {
+        return
+    }
+    if q.offset >= q.bytes.len() {
+        q.bytes.clear()
+        q.offset = 0u64
+    } else {
+        q.bytes.consume(q.offset)
+        q.offset = 0u64
+    }
+}
+
+pub fn bridge_outgoing_queue_clear(mut q: BridgeOutgoingQueue) {
+    q.bytes.clear()
+    q.offset = 0u64
+}
+
+pub fn bridge_connection_limit_reached(live_connections: u64, max_connections: u64) -> bool {
+    live_connections >= max_connections
+}

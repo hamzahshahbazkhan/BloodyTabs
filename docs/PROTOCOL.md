@@ -665,3 +665,21 @@ wrong-type required fields consistently to `invalid_message` rather than
 `tab_snapshot` decoder falls back to generic validation when IDs are invalid.
 See `tests/protocol/protocol_tests.blood` and
 `tests/integration/protocol_compat_smoke.py`.
+
+
+## Transport frame and worker resource bounds
+
+Framing limits are unchanged protocol v1 bounds and are enforced before payload
+allocation: `NATIVE_INCOMING_LIMIT` is 16 MiB (browser/native-host → TUI;
+10,000-tab snapshot frame measured 2,888,349 bytes in the memory audit) and
+`NATIVE_OUTGOING_LIMIT` is 1 MiB (TUI/native-host → browser), matching the
+Native Messaging host direction limits. Zero, oversized or malformed four-byte
+length headers yield `InvalidLength` and close the offending bridge peer;
+truncated frames remain bounded partial buffers until more bytes/EOF.
+
+The TUI bridge worker (`transport/chromium_client.blood`) additionally enforces
+local resource bounds: live bridge connections default 16
+(`BLOODYTABS_MAX_BRIDGE_CONNECTIONS=2..64`) and per-connection queued outgoing
+bytes default 2 MiB (`BLOODYTABS_MAX_BRIDGE_QUEUED_BYTES=4096..67108864`).
+Invalid/missing configuration values use documented defaults; numeric values are
+clamped to the safe range. These local limits do not alter the v1 wire format.

@@ -61,8 +61,9 @@ priv fn handle_msg_inner(mut state: AppState, msg: Msg) -> tui.Action {
         .StartupTrace { event: _, now_ns: _ } => .None
         .Tick(now_ms) => {
             let changed = tick_operations(mut state, now_ms)
+            let lifecycle_changed = tick_browser_lifecycle(mut state, now_ms)
             let metrics_changed = tick_resource_view(mut state, now_ms)
-            if changed || metrics_changed { .Redraw } else { .None }
+            if changed || lifecycle_changed || metrics_changed { .Redraw } else { .None }
         }
     }
 }

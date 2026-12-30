@@ -7,7 +7,7 @@ enum AdapterMode {
 }
 
 priv fn usage() -> str {
-    "BloodyTabs 0.1.0\n\nUsage:\n  bloodytabs [--mock | --multi | --chromium] [--socket PATH]\n  bloodytabs --help\n\nAdapters:\n  --mock       Use the built-in synthetic mock adapter (default)\n  --multi      Connect to browser native-host bridges (Chromium/Firefox/Zen)\n  --chromium   Legacy alias for --multi\n\nEnvironment:\n  BLOODYTABS_ADAPTER=mock|multi|chromium\n  BLOODYTABS_SOCKET=/path/to/bridge.sock\n"
+    "BloodyTabs 0.1.0\n\nUsage:\n  bloodytabs [--mock | --multi | --chromium] [--socket PATH]\n  bloodytabs --help\n\nAdapters:\n  --mock       Use the built-in synthetic mock adapter (default)\n  --multi      Connect to browser native-host bridges (Chromium/Firefox/Zen)\n  --chromium   Legacy alias for --multi\n\nEnvironment:\n  BLOODYTABS_ADAPTER=mock|multi|chromium\n  BLOODYTABS_SOCKET=/path/to/bridge.sock\n  BLOODYTABS_DISCONNECT_GRACE_MS=30000\n  BLOODYTABS_MAX_BRIDGE_CONNECTIONS=16\n  BLOODYTABS_MAX_BRIDGE_QUEUED_BYTES=2097152\n"
 }
 
 priv fn parse_mode(args: Vec<str>) -> AdapterMode needs { std.sys.Env } {
@@ -38,7 +38,7 @@ priv fn wants_help(args: Vec<str>) -> bool {
     false
 }
 
-priv fn initial_state(mode: AdapterMode, now_ms: u64) -> AppState {
+priv fn initial_state(mode: AdapterMode, now_ms: u64) -> AppState needs { std.sys.Env } {
     let initial = AppState.new()
     initial.now_ms = now_ms
     match mode {
@@ -53,6 +53,7 @@ priv fn initial_state(mode: AdapterMode, now_ms: u64) -> AppState {
             initial.connection_label = "offline"
         }
     }
+    initial.disconnect_grace_ms = configured_browser_disconnect_grace_ms()
     initial
 }
 
@@ -239,11 +240,23 @@ fn run_app() -> u8 needs {
             let out_ch = std.sync.Channel.unbounded<str>()
             let out_sink_msg = out_ch.sink()
             let out_sink_ev = out_ch.sink()
+            let max_bridge_connections = configured_bridge_max_connections()
+            let max_bridge_queued_bytes = configured_bridge_max_queued_bytes()
             scope {
                 let sink = inbox.sink()
                 let waker = wake.waker()
                 let worker = fork {
-                    chromium_worker(listener, out_ch, sink, waker, stop_flag, wake_rx, trace_path.len() > 0u64)
+                    chromium_worker(
+                        listener,
+                        out_ch,
+                        sink,
+                        waker,
+                        stop_flag,
+                        wake_rx,
+                        trace_path.len() > 0u64,
+                        max_bridge_connections,
+                        max_bridge_queued_bytes,
+                    )
                 }
                 status_holder = tui.run(
                     mut rt,

@@ -1,0 +1,463 @@
+namespace bloodytabs
+
+priv fn bl_tab(id: str, browser_id: str, window_id: str, index: u64, title: str, group_id: Option<str>) -> Tab {
+    let tab = Tab {
+        id: id.clone()
+        browser_id: browser_id.clone()
+        window_id: window_id.clone()
+        index: .Some(index)
+        title: .Some(title.clone())
+        url: .Some("https://${browser_id}.test/${id}")
+        domain: .Some("${browser_id}.test")
+        active: .Some(index == 0u64)
+        pinned: .Some(false)
+        discarded: .Some(false)
+        audible: .Some(false)
+        loading: .Some(false)
+        last_accessed_ms: .Some(1_700_000_000_000u64 + index)
+    }
+    tab.group_id = group_id.clone()
+    tab
+}
+
+priv fn bl_connected(id: str, name: str, family: str) -> Envelope {
+    Envelope {
+        version: PROTOCOL_VERSION
+        payload: .BrowserConnected {
+            browser_id: id.clone()
+            browser_name: name.clone()
+            adapter_name: "lifecycle-test-adapter"
+            browser_family: .Some(family.clone())
+            capabilities: Capabilities.full()
+        }
+    }
+}
+
+priv fn bl_snapshot(move tabs: Vec<Tab>, move groups: Option<Vec<NativeTabGroup>>) -> Envelope {
+    Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabSnapshot { tabs, groups }
+    }
+}
+
+priv fn bl_disconnected() -> Envelope {
+    Envelope {
+        version: PROTOCOL_VERSION
+        payload: .Disconnected { reason: .TransportClosed, detail: .None }
+    }
+}
+
+priv fn bl_group(browser_id: str) -> NativeTabGroup {
+    NativeTabGroup {
+        id: "group-1"
+        browser_id: browser_id.clone()
+        window_id: "window-1"
+        title: .Some("Shared Group")
+        color: .Some(.Blue)
+        collapsed: .Some(false)
+    }
+}
+
+priv fn bl_two_browsers() -> AppState {
+    let state = AppState.new()
+    state.now_ms = 1000u64
+    state.disconnect_grace_ms = 500u64
+    assert apply_envelope_from(mut state, "chr-a", bl_connected("chr-a", "Chromium A", "chromium"))
+    assert apply_envelope_from(mut state, "chr-b", bl_connected("chr-b", "Chromium B", "chromium"))
+    let a_tabs: Vec<Tab> = Vec.with_capacity<Tab>(2u64)
+    a_tabs.push(bl_tab("shared", "chr-a", "window-1", 0u64, "Alpha Shared", .Some("group-1")))
+    a_tabs.push(bl_tab("a-2", "chr-a", "window-1", 1u64, "Alpha Two", .None))
+    let a_groups: Vec<NativeTabGroup> = Vec.with_capacity<NativeTabGroup>(1u64)
+    a_groups.push(bl_group("chr-a"))
+    assert apply_envelope_from(mut state, "chr-a", bl_snapshot(move a_tabs, .Some(a_groups)))
+    let b_tabs: Vec<Tab> = Vec.with_capacity<Tab>(2u64)
+    b_tabs.push(bl_tab("shared", "chr-b", "window-1", 0u64, "Bravo Shared", .Some("group-1")))
+    b_tabs.push(bl_tab("b-2", "chr-b", "window-1", 1u64, "Bravo Two", .None))
+    let b_groups: Vec<NativeTabGroup> = Vec.with_capacity<NativeTabGroup>(1u64)
+    b_groups.push(bl_group("chr-b"))
+    assert apply_envelope_from(mut state, "chr-b", bl_snapshot(move b_tabs, .Some(b_groups)))
+    state
+}
+
+priv fn bl_move_sequence(browser_id: str) -> MoveSequence {
+    MoveSequence {
+        id: 1u64
+        browser_id: browser_id.clone()
+        kind: .ExistingWindow
+        remaining_ids: Vec.with_capacity<str>(0u64)
+        member_ids: Vec.with_capacity<str>(0u64)
+        total: 0u64
+        moved: 0u64
+        failed: 0u64
+        skipped: 0u64
+        destination_window: "window-1"
+        direction: 0i64
+        current_tab_id: ""
+        pending_request_id: 0u64
+        cancel_reason: ""
+        succeeded_ids: Vec.with_capacity<str>(0u64)
+        visual_session: 0u64
+    }
+}
+
+test "browser lifecycle grace preserves state then retires only expired instance" {
+    let state = bl_two_browsers()
+    assert apply_envelope_from(mut state, "chr-a", bl_disconnected())
+    assert state.browsers.len() == 2u64
+    assert !state.browsers[0u64].connected
+    assert state.browsers[0u64].disconnected_at_ms == .Some(1000u64)
+    assert state.browsers[0u64].disconnect_deadline_ms == .Some(1500u64)
+    assert state.browsers[0u64].capabilities is .Some(_)
+    assert state.tabs.len() == 4u64
+    assert state.native_groups.len() == 2u64
+    assert state.connection_label == "1/2 connected"
+
+    assert !tick_browser_lifecycle(mut state, 1499u64)
+    assert state.browsers.len() == 2u64
+    assert state.tabs.len() == 4u64
+    assert find_tab_index_for_browser(state, "chr-a", "shared") is .Some(_)
+    assert find_tab_index_for_browser(state, "chr-b", "shared") is .Some(_)
+    assert state.native_groups.len() == 2u64
+
+    assert tick_browser_lifecycle(mut state, 1500u64)
+    assert state.browsers.len() == 1u64
+    assert state.browsers[0u64].id == "chr-b"
+    assert state.connected && state.connection_label == "connected"
+    assert state.tabs.len() == 2u64
+    assert find_tab_index_for_browser(state, "chr-a", "shared") is .None
+    assert find_tab_index_for_browser(state, "chr-a", "a-2") is .None
+    assert find_tab_index_for_browser(state, "chr-b", "shared") is .Some(_)
+    assert find_tab_index_for_browser(state, "chr-b", "b-2") is .Some(_)
+    assert state.native_groups.len() == 1u64
+    assert state.native_groups[0u64].browser_id == "chr-b"
+    assert state.native_groups[0u64].id == "group-1"
+}
+
+test "reconnect cancels grace before and at deadline and after expiry starts fresh" {
+    // Reconnect just before expiry refreshes the same instance and cached state.
+    let before = bl_two_browsers()
+    assert apply_envelope_from(mut before, "chr-a", bl_disconnected())
+    assert !tick_browser_lifecycle(mut before, 1499u64)
+    assert apply_envelope_from(mut before, "chr-a", bl_connected("chr-a", "Chromium A", "chromium"))
+    assert before.browsers.len() == 2u64
+    assert before.browsers[0u64].connected
+    assert before.browsers[0u64].disconnected_at_ms is .None
+    assert before.browsers[0u64].disconnect_deadline_ms is .None
+    assert !tick_browser_lifecycle(mut before, 5000u64)
+    assert before.browsers.len() == 2u64
+    assert before.tabs.len() == 4u64
+    assert before.native_groups.len() == 2u64
+    assert before.status_message == "Browser reconnected"
+
+    // A reconnect event processed at the deadline instant before the tick
+    // cancels retirement deterministically.
+    let boundary = bl_two_browsers()
+    assert apply_envelope_from(mut boundary, "chr-a", bl_disconnected())
+    assert !tick_operations(mut boundary, 1500u64)
+    assert apply_envelope_from(mut boundary, "chr-a", bl_connected("chr-a", "Chromium A", "chromium"))
+    assert !tick_browser_lifecycle(mut boundary, 1500u64)
+    assert boundary.browsers.len() == 2u64
+    assert boundary.tabs.len() == 4u64
+
+    // If the tick retires first at the exact deadline, a later reconnect with
+    // the same browser_id is a fresh instance and must not recover retired tabs.
+    let expired = bl_two_browsers()
+    assert apply_envelope_from(mut expired, "chr-a", bl_disconnected())
+    assert tick_browser_lifecycle(mut expired, 1500u64)
+    assert apply_envelope_from(mut expired, "chr-a", bl_connected("chr-a", "Chromium A", "chromium"))
+    assert expired.browsers.len() == 2u64
+    assert find_tab_index_for_browser(expired, "chr-a", "shared") is .None
+    assert find_tab_index_for_browser(expired, "chr-a", "a-2") is .None
+    assert find_tab_index_for_browser(expired, "chr-b", "shared") is .Some(_)
+    assert expired.native_groups.len() == 1u64
+    assert expired.native_groups[0u64].browser_id == "chr-b"
+
+    // Reconnect after expiry recovers new state only on its next snapshot.
+    let fresh_tabs: Vec<Tab> = Vec.with_capacity<Tab>(1u64)
+    fresh_tabs.push(bl_tab("new-1", "chr-a", "window-9", 0u64, "Alpha New", .None))
+    assert apply_envelope_from(mut expired, "chr-a", bl_snapshot(move fresh_tabs, .None))
+    assert find_tab_index_for_browser(expired, "chr-a", "shared") is .None
+    assert find_tab_index_for_browser(expired, "chr-a", "new-1") is .Some(_)
+    assert expired.tabs.len() == 3u64
+}
+
+test "disconnect grace is not extended by duplicate disconnects and changed snapshots reconcile" {
+    let state = bl_two_browsers()
+    assert apply_envelope_from(mut state, "chr-a", bl_disconnected())
+    assert state.browsers[0u64].disconnect_deadline_ms == .Some(1500u64)
+    assert !tick_operations(mut state, 1400u64)
+    // Duplicate disconnect while already disconnected is ignored and must not
+    // push the deadline forward.
+    assert !mark_adapter_disconnected_for(mut state, "chr-a")
+    assert state.browsers[0u64].disconnect_deadline_ms == .Some(1500u64)
+
+    // Reconnect before expiry cancels retirement; the next authoritative
+    // snapshot may change membership and metadata while preserving identity.
+    assert apply_envelope_from(mut state, "chr-a", bl_connected("chr-a", "Chromium A", "chromium"))
+    let updated_tabs: Vec<Tab> = Vec.with_capacity<Tab>(1u64)
+    updated_tabs.push(bl_tab("shared", "chr-a", "window-1", 0u64, "Alpha Shared", .Some("group-2")))
+    let updated_groups: Vec<NativeTabGroup> = Vec.with_capacity<NativeTabGroup>(1u64)
+    updated_groups.push(NativeTabGroup {
+        id: "group-2"
+        browser_id: "chr-a"
+        window_id: "window-1"
+        title: .Some("Renamed Group")
+        color: .Some(.Green)
+        collapsed: .Some(true)
+    })
+    assert apply_envelope_from(mut state, "chr-a", bl_snapshot(move updated_tabs, .Some(updated_groups)))
+    assert state.browsers.len() == 2u64
+    assert find_tab_index_for_browser(state, "chr-a", "a-2") is .None
+    assert find_native_group_index(state, "chr-a", "group-1") is .None
+    let g2 = find_native_group_index(state, "chr-a", "group-2")
+    assert g2 is .Some(_)
+    assert state.native_groups[g2 ?? 0u64].title == .Some("Renamed Group")
+    assert !tick_browser_lifecycle(mut state, 1500u64)
+
+    // A second disconnect starts a new bounded grace period from current
+    // monotonic time and retires when that window expires.
+    assert mark_adapter_disconnected_for(mut state, "chr-a")
+    assert state.browsers[0u64].disconnect_deadline_ms == .Some(2000u64)
+    assert !tick_browser_lifecycle(mut state, 1999u64)
+    assert tick_browser_lifecycle(mut state, 2000u64)
+    assert state.browsers.len() == 1u64
+    assert state.browsers[0u64].id == "chr-b"
+}
+
+test "new browser id stays independent during grace and retirement cleans owned state" {
+    let state = bl_two_browsers()
+    let _ = select_row(mut state, 0u64)
+    state.selected_id = scoped_tab_key("chr-a", "shared")
+    assert set_view_mode(mut state, .NativeGroups)
+    assert state.native_groups_view.browsers.len() == 2u64
+    assert apply_envelope_from(mut state, "chr-a", bl_disconnected())
+    // Duplicate raw IDs in the surviving instance stay untouched.
+    assert find_tab_index_for_browser(state, "chr-b", "shared") is .Some(_)
+
+    // A new profile of the same browser family is a separate instance while
+    // the old disconnected instance remains in its grace period.
+    assert apply_envelope_from(mut state, "chr-c", bl_connected("chr-c", "Chromium C", "chromium"))
+    let c_tabs: Vec<Tab> = Vec.with_capacity<Tab>(1u64)
+    c_tabs.push(bl_tab("c-1", "chr-c", "window-1", 0u64, "Charlie One", .None))
+    assert apply_envelope_from(mut state, "chr-c", bl_snapshot(move c_tabs, .None))
+    assert state.browsers.len() == 3u64
+    assert find_tab_index_for_browser(state, "chr-a", "shared") is .Some(_)
+    assert find_tab_index_for_browser(state, "chr-b", "shared") is .Some(_)
+    assert find_tab_index_for_browser(state, "chr-c", "c-1") is .Some(_)
+
+    // Add per-instance references that retirement must remove only for chr-a.
+    state.browsers[0u64].metrics = .Some(ResourceMetrics {
+        timestamp_ms: 1000u64
+        process_count: .Some(1u64)
+        processes: Vec.with_capacity<ProcessMetrics>(0u64)
+    })
+    state.deferred_discards.push(DeferredDiscard { browser_id: "chr-a", tab_id: "shared", discarded: true })
+    state.deferred_discards.push(DeferredDiscard { browser_id: "chr-b", tab_id: "shared", discarded: true })
+    state.deferred_closures.push(DeferredClosure { browser_id: "chr-a", tab_id: "shared" })
+    state.deferred_closures.push(DeferredClosure { browser_id: "chr-b", tab_id: "shared" })
+    state.replaced_aliases.push(ReplacedTabAlias { browser_id: "chr-a", old_tab_id: "old-a", new_tab_id: "shared" })
+    state.replaced_aliases.push(ReplacedTabAlias { browser_id: "chr-b", old_tab_id: "old-b", new_tab_id: "shared" })
+    enqueue_outbound(mut state, "chr-a", bl_connected("chr-a", "Chromium A", "chromium"))
+    enqueue_outbound(mut state, "chr-b", bl_connected("chr-b", "Chromium B", "chromium"))
+    state.move_sequences.push(bl_move_sequence("chr-a"))
+    state.move_sequences.push(bl_move_sequence("chr-b"))
+    mark_native_group_removed_key(mut state, "chr-a", "group-9")
+    mark_native_group_removed_key(mut state, "chr-b", "group-9")
+    state.marked.push(scoped_tab_key("chr-a", "shared"))
+    state.marked.push(scoped_tab_key("chr-b", "shared"))
+    state.visual_active = true
+    state.visual_anchor_id = scoped_tab_key("chr-a", "shared")
+    state.visual_selected.push(scoped_tab_key("chr-a", "shared"))
+    state.filter_return_id = scoped_tab_key("chr-a", "a-2")
+    state.browser_filter_id = "chr-a"
+    state.selected_id = scoped_tab_key("chr-a", "shared")
+
+    assert tick_browser_lifecycle(mut state, 1500u64)
+    assert state.browsers.len() == 2u64
+    assert browser_find_index(state, "chr-a") is .None
+    assert browser_find_index(state, "chr-b") is .Some(_)
+    assert browser_find_index(state, "chr-c") is .Some(_)
+    assert find_tab_index_for_browser(state, "chr-b", "shared") is .Some(_)
+    assert find_tab_index_for_browser(state, "chr-c", "c-1") is .Some(_)
+    assert state.native_groups.len() == 1u64
+    assert state.native_groups[0u64].browser_id == "chr-b"
+    assert state.native_groups_view.browsers.len() == 2u64
+    assert state.native_groups_view.browsers[0u64].browser_id == "chr-b"
+    assert state.deferred_discards.len() == 1u64 && state.deferred_discards[0u64].browser_id == "chr-b"
+    assert state.deferred_closures.len() == 1u64 && state.deferred_closures[0u64].browser_id == "chr-b"
+    assert state.replaced_aliases.len() == 1u64 && state.replaced_aliases[0u64].browser_id == "chr-b"
+    assert state.outbound.len() == 1u64 && state.outbound_targets[0u64] == "chr-b"
+    assert state.move_sequences.len() == 1u64 && state.move_sequences[0u64].browser_id == "chr-b"
+    assert is_native_group_removed_key(state, "chr-a", "group-9") == false
+    assert is_native_group_removed_key(state, "chr-b", "group-9")
+    assert state.marked.len() == 1u64 && state.marked[0u64] == scoped_tab_key("chr-b", "shared")
+    assert !state.visual_active && state.visual_anchor_id == "" && state.visual_selected.len() == 0u64
+    assert state.filter_return_id == ""
+    assert state.browser_filter_id == ""
+    assert find_tab_index_for_browser(state, "chr-b", state.selected_id) is .Some(_)
+    assert state.selected_id != scoped_tab_key("chr-a", "shared")
+    assert state.metrics is .None
+}
+
+test "pending operation fails on disconnect and retirement removes its leftovers" {
+    let state = bl_two_browsers()
+    assert select_row(mut state, 1u64)
+    assert dispatch_close_tabs(mut state, ["a-2"])
+    assert state.pending.len() == 1u64
+    assert state.outbound.len() == 1u64
+    assert apply_envelope_from(mut state, "chr-a", bl_disconnected())
+    assert state.pending.len() == 0u64
+    assert state.outbound.len() == 0u64
+    assert state.tabs.len() == 4u64
+    assert state.status_kind is .Error
+    assert state.status_message.contains("browser disconnected")
+    // Retirement is cleanup-only and does not undo the failed operation or
+    // touch the surviving browser's state.
+    assert tick_browser_lifecycle(mut state, 1500u64)
+    assert state.browsers.len() == 1u64
+    assert state.pending.len() == 0u64
+    assert state.tabs.len() == 2u64
+    assert find_tab_index_for_browser(state, "chr-b", "b-2") is .Some(_)
+}
+
+test "retirement rebuilds domain tree caches and UI tick redraws" {
+    let state = bl_two_browsers()
+    assert set_view_mode(mut state, .DomainTree)
+    assert state.domain_tree.groups.len() == 2u64
+    // Initialize selection on a domain node belonging to chr-a.
+    let a_group = std.u64.MAX
+    for i in 0..state.domain_tree.groups.len() {
+        if state.domain_tree.groups[i].browser_id == "chr-a" {
+            a_group = i
+            break
+        }
+    }
+    assert a_group < state.domain_tree.groups.len()
+    let a_node = state.domain_tree.nodes.len()
+    for i in 0..state.domain_tree.nodes.len() {
+        if state.domain_tree.nodes[i].kind is .Group && state.domain_tree.nodes[i].group_index == a_group {
+            a_node = i
+            break
+        }
+    }
+    assert a_node < state.domain_tree.nodes.len()
+    let _ = domain_tree_move_to_node(mut state, a_node)
+    assert state.domain_tree.selected_node == a_node
+    assert apply_envelope_from(mut state, "chr-a", bl_disconnected())
+    assert handle_msg(mut state, .Tick(1500u64)) == .Redraw
+    assert state.browsers.len() == 1u64
+    assert state.browsers[0u64].id == "chr-b"
+    assert state.domain_tree.groups.len() == 1u64
+    assert state.domain_tree.groups[0u64].browser_id == "chr-b"
+    assert state.domain_tree.nodes.len() > 0u64
+    assert state.domain_tree.nodes[state.domain_tree.selected_node].kind is .Group
+    assert state.domain_tree.selected_key != ""
+}
+
+test "repeated restart and reload cycles stay bounded" {
+    let state = bl_two_browsers()
+    state.now_ms = 1000u64
+    state.disconnect_grace_ms = 500u64
+    let previous = "chr-a"
+    assert apply_envelope_from(mut state, "chr-a", bl_disconnected())
+    let now = 1500u64
+    for i in 0..25u64 {
+        assert tick_browser_lifecycle(mut state, now)
+        assert state.browsers.len() == 1u64
+        assert state.browsers[0u64].id == "chr-b"
+        assert state.tabs.len() == 2u64
+        assert state.native_groups.len() == 1u64
+        let id = "cycle-"
+        std.text.push_u64(mut id, i)
+        assert apply_envelope_from(mut state, id, bl_connected(id, "Cycle Chromium", "chromium"))
+        let cycle_tabs: Vec<Tab> = Vec.with_capacity<Tab>(1u64)
+        cycle_tabs.push(bl_tab("tab", id, "window-1", 0u64, "Cycle Tab", .None))
+        assert apply_envelope_from(mut state, id, bl_snapshot(move cycle_tabs, .None))
+        assert state.browsers.len() == 2u64
+        assert state.tabs.len() == 3u64
+        assert mark_adapter_disconnected_for(mut state, id)
+        previous = id.clone()
+        now += 500u64
+    }
+    let _ = previous
+    assert tick_browser_lifecycle(mut state, now)
+    assert state.browsers.len() == 1u64
+    assert state.browsers[0u64].id == "chr-b"
+    assert state.tabs.len() == 2u64
+    assert state.native_groups.len() == 1u64
+
+    // Repeated same-id reload/reconnect cycles cancel retirement each time and
+    // preserve cached state without growing instance/tab/group counts.
+    let reload = bl_two_browsers()
+    for _ in 0..25u64 {
+        assert mark_adapter_disconnected_for(mut reload, "chr-a")
+        assert !reload.browsers[0u64].connected
+        assert reload.browsers[0u64].disconnect_deadline_ms == .Some(1500u64)
+        assert apply_envelope_from(mut reload, "chr-a", bl_connected("chr-a", "Chromium A", "chromium"))
+        assert reload.browsers.len() == 2u64
+        assert reload.browsers[0u64].connected
+        assert reload.browsers[0u64].disconnect_deadline_ms is .None
+        assert reload.tabs.len() == 4u64
+        assert reload.native_groups.len() == 2u64
+    }
+    assert !tick_browser_lifecycle(mut reload, 100000u64)
+    assert reload.browsers.len() == 2u64
+    assert reload.tabs.len() == 4u64
+}
+
+test "retirement clears stale selected and filter-return refs even when filtered empty" {
+    let state = bl_two_browsers()
+    state.query = "no-such-match"
+    rebuild_visible(mut state)
+    assert state.visible.len() == 0u64
+    state.selected_id = scoped_tab_key("chr-a", "shared")
+    state.filter_return_id = scoped_tab_key("chr-a", "a-2")
+    assert apply_envelope_from(mut state, "chr-a", bl_disconnected())
+    assert tick_browser_lifecycle(mut state, 1500u64)
+    assert state.browsers.len() == 1u64
+    assert state.selected_id == ""
+    assert state.filter_return_id == ""
+}
+
+test "retiring the last browser clears legacy mirror and all derived state" {
+    let state = AppState.new()
+    state.now_ms = 1000u64
+    state.disconnect_grace_ms = 500u64
+    assert apply_envelope_from(mut state, "solo", bl_connected("solo", "Solo Chromium", "chromium"))
+    let solo_tabs: Vec<Tab> = Vec.with_capacity<Tab>(1u64)
+    solo_tabs.push(bl_tab("only", "solo", "window-1", 0u64, "Solo Tab", .Some("group-1")))
+    let solo_groups: Vec<NativeTabGroup> = Vec.with_capacity<NativeTabGroup>(1u64)
+    solo_groups.push(NativeTabGroup {
+        id: "group-1"
+        browser_id: "solo"
+        window_id: "window-1"
+        title: .Some("Solo Group")
+        color: .Some(.Blue)
+        collapsed: .Some(false)
+    })
+    assert apply_envelope_from(mut state, "solo", bl_snapshot(move solo_tabs, .Some(solo_groups)))
+    assert set_view_mode(mut state, .NativeGroups)
+    state.marked.push("only")
+    assert apply_envelope_from(mut state, "solo", bl_disconnected())
+    assert state.browsers.len() == 1u64
+    assert state.tabs.len() == 1u64
+    assert tick_browser_lifecycle(mut state, 1500u64)
+    assert state.browsers.len() == 0u64
+    assert state.tabs.len() == 0u64
+    assert state.native_groups.len() == 0u64
+    assert state.visible.len() == 0u64
+    assert state.rows.len() == 0u64
+    assert state.marked.len() == 0u64
+    assert state.selected_id == ""
+    assert state.filter_return_id == ""
+    assert state.native_groups_view.browsers.len() == 0u64
+    assert state.domain_tree.groups.len() == 0u64
+    assert state.browser_id == ""
+    assert state.browser_label == ""
+    assert state.adapter_label == ""
+    assert state.capabilities is .None
+    assert !state.connected
+    assert state.connection_label == "offline"
+    assert state.metrics is .None
+    assert !state.metrics_sampling_active
+}

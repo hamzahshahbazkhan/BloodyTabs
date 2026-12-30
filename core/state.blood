@@ -151,6 +151,7 @@ pub struct AppState {
     pub input: tui.TextInputState,
     pub tabs_label: str,
     pub browsers: Vec<BrowserInstance>,
+    pub disconnect_grace_ms: u64,
     pub browser_filter_id: str,
     pub browser_active_windows: Map<str, str>,
     pub startup_trace_flags: u64,
@@ -247,6 +248,7 @@ pub fn AppState.new() -> AppState {
         input: move input
         tabs_label: "0 tabs"
         browsers: Vec.with_capacity<BrowserInstance>(4u64)
+        disconnect_grace_ms: BROWSER_DISCONNECT_GRACE_MS
         browser_filter_id: ""
         browser_active_windows: Map.new<str, str>()
         startup_trace_flags: 0u64

@@ -647,5 +647,7 @@ closing duplicate/ambiguity and reconciliation gaps:
 
 The Zen workspace-sync duplicate-ID limitation remains open (BUG-056); the
 above checks make ambiguity safe but do not fabricate logical tab/group IDs.
-New open resource-lifecycle limits are BUG-063/BUG-064; cross-instance
-move/reorder skip semantics remain BUG-057.
+The resource-lifecycle limits BUG-063/BUG-064 recorded at the end of the
+post-M12 audit were resolved by Milestone 13 (browser disconnect grace/retirement
+and hard bridge connection/queue bounds); cross-instance move/reorder skip
+semantics remain BUG-057.

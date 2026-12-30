@@ -39,6 +39,16 @@ and `b` cycles the browser-instance filter (all → each instance). Mixed
 capability-aware operations execute supported tabs and report skipped
 unsupported/disconnected tabs explicitly.
 
+Disconnected browser instances retain cached state during a bounded grace period
+(default 30 s; `BLOODYTABS_DISCONNECT_GRACE_MS`, clamped 100–3,600,000 ms) and
+are retired deterministically afterward; exact same-`browser_id` reconnects
+cancel retirement while distinct profiles remain independent. The TUI bridge
+caps live connections (default 16; `BLOODYTABS_MAX_BRIDGE_CONNECTIONS`, clamped
+2–64) and per-connection queued outgoing bytes (default 2 MiB;
+`BLOODYTABS_MAX_BRIDGE_QUEUED_BYTES`, clamped 4 KiB–64 MiB), closing excess or
+stalled peers without evicting healthy browsers. See `docs/ARCHITECTURE.md`,
+`docs/PROTOCOL.md`, and BUGS.md BUG-063/BUG-064.
+
 ## Compatibility docs
 
 - `docs/CHROMIUM.md` — Chromium extension, extension ID, host registration and verification
