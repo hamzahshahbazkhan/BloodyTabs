@@ -49,8 +49,10 @@ safe asynchronous operations and minimal runtime overhead.
   explicit unavailable-destination warnings, already-destination skip
   reporting and sequential bulk moves that preserve failed selections.
 - **Visual selection and Space marks:** Vim-style `v` range selection with
-  stable tab-ID tracking across sorting, filtering and tab replacement, plus
-  direct visual actions and bulk close/pin/discard/move/reorder.
+  distinct `◉` visual markers versus `●` Space marks (shape distinction without
+  relying on color), Help mark/visual legends, stable tab-ID tracking across
+  sorting, filtering and tab replacement, plus direct visual actions and bulk
+  close/pin/discard/move/reorder.
 - **Domain Tree Mode (`t`):** a separate file-explorer-style view grouping tabs
   by browser-scoped registrable domain, with `localhost`/IP/scheme/unknown
   handling, bold group headers with `├`/`└` leaf connectors and `-`/`+`
@@ -69,8 +71,9 @@ safe asynchronous operations and minimal runtime overhead.
   browser-native collapsed state, right-aligned descendant mark/visual counts
   that stay put when marking, capability-gated create/add/remove-tabs/rename/
   color/native collapse/remove-group actions, explicit overlays/confirmations,
-  honest metadata-unavailable/membership-only and ambiguous-group states, and
-  removal that always ungroups and keeps tabs open. See
+  honest metadata-unavailable/membership-only and ambiguous-group states,
+  distinct leaf `●`/`◉` shapes plus Help/wide-header `G`/`U`/`?` membership
+  legends, and removal that always ungroups and keeps tabs open. See
   [docs/NATIVE_GROUPS.md](docs/NATIVE_GROUPS.md).
 - **Resource monitor (`r`):** Linux browser-process-tree CPU/memory/process
   count via the native host and `/proc`, process sorting, freshness and explicit
@@ -238,6 +241,7 @@ all supported widths; `b` is listed in applicable footers and Help.
 | `BLOODYTABS_MAX_BRIDGE_QUEUED_BYTES=<bytes>` | Hard maximum pending outgoing bytes per bridge connection (default 2 MiB, clamped 4 KiB–64 MiB; overflow disconnects only the slow peer) |
 | `BLOODYTABS_CHROMIUM_PROFILE=<profile>` | Profile directory used by `scripts/install-chromium-host.sh` for manifest placement |
 | `BLOODYTABS_FIREFOX_HOME=<home>` | Optional HOME root used by Firefox/Zen host install script (manifest at `<home>/.mozilla/native-messaging-hosts`) |
+| `NO_COLOR=1` | Standard hint honored by the terminal capability layer: selects monochrome output (no color SGR); `●`/`◉` shapes and text labels remain distinct |
 
 ### Terminal layout
 
@@ -251,12 +255,22 @@ rather than shown as ellipsis fragments. Below 11 rows summary state
 counts (from 44 columns) and errors remain visible at short heights. The target
 compact-support floor is 20×5; widths below 20 are best-effort, and modal
 safety down to 0–2 rows follows the short-terminal contract. Selection is shown
-distinctly as cursor (`▸`), independent `Space` marks (`●`), visual ranges
-(`◉`/red markers), and compact `SEL N (H hidden)` summaries; collapsed
-Tree/Native Groups rows retain descendant mark/visual counts on the right side
-of parent headers so hierarchy columns stay stable. Tree/Native hierarchy uses
-cached branch connectors (`├`/`└`/`│`) and ASCII `-`/`+` fold markers; both
-views start fully expanded (no collapse preference is persisted).
+distinctly by shape as well as color: cursor (`▸`), independent `Space` marks
+(`●`), visual ranges (`◉`; visual range takes precedence when a leaf is both
+marked and visually selected), and compact `SEL N (H hidden)` summaries;
+collapsed Tree/Native Groups rows retain descendant mark/visual counts
+(`●N`/`◉M`) on the right side of parent headers so hierarchy columns stay
+stable. Help includes mark/visual/cursor/fold legends and the wide Native
+Groups header shows the `G`/`U`/`?` membership legend (`grouped`/`ungrouped`/
+`membership unknown`). Tree/Native hierarchy uses cached branch connectors
+(`├`/`└`/`│`) and ASCII `-`/`+` fold markers; both views start fully expanded
+(no collapse preference is persisted). UTF-8 terminal/font support with basic
+box/symbol glyphs and a 20×5 minimum layout are recommended; `NO_COLOR=1`
+switches the terminal capability layer to monochrome (no color SGR) and shape/
+text cues remain readable. Production mouse capture is intentionally disabled
+so keyboard-first use and native terminal text selection work unchanged;
+optional broad mouse interaction and selectable themes/ASCII labels are
+deferred to M21/future decisions.
 
 No configuration file or persistent preferences are implemented yet.
 
@@ -308,6 +322,7 @@ python3 tests/integration/tui_domain_tree_mock_pty_smoke.py
 python3 tests/integration/tui_native_groups_mock_pty_smoke.py
 python3 tests/integration/tui_native_groups_bridge_pty_smoke.py
 python3 tests/integration/tui_move_picker_mock_pty_smoke.py
+python3 tests/integration/tui_accessibility_consistency_pty_smoke.py
 ```
 
 `release_tooling_smoke.py` validates shell syntax, manifests/JS metadata,

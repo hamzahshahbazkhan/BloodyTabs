@@ -51,7 +51,9 @@ pub fn draw_native_groups_header(mut v: tui.View<Msg>, state: AppState) {
             v.text("GROUPS", foreground: th.accent.foreground, bold: true)
         }
         v.text_untrusted(state.native_groups_view.groups_label, width: .Fill, height: .fixed(1), cut: .Right, foreground: th.text.foreground)
-        if width >= 74u16 {
+        if width >= 100u16 {
+            v.text("G grouped · U ungrouped · ? unknown · h/l folds TUI only", foreground: th.faint.foreground, dim: true)
+        } else if width >= 74u16 {
             v.text("browser › window › group › tabs · h/l folds TUI only", foreground: th.faint.foreground, dim: true)
         }
     }
@@ -222,6 +224,8 @@ pub fn draw_native_groups_body(mut v: tui.View<Msg>, state: AppState, body_rows:
                     let tab_id = tab_selection_ref(state, tab_index)
                     let marked = state.marked.contains(tab_id)
                     let visual_marked = is_visual_tab(state, tab_id)
+                    let marker_kind = if visual_marked { LeafMarker.Visual } else if marked { LeafMarker.Mark } else { LeafMarker.None }
+                    let marker_glyph = selection_leaf_marker(marker_kind)
                     let prefix = hierarchy_prefix(node.branch, node.depth, compact_indent)
                     let prefix_w = text_cells(prefix).to_u16()
                     v.indexed(pos) { mut v =>
@@ -230,7 +234,7 @@ pub fn draw_native_groups_body(mut v: tui.View<Msg>, state: AppState, body_rows:
                             if prefix_w > 0u16 {
                                 v.text(prefix, width: .fixed(prefix_w), height: .fixed(1), foreground: th.faint.foreground, dim: true)
                             }
-                            v.text(if marked || visual_marked { "●" } else { " " }, width: .fixed(1), height: .fixed(1), foreground: if visual_marked { th.danger.foreground } else { th.warn.foreground }, bold: true)
+                            v.text(marker_glyph, width: .fixed(1), height: .fixed(1), foreground: if visual_marked { th.danger.foreground } else { th.warn.foreground }, bold: marked || visual_marked)
                             v.text(if row.pinned { "★" } else { " " }, width: .fixed(1), height: .fixed(1), foreground: th.warn.foreground, bold: true)
                             v.text(ng_membership_marker(row.group_membership), width: .fixed(1), height: .fixed(1), foreground: if row.group_membership is .Unknown { th.danger.foreground } else { th.quiet.foreground }, bold: row.group_membership is .Unknown)
                             let title = row_display_title(state, row)

@@ -1,12 +1,16 @@
-# M19 — TUI Usability and Visual Consistency Investigation (Phases 1–6 Results)
+# M19 — TUI Usability and Visual Consistency Investigation (Phases 1–7 Results)
 
-**Date:** 2026-12-30
+**Date:** 2026-12-31
 **Status:** **PHASE 1 INVESTIGATION COMPLETE; PHASES 2 (BUG-082), 3
 (HELP/FOOTER/KEY/SEARCH CONSISTENCY), 4 (RESPONSIVE LAYOUT/STATUS/SELECTION
-VISIBILITY), 5 (MULTI-BROWSER IDENTITY/FILTER/NAVIGATION CLARITY) AND 6
-(DOMAIN TREE/NATIVE GROUPS HIERARCHY CLARITY) IMPLEMENTED AND VERIFIED. M19
-OVERALL INCOMPLETE — Phase 7 (accessibility/mouse/sort evaluation) remains
-open and M19-F11 remains unresolved.** Phase 1 was documentation-only. Phase 2
+VISIBILITY), 5 (MULTI-BROWSER IDENTITY/FILTER/NAVIGATION CLARITY), 6 (DOMAIN
+TREE/NATIVE GROUPS HIERARCHY CLARITY) AND 7 (ACCESSIBILITY, TERMINAL
+COMPATIBILITY, MOUSE AND SORT EVALUATION) IMPLEMENTED AND VERIFIED. M19
+OVERALL COMPLETE — all planned phases 1–7 are complete and M19-F11 is
+addressed for the defined accessibility scope; theme/ASCII preference settings,
+an optional broad mouse layer and per-view context-aware sorts remain
+explicitly deferred to M20/M21 maintainer decisions, and PI-07 remains
+maintainer-decision-gated.** Phase 1 was documentation-only. Phase 2
 is the narrow short-terminal modal-safety fix; Phase 3 is the help/footer/key
 consistency and search-guidance/copy fix; Phase 4 is the responsive width/
 height tier, footer-priority, status-retention and selection-visibility fix;
@@ -15,18 +19,22 @@ discoverability without changing multi-browser semantics, stable IDs, protocol
 or adapters; Phase 6 adds connector/indent hierarchy clarity, distinct fold vs
 cursor markers, parent/child header treatment and descendant-marker stability
 while preserving fold/filter/selection semantics and the existing expanded
-default (PI-07 remains maintainer-decision-gated). Changes are UI/core
-presentation helper state, tests and documentation only. No protocol, adapter,
-keybinding semantics, operation dispatch, selection lifecycle or view
-separation changed.
+default; Phase 7 distinguishes mark/visual shapes without color, adds Help and
+Native header legends, fixes Unicode/CJK/combining cell-width budgeting and a
+tests matrix for monochrome/NO_COLOR/CJK, disables unused terminal mouse
+capture while keeping keyboard-first behavior, and documents the deferred
+theme/ASCII/mouse/sort decisions. Changes are UI/core presentation helper
+state, tests and documentation only. No protocol, adapter, keybinding
+semantics, operation dispatch, selection lifecycle or view separation changed.
 **Repository baseline:** Phase 1 audit baseline `2b2549c` (`docs(licensing):
 finalize MIT license and third-party notices`), report commit `f06d99d`
 (`docs(m19): add TUI usability investigation`); Phase 2 `04821ef` (`fix(tui):
 prevent invisible modal target confirmation`); Phase 3 `798b765` (`feat(tui):
 unify mode help, footers and search guidance`); Phase 4 `95a697d` (`feat(tui):
 improve responsive layout and selection visibility`); Phase 5 `da536a0`
-(`feat(tui): improve multi-browser identity and filter clarity`, also the
-Phase 6 baseline).
+(`feat(tui): improve multi-browser identity and filter clarity`); Phase 6
+`919de4e` (`feat(tui): improve hierarchy clarity and visual polish`, also the
+Phase 7 baseline).
 **Scope:** evidence-backed audit of the current Blood TUI: architecture,
 mode-by-mode interaction, keybinding consistency, visual layout, terminal
 responsiveness, discoverability, accessibility/compatibility, performance
@@ -36,8 +44,13 @@ non-goals, unresolved questions and final M19 recommendation; plus the Phase 2
 implementation/verification result for BUG-082, Phase 3 implementation/
 verification result for M19-F02/F03/F04/F10, Phase 4 implementation/
 verification result for M19-F05/F06/F08, Phase 5 implementation/
-verification result for M19-F07/PI-09 and Phase 6 implementation/verification
-result for M19-F09 plus PI-07 default-collapse evaluation.
+verification result for M19-F07/PI-09, Phase 6 implementation/verification
+result for M19-F09 plus PI-07 default-collapse evaluation, and Phase 7
+implementation/evaluation result for M19-F11/PI-05/PI-06/PI-10.
+**Phase 7 implementation note:** Phase 7 is recorded in §10.6; deferred
+theme/ASCII preferences, optional broad mouse interaction and context-aware
+per-view sorts remain explicit M20/M21/maintainer decisions and do not reopen
+M19 or block M18 release work.
 **Related records:** `ROADMAP.md` §6 (M19 status and implementation phases),
 `BUGS.md` BUG-082 (new confirmed P1 defect from Phase 1; fixed in Phase 2),
 `docs/M18_RELEASE_READINESS_AUDIT.md` (unchanged M18 blockers),
@@ -59,10 +72,16 @@ notice scope limitations remain; macOS/Windows unsupported/unverified.
 M19 Phase 2 fixed BUG-082 only; Phase 3 addressed M19-F02/F03/F04/F10 only;
 Phase 4 addressed M19-F05/F06/F08 only; Phase 5 addressed M19-F07/PI-09 only;
 Phase 6 addressed M19-F09 visual hierarchy clarity and evaluated PI-07 without
-changing the expanded default. None claims M18 or M19 completion; M19-F11 and
-Phase 7 remain open, and PI-07 remains maintainer-decision-gated for any
-future default/persistence policy. `BUGS.md` was not changed in Phases 3–6
-because no new tracked correctness defect was confirmed.
+changing the expanded default; Phase 7 addressed the M19-F11 accessibility/
+compatibility scope and evaluated PI-05/PI-06/PI-10 without adding config,
+mouse interaction or unapproved view-sort features. All planned M19 phases
+1–7 are complete, so M19 is complete for its scoped objective; this does not
+claim M18 completion (release blockers remain independent). PI-07 remains
+maintainer-decision-gated for any future default/persistence policy, and the
+M21 configuration/deferred-feature decisions remain recorded rather than
+implicitly implemented. `BUGS.md` was not changed in Phases 3–7 because no
+new tracked correctness defect was confirmed; BUG-082 remains fixed from
+Phase 2.
 
 ---
 
@@ -124,9 +143,13 @@ confirmed **usability/visual/discoverability gaps**:
   non-visible Native indentation/depth, no connectors, conditional marker
   layout shifts, redundant `0 groups` metadata) and is **addressed and verified
   in M19 Phase 6 (§10.5)** while retaining the expanded default (PI-07 remains
-  maintainer-decision-gated). Fixed Dark theme, hard-coded Unicode glyphs,
-  `G/U/?` legend and leaf color-only mark-vs-visual differentiation remain
-  accessibility limitations (F11/Phase 7).
+  maintainer-decision-gated). Leaf color-only mark-vs-visual differentiation,
+  missing `G/U/?`/mark legends, terminal width assumptions, unused mouse
+  capture and deferred theme/ASCII/sort decisions were evaluated/addressed in
+  **M19 Phase 7 (§10.6)**: distinct `●`/`◉` shapes, Help/Native legends,
+  monochrome/NO_COLOR/CJK/combining tests and cell-width budgeting, mouse
+  capture disabled for keyboard-first native text selection, and explicit
+  M21/M20 deferrals for theme/ASCII preferences and per-view sorts.
 
 No P0/crash/data-loss/security defect was found. No production or test code was
 modified in Phase 1. Phase 2 implemented and verified the P1 short-terminal
@@ -136,9 +159,12 @@ responsive layout/footer/status and selection-visibility fix (F05/F06/F08)
 only; Phase 5 implemented and verified the multi-browser identity/filter/
 window/navigation clarity fix (F07/PI-09) only; Phase 6 implemented and
 verified the Domain Tree/Native Groups hierarchy clarity fix (F09) and
-evaluated PI-07 (expanded default retained). F11 and Phase 7 remain open. The
-remaining recommended path is optional accessibility/mouse/sort evaluation
-(Phase 7); M19 overall remains incomplete.
+evaluated PI-07 (expanded default retained); Phase 7 implemented the accessible
+shape/legend/width/mouse-capture fixes and evaluated PI-05/PI-06/PI-10. All
+planned phases are complete: **M19 overall is complete** (with the recorded
+M21/deferred decisions and open PI follow-ups preserved rather than marked
+resolved without evidence). M18 remains independent/incomplete until its own
+release blockers are resolved.
 
 ### 1.1 Evidence and checks performed
 
@@ -861,6 +887,18 @@ documents it; `(hidden)` works but not advertised in that mode's footer/help.
   terminal-text rendering; no accessibility layer beyond text labels exists.
   Platform/window-manager focus limitations remain BUG-008/PLATFORM.md and are
   not M19 TUI scope.
+- **M19 Phase 7 update (§10.6):** independent marks and visual ranges now use
+  distinct shapes (`●` vs `◉`) on leaves and parents; Help and the wide Native
+  Groups header document marks, visuals, cursor/fold and `G/U/?`; `text_cells`
+  uses Unicode cell widths (wide CJK = 2, combining = 0) with an ASCII fast
+  path and a CJK/combining PTY matrix; `NO_COLOR` is honored through the
+  terminal capability layer (`ColorDepth.Mono`, verified to emit no color SGR);
+  unused runtime mouse capture (`?1003h`/`?1006h`) is disabled in
+  `main.blood` because only Flat row clicks existed and keyboard is complete.
+  Theme/ASCII preferences (light/high-contrast themes, full ASCII label mode)
+  and any broad optional mouse layer remain explicitly deferred to M21/
+  maintainer decisions; fixed Dark stays the default and UTF-8 font/basic
+  Unicode symbol support is documented.
 
 ---
 
@@ -1412,6 +1450,13 @@ inflated into existing BUGS entries.
   maintainer decision on mouse priority; help/layout phase for legend placement.
 - **Confidence:** **High for source facts; terminal/accessibility matrix
   UNVERIFIED beyond standard `xterm-256color` PTY tests.**
+- **Phase 7 status:** **ADDRESSED/IMPLEMENTED for the M19 accessibility
+  scope in M19 Phase 7 — see §10.6** (distinct leaf `●`/`◉` shapes; Flat/Tree/
+  Native Help and wide Native header legends for marks/visuals/`G/U/?`;
+  monochrome/NO_COLOR and CJK/combining width tests; mouse capture disabled
+  with keyboard-first behavior; terminal/font/minimum-size assumptions
+  documented). Theme/ASCII preference settings remain deferred to the M21
+  configuration foundation; full optional mouse interaction remains deferred.
 
 ### M19 Phase 2 implementation result — BUG-082 (FIXED)
 
@@ -1634,8 +1679,9 @@ lifecycle or view separation changed.
 ### M19 Phase 4 implementation result — F05/F06/F08 (IMPLEMENTED)
 
 **Status:** Phase 4 implemented and verified for M19-F05, M19-F06 and M19-F08
-only. M19 overall remains incomplete; M19-F07/F09/F11 and Phases 5–7 remain
-open. No protocol/adapter/keybinding semantics, operation dispatch, selection
+only. At Phase 4 completion M19 was still in progress (M19-F07/F09/F11 and
+Phases 5–7 remained open; subsequently completed in Phases 5–7). No protocol/
+adapter/keybinding semantics, operation dispatch, selection
 lifecycle or Flat/Domain Tree/Native Groups separation changed. `BUGS.md` is
 unchanged (F05/F06/F08 are UX/layout/discoverability findings, not new tracked
 correctness defects; BUG-082 remains fixed).
@@ -2040,9 +2086,10 @@ tracked correctness defect; BUG-082 remains fixed).
 **Status:** Phase 6 implemented and verified for M19-F09 hierarchy clarity and
 visual polish. PI-07 default-collapse behavior was evaluated and the existing
 expanded default is deliberately preserved as maintainer-decision-gated (no
-new default, setting or persistence introduced). M19 overall remains
-incomplete: M19-F11 and Phase 7 remain open; M18 release blockers are
-unchanged. No protocol, adapter, keybinding semantics, ownership, filtering,
+new default, setting or persistence introduced). At Phase 6 completion
+M19-F11 and Phase 7 remained open (subsequently completed in Phase 7; M19
+overall is complete), while M18 release blockers are unchanged. No protocol,
+adapter, keybinding semantics, ownership, filtering,
 selection/visual/mark lifecycle, fold semantics or operation behavior changed.
 `BUGS.md` is unchanged (F09 is a visual polish/consistency finding, not a new
 tracked correctness defect; BUG-082 remains fixed).
@@ -2189,6 +2236,172 @@ tracked correctness defect; BUG-082 remains fixed).
 
 ---
 
+### M19 Phase 7 implementation result — accessibility/terminal compatibility, mouse capture and sort evaluation (IMPLEMENTED/EVALUATED)
+
+**Status:** Phase 7 implemented and verified for the M19-F11 accessibility/
+terminal-compatibility scope and PI-05/PI-06/PI-10 evaluations. **All planned
+M19 phases 1–7 are complete; M19 overall is complete for its scoped objective.**
+M18 release blockers are unchanged and remain independent. No protocol,
+adapter, keybinding semantics, selection/visual/mark lifecycle, view semantics,
+operation dispatch or physical browser ordering changed; no new dependency,
+configuration file, persisted preference or mandatory mouse layer was added.
+`BUGS.md` is unchanged (these are accessibility/compatibility polish and
+decision evaluations, not new correctness defects; BUG-082 remains fixed).
+
+- **Investigation findings (reproduced in current source/unit/PTY):**
+  1. **Color-only leaf distinction:** Flat and Native Groups leaf rows drew the
+     same `●` glyph for independent Space marks and visual-range membership,
+     differing only by warn/danger color and bold. Parent/aggregate rows
+     already used `●N`/`◉M`. On monochrome/colorblind output a leaf mark and
+     an active visual range were not shape-distinguishable.
+  2. **Missing legend:** Help described visual mode as “red dots” and did not
+     explain amber marks, `●`/`◉`, cursor/fold separation or `G/U/?` Native
+     membership markers; Native Groups rows showed `G/U/?` with no in-TUI
+     legend at common widths.
+  3. **NO_COLOR already works at the capability layer:** live PTY with
+     `NO_COLOR=1` emitted **zero** color SGR sequences because
+     `terminal.caps_from_env()` selects `ColorDepth.Mono` and the runtime maps
+     `ui.tokens.Theme.Dark` to monochrome. The app previously did not test or
+     document this, and the same `●` glyph still blurred mark vs visual even
+     in mono.
+  4. **Unused mouse capture was actually enabled:** contrary to the Phase 1
+     source note, the runtime default is `RunConfig.mouse: true`; live PTY raw
+     output contained `?1003h` (all-motion tracking) and `?1006h` even though
+     only Flat tab rows attached `on_click(.SelectRow)` and no Tree/Native/
+     Resource/overlay or scroll-wheel interaction exists. Capturing the pointer
+     globally for one partial click target interferes with native terminal
+     text selection and is misleading.
+  5. **Width budgeting counted scalars, not cells:** `text_cells()` counted
+     every Unicode scalar as one cell, undercounting East Asian wide CJK/emoji
+     (two cells) and overcounting combining marks (zero width) in header/
+     summary/search/filter budgets; Resource process rows padded by UTF-8 byte
+     length. Existing tests had no real CJK/emoji/combining browser data or
+     PTY coverage.
+  6. **Theme/ASCII preferences:** `main.blood` still selects the fixed Dark
+     theme (correctly monochrome under `NO_COLOR`); no app-level light/
+     high-contrast theme or full ASCII label mode exists. Full ASCII label
+     mode would touch UI glyphs plus core-generated status/cache labels and
+     needs a preference/config foundation; selectable themes likewise belong
+     to the configured daily-use polish scope.
+  7. **Context-aware sorting (PI-10):** Domain Tree keeps deterministic
+     category/key/browser group order with tabs inside each group following
+     the shared visible/sort order; Native Groups keeps deterministic browser/
+     window/group key order with tab children following visible/sort order;
+     Flat/`n` cycles view-only `manual/name/domain/recent/oldest/pinned/active`
+     and Resource has its own `m/c/t` process sort. No confirmed defect exists;
+     per-view domain/group sorts would be new product semantics/labels/defaults
+     rather than a bug fix.
+- **Exact implementation:**
+  - **`ui/responsive.blood`:**
+    - Added `LeafMarker` (`None`/`Mark`/`Visual`) and
+      `selection_leaf_marker()` returning blank/`●`/`◉`; visual range takes
+      precedence when a leaf is both marked and visually selected (aggregate
+      `●N`/`◉M` parent counts remain distinct and unchanged).
+    - Rewrote `text_cells()` to use `ui.tokens.str_width_with(..., Unicode)`
+      for non-ASCII input with an all-ASCII fast path, so East Asian wide
+      labels count 2 cells, combining marks count 0 and ASCII stays cheap.
+  - **`ui/app.blood`:** `draw_tab_row()` renders the distinct leaf marker
+    shape (`●` mark, `◉` visual) with shape (not color alone) as the primary
+    cue; Help compact title width uses `text_cells`. Existing Flat row
+    `on_click(.SelectRow)` remains available for headless tests/future opt-in.
+  - **`ui/native_groups_view.blood`:** Native leaf rows render `●` vs `◉`
+    using the same helper; the wide (≥100 columns) Native header displays
+    `G grouped · U ungrouped · ? unknown · h/l folds TUI only` (the ≥74-column
+    tagline remains the fallback below 100).
+  - **`ui/key_reference.blood`:** Flat/Tree/Native Help rows now explain
+    `●`/`◉` marks/visual ranges, leaf/aggregate marks, cursor/pin/fold
+    symbols and Native `G/U/?` membership (`Grouped / ungrouped / membership
+    unknown`) in dedicated “Marks and legend” sections; visual descriptions
+    no longer rely on “red dots”. Help remains scrollable/viewport-sliced
+    static metadata; existing key rows and behavior are unchanged.
+  - **`ui/resource_view.blood`:** process-type padding measures terminal cells
+    instead of UTF-8 byte count.
+  - **`main.blood`:** explicit `tui.RunConfig { title: "BloodyTabs",
+    mouse: false }` with a keyboard-first comment; runtime terminal mouse
+    tracking is not enabled (KEY/RESIZE input unchanged). No mouse handler
+    behavior, hit-testing API or dependency was added.
+  - **Docs:** README/ARCHITECTURE/DOMAIN_TREE/NATIVE_GROUPS/SEARCH/CHROMIUM/
+    TESTING updated for shape glyphs, legends, NO_COLOR/monochrome, cell-width/
+    UTF-8 assumptions, minimum 20×5 contract, disabled mouse capture and
+    deferred sort/theme/ASCII decisions.
+- **Theme / ASCII / NO_COLOR evaluation decision:**
+  - `NO_COLOR` and limited-color terminals are supported now through the
+    terminal capability layer (`ColorDepth.Mono` → monochrome theme; no color
+    SGR in PTY verification) and are tested directly; shape differences
+    (`●`/`◉`) and text labels carry state without color.
+  - Fixed Dark plus runtime color-depth adaptation remains the default.
+    Selectable light/high-contrast themes, explicit theme selection and a full
+    ASCII label/symbol preference are **deferred to M21 configuration
+    foundation** (recorded as an M21/M19 follow-up decision, not silently
+    implemented); no new env var/config file was added in Phase 7.
+  - Terminal assumptions documented: UTF-8 terminal/font with basic box/
+    symbol glyphs recommended for full visual hierarchy; `NO_COLOR`/
+    monochrome is supported; supported compact floor remains 20×5 (below is
+    best-effort; modal safety down to 0–2 rows); no screen-reader/alt-text
+    layer exists; window-manager focus limitations remain BUG-008/PLATFORM.md.
+- **Mouse architecture decision (PI-06):** runtime capability supports mouse
+  hit-testing/`on_click` and Flat row selection is exercised by
+  `TestApp.click`, but production TUI now intentionally leaves mouse tracking
+  off. Optional broad mouse interaction (click across Tree/Native/Resource/
+  overlays, scroll wheel, terminal text-selection tradeoff) is not approved/
+  prioritized and remains documented as a deferred optional M20/M21 layer;
+  keyboard remains complete without mouse and native terminal text selection
+  is restored.
+- **Context-aware sort evaluation decision (PI-10):** retain the shared view-
+  only Flat/`n` sort model for now; Domain Tree/Native Groups hierarchy order
+  remains deterministic and tabs inside groups/windows follow the visible sort
+  order without mutating physical browser order. No per-view domain/group
+  count/activity/name sort was implemented in M19 because it is a new product
+  feature requiring clear labels/defaults and maintainer approval, not a
+  correctness fix; prototype/implementation, if approved, belongs in M20/M21
+  with sort-semantics tests and benchmarks. Deferred defaults/persistence
+  remain M21 config scope.
+- **Tests added/updated:**
+  - New `tests/unit/accessibility_consistency_tests.blood` (3 deterministic
+    tests): Flat/Native/mono leaf marker shapes (`●` mark, `◉` visual, both-
+    precedence) and `NO_COLOR`-style monochrome rendering without color SGR;
+    Help/Tree/Native legend rows and wide Native header membership legend;
+    `text_cells` CJK/emoji/combining matrix plus multi-browser CJK/emoji/
+    combining `Chromium` browser label across widths and Tree/Native views.
+  - New `tests/integration/tui_accessibility_consistency_pty_smoke.py` (3
+    real-PTY scenarios): (a) no mouse capture sequences, distinct mark/visual
+    shapes/round-trip to marks, Flat and Native Help/header legends, terminal
+    restoration; (b) `NO_COLOR=1` emits no color SGR while shapes remain
+    distinct; (c) real `--multi` fake-bridge fixture with CJK/emoji/combining
+    browser names/titles/domains, active wide filter label and responsive
+    resize sweep 150×30/100×24/80×24/60×20/44×12/20×24/20×5.
+  - Updated existing unit/PTY expectations for `◉` visual glyphs and the new
+    Help rows (`help_content_tests`, `operations_tests`, `stabilization_tests`,
+    `tui_help_search_consistency_pty_smoke`, `tui_move_picker_mock_pty_smoke`,
+    real-browser stabilization/multitab marker helpers); all existing
+    behavior/invariants preserved.
+- **Verification results:** `blood check` passed; `blood lint` **0 findings**;
+  `blood build` succeeded; fast `blood test --skip-tag bench` **418 passed**
+  (Phase 6 fast 415 + 3 new unit tests); full `blood test` **450 passed**
+  (Phase 6 447 + 3); all 13 existing/new deterministic TUI PTY suites passed
+  (including the new accessibility suite's 3 scenarios and updated
+  help/responsive/hierarchy/move-picker/domain/native/bridge/multi-browser
+  suites); `release_tooling_smoke.py`, shell syntax, manifest/JS checks and
+  `git diff --check` passed. Interleaved/nearby Phase 6 baseline `919de4e`
+  benchmarks on the same host showed no consistent regression: Domain Tree
+  render 150–178 µs current vs 152–188 µs baseline (heavy-10k 301 vs 368),
+  Native Groups render 174–294 µs (one 2-browser outlier 294 vs baseline 232;
+  earlier run 248) vs 214–232 µs baseline with overlapping host variance,
+  navigation keypress+render 198–248 µs vs 197–242 µs baseline;
+  `performance_baseline.py` startup 11.4 ms, idle CPU 0.00%/RSS 5.09 MB,
+  input-to-render avg 2.14 ms/p95 3.14 ms (within shared-host variance and no
+  material Phase-7 render cost).
+- **Limitations/deferred:** theme/ASCII preferences and any broad optional
+  mouse layer remain deferred to M21/maintainer decisions; per-view context
+  sorts remain evaluated/deferred (PI-10); PI-01/PI-02/PI-03/PI-04/PI-07/PI-08/
+  PI-11 remain separately documented follow-ups/decisions (PI-05, PI-06 and
+  PI-10 were evaluated in Phase 7; PI-07 was evaluated in Phase 6; PI-09 was
+  completed in Phase 5). Real-browser Chromium/Firefox/Zen PTY suites were not
+  rerun in Phase 7 (mock/bridge deterministic PTY only); `BUGS.md` unchanged;
+  M18 release blockers remain preserved.
+
+---
+
 ## 11. Potential Issues Needing Investigation
 
 These are **not** confirmed defects in this audit; they are follow-ups or
@@ -2237,15 +2450,25 @@ added to BUGS or phases.
    coverage.** Renderers use `tui` text layout and sanitize escape hazards, and
    the PTY screen model accounts for East Asian width in `TerminalScreen`, but
    no PTY tests use real browser tabs with CJK/emoji/combining titles/domains or
-   non-UTF-8/limited-font terminals. Verify alignment/truncation; if needed add
-   width tests and document UTF-8 requirement.
+   non-UTF-8/limited-font terminals. **Addressed/evaluated in M19 Phase 7
+   (§10.6):** `text_cells()` now uses terminal cell widths (CJK wide = 2,
+   combining = 0) with an ASCII fast path; Resource process padding uses cell
+   counts; a deterministic unit matrix plus real `--multi` fake-bridge PTY
+   with CJK/emoji/combining browser names/titles/domains passed responsive
+   width checks; UTF-8/font/minimum-size/no-screen-reader assumptions are
+   documented. Non-UTF-8 locale/matrix and full ASCII label mode remain
+   deferred to M21/terminal documentation scope, not silently claimed.
 6. **PI-06 — Mouse support architecture decision.** Only Flat tab rows have
-   `on_click(.SelectRow)` (`ui/app.blood:303`), and runtime event handling only
-   processes keys/resize. If optional mouse support is approved for M19/M21,
-   needs decision on terminal mouse capture, click hit-testing for Tree/Native/
-   Resource/overlays, scroll wheel, and avoiding interference with terminal
-   text selection; keyboard must remain complete. Current tests exercise
-   `TestApp.click` row selection only; real terminal mouse is unverified.
+   `on_click(.SelectRow)` (`ui/app.blood`), and the runtime routes mouse
+   events through hit-testing only when enabled. **Evaluated/decided in M19
+   Phase 7 (§10.6):** the runtime default `mouse: true` actually enabled
+   global all-motion capture (`?1003h`/`?1006h`) while only Flat rows had a
+   target, interfering with terminal text selection; production `main.blood`
+   now explicitly disables mouse capture (`RunConfig { mouse: false }`) for
+   keyboard-first behavior. Optional broad mouse interaction (Tree/Native/
+   Resource/overlays, scroll wheel, capture tradeoff) is not prioritized and
+   remains deferred to a future explicit maintainer/M20/M21 decision;
+   `TestApp.click` Flat harness coverage remains.
 7. **PI-07 — Default collapse policy and persistence.** Domain Tree and Native
    Groups start fully expanded (`collapsed` sets empty; `core/domain_tree`,
    `native_groups_view`); no persistence until M21. **Evaluated in M19 Phase 6
@@ -2275,9 +2498,13 @@ added to BUGS or phases.
 10. **PI-10 — Context-aware sort proposals (Domain Tree domain/count/activity;
     Native Groups group name/count/browser/activity).** Not implemented; current
     `n` cycles shared Flat sort modes for tabs inside groups; flat sorts remain
-    global/view-only. Requires product/UX decision, clear sort labels and
-    tests; preserve physical browser order and separate view sorting semantics.
-    No bug today; evaluate in M19 later phase or M20.
+    global/view-only. **Evaluated in M19 Phase 7 (§10.6):** Domain Tree/Native
+    hierarchy parent order is deterministic and tabs inside follow the shared
+    visible/sort order; per-view group/domain count/activity/name sorts are new
+    product semantics/labels/defaults, not a demonstrated defect. Decision:
+    retain the shared view-only sort model, preserve physical browser order,
+    defer any approved context-aware sort implementation/defaults to M20/M21
+    with maintainer product approval, clear labels, tests and benchmarks.
 11. **PI-11 — Resource view narrow layout and long localization/copy.** At
     44×12 resource metrics/process rows/notes clip mid-value; no wrapping or
     compact layout. Since resource monitor is evidence-focused, consider
@@ -2300,18 +2527,19 @@ separate and unresolved.
 | **P2-3 (COMPLETE — Phase 4 for F08)** | **Selection/mark visibility across views.** Compact `SEL`/header or status indicator at narrow widths/short heights; group/node marked counts including collapsed/filtered groups; hidden-filter cue; keep selection semantics/lifecycle unchanged. Implemented and verified in M19 Phase 4; see §10.3. | F08 (persistent multi-browser identity remains F07) | Makes bulk actions predictable and verifiable; avoids surprise actions on hidden marks. | Needs incremental/cached counts care (performance); coordinate with F06/F09. |
 | **P2-4 (COMPLETE — Phase 5)** | **Multi-browser identity/filter discoverability.** Persistent compact browser/filter/all indicator at all widths (incl. Resource/short heights), hidden-other-browser tab count, `b` in applicable footers/help, browser-qualified window/move headings, non-clipping full/compact/badge browser roster, cached labels, dedicated multi-browser PTY coverage. Implemented and verified in M19 Phase 5; see §10.4. | F07, PI-09 | Prevents “tabs missing” confusion and profile/window ambiguity; display-only semantics preserved. | Multi-browser test fixture/PTY; coordinate with P2-1/P2-2. |
 | **P2-5 (COMPLETE — Phase 6 for F09; PI-07 evaluated)** | **Domain Tree/Native Groups visual hierarchy polish.** Cached branch bits + static connector prefixes, ASCII `-`/`+` fold controls distinct from `▸` cursor, bold/raised parent headers, actual Native per-depth indentation, Domain Tree leaf connectors, stable right-side descendant mark/visual counts, omitted redundant `0 groups` metadata, group counts at 60 cols/status parity; expanded default evaluated and retained. Implemented and verified in M19 Phase 6; see §10.5. | F09, PI-07 | Aligns with M19 visual objective/btop clarity without changing grouping concepts; moderate visual/layout risk handled with text/lint/PTY tests and benchmarks. | Maintainer decision remains for any future default-collapse/persistence policy (M21); coordinate F11. |
-| **P3-1** | **Accessibility/terminal compatibility polish.** Distinct mark vs visual shape/highlight, `G/U/?` legend, documented Unicode/font/min-size assumptions; assess `NO_COLOR`/ASCII/theme options in M21; test wide/locale/limited-color scenarios. | F11, PI-05 | Low-risk accessibility improvements; avoids new dependency; theme/config follows M21. | M21 config foundation for persisted preferences; maintainer UX decisions. |
-| **P3-2** | **Optional mouse investigation (only if prioritized).** Evaluate terminal mouse capability/event routing, hit targets across modes/overlays, and non-mandatory keyboard-first behavior; otherwise document no mouse support. | PI-06 | Speculative optional enhancement; must not block core M19 phases or add dependency casually. | Maintainer priority decision; runtime/event layer investigation. |
-| **P3-3** | **Context-aware sort investigation.** Prototype/evaluate Domain Tree/Native Groups view-specific sorts with clear labels/semantics; retain Flat global view-only sort; deferred default persistence to M21. | PI-10 | Feature/value research; requires clear product decision, not a bug fix. | Maintainer approval; M20/M21 boundary; tests/benchmarks. |
+| **P3-1 (COMPLETE — Phase 7 accessibility scope; theme/ASCII deferred M21)** | **Accessibility/terminal compatibility polish.** Distinct `●`/`◉` mark/visual shapes, Help/Native legend for marks/visuals/`G/U/?`, documented UTF-8/font/min-size assumptions, NO_COLOR/monochrome + CJK/combining cell-width tests; selectable theme/ASCII preferences deferred to M21 config foundation. Implemented and verified in M19 Phase 7; see §10.6. | F11, PI-05 | Low-risk accessibility improvements; avoids new dependency; theme/ASCII config follows M21. | M21 config foundation for persisted preferences; maintainer UX decisions. |
+| **P3-2 (COMPLETE — Phase 7 evaluation/decision)** | **Optional mouse investigation (only if prioritized).** Evaluated runtime mouse capture/hit-testing; found default all-motion capture active with only partial Flat click handler, disabled production capture for keyboard-first/native text selection; full optional mouse layer deferred. Implemented/decided in M19 Phase 7; see §10.6. | PI-06 | Speculative optional enhancement; must not block core M19 phases or add dependency casually. | Maintainer priority decision; runtime/event layer investigation. |
+| **P3-3 (COMPLETE — Phase 7 evaluation/decision)** | **Context-aware sort investigation.** Evaluated Domain Tree/Native Groups view-specific sort proposals against existing deterministic parent order/shared `n` tab sort; retained global view-only sort and deferred per-view feature/defaults to M20/M21 maintainer decision. Evaluated in M19 Phase 7; see §10.6. | PI-10 | Feature/value research; requires clear product decision, not a bug fix. | Maintainer approval; M20/M21 boundary; tests/benchmarks. |
 
 ---
 
 ## 13. Proposed Phases
 
-Phases 1–6 are complete. Phase 7 remains proposed, **not started**. It is
-intentionally small, independently deliverable, and aligned with existing
-architecture (no new dependencies/protocol/keybindings unless explicitly
-decided). M19 overall remains incomplete.
+Phases 1–7 are complete. Phase 7 was intentionally small, independently
+deliverable and aligned with the existing architecture (no new dependencies/
+protocol/keybindings/config unless explicitly decided). M19 overall is
+complete for the planned scope; deferred M20/M21 items remain recorded in
+§10.6 and §16.
 
 | Phase | Scope / findings | Deliverables | Regression risk | Performance risk | Test coverage | Independently deliverable |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -2321,7 +2549,7 @@ decided). M19 overall remains incomplete.
 | **Phase 4 — Responsive layout & selection visibility (P2) — COMPLETE** | F05, F06, F08 | Implemented `ui/responsive.blood` width tiers/FooterCursor whole-hint packing/selection summaries; shared `list_layout`/`resource_layout` height tiers with status retained at every height; priority header/summary/columns/Search/Resource compact tiers and minimum contract (20×5; footer fallback); cached Tree/Native group/ancestor mark/visual counts (`●N`/`◉M`), `SEL N (H hidden)` summary/header/empty-state cues, browser-filter cursor restore memory; 8 deterministic unit tests + `tui_responsive_layout_selection_pty_smoke.py`; see §10.3. PI-01..PI-03 remain open separately. | Medium string/layout test churn handled intentionally; selection lifecycle/composite identity/flat-tree-native separation preserved; PageUp/PageDown body math shared with draw | Low/medium: bounded cached counts refreshed on selection/cache changes, no per-row scans, no-selection render/navigation skips flags/marker widgets; baseline/benchmarks rerun with overlapping loaded-host ranges; no consistent path-specific regression observed | Unit tests at 100/80/60/44/20/10 cols × 24/12/8/7/5/4/3/2 rows; core selection/lifecycle/marker tests; new mock PTY 150×30/100×24/80×24/60×20/44×12/20×24/20×5/80×7/5/4/3 resize; existing 9 PTY suites | Yes — complete (F05/F06/F08) |
 | **Phase 5 — Multi-browser identity/filter (P2) — COMPLETE** | F07, PI-09 | Implemented cached browser identity/filter/roster labels, persistent full/compact/tiny filter/all indicator with hidden other-browser counts at all supported widths incl. Resource/short heights, `b` filter hints in Flat/filtered/Visual/Tree plus existing Native/Resource, browser-qualified window headers/Native hierarchy/move targets/source/skip status, non-clipping full/compact/badge roster with shortened multi idle hints, cached row/group/label rendering; 5 new unit tests + updated footer/help assertions + dedicated deterministic multi-browser bridge PTY suite; see §10.4 | Medium multi-browser presentation/label tests handled; filter order/IDs/selection/physical ordering unchanged; single-browser labels preserved | Low: cached labels refreshed only on metadata/filter/tab changes, no per-frame browser/window formatting, no extra per-tab scans; benchmarks rerun within noisy shared-host ranges | Unit tests at 150/140/110/100/80/60/44/20 cols × 30/24/20/12/7/5 rows; new bridge PTY at 150/110/100/80/60/44/20 cols plus 80×7 resize; existing multi-browser/move-picker/native/domain/responsive/help/navigation/worker/lifecycle suites | Yes — complete (F07/PI-09) |
 | **Phase 6 — Hierarchy visual polish (P2) — COMPLETE (F09; PI-07 evaluated)** | F09, PI-07 | Implemented cached connector branch bits + static `hierarchy_prefix` (`├`/`└`/`│`) wide/compact, ASCII `-`/`+` fold markers distinct from `▸` cursor, bold/raised parent headers, actual Native depth indentation, Domain Tree leaf branches, stable right-side descendant mark/visual counts, omitted redundant `0 groups` metadata, lower group-count/status thresholds; evaluated four default-collapse options and retained expanded default with no config/persistence. 4 new unit tests + dedicated hierarchy PTY suite; see §10.5 | Medium visual/layout risk handled; preserves TUI vs native folds, filter/mark/selection lifecycle, composite identities, physical ordering and flat/resource views; existing tests updated/unchanged passed | Low/medium: branch bits are primitive cached fields; static literal prefixes no per-frame formatting; only viewport rows rendered; no full scans added; interleaved benchmarks overlapped baseline ranges | Unit tests for prefix helpers, connectors, empty/single-child groups, marks/visual/collapse/filter/duplicate identity, all target sizes 150×30/100×24/80×24/60×20/44×12/20×24/20×5/80×7/80×5/80×4/80×3 across Tree/Native/Flat/Resource; new multi-browser bridge PTY fixture; existing hierarchy/native/domain/responsive/help/navigation/worker/lifecycle suites | Yes — complete (F09; PI-07 decision-gated) |
-| **Phase 7 — Accessibility/mouse/sort evaluation (P3, optional)** | F11, PI-05/06/10 | Accessibility pass (distinct glyphs/legend/documentation; evaluate theme/ASCII/NO_COLOR in M21 scope); wide/locale/limited-color test additions; optional mouse feasibility decision/prototype; context-aware sort evaluation doc/prototype if approved; no mandatory config/mouse | Low for legend/labels/docs; higher if mouse/theme/sorts pursued (separate decisions/design) | Low for labels/legend; mouse/theme/sorts require benchmarking/scope review | Render/legend tests; Unicode/locale PTY; mouse only if approved; sort semantics tests/bench if implemented | Yes/optional; not required for core M19 completion |
+| **Phase 7 — Accessibility/mouse/sort evaluation (P3) — COMPLETE** | F11, PI-05/06/10 | Implemented distinct leaf `●`/`◉` shapes, Help/Native header mark/visual/`G/U/?` legends, `text_cells` Unicode/CJK/combining cell widths + Resource padding fix, disabled unused global mouse capture, documented terminal/font/min-size/NO_COLOR assumptions, theme/ASCII + per-view sort evaluation/deferral decisions; 3 new unit tests + `tui_accessibility_consistency_pty_smoke.py` (3 PTY scenarios); see §10.6 | Low: keeps selection semantics/keymap/views; updates glyphs/help copy and mouse capture config only; monochrome/CJK compatibility handled via shape/cell width | Low: ASCII fast path preserves perf; interleaved Phase 6 919de4e benchmarks overlap/no material regression; Help rows stay static/viewport-sliced | New/updated unit + mock/bridge/NO_COLOR/Unicode PTY, full 450 test suite, all deterministic PTY suites, lint/layout checks and benchmarks | Yes — complete |
 
 Phase sequencing rationale: Phase 2 removed the only confirmed functional
 defect first with minimal change. Phase 3 fixed misleading/discoverable
@@ -2330,8 +2558,10 @@ responsive geometry/visibility and selection cues; Phase 5 completed the
 multi-browser-specific identity/filter/roster/window/move presentation and PTY
 coverage independently; Phase 6 completed hierarchy connectors, fold/cursor
 clarity, parent/child treatment and marker stability while retaining the
-expanded default and documenting PI-07. Phase 7 remains optional/low-risk
-accessibility/mouse/sort polish to avoid scope creep into M21/M20.
+expanded default and documenting PI-07; Phase 7 completed the scoped
+accessibility/compatibility fixes and evaluated/documented mouse, theme/ASCII
+and context-sort decisions without creeping into M20/M21 configuration or new
+features.
 
 ---
 
@@ -2461,7 +2691,10 @@ M19 Phase 1 and the proposed phases explicitly do **not**:
 2. **Backspace-empty behavior and Esc cascade wording** (keep current behavior
    or make Backspace on empty exit search/go to parent; confirm documentation).
 3. **Mouse priority/scope** for M19/M21 optional layer (whether to investigate
-   terminal mouse capture at all).
+   terminal mouse capture at all). **Phase 7 evaluation (§10.6): production
+   mouse capture is disabled (`mouse: false`) to preserve native terminal text
+   selection because only Flat row clicks existed; broad optional mouse
+   interaction remains deferred to explicit maintainer/M20/M21 priority.**
 4. **Minimum terminal size / compact contract:** exact supported minimum and
    whether below-minimum shows a compact message vs best-effort layout.
 5. **Help interaction choice:** scroll/paging vs compact prioritised help vs
@@ -2476,9 +2709,16 @@ M19 Phase 1 and the proposed phases explicitly do **not**:
    relabel copy (recommended) or introduce separate apply/filter-only action
    only by explicit decision.
 9. **Accessibility scope:** whether theme/NO_COLOR/ASCII/color-shape changes
-   belong in M19 or M21 config foundation.
+   belong in M19 or M21 config foundation. **Phase 7 decision (§10.6): shape/
+   legend/NO_COLOR/monochrome/CJK-width fixes and mouse-capture disable were
+   implemented in M19; selectable light/high-contrast themes and full ASCII
+   label mode are deferred to the M21 configuration foundation with no new
+   config in M19.**
 10. **Context-aware sort features:** whether to pursue in M19/M20 and exact
-    sort semantics; no physical reordering.
+    sort semantics; no physical reordering. **Phase 7 evaluation (§10.6):
+    existing deterministic parent order + shared view-only `n` tab sort
+    retained; per-view domain/group/count/activity sorts deferred to an
+    approved M20/M21 product decision, not implemented in M19.**
 
 ### 16.2 Audit limitations / unverified areas
 
@@ -2504,28 +2744,37 @@ M19 Phase 1 and the proposed phases explicitly do **not**:
   reproduction in multi-browser/disconnected/long-error scenarios remains
   unverified; they are explicitly not counted as confirmed defects.
 - **No exhaustive key/diacritic/locale testing** of search input/Unicode; no
-  screen-reader or accessibility tooling coverage.
+  screen-reader or accessibility tooling coverage. Phase 7 added CJK/emoji/
+  combining width unit + bridge PTY coverage and NO_COLOR/monochrome tests,
+  but not a real-browser/terminal-emulator matrix or non-UTF-8 locale run;
+  those remain documented limitations/deferred M21 compatibility scope.
 - **Working tree preservation:** pre-existing untracked `.gitattributes` and
   lowercase `bugs.md` were untouched and unstaged; no build artifacts were
   staged; no tag/publish/release artifact was created.
-- **M18 status:** remains INCOMPLETE/not release-ready; M19 Phase 1 completion
-  does not change release blockers or imply release approval.
+- **M18 status:** remains INCOMPLETE/not release-ready; M19 overall completion
+  does not change M18 release blockers or imply release approval.
 
 ---
 
 ## 17. Final M19 Implementation Recommendation
 
-**Recommendation: Phases 1–6 are complete; proceed only with the remaining
-optional M19 Phase 7 accessibility/mouse/sort evaluation after maintainer
-approval of scope/decisions; do not start a large visual rewrite or treat M19
-as complete yet.** Phase 1 provides the baseline; Phase 2 fixed the only
-confirmed functional defect; Phase 3 fixed the help/footer/key/search guidance
-and search copy consistency scope; Phase 4 fixed responsive layout/footer/
-status consistency and selection visibility; Phase 5 fixed multi-browser
-identity/filter/roster/window/move discoverability; Phase 6 fixed hierarchy
-connector/indent/fold/header/marker clarity while retaining the expanded
-default and leaving PI-07 decision-gated. M18 release blockers remain
-independent and must stay visible/resolved before any release.
+**Recommendation: M19 is COMPLETE for the planned M19 scope — Phases 1–7 are
+implemented and verified.** Phase 1 provides the baseline; Phase 2 fixed the
+only confirmed functional defect (BUG-082); Phase 3 fixed the help/footer/key/
+search guidance and search copy consistency scope; Phase 4 fixed responsive
+layout/footer/status consistency and selection visibility; Phase 5 fixed
+multi-browser identity/filter/roster/window/move discoverability; Phase 6 fixed
+hierarchy connector/indent/fold/header/marker clarity while retaining the
+expanded default and leaving PI-07 maintainer-decision-gated; Phase 7 addressed
+the accessibility/compatibility scope (`●`/`◉` mark/visual shapes, Help and
+Native membership legends, monochrome/NO_COLOR verification, CJK/combining
+cell-width budgeting/tests, disabled unused mouse capture, documented terminal/
+mouse/size assumptions) and evaluated/deferred theme/ASCII preferences, broad
+optional mouse interaction and context-aware per-view sorts to M20/M21
+maintainer decisions. No new protocol/adapter/keybinding/selection/view
+semantics or persistent config were introduced. M18 release blockers remain
+independent and must stay visible/resolved before any release; **M19 completion
+does not imply M18/release approval.**
 
 Recommended sequence:
 
@@ -2533,7 +2782,7 @@ Recommended sequence:
    deterministic unit/PTY regression tests are implemented and verified; see
    §10.1. Keep BUG-082 closed at fixed unless new reproduction contradicts it.
 2. **Phase 3 (P2, F02/F03/F04/F10) — COMPLETE:** central key-reference metadata,
-   scrollable mode-specific Help with internal legend, Resource/Tree/Native
+   scrollable mode-specific Help with internal legends, Resource/Tree/Native
    help/footer consistency, Search Enter wording and shared search syntax hints
    are implemented and verified; see §10.2.
 3. **Phase 4 (P2, F05/F06/F08) — COMPLETE:** width/height tiers, whole-hint
@@ -2549,13 +2798,23 @@ Recommended sequence:
    right-side descendant counts and reduced redundant metadata are implemented
    and verified; expanded default deliberately retained with no config/
    persistence; see §10.5.
-6. **Keep Phase 7 accessibility/mouse/context-sort work optional** and scoped to
-   M19/M20/M21 boundaries; avoid new dependencies and mandatory configuration.
+6. **Phase 7 (P3) — COMPLETE (F11 scope; PI-05/06/10 evaluated):** distinct
+   shape markers and legends, CJK/combining width fix + monochrome/NO_COLOR/
+   PTY coverage, mouse capture disabled for keyboard-first native selection,
+   and explicit deferrals for M21 theme/ASCII/preferences and M20/M21 optional
+   mouse/per-view sort decisions are implemented/evaluated and verified; see
+   §10.6.
+7. **Deferred/next-milestone scope (not M19 blockers):** theme/ASCII
+   preferences and persistence remain M21 configuration foundation; optional
+   broad mouse interaction remains a maintainer-priority decision; per-view
+   context-aware sorts remain a product decision; PI-07 default-collapse
+   policy remains maintainer-decision-gated; PI-01/PI-02/PI-03/PI-04/PI-08/
+   PI-11 remain documented follow-ups. Do not start M20/M21 implementation
+   solely from this report.
 
-Acceptance for any later M19 implementation phase: findings addressed are
-covered by deterministic unit + mock PTY (and where practical real/bridge PTY)
-tests, layout lint passes at narrow/wide sizes, docs/help/key tables stay
-consistent, existing selection/operation/view/performance invariants remain
-intact, and no release action occurs without explicit approval. Phase 7
-remains optional/open along with M19-F11 and PI follow-ups; **M19 overall
-remains INCOMPLETE while Phases 1–6 are complete.**
+Acceptance for M19 work: findings addressed are covered by deterministic unit
++ mock/bridge PTY tests (real-browser PTY not rerun in Phase 7), layout lint
+passes at narrow/wide sizes, docs/help/key tables stay consistent, existing
+selection/operation/view/performance invariants remain intact, and no release
+action occurs without explicit approval. **M19 overall is COMPLETE with
+Phases 1–7 complete; M18 remains independent and incomplete.**

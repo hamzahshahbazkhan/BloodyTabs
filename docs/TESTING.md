@@ -42,6 +42,7 @@ python3 tests/integration/tui_help_search_consistency_pty_smoke.py
 python3 tests/integration/tui_responsive_layout_selection_pty_smoke.py
 python3 tests/integration/tui_multi_browser_identity_pty_smoke.py
 python3 tests/integration/tui_hierarchy_clarity_pty_smoke.py
+python3 tests/integration/tui_accessibility_consistency_pty_smoke.py
 python3 tests/integration/tui_domain_tree_mock_pty_smoke.py
 python3 tests/integration/tui_native_groups_mock_pty_smoke.py
 python3 tests/integration/tui_native_groups_bridge_pty_smoke.py
@@ -171,6 +172,7 @@ runs all tiers by default for full validation.
 | `tests/unit/responsive_layout_selection_tests.blood` | M19 Phase 4 responsive width/height tiers, whole-hint footer packing/fallback, mode/capability footers, header/summary/status/Resource compact layout, selection identity across sort/filter/browser-filter/duplicate IDs, collapsed/visual/mark group markers, replacement/resize reconciliation |
 | `tests/unit/multi_browser_identity_tests.blood` | M19 Phase 5 cached browser identity/badges/filter/all indicators/hidden other-browser counts, non-clipping full/compact/badge roster with long names, browser-qualified window headers/Native/Tree/move targets/source/skip status, single-browser label preservation, disconnect/retire/reconnect refresh, marks/selection/visual/footers/overlays across Flat/Tree/Native/Resource at narrow/short sizes |
 | `tests/unit/hierarchy_clarity_tests.blood` | M19 Phase 6 fold/cursor separation (`-`/`+` vs `▸`), static `├`/`└`/`│` hierarchy prefixes wide/compact, Domain Tree leaf connectors/right-side counts, Native multi-browser/window/group/empty/single-child hierarchy, cached branch bits/connector layout, omitted `0 groups` metadata, collapse/expand/mark/visual/filter/duplicate-identity preservation, all target responsive sizes/modes lint-clean |
+| `tests/unit/accessibility_consistency_tests.blood` | M19 Phase 7 distinct leaf `●`/`◉` mark/visual shapes across Flat/Native/monochrome (both-precedence), Help/Tree/Native mark/visual/cursor/fold/`G/U/?` legends and wide Native header membership legend, cell-width `text_cells` for CJK/emoji/combining labels and multi-browser responsive lint |
 | `tests/protocol/protocol_tests.blood` | Protocol round-trips, validation, request tracker |
 | `tests/protocol/framing_tests.blood` | Native Messaging framing/limits |
 | `tests/mock/mock_adapter_tests.blood` | Deterministic mock transport/events/commands/metrics |
@@ -339,7 +341,15 @@ exercise `├`/`└`/`│` connectors, real per-depth Native indentation, ASCII
 `-`/`+` fold markers distinct from `▸`, collapsed-parent mark/visual counts,
 empty/single-child groups, Domain Tree leaf connectors/filter restore, and
 responsive 150/100/80/60/44/20-column and 30/24/20/12/7/5/4/3-row layouts
-across Tree/Native/Flat/Resource without crashes or double-arrow rows. `multi_chromium_profiles_smoke.py` launches two
+across Tree/Native/Flat/Resource without crashes or double-arrow rows.
+`tui_accessibility_consistency_pty_smoke.py` is the M19 Phase 7 deterministic
+PTY fixture: normal mock run verifies production mouse capture is disabled,
+Flat marks/visual shapes round-trip, and Flat/Native Help + wide Native header
+legends; a `NO_COLOR=1` run asserts no color SGR while shapes/counts remain
+distinct; a two-browser fake-bridge `--multi` run exercises CJK/emoji/combining
+browser/title/domain data, wide active-filter label, responsive 150/100/80/60/
+44/20-column and 30/24/20/12/5-row resize sweep and clean terminal restore.
+`multi_chromium_profiles_smoke.py` launches two
 real headless Chromium profiles/extensions/native hosts concurrently, verifies
 `2/2 connected`, distinct snapshots and `[chr1]`/`[chr2]` ownership badges, and
 browser filter cycling in the real TUI. Native Groups Phase 4 PTY tests cover

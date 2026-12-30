@@ -160,7 +160,13 @@ host (including subdomains), while Tree Mode displays the browser-scoped
 registrable domain as the folder and keeps the full host on leaf rows. `n`
 cycles the same sort modes for tabs inside expanded domain groups; groups
 themselves remain in deterministic domain-category/key order. See
-`docs/DOMAIN_TREE.md` for complete tree semantics.
+`docs/DOMAIN_TREE.md` for complete tree semantics. Native Groups likewise keeps
+browser/window/group hierarchy order deterministic while child tabs follow the
+shared visible/sort order. Context-aware per-view sorts (domain/group/count/
+activity/name) were evaluated in M19 Phase 7 and deliberately deferred to an
+approved M20/M21 product decision: the shared view-only sort model remains the
+default, physical browser order is never mutated, and no per-view sort labels/
+defaults were added without maintainer approval.
 
 ## Window sections and visual hierarchy
 

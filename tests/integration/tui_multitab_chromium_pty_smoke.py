@@ -163,7 +163,10 @@ def main():
             return ""
 
         def dot_lines():
-            return [line for line in screen.text().splitlines() if "●" in line]
+            return [
+                line for line in screen.text().splitlines()
+                if "●" in line or "◉" in line
+            ]
 
         def search_select(text):
             send(b"/")

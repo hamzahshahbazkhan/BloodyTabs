@@ -469,10 +469,14 @@ Domain Tree behavior:
   calls browser APIs; native collapse/expand uses `update_tab_group`.
 - `ui/native_groups_view.blood` renders only the viewport slice, cached
   `├`/`└`/`│` hierarchy connectors/indentation from node branch bits, ASCII
-  `-`/`+` TUI fold markers distinct from the `▸` cursor, bold/raised parent
+  `-`/`+` TUI fold markers distinct from the `▸` cursor, distinct leaf `●`/`◉`
+  mark/visual shapes (visual precedence when both), bold/raised parent
   headers, right-side descendant mark/visual counts, responsive group/member
-  metadata, pending/offline/ambiguous/membership-unknown markers, honest empty
-  states and capability-aware overlays; Domain Tree uses the same connector/
+  metadata, wide-header `G/U/?` membership legend, pending/offline/ambiguous/
+  membership-unknown markers, honest empty states and capability-aware
+  overlays; `ui/responsive.blood` measures terminal cell widths for CJK/
+  combining/emoji labels; production `main.blood` disables unused mouse capture
+  for keyboard-first native terminal selection; Domain Tree uses the same connector/
   fold visual language for its folder/leaf depth while preserving its distinct
   derived-domain semantics and expanded default (PI-07 decision-gated);
   `ui/input.blood` isolates

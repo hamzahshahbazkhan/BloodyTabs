@@ -569,11 +569,18 @@ hierarchy:
 - Hierarchy rendering uses cached connector bits (`├`/`└`/`│`) with real
   per-depth indentation wide/compact (Browser → Window → Group → Tab, plus
   depth-2 ungrouped tabs), bold/raised parent headers vs plain leaf rows, and
-  ASCII `-`/`+` TUI fold markers distinct from the `▸` cursor. Group/browser/
-  window counts omit redundant `0 groups` when no groups exist; group counts
-  show from 56 columns and member status from 60 columns. Parent descendant
-  mark/visual counts sit on the right side so labels do not shift when marks/
-  visual mode begin; collapsed parents retain those counts.
+  ASCII `-`/`+` TUI fold markers distinct from the `▸` cursor. Leaf rows use
+  distinct shape markers without relying on color: `●` independent Space mark
+  vs `◉` visual range (visual takes precedence when both; parent aggregate
+  counts remain `●N`/`◉M`). Help includes “Marks and legend” rows, and at ≥100
+  columns the header shows `G grouped · U ungrouped · ? unknown` alongside the
+  TUI fold note; both remain readable under `NO_COLOR`/monochrome terminals.
+  Group/browser/window counts omit redundant `0 groups` when no groups exist;
+  group counts show from 56 columns and member status from 60 columns. Parent
+  descendant mark/visual counts sit on the right side so labels do not shift
+  when marks/visual mode begin; collapsed parents retain those counts. CJK/
+  emoji/combining labels are measured by terminal cell width for responsive
+  layout.
 - Browser footer action hints are dynamically capability-gated; unsupported
   actions are not advertised as enabled. Search `is:grouped`, `is:ungrouped`
   and `group:<text>` operators apply to the Native Groups view through the same
@@ -628,7 +635,9 @@ hierarchy:
   group create/add separately reject cross-browser or cross-window selections
   as part of the same-window group-operation contract.
 - No drag-and-drop, mouse group editing, configurable keybindings or generic
-  command palette.
+  command palette. Production terminal mouse capture is intentionally disabled
+  for keyboard-first/native text selection; optional broad mouse interaction
+  remains deferred to an explicit future decision.
 
 
 ## Post-M12 audit hardening

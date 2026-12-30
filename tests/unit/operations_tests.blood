@@ -889,8 +889,8 @@ test "help overlay documents every implemented shortcut" {
     assert app.contains("Wake discarded selected tab")
     assert app.contains("Toggle multi-selection")
     assert app.contains("Cancel interaction or clear selection")
-    assert app.contains("Visual selection mode (red dots)")
-    assert app.contains("x p s m u J/K")
+    assert app.contains("Visual range (◉); x p s m u J/K")
+    assert app.contains("Toggle multi-selection mark (●)")
     assert tui.lint_layout(app.rt.view.decl, app.rt.laid).len() == 0u64
 }
 

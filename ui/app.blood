@@ -629,13 +629,14 @@ priv fn draw_tab_row(
 ) {
     let th = v.theme()
     let row = state.rows[tab_index]
-    let selected_marker = visual || independent
+    let marker_kind = if visual { LeafMarker.Visual } else if independent { LeafMarker.Mark } else { LeafMarker.None }
+    let marker_glyph = selection_leaf_marker(marker_kind)
     let marker_color = if visual { th.danger.foreground } else { th.warn.foreground }
     let hover_bg = if selected { tui.Color.default() } else { th.overlay }
     v.indexed(tab_index) { mut v =>
         v.row_keyed("row", width: .Fill, height: .fixed(1), gap: 1, padding: .x(1), selected: selected, hover_background: hover_bg) { mut v =>
             v.text(if selected { "▸" } else { " " }, width: .fixed(1), height: .fixed(1), foreground: th.accent.foreground, bold: true)
-            v.text(if selected_marker { "●" } else { " " }, width: .fixed(1), height: .fixed(1), foreground: marker_color, bold: visual)
+            v.text(marker_glyph, width: .fixed(1), height: .fixed(1), foreground: marker_color, bold: independent || visual)
             if cols.show_pin {
                 v.text(if row.pinned { "★" } else { " " }, width: .fixed(1), height: .fixed(1), foreground: th.warn.foreground, bold: true)
             }
@@ -1029,7 +1030,7 @@ priv fn draw_help_content(
 ) {
     if layout.compact {
         if layout.content_rows >= 1u64 {
-            let display_title = if layout.content_w >= title.len() { title } else { "Help" }
+            let display_title = if layout.content_w >= text_cells(title) { title } else { "Help" }
             v.text(display_title, foreground: th.accent.foreground, bold: true)
         }
         if layout.content_rows >= 2u64 {

@@ -190,20 +190,25 @@ test "help overlay scrolls with internal legend and clamps across resizes" {
     assert bottom.contains("fields")
     assert bottom.contains("domain:")
     assert bottom.contains("group:")
-    assert bottom.contains("Toggle this help")
+    assert bottom.contains("Marks and legend")
+    assert bottom.contains("● / ◉")
+    assert bottom.contains("▸ / ★")
+    assert !bottom.contains("Toggle this help")
     assert !bottom.contains("Quit BloodyTabs")
     assert tui.lint_layout(bottom.rt.view.decl, bottom.rt.laid).len() == 0u64
     assert hc_press(mut state, terminal.KEY_PAGE_DOWN) == .Redraw
-    assert state.help_scroll == 19u64
+    assert state.help_scroll == 22u64
     let last = tui.TestApp.new<Msg>(100u16, 24u16)
     let _ = last.draw { mut v => draw(mut v, state) }
+    assert last.contains("Toggle this help")
     assert last.contains("Quit BloodyTabs")
+    assert last.contains("● / ◉")
     assert hc_press(mut state, terminal.KEY_PAGE_DOWN) == .None
     assert hc_press(mut state, 'j') == .None
     assert hc_press(mut state, 'k') == .Redraw
-    assert state.help_scroll == 18u64
+    assert state.help_scroll == 21u64
     assert hc_press(mut state, terminal.KEY_END) == .Redraw
-    assert state.help_scroll == 19u64
+    assert state.help_scroll == 22u64
     assert hc_press_shift(mut state, 'G') == .None
     assert hc_press(mut state, terminal.KEY_HOME) == .Redraw
     assert state.help_scroll == 0u64
@@ -211,7 +216,7 @@ test "help overlay scrolls with internal legend and clamps across resizes" {
     // Resize while Help is open clamps scroll to the new viewport and preserves
     // a visible compact fallback; scrolling again returns to the top.
     assert hc_press(mut state, terminal.KEY_END) == .Redraw
-    assert state.help_scroll == 19u64
+    assert state.help_scroll == 22u64
     assert hc_resize(mut state, 80u32, 4u32) == .Redraw
     assert state.help_scroll == 0u64
     let tiny = tui.TestApp.new<Msg>(80u16, 4u16)
@@ -263,6 +268,9 @@ test "help renders mode-specific content and responsive compact fallbacks" {
     let _ = tree_end.draw { mut v => draw(mut v, tree) }
     assert tree_end.contains("Switch to Native Groups view")
     assert tree_end.contains("Return to the flat tab list")
+    assert tree_end.contains("Marks and legend")
+    assert tree_end.contains("● / ●N")
+    assert tree_end.contains("- / +")
     assert tui.lint_layout(tree_end.rt.view.decl, tree_end.rt.laid).len() == 0u64
     assert hc_press(mut tree, terminal.KEY_ESCAPE) == .Redraw
 
@@ -270,13 +278,18 @@ test "help renders mode-specific content and responsive compact fallbacks" {
     let native = hc_state()
     assert set_view_mode(mut native, .NativeGroups)
     assert hc_press(mut native, '?') == .Redraw
+    let native_top = tui.TestApp.new<Msg>(100u16, 24u16)
+    let _ = native_top.draw { mut v => draw(mut v, native) }
+    assert native_top.contains("Native Groups shortcuts")
+    assert native_top.contains("Close/pin/discard/move/wake tabs")
+    assert native_top.contains("Cycle sort / browser-instance filter")
     assert hc_press(mut native, terminal.KEY_END) == .Redraw
     let native_app = tui.TestApp.new<Msg>(100u16, 24u16)
     let _ = native_app.draw { mut v => draw(mut v, native) }
-    assert native_app.contains("Native Groups shortcuts")
-    assert native_app.contains("Close/pin/discard/move/wake tabs")
-    assert native_app.contains("Cycle sort / browser-instance filter")
     assert native_app.contains("group:title · untitled · color")
+    assert native_app.contains("Marks and legend")
+    assert native_app.contains("G / U / ?")
+    assert native_app.contains("Grouped / ungrouped / membership unknown")
     assert tui.lint_layout(native_app.rt.view.decl, native_app.rt.laid).len() == 0u64
     assert hc_press(mut native, terminal.KEY_ESCAPE) == .Redraw
 

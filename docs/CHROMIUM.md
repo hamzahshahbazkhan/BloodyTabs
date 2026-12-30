@@ -210,7 +210,7 @@ and awaits correlated responses plus authoritative events or snapshots:
 | `gg` / `G` | Jump to first/last visible tab result (`Home`/`End` equivalent) |
 | `PageUp` / `PageDown` | Move one derived list viewport with overlap; extend visual range |
 | `Space` | Toggle independent stable-ID multi-selection |
-| `v` | Enter/exit Vim-style visual selection range (red dots) |
+| `v` | Enter/exit Vim-style visual selection range (`◉` markers, distinct from `●` Space marks) |
 | `Esc` | Cancel visual session, overlay/search, or clear selection |
 | `J` / `K` | Physically move selected tab down/up in Chromium order (`move_tab`) |
 | `m` → `New Window` | Create a Chromium window and move the tab (`move_tab_to_new_window`) |

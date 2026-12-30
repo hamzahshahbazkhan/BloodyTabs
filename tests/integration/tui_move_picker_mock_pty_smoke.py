@@ -206,7 +206,7 @@ def wide_scenario():
         s.send(b"\x1b")
         s.wait_for("Move cancelled")
         s.wait_until(
-            lambda t: "VISUAL" in t and "SEL 2" in t and sum("●" in line for line in t.splitlines()) == 2,
+            lambda t: "VISUAL" in t and "SEL 2" in t and sum("◉" in line for line in t.splitlines()) == 2,
             "visual selection preserved after picker cancel",
         )
 

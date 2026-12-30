@@ -1,0 +1,268 @@
+namespace bloodytabs
+
+priv fn act_mock_state() -> AppState {
+    let transport = MockTransport.new_default()
+    let _ = transport.connect()
+    let state = AppState.new()
+    while true {
+        match transport.poll_to_app() {
+            .Some(envelope) => { let _ = apply_envelope(mut state, move envelope) }
+            .None => break
+        }
+    }
+    state
+}
+
+priv fn act_press(mut state: AppState, code: u32) -> tui.Action {
+    handle_key(mut state, terminal.Event.Key { code, mods: 0u8, kind: terminal.KEY_PRESS })
+}
+
+priv fn act_tab(
+    id: str,
+    browser_id: str,
+    window_id: str,
+    index: u64,
+    title: str,
+    domain: str,
+) -> Tab {
+    Tab {
+        id: id.clone()
+        browser_id: browser_id.clone()
+        window_id: window_id.clone()
+        index: .Some(index)
+        title: .Some(title.clone())
+        url: .Some("https://${domain}/${id}")
+        domain: .Some(domain.clone())
+        active: .Some(false)
+        pinned: .Some(false)
+        discarded: .Some(false)
+        audible: .Some(false)
+        loading: .Some(false)
+        last_accessed_ms: .Some(1_700_000_000_000u64 + index)
+    }
+}
+
+priv fn act_connected(id: str, name: str, family: str) -> Envelope {
+    Envelope {
+        version: PROTOCOL_VERSION
+        payload: .BrowserConnected {
+            browser_id: id.clone()
+            browser_name: name.clone()
+            adapter_name: "act-test-adapter"
+            browser_family: .Some(family.clone())
+            capabilities: Capabilities.full()
+        }
+    }
+}
+
+priv fn act_unicode_state() -> AppState {
+    let state = AppState.new()
+    assert apply_envelope_from(mut state, "chr-a", act_connected(
+        "chr-a",
+        "Chromium 日本語 \u{1F600} e\u{301}",
+        "chromium",
+    ))
+    let a_tabs: Vec<Tab> = Vec.with_capacity<Tab>(2u64)
+    a_tabs.push(act_tab(
+        "u1",
+        "chr-a",
+        "window-1",
+        0u64,
+        "日本語のタブ Café e\u{301} \u{1F600}",
+        "unicode.example",
+    ))
+    a_tabs.push(act_tab(
+        "u2",
+        "chr-a",
+        "window-1",
+        1u64,
+        "Combining e\u{301} and 日本語",
+        "unicode.example",
+    ))
+    assert apply_envelope_from(mut state, "chr-a", Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabSnapshot { tabs: a_tabs }
+    })
+    let b_tabs: Vec<Tab> = Vec.with_capacity<Tab>(1u64)
+    b_tabs.push(act_tab(
+        "f1",
+        "ffx-b",
+        "window-1",
+        0u64,
+        "Firefox テスト \u{1F600}",
+        "テスト.example",
+    ))
+    assert apply_envelope_from(mut state, "ffx-b", act_connected(
+        "ffx-b",
+        "Firefox テスト",
+        "firefox",
+    ))
+    assert apply_envelope_from(mut state, "ffx-b", Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabSnapshot { tabs: b_tabs }
+    })
+    state
+}
+
+priv fn act_row_containing(app: tui.TestApp<Msg>, height: u16, needle: str) -> str {
+    for i in 0..height.to_u64() {
+        if app.row(i).contains(needle) {
+            return app.row(i)
+        }
+    }
+    ""
+}
+
+priv fn act_has_key(rows: [HelpEntry], key: str) -> bool {
+    for row in rows {
+        if row.key == key { return true }
+    }
+    false
+}
+
+priv fn act_has_desc(rows: [HelpEntry], needle: str) -> bool {
+    for row in rows {
+        if row.description.contains(needle) { return true }
+    }
+    false
+}
+
+test "leaf marks and visual ranges use distinct shapes without color" {
+    let state = act_mock_state()
+    assert act_press(mut state, ' ') == .Redraw
+    let marked = tui.TestApp.new<Msg>(100u16, 30u16)
+    let _ = marked.draw { mut v => draw(mut v, state) }
+    let first_mark = act_row_containing(marked, 30u16, "Blood Language Guide")
+    assert first_mark.contains("●")
+    assert !first_mark.contains("◉")
+    assert tui.lint_layout(marked.rt.view.decl, marked.rt.laid).len() == 0u64
+
+    assert act_press(mut state, 'j') == .Redraw
+    assert act_press(mut state, 'v') == .Redraw
+    assert act_press(mut state, 'j') == .Redraw
+    assert act_press(mut state, ' ') == .Redraw
+    assert state.visual_selected == ["tab-2", "tab-3"]
+    assert state.marked == ["tab-1", "tab-3"]
+    let flat = tui.TestApp.new<Msg>(100u16, 30u16)
+    let _ = flat.draw { mut v => draw(mut v, state) }
+    assert flat.contains("VISUAL")
+    assert flat.contains("SEL 3")
+    let flat_tab1 = act_row_containing(flat, 30u16, "Blood Language Guide")
+    let flat_tab2 = act_row_containing(flat, 30u16, "GitHub")
+    let flat_tab3 = act_row_containing(flat, 30u16, "Hacker News")
+    assert flat_tab1.contains("●")
+    assert !flat_tab1.contains("◉")
+    assert flat_tab2.contains("◉")
+    assert flat_tab3.contains("◉")
+    assert !flat_tab3.contains("●")
+    assert tui.lint_layout(flat.rt.view.decl, flat.rt.laid).len() == 0u64
+
+    // Monochrome capability keeps the same shape distinction (no color cue).
+    let mono = tui.TestApp.new_mono<Msg>(100u16, 30u16)
+    let _ = mono.draw { mut v => draw(mut v, state) }
+    assert mono.contains("VISUAL")
+    assert mono.contains("SEL 3")
+    assert act_row_containing(mono, 30u16, "Blood Language Guide").contains("●")
+    assert act_row_containing(mono, 30u16, "GitHub").contains("◉")
+    assert act_row_containing(mono, 30u16, "Hacker News").contains("◉")
+    assert !mono.ansi_str().contains("\u{1b}[38;")
+    assert !mono.ansi_str().contains("\u{1b}[48;")
+    assert tui.lint_layout(mono.rt.view.decl, mono.rt.laid).len() == 0u64
+
+    // Native Groups leaf rows keep the same independent mark vs visual shape.
+    let native_state = act_mock_state()
+    assert set_view_mode(mut native_state, .NativeGroups)
+    native_state.marked.push("tab-1")
+    native_state.visual_active = true
+    native_state.visual_selected.push("tab-2")
+    native_state.visual_anchor_id = "tab-2"
+    refresh_selection_visibility_counts(mut native_state)
+    let native = tui.TestApp.new<Msg>(150u16, 30u16)
+    let _ = native.draw { mut v => draw(mut v, native_state) }
+    let native_tab1 = act_row_containing(native, 30u16, "Blood Language Guide")
+    let native_tab2 = act_row_containing(native, 30u16, "GitHub")
+    assert native_tab1.contains("●")
+    assert !native_tab1.contains("◉")
+    assert native_tab2.contains("◉")
+    assert !native_tab2.contains("●")
+    assert tui.lint_layout(native.rt.view.decl, native.rt.laid).len() == 0u64
+}
+
+test "help legends and native header explain marks visuals and membership" {
+    let flat = flat_help_rows()
+    assert act_has_key(flat, "● / ◉")
+    assert act_has_desc(flat, "Space mark / visual range (shape, not color-only)")
+    assert act_has_key(flat, "▸ / ★")
+    assert act_has_desc(flat, "Visual range (◉)")
+
+    let tree = tree_help_rows()
+    assert act_has_key(tree, "● / ●N")
+    assert act_has_key(tree, "- / +")
+    assert act_has_key(tree, "▸")
+    assert act_has_desc(tree, "Leaf mark / marked tabs in domain")
+
+    let native_rows = native_help_rows()
+    assert act_has_key(native_rows, "● / ◉")
+    assert act_has_key(native_rows, "G / U / ?")
+    assert act_has_key(native_rows, "▸ / ★")
+    assert act_has_key(native_rows, "- / +")
+    assert act_has_desc(native_rows, "Grouped / ungrouped / membership unknown")
+
+    let state = act_mock_state()
+    assert set_view_mode(mut state, .NativeGroups)
+    let wide = tui.TestApp.new<Msg>(150u16, 30u16)
+    let _ = wide.draw { mut v => draw(mut v, state) }
+    assert wide.contains("G grouped · U ungrouped · ? unknown")
+    assert tui.lint_layout(wide.rt.view.decl, wide.rt.laid).len() == 0u64
+
+    assert act_press(mut state, '?') == .Redraw
+    let help = tui.TestApp.new<Msg>(150u16, 40u16)
+    let _ = help.draw { mut v => draw(mut v, state) }
+    assert help.contains("Marks and legend")
+    assert help.contains("G / U / ?")
+    assert help.contains("Grouped / ungrouped / membership unknown")
+    assert tui.lint_layout(help.rt.view.decl, help.rt.laid).len() == 0u64
+}
+
+test "text width helper accounts for wide combining and emoji labels" {
+    assert text_cells("abc") == 3u64
+    assert text_cells("日本語") == 6u64
+    assert text_cells("e\u{301}") == 1u64
+    assert text_cells("A日e\u{301}") == 4u64
+    assert text_cells("\u{1F600}") == 2u64
+    assert text_cells("↑/↓") == 3u64
+    assert text_cells("·") == 1u64
+    assert text_cells("") == 0u64
+
+    let state = act_unicode_state()
+    assert cycle_browser_filter(mut state)
+    assert state.browser_filter_id == "chr-a"
+    assert state.browser_filter_full.contains("Chromium 日本語")
+    let sizes: [u16; 8] = [150u16, 100u16, 80u16, 60u16, 44u16, 20u16, 20u16, 80u16]
+    let heights: [u16; 8] = [30u16, 24u16, 24u16, 20u16, 12u16, 24u16, 5u16, 7u16]
+    for i in 0..sizes.len() {
+        let app = tui.TestApp.new<Msg>(sizes[i], heights[i])
+        let _ = app.draw { mut v => draw(mut v, state) }
+        assert tui.lint_layout(app.rt.view.decl, app.rt.laid).len() == 0u64
+        assert !app.text().contains("\u{1b}")
+        if sizes[i] >= 100u16 && heights[i] >= 11u16 {
+            assert app.text().contains("Chromium 日本語")
+        }
+    }
+    let wide = tui.TestApp.new<Msg>(150u16, 30u16)
+    let _ = wide.draw { mut v => draw(mut v, state) }
+    assert wide.contains("日本語のタブ")
+    assert wide.contains("Combining e\u{301} and 日本語")
+
+    // Search over CJK text and Domain Tree/Native Groups rendering stay clean.
+    assert set_view_mode(mut state, .DomainTree)
+    let tree = tui.TestApp.new<Msg>(150u16, 30u16)
+    let _ = tree.draw { mut v => draw(mut v, state) }
+    assert tree.contains("日本語のタブ")
+    assert tui.lint_layout(tree.rt.view.decl, tree.rt.laid).len() == 0u64
+    assert set_view_mode(mut state, .NativeGroups)
+    let native = tui.TestApp.new<Msg>(150u16, 30u16)
+    let _ = native.draw { mut v => draw(mut v, state) }
+    assert native.contains("日本語のタブ")
+    assert tui.lint_layout(native.rt.view.decl, native.rt.laid).len() == 0u64
+}

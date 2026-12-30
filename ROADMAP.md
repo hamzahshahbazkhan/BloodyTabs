@@ -345,15 +345,19 @@ Original M18 proposal (kept for scope/reference):
 
 ## 6. M19 — TUI Usability and Visual Consistency
 
-**Status: PHASE 1 INVESTIGATION COMPLETE (documentation-only); PHASES 2–6
-IMPLEMENTED AND VERIFIED (BUG-082 SHORT-TERMINAL MODAL SAFETY; HELP/FOOTER/KEY
-CONSISTENCY AND SEARCH GUIDANCE/COPY; RESPONSIVE LAYOUT/FOOTER/STATUS AND
-SELECTION VISIBILITY; MULTI-BROWSER IDENTITY/FILTER/ROSTER/WINDOW/NAVIGATION
-CLARITY; DOMAIN TREE/NATIVE GROUPS HIERARCHY CLARITY WITH PI-07 EVALUATION);
-REMAINING PHASE 7 (ACCESSIBILITY/MOUSE/SORT EVALUATION, OPTIONAL) PROPOSED —
-NOT STARTED; M19-F11/F09 default-collapse decision remain open; M19 OVERALL
-INCOMPLETE; not release-blocking once M18 criteria pass.**
-Phases 1–6 are recorded in
+**Status: COMPLETE — PHASE 1 INVESTIGATION COMPLETE; PHASES 2–7 IMPLEMENTED
+AND VERIFIED (BUG-082 SHORT-TERMINAL MODAL SAFETY; HELP/FOOTER/KEY CONSISTENCY
+AND SEARCH GUIDANCE/COPY; RESPONSIVE LAYOUT/FOOTER/STATUS AND SELECTION
+VISIBILITY; MULTI-BROWSER IDENTITY/FILTER/ROSTER/WINDOW/NAVIGATION CLARITY;
+DOMAIN TREE/NATIVE GROUPS HIERARCHY CLARITY WITH PI-07 EVALUATION; PHASE 7
+ACCESSIBILITY SHAPES/LEGENDS/WIDTH/NO_COLOR/MOUSE-CAPTURE FIXES WITH
+THEME/ASCII/MOUSE/SORT EVALUATIONS RECORDED). M19-F11 is addressed for its
+defined accessibility scope; PI-05/PI-06/PI-10 evaluated in Phase 7, PI-07
+default-collapse/persistence remains maintainer-decision-gated, and other
+PI follow-ups remain documented separately. M19 is complete for its planned
+scope and not release-blocking once M18 criteria pass; M18 remains
+independent/incomplete.**
+Phases 1–7 are recorded in
 [`docs/M19_TUI_USABILITY_INVESTIGATION.md`](docs/M19_TUI_USABILITY_INVESTIGATION.md).
 Phase 1 audited the actual Blood TUI architecture, all modes/overlays,
 keybinding consistency, visual/responsive behavior, discoverability,
@@ -409,11 +413,12 @@ default-collapse, adaptive and user-preference options; no clearly superior
 default was established, so the expanded default is retained with no config/
 persistence (PI-07 remains maintainer-decision-gated for M21). Added 4
 deterministic unit tests in `hierarchy_clarity_tests.blood` and
-`tui_hierarchy_clarity_pty_smoke.py`. The remaining confirmed/open findings
-are M19-F11/Phase 7 (accessibility/theme/legend/mouse gaps) and separate
-PI follow-ups. PI-01..PI-11 remain separate open follow-ups unless
-individually resolved; they are not inflated into bug entries or marked
-complete by unrelated work.
+`tui_hierarchy_clarity_pty_smoke.py`. At Phase 6 completion the remaining
+open items were M19-F11/Phase 7 (accessibility/theme/legend/mouse gaps) and
+separate PI follow-ups; Phase 7 subsequently completed the accessibility/
+compatibility scope below. PI-01..PI-11 remain separate follow-ups unless
+individually resolved/evaluated; they are not inflated into bug entries or
+marked complete by unrelated work.
 
 ### Phase 1 — Investigation (COMPLETE)
 
@@ -429,9 +434,10 @@ complete by unrelated work.
   documented all other findings as M19-F02..F11 and unverified follow-ups
   PI-01..PI-11 without overstating them as defects.
 - Preserved all historical milestones, M1–M17 records, M18 blockers/status and
-  pre-existing untracked user files. M19 overall is **not** complete.
+  pre-existing untracked user files. At Phase 1 completion M19 was not complete;
+  Phases 2–7 subsequently completed (see §6 status above and report §10.6).
 
-### M19 implementation phases (Phases 2–6 COMPLETE; Phase 7 NOT STARTED)
+### M19 implementation phases (Phases 2–7 COMPLETE)
 
 These phases are independently deliverable and preserve existing architecture,
 keybindings, view separation and performance guarantees unless a later explicit
@@ -455,7 +461,8 @@ maintainer decision changes behavior:
    (0 findings), `blood test --skip-tag bench` 392 passed, full `blood test`
    424 passed, all 7 existing mock/bridge PTY suites + new PTY suite, and
    performance baseline/move-picker benchmarks within prior ranges. BUG-082
-   fixed in `BUGS.md`; M19 overall remains incomplete.
+   fixed in `BUGS.md`; at Phase 2 completion M19 was still in progress
+   (subsequently completed in Phases 3–7).
 2. **Phase 3 — Help/footer/key consistency (P2) — COMPLETE:** added
    `ui/key_reference.blood` central `HelpEntry`/`KeyHint`/`HelpLayout` tables
    for Flat, Domain Tree, Native Groups and Resource Monitor; added transient
@@ -474,7 +481,8 @@ maintainer decision changes behavior:
    (0 findings), `blood build`, fast `blood test --skip-tag bench` 397 passed,
    full `blood test` 429 passed, all 9 mock/bridge PTY suites, and 5-run
    performance baseline post ranges overlapping pre-Phase-3 ranges (median avg
-   ~2.20 ms; no consistent regression). M19 overall remains incomplete.
+   ~2.20 ms; no consistent regression). At Phase 3 completion M19 was still in
+   progress (subsequently completed in Phases 4–7).
 3. **Phase 4 — Responsive layout and selection visibility (P2) — COMPLETE:**
    added `ui/responsive.blood` with `WidthTier` (`Wide` ≥100, `Standard` 60–99,
    `Compact` 40–59, `Tiny` <40), cell-width helper, whole-hint `FooterCursor`
@@ -550,8 +558,9 @@ maintainer decision changes behavior:
    mock/bridge PTY suites plus new PTY suite, `release_tooling_smoke.py`,
    `git diff --check`, and rerun release performance benchmarks within noisy
    shared-host ranges (no per-frame browser/window formatting; cached labels
-   refreshed only on metadata/filter/count changes). F09/F11 and Phases 6–7
-   remain open; M19 overall remains incomplete. See report §10.4.
+   refreshed only on metadata/filter/count changes). At Phase 5 completion
+   F09/F11 and Phases 6–7 were still open (subsequently completed); see report
+   §10.4.
 5. **Phase 6 — Domain Tree/Native Groups hierarchy polish (P2) — COMPLETE
    (F09; PI-07 evaluated):** added cached `branch` bits to Domain Tree/Native
    nodes (computed during rebuild/expand, no per-frame scans), static
@@ -577,15 +586,27 @@ maintainer decision changes behavior:
    and interleaved baseline/current performance benchmarks: render/navigation
    overlapped shared-host ranges; Native fold microbenchmark measured ~28 µs
    vs ~19.5 µs baseline for 5000 tabs/500 groups (tiny absolute branch-bit
-   arithmetic cost, documented in report §10.5). M19-F11 and Phase 7 remain
-   open; M19 overall incomplete. See §10.5.
-6. **Phase 7 — Accessibility/mouse/sort evaluation (P3, optional):** distinct
-   mark/visual glyph or highlight, `G/U/?` and mark legend, documented
-   Unicode/font/min-size assumptions, wide/locale/limited-color checks; evaluate
-   theme/`NO_COLOR`/ASCII in M21 scope; optional mouse feasibility only if
-   prioritized (keyboard remains complete); context-aware view-sort
-   investigation only if separately approved. No mandatory config/mouse/new
-   dependencies.
+   arithmetic cost, documented in report §10.5). At Phase 6 completion
+   M19-F11/Phase 7 remained open; Phase 7 subsequently completed below. See
+   §10.5.
+6. **Phase 7 — Accessibility/terminal compatibility/mouse/sort evaluation
+   (P3) — COMPLETE:** distinct `●`/`◉` leaf shapes (visual precedence if both),
+   Flat/Tree/Native Help mark/visual/cursor/pin/fold legends and wide Native
+   `G/U/?` header legend, Unicode cell-width budgeting (`text_cells()` uses
+   terminal cell widths + ASCII fast path; Resource cell padding), Help/Tree/
+   Native message updates, unused production mouse capture disabled
+   (`mouse: false`) while keyboard-first/native selection stays complete,
+   `NO_COLOR`/monochrome shape verification, CJK/emoji/combining unit + bridge
+   PTY coverage, and documented terminal/font/20×5 assumptions. Deferred to
+   explicit M21/M20/maintainer decisions with no M19 config/persistence/new
+   mouse layer: selectable light/high-contrast theme + full ASCII labels,
+   optional broad mouse interaction, and per-view context-aware sorts. Added
+   `tests/unit/accessibility_consistency_tests.blood` (3 tests) and
+   `tests/integration/tui_accessibility_consistency_pty_smoke.py` (3 PTY
+   scenarios); verified `blood check`/`lint`/`build`, fast 418/full 450 tests,
+   all 13 deterministic TUI PTY suites, release tooling/checks, and Phase 6
+   baseline benchmark comparisons within shared-host variance. **M19 OVERALL
+   COMPLETE**; M18 release blockers unchanged. See report §10.6.
 
 ### Original M19 scope/reference (preserved)
 
@@ -2953,14 +2974,19 @@ BUG-082** (short-terminal modal safety), **M19 Phase 3 fixed
 help/footer/key/search consistency** (M19-F02/F03/F04/F10), **M19 Phase 4
 fixed responsive layout/footer/status consistency and selection visibility**
 (M19-F05/F06/F08), **M19 Phase 5 fixed multi-browser identity/filter/
-roster/window/move discoverability** (M19-F07/PI-09), and **M19 Phase 6 fixed
+roster/window/move discoverability** (M19-F07/PI-09), **M19 Phase 6 fixed
 Domain Tree/Native Groups hierarchy clarity** (M19-F09) while evaluating PI-07
-and retaining the expanded default; deterministic unit and bridge PTY
-regression coverage added; see `docs/M19_TUI_USABILITY_INVESTIGATION.md`
-§10.1–§10.5 and `BUGS.md` BUG-082 (fixed — M19 Phase 2). Remaining optional
-M19 Phase 7 (accessibility/mouse/sort evaluation; M19-F11/PI follow-ups) is
-proposed and **not started**; M19 overall remains incomplete. This does not
-alter any M18 release blocker or approval requirement above.
+and retaining the expanded default, and **M19 Phase 7 completed the
+accessibility/terminal-compatibility scope** (M19-F11 shape markers/legends,
+CJK/combining width budgeting, NO_COLOR/monochrome verification, unused mouse
+capture disabled, terminal assumptions documented) while evaluating PI-05/
+PI-06/PI-10 and deferring theme/ASCII preferences, broad optional mouse and
+per-view sorts to explicit M20/M21/maintainer decisions. Deterministic unit,
+mock/bridge/NO_COLOR/Unicode PTY and performance regression coverage added;
+see `docs/M19_TUI_USABILITY_INVESTIGATION.md` §10.1–§10.6 and `BUGS.md`
+BUG-082 (fixed — M19 Phase 2). **M19 overall is COMPLETE (Phases 1–7); M18
+release blockers remain unchanged and M18 is not complete/release-ready.**
+This does not alter any M18 release blocker or approval requirement above.
 
 Release blocker reminders: project `LICENSE` is finalized MIT (Copyright (c)
 2026 Hamzah Shahbaz Khan) and `THIRD_PARTY_NOTICES.md` is present; keep packaging

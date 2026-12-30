@@ -35,13 +35,15 @@ selection, visual mode and operation behavior.
   each leaf row (for example `docs.example.com` under `example.com`), while the
   group key is the registrable domain.
 - **Pinned/discarded representation:** leaf rows retain pin and display status
-  (`Active`, `Idle`, `Sleeping`, `Audible`, `Loading`) plus independent selection
-  dots and `├`/`└` leaf connectors beneath their group. Group rows are bold
-  headers with subtle raised background when unselected, ASCII `-`/`+`
-  expanded/collapsed markers distinct from the `▸` selection cursor, and
-  visible/total tab counts plus compact metadata (`ACTIVE`, pinned count,
-  sleeping count). Marked/visual descendant counts stay on the right side of
-  the group row so hierarchy columns do not shift when marking.
+  (`Active`, `Idle`, `Sleeping`, `Audible`, `Loading`) plus independent `●`
+  mark and `├`/`└` leaf connectors beneath their group (Help explains the mark/
+  cursor/fold legend). Group rows are bold headers with subtle raised
+  background when unselected, ASCII `-`/`+` expanded/collapsed markers distinct
+  from the `▸` selection cursor, and visible/total tab counts plus compact
+  metadata (`ACTIVE`, pinned count, sleeping count). Marked descendant counts
+  (`●N`) stay on the right side of the group row so hierarchy columns do not
+  shift when marking. CJK/emoji/combining browser text is measured by terminal
+  cell width for responsive layout.
 
 ## Data model and cache
 

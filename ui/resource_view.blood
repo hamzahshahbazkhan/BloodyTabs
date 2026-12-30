@@ -122,7 +122,7 @@ priv fn format_process_line(process: ProcessMetrics, selected: bool, now_ms: u64
     std.text.push_u64(mut line, process.pid)
     line.push("  ")
     line.push(process.process_type)
-    let pad = 10u64 - std.num.min<u64>(process.process_type.len(), 10u64)
+    let pad = 10u64 - std.num.min<u64>(text_cells(process.process_type), 10u64)
     for _ in 0..pad {
         line.push(" ")
     }

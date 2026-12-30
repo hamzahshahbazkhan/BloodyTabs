@@ -23,14 +23,24 @@ pub fn width_tier(width: u16) -> WidthTier {
     }
 }
 
-/// Cell count for the UI's static/ASCII and single-cell glyph strings. Blood
-/// `str.len()` counts UTF-8 bytes, which over-counts arrows/dots/ellipsis.
+/// Terminal cell width for UI strings. Uses the terminal library's Unicode
+/// cell-width tables so East Asian wide labels count as two cells and
+/// combining marks as zero, while ASCII/symbol glyphs still count as one.
+/// The all-ASCII fast path keeps common header/footer packing cheap.
 pub fn text_cells(text: str) -> u64 {
-    let cells = 0u64
-    for _ in text.chars() {
-        cells += 1u64
+    let bytes: [u8] = text
+    if bytes.len() == 0u64 {
+        return 0u64
     }
-    cells
+    let ascii = for b in bytes {
+        if b >= 128u8 { break false }
+    } else {
+        true
+    }
+    if ascii {
+        return bytes.len()
+    }
+    ui.tokens.str_width_with(text, ui.tokens.WidthMethod.Unicode)
 }
 
 /// Single-row footer packing cursor. Hints are offered in descending priority
@@ -158,6 +168,25 @@ priv fn marker_count_text(glyph: str, count: u64, cell_w: u64) -> str {
         text.push("+")
     }
     text.clone()
+}
+
+@derive(Copy, Eq, Show)
+pub enum LeafMarker {
+    None,
+    Mark,
+    Visual,
+}
+
+/// Single-cell leaf marker for Flat/Native tab rows. Independent Space marks
+/// and visual-range membership use different shapes (● vs ◉), so they remain
+/// distinguishable without relying on color. Visual range takes precedence on
+/// a leaf that is both marked and in the active visual range.
+pub fn selection_leaf_marker(kind: LeafMarker) -> str {
+    match kind {
+        .None => " "
+        .Mark => "●"
+        .Visual => "◉"
+    }
 }
 
 /// Fixed-width selection marker cell content for tree/native group rows.
