@@ -1,9 +1,13 @@
 # M18 — Release Readiness and Production Hardening Audit
 
 **Date:** 2026-12-30
-**Status:** IN PROGRESS / PARTIALLY IMPLEMENTED — real-browser installation and
-clean-checkout packaging are verified; **not release-ready** and M18 is not
-complete.
+**Status:** **M18 ENGINEERING VERIFICATION COMPLETE; M18 OVERALL INCOMPLETE —
+RELEASE BLOCKED / NOT RELEASE-READY.** Real-browser installation workflows,
+clean-checkout build/test/lint/CI-equivalent validation, packaging
+reproducibility, and notice provenance audit are complete for the available
+environment; legal/notice/signed-distribution/release-approval blockers remain.
+**Phase 3 baseline commit:** `b1cabbd` (`fix(release): validate host manifests
+and verify browser installs`)
 **Phase 1 baseline commit:** `3ccfe53` (`feat(release): harden installation and
 release readiness`)
 **Earlier baseline:** `aa18e45` (`docs(roadmap): reconcile product roadmap and
@@ -476,9 +480,11 @@ clean-checkout suite above.
    resolution until this file exists. Likely required entries include upstream
    Blood MIT, Unicode License V3, notcurses Apache-2.0, Ghostty MIT; exact scope
    must be verified against final linked binaries/link map.
-3. **Full release sign-off matrix:** clean-checkout full build/test/lint and
-   full release/performance comparison have not been run for a tagged release;
-   only focused M18 validation and real-browser installation flows were run.
+3. **Release distribution/sign-off:** clean-checkout build/test/lint/CI/
+   packaging/performance engineering verification now passes (§18); actual
+   tagged release distribution/sign-off remains blocked by items 1–2, signed
+   XPI constraints, and maintainer release approval. No release artifact or tag
+   has been produced.
 4. **Firefox/Zen signed-XPI distribution path:** permanent Firefox requires
    signed XPI; Zen unsigned permanent install requires non-default preference.
    No signing/distribution path established; unsigned local ZIPs are not signed
@@ -533,10 +539,13 @@ clean-checkout suite above.
 - [ ] **LICENSE placeholder resolved or release explicitly blocked** — release
   remains explicitly blocked and packaging refuses, but legal resolution is
   still pending maintainer action.
-- [ ] **Clean-checkout build/test/lint; version check; reproducible checksummed
-  release artifacts** — clean-checkout version/script/extension packaging
-  reproducibility and fixture bundle/checksums pass; full clean build/test/lint
-  release matrix and actual release artifact remain blocked/unrun.
+- [x] **Clean-checkout build/test/lint; version check; reproducible checksummed
+  release artifacts** — clean checkout `b1cabbd` passed full build/check/lint/
+  415-test suite and CI-equivalent integration, plus deterministic extension
+  ZIP and fixture release-bundle/checksum reproducibility (see §18). Actual
+  release artifact packaging remains intentionally blocked by `LICENSE`/
+  `THIRD_PARTY_NOTICES.md`; fixture-only evidence is not treated as a real
+  release artifact.
 - [x] **Fresh temporary-profile real Chromium/Firefox/Zen install/uninstall/
   upgrade verification** — Chromium 159.0.8154.112, Firefox 162.0.2, Zen 1.28b
   passed fresh install, actual native-host/TUI snapshot, idempotent reinstall,
@@ -546,19 +555,26 @@ clean-checkout suite above.
 - [x] **Troubleshooting guide covers offline, missing manifest, permission,
   socket, stale extension, unsupported browser, clean uninstall/socket
   cleanup** — `docs/TROUBLESHOOTING.md` covers all; updated packaging gates.
-- [ ] **Full release test matrix passes** — focused M18/real-browser tests pass;
-  full suite/benchmark/clean build/lint release sign-off matrix not run.
+- [x] **Full release engineering test matrix passes for available scope** —
+  clean-checkout Blood check/test/lint/builds, 14 extra CI-safe integration
+  suites, protocol/host/mock PTY/benchmark smoke, real-browser install flows,
+  and interactive performance baseline all passed; signed Firefox/Zen
+  distribution is separately **BLOCKED**, macOS/Windows **NOT SUPPORTED**, and
+  actual release distribution/sign-off remains blocked.
 - [x] **No open P0 confirmed defect or undocumented release-blocking
   limitation** — BUG-080 fixed; BUG-081 fixed; remaining open entries are
   documented limitations. Release blockers are documented above.
 
-**Conclusion:** M18 real-browser installation verification, clean-checkout
-packaging reproducibility, and targeted manifest/notice-guard fixes are
-complete and verified locally for the available Linux environments. M18 remains
-**partial/incomplete** and BloodyTabs remains **not release-ready** due
-unresolved `LICENSE`, missing approved compiled-binary notice bundle, full
-release matrix/sign-off, signed-XPI distribution path, and maintainer release
-decisions.
+**Conclusion:** M18 engineering verification is complete for the available
+Linux environment: real-browser installation workflows, clean-checkout
+build/test/lint/CI checks, deterministic packaging mechanics, and notice
+provenance investigation all pass/are documented. **M18 overall remains
+incomplete** and **BloodyTabs is not release-ready** because legal `LICENSE`
+confirmation, approved compiled-binary `THIRD_PARTY_NOTICES.md`, signed
+Firefox/Zen distribution, release version/tag/publication approval, and
+maintainer release decisions remain blocked/unresolved. Fixture-only packaging
+and temporary developer browser extensions are not real release artifacts or
+signed distribution.
 
 ## 17. Files changed and commit information
 
@@ -580,3 +596,212 @@ Conventional Commit message
 The resulting Phase 2 commit hash is reported in the final completion summary
 (a commit cannot contain its own hash). No release tag, upload, or publish was
 performed.
+
+## 18. Phase 3 — Final clean-checkout engineering verification and release sign-off
+
+**Phase 3 baseline:** `b1cabbd1591685bf14e9a7ec574d40dd3203d47f`
+(`fix(release): validate host manifests and verify browser installs`)
+**Clean checkout identity:** temporary archive checkout at `/tmp/opencode/m18-phase3.vqtZbu/checkout`
+created with `git archive b1cabbd | tar -x -C <temp>`; 187 tracked files, no
+`.git`, no `.gitattributes`, no lowercase `bugs.md`; cleaned after validation.
+**Environment:** `Linux 7.3.11-arch1-2 x86_64 GNU/Linux`; Blood toolchain
+`0.0.23` (`#304e45c1`, store vintage `#ce5d0f30`); Python `3.14.10`; Node
+`v26.15.1`; `lld` present (`/usr/bin/lld`); repository default build tooling
+was used from the Blood toolchain.
+**Versions verified:** application `0.1.0`; Chromium extension `0.5.0`;
+Firefox/Zen extension `0.2.0`; protocol v1 (`1`); Blood toolchain pin `0.0.23`;
+`package.lock` locked six Blood packages (`tui`, `terminal`, `fuzzy`, `ansi`,
+`ui.tokens`, `ui.doc`) at commit `f3fc22cb0beab5bef698feaf274a7d472deb61af`.
+
+### 18.1 Clean-checkout commands and results
+
+All commands below ran inside the isolated clean checkout unless noted.
+
+| Check | Exact command | Result |
+| --- | --- | --- |
+| Version/toolchain | `./scripts/check-version.sh --toolchain 0.0.23` | PASS: `version check ok: application=0.1.0 chromium-extension=0.5.0 firefox-zen-extension=0.2.0 toolchain=0.0.23` |
+| Shell syntax | `for script in scripts/*.sh scripts/lib/*.sh; do sh -n "$script"; done` | PASS |
+| JS syntax | `node --check adapters/chromium/background.js`; `node --check adapters/firefox/background.js` | PASS |
+| Manifest JSON | `python3 -m json.tool adapters/chromium/manifest.json`; same for `adapters/firefox/manifest.json` | PASS |
+| Release tooling/docs | `python3 tests/integration/release_tooling_smoke.py` | PASS: `release tooling smoke test: ok (app 0.1.0, Chromium 0.5.0, Firefox/Zen 0.2.0, protocol 1, Blood 0.0.23)` |
+| Dependency resolution | `blood pkg lock` | PASS: `6 verified dependencies`; `terminal`/`tui` ffi `0 c_sources, 0 libs`; `package.lock` unchanged |
+| Blood check | `blood check` | PASS: `ok: check` |
+| Blood full suite (uncached) | `BLOOD_NO_VERDICT_CACHE=1 blood test` | PASS: `listed=0 picked=415 executed=415 passed=415 failed=0 skipped=0 refused=0` |
+| Blood full suite (exact CI command) | `blood test` | PASS: `listed=0 picked=415 executed=355 passed=415 failed=0 skipped=0 refused=0 cached=60` |
+| Blood lint | `blood lint` | PASS: `ok: 0 lint findings` |
+| Build TUI | `blood build` | PASS: built `bloodytabs` (2,756,400 bytes) |
+| Build native host | `blood build bloodytabs.host.main -o bloodytabs-host` | PASS: built `bloodytabs-host` (937,376 bytes) |
+| Protocol compatibility | `python3 tests/integration/protocol_compat_smoke.py` | PASS: 37 payload types, 24 capabilities, Chromium + Firefox/Zen strict validators |
+| Native host pipe | `python3 tests/integration/native_host_pipe_smoke.py ./bloodytabs-host` | PASS: bridge pipe, metrics interception, invalid browser/TUI frame lengths, TUI write-failure reconnect, wait/reconnect tests |
+| Mock TUI PTY | `python3 tests/integration/tui_mock_pty_smoke.py` | PASS |
+| CI release benchmark smoke | `blood test --release -k "search and sorting latency" --show-output` | PASS: 1 picked/executed/passed; recorded timings in log |
+| Interactive performance baseline | `python3 tests/integration/performance_baseline.py` | PASS: startup `11.8 ms`; idle CPU `0.00%`; idle RSS `5.05 MB`; input-to-render avg `2.11 ms`, p95 `2.72 ms`, max `2.83 ms` (22 samples); consistent with recorded baseline range |
+
+Additional documented CI-safe integration suites executed from the clean
+checkout, all **PASS**:
+
+```text
+transport_resilience_smoke.py, multi_browser_worker_smoke.py,
+browser_lifecycle_smoke.py, bridge_limits_smoke.py,
+startup_reconnect_smoke.py, adapter_reliability_mock_smoke.py,
+zen_adapter_mock_smoke.py, reliability_transport_stress.py,
+tui_navigation_mock_pty_smoke.py, tui_window_sections_mock_pty_smoke.py,
+tui_move_picker_mock_pty_smoke.py, tui_domain_tree_mock_pty_smoke.py,
+tui_native_groups_mock_pty_smoke.py, tui_native_groups_bridge_pty_smoke.py
+```
+
+Observed transport/lifecycle smoke results included bridge limits
+(`BRIDGE_LIMITS max_connections=2 excess_reject_ms=0.54 churn_64_ms=2582.90`),
+transport stress (200 churn / 18 malformed peers; fds/threads/RSS stable),
+startup reconnect, and all mock PTY suites.
+Build output binaries were reproducible with the main workspace build:
+`bloodytabs` SHA-256 `3ddf5a51e80d95a157f8b019e9ee99c2fdc81a2d61b323da18de60134a405732`;
+`bloodytabs-host` SHA-256 `dceb19395da39ab3f1eb7640efd2a96b79089bfbcca4a8cd2d0dd8aa0ec7ec2f`.
+
+Failures/unavailable checks in clean checkout:
+- None of the executed CI/CI-safe/build/package checks failed.
+- Full Blood suite was run uncached (415 executed) and via exact CI command
+  (415 passed, 355 executed + 60 cached).
+- No macOS/Windows execution environment; those remain unsupported.
+- No signed XPI tooling/credentials; signed distribution remains blocked.
+- No real release artifact generation was attempted (intentionally refused by
+  packaging gates).
+
+### 18.2 Packaging revalidation from clean checkout
+
+- `scripts/package-extensions.sh` run twice into separate outputs: byte-identical
+  ZIPs. Both contain exactly `background.js` and `manifest.json`; fixed
+  timestamp `1980-01-01 00:00:00`; file mode `0644`; CRC `testzip()` none;
+  SHA-256:
+  - Chromium `0.5.0`: `631e37b754cef50f740801afc1e65b0c78f14ff65d12389d26d28d30b3f66ac1`
+  - Firefox/Zen `0.2.0`: `f4c9c1c07a72e06412cec64c4430d8f3ed15831958d2ac07a05949bee35cd9d4`
+- Actual clean-checkout `scripts/package-release.sh --out ...` refused with
+  exit `1` because `LICENSE` contains
+  `[COPYRIGHT HOLDER — MAINTAINER CONFIRMATION REQUIRED]`; no output directory
+  was created.
+- Disposable fixture from the clean checkout (fixture-only finalized LICENSE;
+  fixture-only `THIRD_PARTY_NOTICES.md`; clean-built binaries) confirmed:
+  - missing `THIRD_PARTY_NOTICES.md` refused with exit `1`, no output;
+  - empty `THIRD_PARTY_NOTICES.md` refused with exit `1`, no output;
+  - two runs with fixture notice produced byte-identical tar.gz, extension
+    ZIPs and `SHA256SUMS`;
+  - fixture `SHA256SUMS` (fixture-only; not a release artifact):
+    - `cb2f4e2181dd282aba6acb9a9c4d012b01d7d2e3defc95e9c40545f05075dd8b  bloodytabs-0.1.0-linux-x86_64.tar.gz`
+    - `631e37b754cef50f740801afc1e65b0c78f14ff65d12389d26d28d30b3f66ac1  bloodytabs-chromium-extension-0.5.0.zip`
+    - `f4c9c1c07a72e06412cec64c4430d8f3ed15831958d2ac07a05949bee35cd9d4  bloodytabs-firefox-zen-extension-0.2.0.zip`
+  - fixture tar had 49 members, mtime 0, uid/gid 0, empty uname/gname; required
+    binaries/adapters/install scripts/docs/LICENSE/notice/extension ZIPs
+    present; excluded Git metadata, `.gitattributes`, lowercase `bugs.md`,
+    tests, caches, profiles, `.pyc`, logs, and internal M18 audit report.
+- `scripts/check-installation.sh` in clean checkout:
+  - with isolated temp HOME/profile and no manifest: exit `1`, reported
+    `not registered`;
+  - after isolated install: reported `installation check ok`;
+  - after uninstall: registration removed.
+
+### 18.3 Third-party notice provenance final findings
+
+Evidence gathered from actual clean-checkout builds and locally available
+toolchain/package sources (no notice file fabricated):
+
+- `package.blood` direct dependency: `tui` (Blood package, Env capability,
+  ffi allowed for terminal); `package.lock` resolves `tui`, `terminal`,
+  `fuzzy`, `ansi`, `ui.tokens`, `ui.doc` at Blood `v0.0.23`
+  (`f3fc22cb0beab5bef698feaf274a7d472deb61af`). `package.lock` output reports
+  `0 c_sources, 0 libs`; no vendored third-party source/assets in repository.
+- Build-time tools: Blood `0.0.23` toolchain (MIT `Copyright (c) 2026 Anomaly`),
+  local clang/lld build tooling; not redistributed by release packaging.
+- Runtime dynamic linkage: `ldd` on both clean-built binaries shows only
+  `libc.so.6` and the dynamic loader; Blood runtime/stdlib/packages are
+  embedded.
+- **TUI `bloodytabs` evidence:** disposable `blood build --symbols --dev`
+  output (not committed) contains `blood$std.idna_*` symbols
+  (`std.idna_lookup`, `std.idna_to_ascii_whatwg`, `std.idna_nfc`, etc.),
+  source paths `std/url/idna.blood` (73 string references),
+  `std/unicode.blood` (22), and `.blood/pkgs/5d3b4f1b.../subcell.blood`;
+  symbols include `terminal_terminal.ghostty_wide_graphemes` and
+  `terminal_terminal.term_kind_supports_octants`. Cached locked package source
+  `pkg/terminal/subcell.blood:181` explicitly states:
+  `// Octant lookup table derived from Ghostty v1.3.1 and notcurses octtrans.`
+  Stripped clean binary `.blood_blame` also contains `std/unicode.blood` and
+  `std/url/idna.blood` path strings. This supports likely required TUI notices:
+  upstream Blood MIT, Unicode License V3, notcurses Apache-2.0, Ghostty MIT.
+- **Host `bloodytabs-host` evidence:** symbol/source inspection found no
+  `std/url/idna`, `std/unicode`, `terminal`/`tui`, `subcell`, Ghostty or
+  notcurses symbols/paths; standard modules observed were JSON/parse/float/
+  math/OS/sys/runtime. Evidence supports upstream Blood MIT notice for the
+  host binary; no current basis for Unicode/notcurses/Ghostty notices in host.
+- **Not evidenced in binary scans:** `pkg/regex`, `pkg/tls`, `std/crypto`,
+  `std/compress`, `pkg/brotli`, `pkg/image`, `pkg/tree_sitter`, `pkg/diff`,
+  `std/text/f32.blood`, `std/text/f64.blood`, `pkg/ui/linux`, 1BRC/Zoekt,
+  OpenTUI conformance tests. `std/math/exp.blood` path appeared in symbol
+  metadata but no expm1/log2/log10 symbols were found; FDLIBM inclusion is not
+  established. Do not include these blindly.
+- **Limitation:** final release binaries are stripped and a final
+  release-optimized link/symbol map has not been produced; optimizer inlining
+  can affect exact table inclusion. The conservative TUI notice set above is
+  evidence-supported but final `THIRD_PARTY_NOTICES.md` remains
+  maintainer/release-blocked. No copyright holder/license term was invented.
+
+### 18.4 Release sign-off matrix
+
+| Area / item | Status | Evidence / explanation |
+| --- | --- | --- |
+| Linux clean-checkout build | **PASS** | `blood build` and host build succeeded from isolated clean checkout `b1cabbd`; binaries built and hashes matched main workspace build. |
+| Blood unit tests | **PASS** | Uncached full suite 415/415 passed; exact CI command reported 415 passed (355 executed + 60 cached), 0 failed/skipped/refused. |
+| Lint/check | **PASS** | `blood check` `ok: check`; `blood lint` `0 lint findings`. |
+| JavaScript validation | **PASS** | `node --check` both adapter JS files; protocol compatibility smoke strict validators passed. |
+| Shell validation | **PASS** | `sh -n` all `scripts/*.sh` and `scripts/lib/*.sh` passed. |
+| Extension packaging | **PASS** | Deterministic unsigned ZIPs built twice with identical hashes/content/timestamps/modes. |
+| Release bundle packaging (actual) | **BLOCKED** | Actual `package-release.sh` correctly refused due unresolved `LICENSE` placeholder; also no approved `THIRD_PARTY_NOTICES.md`. No real release artifact created. |
+| Release bundle mechanics (fixture-only) | **PASS** | Fixture copy with fixture-only license/notice and clean binaries produced reproducible bundle; not a real release artifact test. |
+| Checksums (actual release) | **BLOCKED** | Actual release artifact/packaging blocked; no real release checksums exist. |
+| Checksum mechanics (fixture-only) | **PASS** | `SHA256SUMS` matched all three fixture artifacts; two runs byte-identical. |
+| Chromium installation | **PASS** | Real Chromium 159.0.8154.112 temp-profile installer/native-host/TUI snapshot verification (Phase 2). |
+| Firefox installation | **PASS** | Real Firefox 162.0.2 temp-profile installer/native-host/TUI snapshot using temporary developer extension; not signed permanent distribution. |
+| Zen installation | **PASS** | Real Zen 1.28b temp-profile installer/native-host/TUI snapshot using temporary developer extension; experimental caveats preserved. |
+| Reinstall/upgrade | **PASS** | Real-browser same-target idempotent reinstall and host-path upgrade/relaunch snapshot passed for all three. |
+| Uninstall | **PASS** | Real-browser safe uninstall removed only owned manifest, retained unrelated/profile/binaries, second uninstall no-op. |
+| Recovery | **PASS** | Missing executable diagnosis + reinstall recovery and ambiguous-manifest refusal passed for all three. |
+| Native messaging | **PASS** | Real browsers discovered/launched native host and TUI received snapshots; clean native-host pipe tests passed. |
+| Signed Firefox distribution | **BLOCKED** | No signed XPI or signing/distribution path exists; signature requirements were not disabled. |
+| Signed Zen distribution | **BLOCKED** | No signed XPI/safe permanent distribution path established; unsigned workaround not used. |
+| Third-party notices | **BLOCKED** | Provenance audit completed with concrete TUI/host evidence; approved `THIRD_PARTY_NOTICES.md` not created/finalized. |
+| License confirmation | **BLOCKED** | `LICENSE` still contains `[COPYRIGHT HOLDER — MAINTAINER CONFIRMATION REQUIRED]`; not modified. |
+| Documentation consistency | **PASS** | `release_tooling_smoke.py` local Markdown link/version checks passed; docs reconciled for M18. |
+| macOS support | **NOT SUPPORTED** | No installers/launchers/collectors/verification; unsupported. |
+| Windows support | **NOT SUPPORTED** | No installers/launchers/collectors/verification; unsupported. |
+| Performance baseline comparison | **PASS** | CI release search/sort smoke passed; interactive mock baseline 11.8 ms startup, 0.00% idle CPU, 5.05 MB RSS, 2.11 ms input avg; consistent with recorded ranges (single run). |
+
+### 18.5 Remaining release blockers and maintainer decisions (unchanged/confirmed)
+
+Blocked:
+1. `LICENSE` copyright-holder placeholder must be confirmed and replaced by
+   maintainer (never invented).
+2. Compiled-binary `THIRD_PARTY_NOTICES.md` must be finalized/approved for exact
+   release artifact; evidence points to upstream Blood MIT, Unicode License V3,
+   notcurses Apache-2.0, Ghostty MIT for TUI; host likely Blood MIT only; exact
+   final link-map confirmation still needed; current file absent.
+3. Real release distribution/tag/version/publication approval and signed
+   Firefox/Zen distribution path not established.
+4. macOS/Windows unsupported; signed permanent Firefox/Zen installation not
+   tested/claimed.
+
+Maintainer decisions still required:
+- Legal copyright holder for `LICENSE`.
+- Approval of exact `THIRD_PARTY_NOTICES.md` content and final artifact audit.
+- First release version/tag, artifact set, distribution channels, explicit
+  publish approval.
+- Firefox/Zen signing/distribution path and Chromium packaging/store scope.
+- Later M19–M21 product decisions (not started in M18).
+
+### 18.6 Phase 3 files changed / commit note
+
+Phase 3 is documentation/audit-only: updated `docs/M18_RELEASE_READINESS_AUDIT.md`,
+`docs/LICENSING.md`, and `ROADMAP.md` with clean-checkout validation results,
+notice provenance evidence, sign-off matrix, and actual progress. No Blood
+production source, protocol, adapter, test, packaging implementation, `LICENSE`,
+or user file changed in Phase 3. No new confirmed defect was found; `BUGS.md`
+unchanged in Phase 3. Phase 3 commit message:
+`docs(release): record clean-checkout verification results`; final hash is
+reported in the completion summary.

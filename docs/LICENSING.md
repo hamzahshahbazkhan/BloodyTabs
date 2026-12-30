@@ -124,11 +124,40 @@ Inspected files: installed Blood `0.0.23` toolchain `LICENSE`,
     notice/text, and Ghostty MIT notice/text.
   - No direct project imports of the toolchain's TLS/crypto test vectors,
     compression, image, diff/tree-sitter, benchmark, or Wayland protocol
-    modules were found, so those entries should not be blindly copied. However
-    the release binaries are stripped and exact linked-symbol inclusion versus
-    transitive stdlib dependencies has not been proven with a non-stripped
-    link map; the final notice bundle must be verified against the exact
-    release build before it is declared complete.
+    modules were found, so those entries should not be blindly copied.
+- **M18 Phase 3 symbol/source-path evidence (clean checkout `b1cabbd`):**
+  Disposable `blood build --symbols --dev` outputs (not committed) and the
+  clean built binaries were inspected with `nm`, `strings`, `file`, and `ldd`
+  to improve provenance without inventing a final notice bundle.
+  - **TUI `bloodytabs`:** `ldd` shows only libc/loader; symbol output contains
+    `blood$std.idna_*` functions (including `std.idna_lookup`,
+    `std.idna_to_ascii_whatwg`, `std.idna_nfc`, etc.), source paths
+    `std/url/idna.blood` (73 string references), `std/unicode.blood` (22), and
+    `.blood/pkgs/5d3b4f1b.../subcell.blood`; symbols include
+    `terminal_terminal.ghostty_wide_graphemes` and
+    `terminal_terminal.term_kind_supports_octants`. Cached locked package
+    source `pkg/terminal/subcell.blood` line 181 explicitly states:
+    `// Octant lookup table derived from Ghostty v1.3.1 and notcurses octtrans.`
+    This is concrete evidence supporting upstream Blood MIT, Unicode License
+    V3, notcurses Apache-2.0, and Ghostty MIT notice obligations for the TUI
+    binary (subject to final release-artifact confirmation).
+  - **Host `bloodytabs-host`:** symbol/source-path inspection found no
+    `std/url/idna`, `std/unicode`, `terminal`/`tui`, `subcell`, Ghostty, or
+    notcurses symbols/paths; observed std paths were JSON/parse/float/math/
+    OS/sys/runtime modules. This supports including upstream Blood MIT notice
+    for the host binary, with no evidence today requiring the Unicode/
+    notcurses/Ghostty notices in the host itself; final transitive-link
+    confirmation remains part of exact release notice sign-off.
+  - **Not evidenced in either binary scan:** `pkg/regex`, `pkg/tls`,
+    `std/crypto`, `std/compress`, `pkg/brotli`, `pkg/image`, `pkg/tree_sitter`,
+    `pkg/diff`, `std/text/f32.blood`, `std/text/f64.blood`, `pkg/ui/linux`,
+    1BRC/Zoekt benchmark material, or OpenTUI conformance tests. TUI symbol
+    metadata referenced `std/math/exp.blood` path but no `expm1`/`log2`/`log10`
+    symbols were found, so FDLIBM inclusion is not established; do not add
+    those notices without confirmation. The actual release binaries are
+    stripped (though `.blood_blame` retains many source paths), and optimizer/
+    inlining can remove or merge data tables; a final release artifact symbol/
+    link-map audit is still required before declaring the notice bundle exact.
 - **Current decision:** no real `THIRD_PARTY_NOTICES.md` is created from this
   audit; the exact bundle remains a maintainer/release blocker.
   `scripts/package-release.sh` now refuses to run without that file and will

@@ -197,11 +197,14 @@ These decisions gate scope or release and must not be invented by an agent:
 
 ## 5. M18 — Release Readiness and Production Hardening
 
-**Status: IN PROGRESS / PARTIALLY IMPLEMENTED — RELEASE STILL BLOCKED.** M18
-tooling, real-browser installation verification, and clean-checkout packaging
-validation are implemented, but acceptance criteria are not complete and this
-is not a release-readiness claim. See `docs/M18_RELEASE_READINESS_AUDIT.md` for
-the current audit, exact checks, hashes, and remaining blockers.
+**Status: M18 ENGINEERING VERIFICATION COMPLETE; M18 OVERALL INCOMPLETE —
+RELEASE STILL BLOCKED / NOT RELEASE-READY.** Clean-checkout build/test/lint/CI
+and packaging reproducibility, real-browser installation verification, and
+notice-provenance audit are complete for the available Linux environment, but
+legal/notice/signed-distribution/maintainer release gates remain open. This is
+not a release-readiness claim. See `docs/M18_RELEASE_READINESS_AUDIT.md` for
+the current audit, exact checks, hashes, sign-off matrix, and remaining
+blockers.
 
 Implemented M18 progress so far:
 
@@ -225,9 +228,22 @@ Implemented M18 progress so far:
   uninstall, missing-executable recovery, and ambiguous-manifest refusal.
   Firefox/Zen used temporary developer extension loading with signature
   enforcement unchanged.
-- Clean checkout at `3ccfe53` verified tracked scripts/modes, deterministic
-  extension ZIPs twice, placeholder refusal by `package-release.sh`, and
-  deterministic fixture-only release bundle/checksum/content exclusions twice.
+- Clean checkout at `b1cabbd` (Phase 3) verified the complete tracked project
+  with the pinned Blood `0.0.23` toolchain: `blood pkg lock` (6 locked
+  dependencies, 0 C sources/libs), `blood check`, full `blood test` (415
+  passed; uncached 415 executed), `blood lint` (0 findings), both builds,
+  protocol compatibility, native host pipe, mock TUI PTY, CI release benchmark
+  smoke, 14 additional documented CI-safe integration suites, interactive
+  performance baseline, deterministic extension packaging, placeholder refusal,
+  fixture-only release-bundle/checksum reproducibility, and
+  `check-installation.sh` isolated install/check/uninstall. See
+  `docs/M18_RELEASE_READINESS_AUDIT.md` §18 for exact commands/counts.
+- Notice-provenance audit (Phase 3) inspected actual clean-built TUI/host
+  binaries and disposable `--symbols` builds plus cached locked package source:
+  TUI evidence supports Unicode License V3, notcurses Apache-2.0, Ghostty MIT,
+  and upstream Blood MIT notices; host evidence supports Blood MIT only; no
+  evidence for toolchain TLS/compression/image/diff/Wayland/test modules in
+  these binaries; final notice bundle remains unresolved/blocked.
 - Isolated installer/package/release-bundle/documentation tests
   (`tests/integration/release_tooling_smoke.py`) and CI shell/JS/manifest/link
   checks added; `docs/TROUBLESHOOTING.md` added; README/SECURITY/CHANGELOG/
@@ -242,12 +258,11 @@ Still unresolved / not yet complete:
   `THIRD_PARTY_NOTICES.md` bundle before release packaging can run. Current
   audit found likely Unicode License V3 and notcurses/Ghostty terminal-table
   notices required depending on exact linked symbols; final scope is unresolved.
-- Actual clean-checkout build/test/lint release matrix and full release test
-  matrix (including performance baseline comparison) have not been run for
-  release sign-off; focused M18 tests and real-browser installer verification
-  pass.
-- Firefox/Zen signed-XPI distribution path, release version/tag/distribution
-  decision, and explicit maintainer release approval remain outstanding.
+- Clean-checkout engineering matrix is complete and passing (§18 of M18 audit);
+  actual release distribution/sign-off remains blocked by unresolved `LICENSE`,
+  missing approved compiled-binary `THIRD_PARTY_NOTICES.md`, Firefox/Zen
+  signed-XPI distribution path, and explicit maintainer version/tag/publication
+  approval.
 - macOS/Windows support is still absent/unverified; Zen remains experimental
   under BUG-056/BUG-065; BUG-057 cross-instance move limitation is preserved.
 
@@ -2664,13 +2679,15 @@ Verify the actual interface and keyboard interactions, not just compilation.
 Milestone 17 is complete (see `docs/M17_END_TO_END_RELIABILITY_AUDIT.md` and
 commit `ea1cf11`). BloodyTabs is in pre-release development at `0.1.0`; no tag
 or release artifact has been published. **M18 — Release Readiness and
-Production Hardening is IN PROGRESS and not complete**: installer hardening,
-JSON manifest validation, diagnostics, deterministic packaging tooling,
-real-browser temporary-profile install/upgrade/uninstall verification,
-clean-checkout packaging reproducibility, CI checks, troubleshooting guide, and
-documentation corrections are implemented and covered by the focused release
-tools, but release acceptance criteria remain open (see
-`docs/M18_RELEASE_READINESS_AUDIT.md`). Do not mark M18 complete or start
+Production Hardening engineering verification is complete for the available
+Linux environment but M18 overall is INCOMPLETE and not release-ready**:
+installer hardening, JSON manifest validation, diagnostics, deterministic
+packaging tooling, real-browser temporary-profile install/upgrade/uninstall
+verification, clean-checkout build/test/lint/CI validation, deterministic
+packaging reproducibility, notice-provenance investigation, CI checks,
+troubleshooting guide, and documentation corrections are implemented/verified;
+release/legal/distribution gates remain blocked (see
+`docs/M18_RELEASE_READINESS_AUDIT.md` §18). Do not mark M18 complete or start
 M19–M21 release feature work without resolving the blockers and maintainer
 decisions below.
 
@@ -2678,10 +2695,10 @@ Release blocker reminders: confirm the legal copyright holder for the MIT
 `LICENSE` placeholder `[COPYRIGHT HOLDER — MAINTAINER CONFIRMATION REQUIRED]`
 (do not invent one); create/approve the exact compiled-binary
 `THIRD_PARTY_NOTICES.md` bundle (at minimum upstream Blood MIT notice and
-applicable Unicode/notcurses/Ghostty notices pending exact link audit); run the
-full clean-checkout build/test/lint/release matrix and performance comparison
-for sign-off; resolve Firefox/Zen signed-XPI distribution and release
-version/tag decisions; keep BUG-056/BUG-057/BUG-065 documented and Zen
-experimental. Preserve all completed M1–M17 behavior, protocol v1
+applicable Unicode/notcurses/Ghostty notices pending exact final link audit);
+review the completed clean-checkout engineering/performance verification and
+obtain explicit release sign-off; resolve Firefox/Zen signed-XPI distribution
+and release version/tag decisions; keep BUG-056/BUG-057/BUG-065 documented and
+Zen experimental. Preserve all completed M1–M17 behavior, protocol v1
 compatibility, M13 lifecycle/resource bounds, M15 Zen snapshot safety, M16
 adapter semantics and M17 reliability invariants.
