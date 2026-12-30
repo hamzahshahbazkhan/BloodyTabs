@@ -1,9 +1,9 @@
 # M14 — Cross-Browser Operations and Workspace Identity Investigation
 
-**Milestone:** M14 investigation and design only  
-**Status:** Investigation complete — no implementation or protocol change made  
-**Baseline:** `6ecd20b7f82b121532e068a0756ec0ad18b3c13c` (`fix(lifecycle): bound browser state and bridge resources`)  
-**Date:** 2026-12-30  
+**Milestone:** M14 investigation and design only
+**Status:** Investigation complete — no implementation or protocol change made
+**Baseline:** `6ecd20b7f82b121532e068a0756ec0ad18b3c13c` (`fix(lifecycle): bound browser state and bridge resources`)
+**Date:** 2026-12-30
 **Repository:** `/home/friday/Projects/BloodyTabs`
 
 Classification labels used throughout this report:
@@ -286,7 +286,7 @@ Required components:
 
 **[Verified experimentally + inferred from installed Zen 1.28b source/current BloodyTabs implementation]**
 
-1. Zen's default full cross-window workspace sync (`ZenWindowSync`, merged in Zen 1.18 era; runtime `zen.window-sync.enabled=true`) replicates workspace tabs and tab-group DOM elements into all synced windows. Each replicated tab is a real separate `MozTabbrowserTab`/WebExtension native tab with its own numeric WebExtension `tab.id` (`tabTracker.getId(nativeTab)`), but sync keeps logical attributes/DOM identity aligned (internal tab ID/group ID/workspace attribute). 
+1. Zen's default full cross-window workspace sync (`ZenWindowSync`, merged in Zen 1.18 era; runtime `zen.window-sync.enabled=true`) replicates workspace tabs and tab-group DOM elements into all synced windows. Each replicated tab is a real separate `MozTabbrowserTab`/WebExtension native tab with its own numeric WebExtension `tab.id` (`tabTracker.getId(nativeTab)`), but sync keeps logical attributes/DOM identity aligned (internal tab ID/group ID/workspace attribute).
 2. Chromium/Firefox `tabGroups.query()` and `tabs.Tab.groupId` expose the same raw numeric group ID in each mirrored window; the browser's WebExtension model has no workspace or mirror-linking field. Thus `NativeTabGroup` records have same `(browser_id, local group id)` but different `window_id`.
 3. Ephemeral/mirror events: tab removals/ungrouping can affect counterpart tabs; cross-window `tabs.move` can target/return the mirror counterpart and fire `onMoved` in both windows without normal detach/attach; group metadata updates may apply inconsistently across windows (observed title/color divergence in one run).
 4. BloodyTabs' protocol currently scopes groups by `(browser_id, group_id)` for identity and carries `window_id` in metadata, but `tab_group_removed` and group commands carry only `group_id` (no workspace/canonical identity). Existing BUG-060 hardening stores duplicate window records and rejects ambiguous update/remove/add/rename/collapse/expand actions explicitly. That prevents wrong-target operations but cannot represent a single logical group or tell whether an operation should apply to one mirror or all.
