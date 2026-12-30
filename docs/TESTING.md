@@ -359,6 +359,36 @@ native collapse vs TUI fold, remove-group keeping tabs open, TUI reconnect and
 multi-profile isolation. They use temporary profiles/HOME only and never touch
 personal browser data.
 
+## Planned M20/M21 testing strategy (not yet implemented)
+
+The M20 investigation (`docs/M20_PRODUCT_DIRECTION_INVESTIGATION.md`) defines
+work that is not yet implemented; until corresponding tests exist, do not claim
+these checks passed:
+
+- **Interaction transition matrices:** M20 Phase 1 should add deterministic
+  unit + mock PTY coverage for every Flat/Domain Tree/Native Groups/Resource/
+  modal/Search state pair in the approved Escape/Backspace/result-action
+  contract, including marks/visual/collapse/filter preservation and Domain Tree
+  action-target parity. Existing behavior tests remain authoritative until then.
+- **Layout/hierarchy wireframes:** approved M20 Phase 2 defaults (idle search
+  removal, bottom search/footer, indentation-only hierarchy, collapsed-by-default
+  policy) require text/lint/PTY fixtures across 150/100/80/60/44/20 columns and
+  short heights, `NO_COLOR`/monochrome, CJK/combining labels, selections/marks/
+  hidden counts and responsive navigation.
+- **Capability probes before implementation:** future mute, window-close,
+  group-move, URL navigation, copy/create/duplicate work requires real-browser
+  Chromium/Firefox/Zen probes in isolated temporary profiles/HOME before
+  capability flags or protocol additions are promised; unsupported/fallback
+  paths need explicit tests.
+- **Benchmark reproducibility standard:** when consolidating benchmarks (no
+  `benchmarks/` directory exists yet), record git commit/dirty state, app/
+  extension/protocol/toolchain versions, date, OS/kernel/arch, CPU/memory/load,
+  build profile, terminal/screen size, seed/dataset sizes, synthetic vs real
+  browser and browser versions, plus warmup/repeats and raw samples with
+  median/p95/variance and RSS/HWM. Compare only similar environments, label
+  noise, never invent thresholds, and keep real-browser runs isolated from
+  personal profiles.
+
 ## Performance baseline
 
 `tests/integration/performance_baseline.py` measures the built mock TUI's
