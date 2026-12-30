@@ -1,0 +1,733 @@
+namespace bloodytabs
+
+priv fn m17_tab(
+    id: str,
+    browser_id: str,
+    window_id: str,
+    index: u64,
+    title: str,
+    group_id: Option<str>,
+) -> Tab {
+    Tab {
+        id: id.clone()
+        browser_id: browser_id.clone()
+        window_id: window_id.clone()
+        index: .Some(index)
+        title: .Some(title.clone())
+        url: .Some("https://${browser_id}.example/${id}")
+        domain: .Some("${browser_id}.example")
+        active: .Some(index == 0u64)
+        pinned: .Some(false)
+        discarded: .Some(false)
+        audible: .Some(false)
+        loading: .Some(false)
+        last_accessed_ms: .Some(1_700_000_000_000u64 + index)
+        group_id: group_id.clone()
+    }
+}
+
+priv fn m17_group(
+    id: str,
+    browser_id: str,
+    window_id: str,
+    title: str,
+    color: TabGroupColor,
+    collapsed: bool,
+) -> NativeTabGroup {
+    NativeTabGroup {
+        id: id.clone()
+        browser_id: browser_id.clone()
+        window_id: window_id.clone()
+        title: .Some(title.clone())
+        color: .Some(color)
+        collapsed: .Some(collapsed)
+    }
+}
+
+priv fn m17_connected(browser_id: str, name: str, family: str) -> Envelope {
+    Envelope {
+        version: PROTOCOL_VERSION
+        payload: .BrowserConnected {
+            browser_id: browser_id.clone()
+            browser_name: name.clone()
+            adapter_name: "m17-test-adapter"
+            browser_family: .Some(family.clone())
+            capabilities: Capabilities.full()
+        }
+    }
+}
+
+priv fn m17_disconnected() -> Envelope {
+    Envelope {
+        version: PROTOCOL_VERSION
+        payload: .Disconnected { reason: .TransportClosed, detail: .None }
+    }
+}
+
+priv fn m17_snapshot(move tabs: Vec<Tab>, move groups: Option<Vec<NativeTabGroup>>) -> Envelope {
+    Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabSnapshot { tabs, groups }
+    }
+}
+
+priv fn m17_state_one() -> AppState {
+    let state = AppState.new()
+    state.now_ms = 1000u64
+    state.disconnect_grace_ms = 500u64
+    assert apply_envelope_from(mut state, "chr-a", m17_connected("chr-a", "Chromium A", "chromium"))
+    state
+}
+
+priv fn m17_apply_snapshot(
+    mut state: AppState,
+    browser_id: str,
+    move tabs: Vec<Tab>,
+    move groups: Option<Vec<NativeTabGroup>>,
+) -> bool {
+    apply_envelope_from(mut state, browser_id, m17_snapshot(move tabs, move groups))
+}
+
+priv fn m17_assert_invariants(state: AppState) {
+    // Unique browser instance identities.
+    for i in 0..state.browsers.len() {
+        assert state.browsers[i].id.len() > 0u64
+        for j in 0..i {
+            assert state.browsers[i].id != state.browsers[j].id
+        }
+    }
+    // Unique composite tab identity and valid ownership.
+    for i in 0..state.tabs.len() {
+        let tab = state.tabs[i]
+        assert tab.id.len() > 0u64
+        assert tab.browser_id.len() > 0u64
+        assert tab.window_id.len() > 0u64
+        if state.browsers.len() > 0u64 {
+            assert browser_find_index(state, tab.browser_id) is .Some(_)
+            assert find_tab_index_for_browser(state, tab.browser_id, tab.id) is .Some(_)
+        }
+        for j in 0..i {
+            assert !(state.tabs[j].browser_id == tab.browser_id && state.tabs[j].id == tab.id)
+        }
+    }
+    assert state.rows.len() == state.tabs.len()
+    // Window cache consistency.
+    let expected_tabs = 0u64
+    let expected_pinned = 0u64
+    for tab in state.tabs {
+        expected_tabs += 1u64
+        if tab.pinned == .Some(true) {
+            expected_pinned += 1u64
+        }
+    }
+    let count_tabs = 0u64
+    let count_pinned = 0u64
+    assert state.window_order.len() == state.window_tab_counts.len()
+    assert state.window_order.len() == state.window_pinned_counts.len()
+    for i in 0..state.window_tab_counts.len() {
+        count_tabs += state.window_tab_counts[i]
+        count_pinned += state.window_pinned_counts[i]
+    }
+    assert count_tabs == expected_tabs
+    assert count_pinned == expected_pinned
+    // Visible indices and selection remain valid.
+    for i in 0..state.visible.len() {
+        assert state.visible[i] < state.tabs.len()
+        for j in 0..i {
+            assert state.visible[j] != state.visible[i]
+        }
+    }
+    assert state.display_rows.len() == state.visible.len() + state.window_sections.len()
+    if state.visible.len() > 0u64 {
+        assert state.selected_slot < state.visible.len()
+        assert state.selected == state.visible[state.selected_slot]
+        assert state.tabs[state.selected].id.len() > 0u64
+        assert find_tab_index(state, state.selected_id) is .Some(_)
+    }
+    // Selection references resolve to current tabs.
+    for id in state.marked {
+        assert find_tab_index(state, id) is .Some(_)
+    }
+    if state.visual_active {
+        for id in state.visual_selected {
+            assert find_tab_index(state, id) is .Some(_)
+        }
+        if state.visual_selected.len() > 0u64 {
+            assert find_tab_index(state, state.visual_anchor_id) is .Some(_)
+        }
+    }
+    // Pending/batch/sequence ownership and references.
+    assert state.outbound.len() == state.outbound_targets.len()
+    for i in 0..state.pending.len() {
+        let op = state.pending[i]
+        if op.browser_id.len() > 0u64 {
+            assert browser_find_index(state, op.browser_id) is .Some(_)
+        }
+        for j in 0..i {
+            assert state.pending[j].request_id != op.request_id
+        }
+        if op.batch_id != 0u64 {
+            assert find_batch_index(state, op.batch_id) is .Some(_)
+        }
+        if op.sequence_id != 0u64 {
+            let found = for seq in state.move_sequences {
+                if seq.id == op.sequence_id { break true }
+            } else {
+                false
+            }
+            assert found
+        }
+    }
+    for seq in state.move_sequences {
+        if seq.browser_id.len() > 0u64 {
+            assert browser_find_index(state, seq.browser_id) is .Some(_)
+        }
+    }
+    // Native group ownership and index lookup.
+    for i in 0..state.native_groups.len() {
+        let group = state.native_groups[i]
+        assert group.id.len() > 0u64
+        assert group.browser_id.len() > 0u64
+        assert group.window_id.len() > 0u64
+        if state.browsers.len() > 0u64 {
+            assert browser_find_index(state, group.browser_id) is .Some(_)
+        }
+        assert find_native_group_index_in_window(state, group.browser_id, group.window_id, group.id) is .Some(_)
+    }
+    // Bounded reconciliation caches.
+    assert state.removed_native_group_keys.len() <= 1024u64
+    assert state.replaced_aliases.len() <= 64u64
+    assert state.deferred_discards.len() <= 64u64
+    assert state.deferred_closures.len() <= 64u64
+}
+
+priv fn m17_find_tab(state: AppState, browser_id: str, id: str) -> Tab {
+    let index = match find_tab_index_for_browser(state, browser_id, id) {
+        .Some(value) => value
+        .None => 999u64
+    }
+    if index >= state.tabs.len() {
+        return Tab { id: "", browser_id: "", window_id: "" }
+    }
+    state.tabs[index].clone()
+}
+
+test "M17 single browser rejects snapshot records owned by another instance" {
+    let state = m17_state_one()
+    let initial: Vec<Tab> = Vec.with_capacity<Tab>(1u64)
+    initial.push(m17_tab("a1", "chr-a", "window-1", 0u64, "Alpha One", .None))
+    assert m17_apply_snapshot(mut state, "chr-a", initial, .None)
+    m17_assert_invariants(state)
+
+    let wrong: Vec<Tab> = Vec.with_capacity<Tab>(1u64)
+    wrong.push(m17_tab("evil", "chr-b", "window-1", 0u64, "Wrong Owner", .None))
+    assert !m17_apply_snapshot(mut state, "chr-a", wrong, .None)
+    assert state.tabs.len() == 1u64
+    assert m17_find_tab(state, "chr-a", "a1").title == .Some("Alpha One")
+    assert find_tab_index_for_browser(state, "chr-b", "evil") is .None
+    assert state.last_error is .Some(_)
+    m17_assert_invariants(state)
+}
+
+test "M17 replacement alias does not capture a live tab reusing the old id" {
+    let state = m17_state_one()
+    let tabs: Vec<Tab> = Vec.with_capacity<Tab>(2u64)
+    tabs.push(m17_tab("a", "chr-a", "window-1", 0u64, "Original A", .None))
+    tabs.push(m17_tab("keep", "chr-a", "window-1", 1u64, "Keep Me", .None))
+    assert m17_apply_snapshot(mut state, "chr-a", tabs, .None)
+
+    // Replace a -> b (e.g. discard ID replacement), then reuse the raw id a
+    // for a brand-new tab.
+    assert apply_envelope_from(mut state, "chr-a", Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabReplaced { old_tab_id: "a", new_tab_id: "b" }
+    })
+    assert find_tab_index_for_browser(state, "chr-a", "b") is .Some(_)
+
+    // Create the reused tab via TabCreated so indices shift normally.
+    let created = m17_tab("a", "chr-a", "window-1", 0u64, "Reused A", .None)
+    assert apply_envelope_from(mut state, "chr-a", Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabCreated { tab: created.clone() }
+    })
+    m17_assert_invariants(state)
+    assert m17_find_tab(state, "chr-a", "a").title == .Some("Reused A")
+    assert m17_find_tab(state, "chr-a", "b").title == .Some("Original A")
+
+    // Updating the reused raw id must update the new tab, not the replacement.
+    let updated = created.clone()
+    updated.title = .Some("Reused A Updated")
+    assert apply_envelope_from(mut state, "chr-a", Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabUpdated { tab: updated }
+    })
+    assert m17_find_tab(state, "chr-a", "a").title == .Some("Reused A Updated")
+    assert m17_find_tab(state, "chr-a", "b").title == .Some("Original A")
+    m17_assert_invariants(state)
+
+    // Closing the reused raw id must close only the new tab, not alias to b.
+    assert apply_envelope_from(mut state, "chr-a", Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabClosed { tab_id: "a" }
+    })
+    assert find_tab_index_for_browser(state, "chr-a", "a") is .None
+    assert find_tab_index_for_browser(state, "chr-a", "b") is .Some(_)
+    assert find_tab_index_for_browser(state, "chr-a", "keep") is .Some(_)
+    m17_assert_invariants(state)
+}
+
+test "M17 selection and marks become browser-scoped when a duplicate raw id appears" {
+    let state = m17_state_one()
+    let a_tabs: Vec<Tab> = Vec.with_capacity<Tab>(2u64)
+    a_tabs.push(m17_tab("shared", "chr-a", "window-1", 0u64, "Alpha Shared", .None))
+    a_tabs.push(m17_tab("a2", "chr-a", "window-1", 1u64, "Alpha Two", .None))
+    assert m17_apply_snapshot(mut state, "chr-a", a_tabs, .None)
+    let _ = select_row(mut state, 0u64)
+    assert toggle_mark_selected(mut state)
+    assert state.marked == ["shared"]
+
+    // A second browser profile appears with the same raw tab id.
+    assert apply_envelope_from(mut state, "chr-b", m17_connected("chr-b", "Chromium B", "chromium"))
+    let b_tabs: Vec<Tab> = Vec.with_capacity<Tab>(1u64)
+    b_tabs.push(m17_tab("shared", "chr-b", "window-1", 0u64, "Bravo Shared", .None))
+    assert m17_apply_snapshot(mut state, "chr-b", b_tabs, .None)
+    m17_assert_invariants(state)
+    assert state.selected_id == "chr-a|shared"
+    assert state.marked == ["chr-a|shared"]
+
+    // Removing A's tab must not remap selection/mark to B's duplicate raw id.
+    let empty_a: Vec<Tab> = Vec.with_capacity<Tab>(0u64)
+    assert m17_apply_snapshot(mut state, "chr-a", empty_a, .None)
+    assert state.marked.len() == 0u64
+    assert find_tab_index_for_browser(state, "chr-b", "shared") is .Some(_)
+    assert state.selected_id != "chr-b|shared"
+    m17_assert_invariants(state)
+}
+
+test "M17 snapshot with duplicate composite tab identity is rejected" {
+    let state = m17_state_one()
+    let initial: Vec<Tab> = Vec.with_capacity<Tab>(1u64)
+    initial.push(m17_tab("a1", "chr-a", "window-1", 0u64, "Alpha One", .None))
+    assert m17_apply_snapshot(mut state, "chr-a", initial, .None)
+
+    let bad: Vec<Tab> = Vec.with_capacity<Tab>(2u64)
+    bad.push(m17_tab("dup", "chr-a", "window-1", 0u64, "Dup First", .None))
+    bad.push(m17_tab("dup", "chr-a", "window-2", 0u64, "Dup Second", .None))
+    assert !m17_apply_snapshot(mut state, "chr-a", bad, .None)
+    assert state.tabs.len() == 1u64
+    assert m17_find_tab(state, "chr-a", "a1").title == .Some("Alpha One")
+    assert state.last_error is .Some(_)
+    m17_assert_invariants(state)
+}
+
+test "M17 stale deferred closure does not close a reused id after create and replace" {
+    let state = m17_state_one()
+    let tabs: Vec<Tab> = Vec.with_capacity<Tab>(2u64)
+    tabs.push(m17_tab("a", "chr-a", "window-1", 0u64, "Alpha", .None))
+    tabs.push(m17_tab("keep", "chr-a", "window-1", 1u64, "Keep", .None))
+    assert m17_apply_snapshot(mut state, "chr-a", tabs, .None)
+
+    // Close for an unknown id is remembered as a deferred closure.
+    assert apply_envelope_from(mut state, "chr-a", Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabClosed { tab_id: "ghost" }
+    })
+    assert state.deferred_closures.len() == 1u64
+
+    // The raw id is reused by a new tab. It must not remain doomed by the old
+    // deferred closure, including when it is later replaced (discard).
+    assert apply_envelope_from(mut state, "chr-a", Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabCreated { tab: m17_tab("ghost", "chr-a", "window-1", 0u64, "Ghost Reused", .None) }
+    })
+    assert state.deferred_closures.len() == 0u64
+    assert apply_envelope_from(mut state, "chr-a", Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabReplaced { old_tab_id: "ghost", new_tab_id: "ghost-new" }
+    })
+    assert find_tab_index_for_browser(state, "chr-a", "ghost") is .None
+    assert find_tab_index_for_browser(state, "chr-a", "ghost-new") is .Some(_)
+    assert m17_find_tab(state, "chr-a", "ghost-new").title == .Some("Ghost Reused")
+    m17_assert_invariants(state)
+}
+
+test "M17 group removal tombstone drops delayed updates and allows reused id" {
+    let state = m17_state_one()
+    let tabs: Vec<Tab> = Vec.with_capacity<Tab>(2u64)
+    tabs.push(m17_tab("t1", "chr-a", "window-1", 0u64, "Grouped", .Some("g1")))
+    tabs.push(m17_tab("t2", "chr-a", "window-1", 1u64, "Loose", .None))
+    let groups: Vec<NativeTabGroup> = Vec.with_capacity<NativeTabGroup>(1u64)
+    groups.push(m17_group("g1", "chr-a", "window-1", "Old Group", .Blue, false))
+    assert m17_apply_snapshot(mut state, "chr-a", tabs, .Some(groups))
+    assert apply_envelope_from(mut state, "chr-a", Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabGroupRemoved { group_id: "g1" }
+    })
+    assert state.native_groups.len() == 0u64
+    assert is_native_group_removed_key(state, "chr-a", "g1")
+
+    // Delayed metadata update after removal must not resurrect the group.
+    assert !apply_envelope_from(mut state, "chr-a", Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabGroupUpdated { group: m17_group("g1", "chr-a", "window-1", "Delayed", .Red, true) }
+    })
+    assert state.native_groups.len() == 0u64
+
+    // A legitimate new group reusing the same raw id clears the tombstone;
+    // duplicate create events stay idempotent.
+    let reused = m17_group("g1", "chr-a", "window-1", "Reused Group", .Green, false)
+    assert apply_envelope_from(mut state, "chr-a", Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabGroupCreated { group: reused.clone() }
+    })
+    assert state.native_groups.len() == 1u64
+    assert !is_native_group_removed_key(state, "chr-a", "g1")
+    assert apply_envelope_from(mut state, "chr-a", Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabGroupCreated { group: reused.clone() }
+    })
+    assert state.native_groups.len() == 1u64
+    assert apply_envelope_from(mut state, "chr-a", Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabGroupUpdated { group: m17_group("g1", "chr-a", "window-1", "Reused Updated", .Green, false) }
+    })
+    assert find_native_group(state, "chr-a", "g1") is .Some(_)
+    match find_native_group(state, "chr-a", "g1") {
+        .Some(group) => assert group.title == .Some("Reused Updated")
+        .None => assert false
+    }
+    m17_assert_invariants(state)
+}
+
+test "M17 multi-browser duplicate raw id cannot confirm another browser pending operation" {
+    let state = m17_state_one()
+    let a_tabs: Vec<Tab> = Vec.with_capacity<Tab>(1u64)
+    a_tabs.push(m17_tab("shared", "chr-a", "window-1", 0u64, "Alpha Shared", .None))
+    assert m17_apply_snapshot(mut state, "chr-a", a_tabs, .None)
+    assert apply_envelope_from(mut state, "chr-b", m17_connected("chr-b", "Chromium B", "chromium"))
+    let b_tabs: Vec<Tab> = Vec.with_capacity<Tab>(1u64)
+    b_tabs.push(m17_tab("shared", "chr-b", "window-1", 0u64, "Bravo Shared", .None))
+    assert m17_apply_snapshot(mut state, "chr-b", b_tabs, .None)
+
+    state.marked.push("chr-a|shared")
+    assert dispatch_pin_tabs(mut state, ["chr-a|shared"], .Some(true))
+    assert state.pending.len() == 1u64
+    assert state.pending[0].browser_id == "chr-a"
+    let req = state.pending[0].request_id
+
+    // B's duplicate raw tab event updates only B's tab and cannot confirm A.
+    assert apply_envelope_from(mut state, "chr-b", Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabPinned { tab_id: "shared", pinned: true }
+    })
+    assert state.pending.len() == 1u64
+    assert state.pending[0].request_id == req
+    let a_tab = m17_find_tab(state, "chr-a", "shared")
+    let b_tab = m17_find_tab(state, "chr-b", "shared")
+    assert a_tab.pinned == .Some(false)
+    assert b_tab.pinned == .Some(true)
+    // Response from B carrying A's request id is ignored.
+    assert apply_envelope_from(mut state, "chr-b", Envelope {
+        version: PROTOCOL_VERSION
+        request_id: .Some(req)
+        payload: .CommandResponse { ok: true, message: .None }
+    })
+    assert state.pending.len() == 1u64
+    assert state.marked == ["chr-a|shared"]
+
+    // A's own authoritative pin + response completes only A's operation.
+    assert apply_envelope_from(mut state, "chr-a", Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabPinned { tab_id: "shared", pinned: true }
+    })
+    assert apply_envelope_from(mut state, "chr-a", Envelope {
+        version: PROTOCOL_VERSION
+        request_id: .Some(req)
+        payload: .CommandResponse { ok: true, message: .None }
+    })
+    assert state.pending.len() == 0u64
+    assert state.marked.len() == 0u64
+    m17_assert_invariants(state)
+}
+
+test "M17 mixed-browser batch disconnect settles only affected browser" {
+    let state = m17_state_one()
+    let a_tabs: Vec<Tab> = Vec.with_capacity<Tab>(2u64)
+    a_tabs.push(m17_tab("a1", "chr-a", "window-1", 0u64, "Alpha One", .None))
+    a_tabs.push(m17_tab("a2", "chr-a", "window-1", 1u64, "Alpha Two", .None))
+    assert m17_apply_snapshot(mut state, "chr-a", a_tabs, .None)
+    assert apply_envelope_from(mut state, "chr-b", m17_connected("chr-b", "Chromium B", "chromium"))
+    let b_tabs: Vec<Tab> = Vec.with_capacity<Tab>(2u64)
+    b_tabs.push(m17_tab("a1", "chr-b", "window-1", 0u64, "Bravo One", .None))
+    b_tabs.push(m17_tab("a2", "chr-b", "window-1", 1u64, "Bravo Two", .None))
+    assert m17_apply_snapshot(mut state, "chr-b", b_tabs, .None)
+
+    state.marked.push("chr-a|a1")
+    state.marked.push("chr-b|a2")
+    assert dispatch_pin_tabs(mut state, ["chr-a|a1", "chr-b|a2"], .Some(true))
+    assert state.pending.len() == 2u64
+    assert state.batches.len() == 1u64
+    assert state.batches[0].total == 2u64
+    let req_a = for op in state.pending {
+        if op.browser_id == "chr-a" { break op.request_id }
+    } else {
+        0u64
+    }
+    let req_b = for op in state.pending {
+        if op.browser_id == "chr-b" { break op.request_id }
+    } else {
+        0u64
+    }
+    assert req_a > 0u64 && req_b > 0u64 && req_a != req_b
+
+    // Disconnect A: A's pending fails, B's stays pending and batch remains.
+    assert apply_envelope_from(mut state, "chr-a", m17_disconnected())
+    assert state.pending.len() == 1u64
+    assert state.pending[0].browser_id == "chr-b"
+    assert state.batches.len() == 1u64
+    assert state.batches[0].failed == 1u64
+    assert state.marked.len() == 2u64
+
+    // B still succeeds, consuming only B's mark and finalizing the batch.
+    assert apply_envelope_from(mut state, "chr-b", Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabPinned { tab_id: "a2", pinned: true }
+    })
+    assert apply_envelope_from(mut state, "chr-b", Envelope {
+        version: PROTOCOL_VERSION
+        request_id: .Some(req_b)
+        payload: .CommandResponse { ok: true, message: .None }
+    })
+    assert state.pending.len() == 0u64
+    assert state.batches.len() == 0u64
+    assert state.marked == ["chr-a|a1"]
+    assert state.status_kind == .Error
+    assert state.status_message.contains("Pinned 1 of 2 tabs")
+    assert state.status_message.contains("1 failed")
+    m17_assert_invariants(state)
+}
+
+test "M17 events from retired or unknown browser sources are rejected" {
+    let state = m17_state_one()
+    let tabs: Vec<Tab> = Vec.with_capacity<Tab>(1u64)
+    tabs.push(m17_tab("a1", "chr-a", "window-1", 0u64, "Alpha One", .Some("g1")))
+    let groups: Vec<NativeTabGroup> = Vec.with_capacity<NativeTabGroup>(1u64)
+    groups.push(m17_group("g1", "chr-a", "window-1", "Group One", .Blue, false))
+    assert m17_apply_snapshot(mut state, "chr-a", tabs, .Some(groups))
+    assert apply_envelope_from(mut state, "chr-a", m17_disconnected())
+    assert tick_browser_lifecycle(mut state, 1500u64)
+    assert state.browsers.len() == 0u64
+    assert state.tabs.len() == 0u64
+    assert state.native_groups.len() == 0u64
+
+    // Late frames from the retired source cannot resurrect tabs/groups or
+    // mutate state after the last instance was retired.
+    assert !apply_envelope_from(mut state, "chr-a", Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabCreated { tab: m17_tab("late", "chr-a", "window-1", 0u64, "Late", .None) }
+    })
+    let late_tabs: Vec<Tab> = Vec.with_capacity<Tab>(1u64)
+    late_tabs.push(m17_tab("late-snap", "chr-a", "window-1", 0u64, "Late Snap", .None))
+    assert !m17_apply_snapshot(mut state, "chr-a", late_tabs, .None)
+    assert !apply_envelope_from(mut state, "chr-a", Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabGroupCreated { group: m17_group("g1", "chr-a", "window-1", "Late Group", .Red, false) }
+    })
+    assert state.tabs.len() == 0u64
+    assert state.native_groups.len() == 0u64
+    m17_assert_invariants(state)
+
+    // A genuine reconnect with a fresh session can still establish a new
+    // instance and snapshot after retirement.
+    assert apply_envelope_from(mut state, "chr-a", m17_connected("chr-a", "Chromium A", "chromium"))
+    let fresh: Vec<Tab> = Vec.with_capacity<Tab>(1u64)
+    fresh.push(m17_tab("fresh", "chr-a", "window-1", 0u64, "Fresh", .None))
+    assert m17_apply_snapshot(mut state, "chr-a", fresh, .None)
+    assert state.tabs.len() == 1u64
+    assert m17_find_tab(state, "chr-a", "fresh").title == .Some("Fresh")
+    m17_assert_invariants(state)
+}
+
+test "M17 visual selection refs scope on ambiguity and ignore unrelated browser removal" {
+    let state = m17_state_one()
+    let a_tabs: Vec<Tab> = Vec.with_capacity<Tab>(3u64)
+    a_tabs.push(m17_tab("shared", "chr-a", "window-1", 0u64, "Alpha Shared", .None))
+    a_tabs.push(m17_tab("a2", "chr-a", "window-1", 1u64, "Alpha Two", .None))
+    a_tabs.push(m17_tab("a3", "chr-a", "window-1", 2u64, "Alpha Three", .None))
+    assert m17_apply_snapshot(mut state, "chr-a", a_tabs, .None)
+    let _ = select_row(mut state, 0u64)
+    assert start_or_exit_visual(mut state)
+    assert state.visual_active
+    assert toggle_mark_tab(mut state, "a2")
+    // Extend visual range to include shared and a2.
+    state.visual_selected.push("a2")
+    assert state.visual_selected == ["shared", "a2"]
+
+    assert apply_envelope_from(mut state, "chr-b", m17_connected("chr-b", "Chromium B", "chromium"))
+    let b_tabs: Vec<Tab> = Vec.with_capacity<Tab>(1u64)
+    b_tabs.push(m17_tab("shared", "chr-b", "window-1", 0u64, "Bravo Shared", .None))
+    assert m17_apply_snapshot(mut state, "chr-b", b_tabs, .None)
+    assert state.visual_anchor_id == "chr-a|shared"
+    assert state.visual_selected == ["chr-a|shared", "a2"]
+    assert state.marked == ["a2"]
+    m17_assert_invariants(state)
+
+    // Removing A's shared tab prunes only A's visual ref, not B's tab.
+    let a_remaining: Vec<Tab> = Vec.with_capacity<Tab>(2u64)
+    a_remaining.push(m17_tab("a2", "chr-a", "window-1", 0u64, "Alpha Two", .None))
+    a_remaining.push(m17_tab("a3", "chr-a", "window-1", 1u64, "Alpha Three", .None))
+    assert m17_apply_snapshot(mut state, "chr-a", a_remaining, .None)
+    assert state.visual_active
+    assert state.visual_selected == ["a2"]
+    assert find_tab_index_for_browser(state, "chr-b", "shared") is .Some(_)
+    m17_assert_invariants(state)
+}
+
+test "M17 pending operation timeout race settles deterministically and ignores late response" {
+    let state = m17_state_one()
+    let tabs: Vec<Tab> = Vec.with_capacity<Tab>(1u64)
+    tabs.push(m17_tab("a1", "chr-a", "window-1", 0u64, "Alpha One", .None))
+    assert m17_apply_snapshot(mut state, "chr-a", tabs, .None)
+    assert dispatch_pin_tabs(mut state, ["a1"], .Some(true))
+    assert state.pending.len() == 1u64
+    let request_id = state.pending[0u64].request_id
+    let deadline = state.now_ms + DEFAULT_COMMAND_TIMEOUT_MS
+    // Authoritative event and response both arrive at the deadline instant
+    // before the timer tick: success wins deterministically.
+    assert apply_envelope_from(mut state, "chr-a", Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabPinned { tab_id: "a1", pinned: true }
+    })
+    assert apply_envelope_from(mut state, "chr-a", Envelope {
+        version: PROTOCOL_VERSION
+        request_id: .Some(request_id)
+        payload: .CommandResponse { ok: true, message: .None }
+    })
+    assert state.pending.len() == 0u64
+    assert state.status_kind == .Success
+    assert !tick_operations(mut state, deadline)
+    assert state.pending.len() == 0u64
+
+    // Reverse ordering: tick retires the pending request first, then a late
+    // response is ignored and selection remains retryable.
+    let state2 = m17_state_one()
+    let tabs2: Vec<Tab> = Vec.with_capacity<Tab>(1u64)
+    tabs2.push(m17_tab("a1", "chr-a", "window-1", 0u64, "Alpha One", .None))
+    assert m17_apply_snapshot(mut state2, "chr-a", tabs2, .None)
+    state2.marked.push("a1")
+    assert dispatch_pin_tabs(mut state2, ["a1"], .Some(true))
+    let request2 = state2.pending[0u64].request_id
+    let deadline2 = state2.now_ms + DEFAULT_COMMAND_TIMEOUT_MS
+    assert tick_operations(mut state2, deadline2)
+    assert state2.pending.len() == 0u64
+    assert state2.status_kind == .Error
+    assert apply_envelope_from(mut state2, "chr-a", Envelope {
+        version: PROTOCOL_VERSION
+        request_id: .Some(request2)
+        payload: .CommandResponse { ok: true, message: .None }
+    })
+    assert state2.pending.len() == 0u64
+    assert state2.marked == ["a1"]
+    m17_assert_invariants(state2)
+}
+
+test "M17 capability change during pending group update does not confirm falsely" {
+    let state = m17_state_one()
+    let tabs: Vec<Tab> = Vec.with_capacity<Tab>(1u64)
+    tabs.push(m17_tab("t1", "chr-a", "window-1", 0u64, "Grouped", .Some("g1")))
+    let groups: Vec<NativeTabGroup> = Vec.with_capacity<NativeTabGroup>(1u64)
+    groups.push(m17_group("g1", "chr-a", "window-1", "Original", .Blue, false))
+    assert m17_apply_snapshot(mut state, "chr-a", tabs, .Some(groups))
+    assert dispatch_update_tab_group_for_browser(mut state, "chr-a", "g1", .Some("Renamed"), .None, .None)
+    assert state.pending.len() == 1u64
+    let req = state.pending[0u64].request_id
+    let caps = Capabilities.full()
+    caps.tab_group_metadata = false
+    caps.tab_group_update_title = false
+    assert apply_envelope_from(mut state, "chr-a", Envelope {
+        version: PROTOCOL_VERSION
+        payload: .CapabilitiesReport { capabilities: caps }
+    })
+    // A success response alone without authoritative metadata update must not
+    // confirm the update while metadata capability is gone.
+    assert apply_envelope_from(mut state, "chr-a", Envelope {
+        version: PROTOCOL_VERSION
+        request_id: .Some(req)
+        payload: .CommandResponse { ok: true, message: .None }
+    })
+    assert state.pending.len() == 1u64
+    assert !state.pending[0u64].event_confirmed
+    // If the authoritative update still arrives, it reconciles normally.
+    assert apply_envelope_from(mut state, "chr-a", Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabGroupUpdated { group: m17_group("g1", "chr-a", "window-1", "Renamed", .Blue, false) }
+    })
+    assert state.pending.len() == 0u64
+    assert state.status_kind == .Success
+    m17_assert_invariants(state)
+}
+
+test "M17 disconnected source cannot mutate cached state before reconnect" {
+    let state = m17_state_one()
+    let tabs: Vec<Tab> = Vec.with_capacity<Tab>(1u64)
+    tabs.push(m17_tab("a1", "chr-a", "window-1", 0u64, "Alpha One", .None))
+    assert m17_apply_snapshot(mut state, "chr-a", tabs, .None)
+    assert apply_envelope_from(mut state, "chr-a", m17_disconnected())
+    assert state.browsers[0u64].connected == false
+    assert state.tabs.len() == 1u64
+
+    // Events/snapshots from a disconnected browser connection are stale until
+    // a BrowserConnected frame re-establishes the instance.
+    assert !apply_envelope_from(mut state, "chr-a", Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabCreated { tab: m17_tab("late", "chr-a", "window-1", 0u64, "Late", .None) }
+    })
+    assert !apply_envelope_from(mut state, "chr-a", Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabUpdated { tab: m17_tab("a1", "chr-a", "window-1", 0u64, "Stale Update", .None) }
+    })
+    let empty: Vec<Tab> = Vec.with_capacity<Tab>(0u64)
+    assert !m17_apply_snapshot(mut state, "chr-a", empty, .None)
+    assert state.tabs.len() == 1u64
+    assert m17_find_tab(state, "chr-a", "a1").title == .Some("Alpha One")
+    assert find_tab_index_for_browser(state, "chr-a", "late") is .None
+    m17_assert_invariants(state)
+
+    // Reconnect restores normal authoritative processing.
+    assert apply_envelope_from(mut state, "chr-a", m17_connected("chr-a", "Chromium A", "chromium"))
+    let fresh: Vec<Tab> = Vec.with_capacity<Tab>(1u64)
+    fresh.push(m17_tab("fresh", "chr-a", "window-1", 0u64, "Fresh", .None))
+    assert m17_apply_snapshot(mut state, "chr-a", fresh, .None)
+    assert state.tabs.len() == 1u64
+    assert m17_find_tab(state, "chr-a", "fresh").title == .Some("Fresh")
+    m17_assert_invariants(state)
+}
+
+test "M17 tab replacement remaps open native group overlay targets" {
+    let state = m17_state_one()
+    let tabs: Vec<Tab> = Vec.with_capacity<Tab>(2u64)
+    tabs.push(m17_tab("t1", "chr-a", "window-1", 0u64, "Alpha One", .None))
+    tabs.push(m17_tab("t2", "chr-a", "window-1", 1u64, "Alpha Two", .None))
+    assert m17_apply_snapshot(mut state, "chr-a", tabs, .None)
+    state.marked.push("t1")
+    assert open_native_group_create_overlay(mut state)
+    assert native_group_overlay_active(state)
+    assert state.group_overlay.tab_ids == ["t1"]
+    assert apply_envelope_from(mut state, "chr-a", Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabReplaced { old_tab_id: "t1", new_tab_id: "t1-new" }
+    })
+    assert state.group_overlay.tab_ids == ["t1-new"]
+    assert state.marked == ["t1-new"]
+    assert confirm_native_group_overlay(mut state)
+    assert !native_group_overlay_active(state)
+    assert state.pending.len() == 1u64
+    assert state.pending[0u64].kind is .CreateGroup
+    assert state.pending[0u64].group_tab_ids == ["t1-new"]
+    assert state.outbound.len() == 1u64
+    match state.outbound[0u64].payload {
+        .CreateTabGroup { tab_ids, .. } => assert tab_ids == ["t1-new"]
+        _ => assert false
+    }
+    m17_assert_invariants(state)
+}

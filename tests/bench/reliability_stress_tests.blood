@@ -1,0 +1,366 @@
+namespace bloodytabs
+
+priv fn rs_envelope_connected(browser_id: str, name: str, family: str) -> Envelope {
+    Envelope {
+        version: PROTOCOL_VERSION
+        payload: .BrowserConnected {
+            browser_id: browser_id.clone()
+            browser_name: name.clone()
+            adapter_name: "m17-stress-adapter"
+            browser_family: .Some(family.clone())
+            capabilities: Capabilities.full()
+        }
+    }
+}
+
+priv fn rs_make_tab(browser_id: str, id: str, window_id: str, index: u64, seq: u64) -> Tab {
+    let title = "Stress Tab "
+    std.text.push_u64(mut title, seq)
+    Tab {
+        id: id.clone()
+        browser_id: browser_id.clone()
+        window_id: window_id.clone()
+        index: .Some(index)
+        title: .Some(title)
+        url: .Some("https://${browser_id}.stress/${seq}")
+        domain: .Some("${browser_id}.stress")
+        active: .Some(index == 0u64)
+        pinned: .Some(seq % 11u64 == 0u64)
+        discarded: .Some(seq % 13u64 == 0u64)
+        audible: .Some(false)
+        loading: .Some(false)
+        last_accessed_ms: .Some(1_700_000_000_000u64 + seq)
+        group_id: if seq % 17u64 == 0u64 { Option.Some("group-${seq % 20u64}") } else { Option.None }
+    }
+}
+
+priv fn rs_tab_key(browser_id: str, id: str) -> str {
+    let key = browser_id.clone()
+    key.push("|")
+    key.push(id)
+    key
+}
+
+/// O(n) invariant checker suitable for multi-thousand-tab stress states.
+priv fn rs_assert_invariants(state: AppState) {
+    assert state.rows.len() == state.tabs.len()
+    let keys: Map<str, u64> = Map.new<str, u64>()
+    let indices: Map<str, u64> = Map.new<str, u64>()
+    let expected_pinned = 0u64
+    for i in 0..state.tabs.len() {
+        let tab = state.tabs[i]
+        assert tab.id.len() > 0u64 && tab.browser_id.len() > 0u64 && tab.window_id.len() > 0u64
+        assert browser_find_index(state, tab.browser_id) is .Some(_)
+        let key = rs_tab_key(tab.browser_id, tab.id)
+        assert !keys.contains(key)
+        keys.insert(key, i)
+        match tab.index {
+            .Some(index) => {
+                let ikey = "${tab.browser_id}|${tab.window_id}|${index}"
+                assert !indices.contains(ikey)
+                indices.insert(ikey, i)
+            }
+            .None => ()
+        }
+        if tab.pinned == .Some(true) {
+            expected_pinned += 1u64
+        }
+        assert find_tab_index_for_browser(state, tab.browser_id, tab.id) is .Some(_)
+    }
+    let expected_windows = state.window_order.len()
+    assert state.window_tab_counts.len() == expected_windows
+    assert state.window_pinned_counts.len() == expected_windows
+    let total_tabs = 0u64
+    let total_pinned = 0u64
+    for i in 0..expected_windows {
+        total_tabs += state.window_tab_counts[i]
+        total_pinned += state.window_pinned_counts[i]
+    }
+    assert total_tabs == state.tabs.len()
+    assert total_pinned == expected_pinned
+    assert state.display_rows.len() == state.visible.len() + state.window_sections.len()
+    if state.visible.len() > 0u64 {
+        assert state.selected_slot < state.visible.len()
+        assert state.selected == state.visible[state.selected_slot]
+        assert find_tab_index(state, state.selected_id) is .Some(_)
+    }
+    for id in state.marked {
+        assert find_tab_index(state, id) is .Some(_)
+    }
+    if state.visual_active {
+        for id in state.visual_selected {
+            assert find_tab_index(state, id) is .Some(_)
+        }
+    }
+    assert state.pending.len() <= MAX_PENDING_OPERATIONS
+    assert state.outbound.len() == state.outbound_targets.len()
+    assert state.replaced_aliases.len() <= 64u64
+    assert state.deferred_discards.len() <= 64u64
+    assert state.deferred_closures.len() <= 64u64
+    assert state.removed_native_group_keys.len() <= 1024u64
+}
+
+priv fn rs_elapsed_us(start_ns: u64) -> u64 needs { std.sys.Clock } {
+    let end = std.sys.Clock.now()
+    if end > start_ns {
+        (end - start_ns) / 1_000u64
+    } else {
+        0u64
+    }
+}
+
+priv fn rs_next(seed: u64) -> u64 {
+    (seed * 1103515245u64 + 12345u64) % 2147483648u64
+}
+
+@tag("bench")
+test "reliability stress 1000 tab churn 5000 tab multi browser and connection churn" {
+    provide { std.sys.Clock.Live, std.sys.SystemStdio } {
+        let state = AppState.new()
+        state.now_ms = 1000u64
+        state.disconnect_grace_ms = 500u64
+        assert apply_envelope_from(mut state, "chr-a", rs_envelope_connected("chr-a", "Chromium A", "chromium"))
+        let tabs: Vec<Tab> = Vec.with_capacity<Tab>(1000u64)
+        for i in 0..1000u64 {
+            let window = "w"
+            std.text.push_u64(mut window, (i % 20u64) + 1u64)
+            let id = "t-"
+            std.text.push_u64(mut id, i)
+            tabs.push(rs_make_tab("chr-a", id, window, i / 20u64, i))
+        }
+        let s0 = std.sys.Clock.now()
+        assert apply_envelope_from(mut state, "chr-a", Envelope {
+            version: PROTOCOL_VERSION
+            payload: .TabSnapshot { tabs }
+        })
+        let snapshot_us = rs_elapsed_us(s0)
+        rs_assert_invariants(state)
+
+        let c0 = std.sys.Clock.now()
+        let rng = 123456u64
+        let total_ops = 0u64
+        for step in 0..1000u64 {
+            rng = rs_next(rng)
+            let op = (rng / 65536u64) % 8u64
+            if state.tabs.len() > 0u64 {
+                let pick = (rng / 17u64) % state.tabs.len()
+                let target = state.tabs[pick].clone()
+                if op <= 1u64 {
+                    let updated = target.clone()
+                    let title = "Churn Title ${step}"
+                    updated.title = .Some(title)
+                    assert apply_envelope_from(mut state, target.browser_id, Envelope {
+                        version: PROTOCOL_VERSION
+                        payload: .TabUpdated { tab: updated }
+                    })
+                } else if op == 2u64 {
+                    let window = "w"
+                    std.text.push_u64(mut window, ((rng / 29u64) % 20u64) + 1u64)
+                    let index = (rng / 31u64) % 60u64
+                    assert apply_envelope_from(mut state, target.browser_id, Envelope {
+                        version: PROTOCOL_VERSION
+                        payload: .TabMoved { tab_id: target.id.clone(), window_id: window, index }
+                    })
+                } else if op == 3u64 {
+                    assert apply_envelope_from(mut state, target.browser_id, Envelope {
+                        version: PROTOCOL_VERSION
+                        payload: .TabPinned { tab_id: target.id.clone(), pinned: target.pinned != .Some(true) }
+                    })
+                } else if op == 4u64 {
+                    assert apply_envelope_from(mut state, target.browser_id, Envelope {
+                        version: PROTOCOL_VERSION
+                        payload: .TabDiscarded { tab_id: target.id.clone(), discarded: target.discarded != .Some(true) }
+                    })
+                } else if op == 5u64 && state.tabs.len() > 800u64 {
+                    assert apply_envelope_from(mut state, target.browser_id, Envelope {
+                        version: PROTOCOL_VERSION
+                        payload: .TabClosed { tab_id: target.id.clone() }
+                    })
+                } else if op == 6u64 {
+                    let new_id = "created-${step}"
+                    let window = "w"
+                    std.text.push_u64(mut window, (step % 20u64) + 1u64)
+                    assert apply_envelope_from(mut state, "chr-a", Envelope {
+                        version: PROTOCOL_VERSION
+                        payload: .TabCreated {
+                            tab: rs_make_tab("chr-a", new_id, window, 0u64, 2000u64 + step)
+                        }
+                    })
+                } else {
+                    state.query = if step % 2u64 == 0u64 { "stress" } else { "" }.clone()
+                    rebuild_visible(mut state)
+                }
+            }
+            total_ops += 1u64
+            let _ = total_ops
+            if step % 25u64 == 0u64 {
+                rs_assert_invariants(state)
+            }
+        }
+        rs_assert_invariants(state)
+        let churn_us = rs_elapsed_us(c0)
+
+        // 5,000-tab multi-browser state with duplicate raw IDs and groups.
+        let state2 = AppState.new()
+        state2.now_ms = 1000u64
+        assert apply_envelope_from(mut state2, "chr-a", rs_envelope_connected("chr-a", "Chromium A", "chromium"))
+        assert apply_envelope_from(mut state2, "chr-b", rs_envelope_connected("chr-b", "Firefox B", "firefox"))
+        let a_tabs: Vec<Tab> = Vec.with_capacity<Tab>(2500u64)
+        let b_tabs: Vec<Tab> = Vec.with_capacity<Tab>(2500u64)
+        for i in 0..2500u64 {
+            let window_a = "wa"
+            std.text.push_u64(mut window_a, (i % 20u64) + 1u64)
+            let id_a = "shared-tab-"
+            std.text.push_u64(mut id_a, i)
+            a_tabs.push(rs_make_tab("chr-a", id_a, window_a, i / 20u64, i))
+            let window_b = "wb"
+            std.text.push_u64(mut window_b, (i % 20u64) + 1u64)
+            // Same raw id in both instances (browser-scoped identity check).
+            let id_b = "shared-tab-"
+            std.text.push_u64(mut id_b, i)
+            b_tabs.push(rs_make_tab("chr-b", id_b, window_b, i / 20u64, i + 3000u64))
+        }
+        let a_groups: Vec<NativeTabGroup> = Vec.with_capacity<NativeTabGroup>(20u64)
+        let b_groups: Vec<NativeTabGroup> = Vec.with_capacity<NativeTabGroup>(20u64)
+        for g in 0..20u64 {
+            let gid = "group-"
+            std.text.push_u64(mut gid, g)
+            a_groups.push(NativeTabGroup {
+                id: gid.clone()
+                browser_id: "chr-a"
+                window_id: "wa1"
+                title: .Some("A Group ${g}")
+                color: .Some(.Blue)
+                collapsed: .Some(false)
+            })
+            b_groups.push(NativeTabGroup {
+                id: gid
+                browser_id: "chr-b"
+                window_id: "wb1"
+                title: .Some("B Group ${g}")
+                color: .Some(.Green)
+                collapsed: .Some(false)
+            })
+        }
+        let m0 = std.sys.Clock.now()
+        assert apply_envelope_from(mut state2, "chr-a", Envelope {
+            version: PROTOCOL_VERSION
+            payload: .TabSnapshot { tabs: a_tabs, groups: .Some(a_groups) }
+        })
+        assert apply_envelope_from(mut state2, "chr-b", Envelope {
+            version: PROTOCOL_VERSION
+            payload: .TabSnapshot { tabs: b_tabs, groups: .Some(b_groups) }
+        })
+        let multi_snapshot_us = rs_elapsed_us(m0)
+        rs_assert_invariants(state2)
+        assert state2.tabs.len() == 5000u64
+        assert state2.native_groups.len() == 40u64
+
+        let e0 = std.sys.Clock.now()
+        let rng2 = 998877u64
+        for step in 0..200u64 {
+            rng2 = rs_next(rng2)
+            let pick = (rng2 / 19u64) % state2.tabs.len()
+            let target = state2.tabs[pick].clone()
+            let op = (rng2 / 23u64) % 4u64
+            if op == 0u64 {
+                let updated = target.clone()
+                updated.title = .Some("Multi Update ${step}")
+                assert apply_envelope_from(mut state2, target.browser_id, Envelope {
+                    version: PROTOCOL_VERSION
+                    payload: .TabUpdated { tab: updated }
+                })
+            } else if op == 1u64 {
+                let browser = target.browser_id.clone()
+                let win = if browser == "chr-a" { "wa2" } else { "wb2" }
+                assert apply_envelope_from(mut state2, browser, Envelope {
+                    version: PROTOCOL_VERSION
+                    payload: .TabMoved { tab_id: target.id.clone(), window_id: win.clone(), index: step % 40u64 }
+                })
+            } else if op == 2u64 {
+                assert apply_envelope_from(mut state2, target.browser_id, Envelope {
+                    version: PROTOCOL_VERSION
+                    payload: .TabPinned { tab_id: target.id.clone(), pinned: target.pinned != .Some(true) }
+                })
+            } else {
+                let query = if step % 3u64 == 0u64 { "multi" } else if step % 3u64 == 1u64 { "is:pinned" } else { "" }.clone()
+                state2.query = query
+                rebuild_visible(mut state2)
+            }
+            if step % 20u64 == 0u64 {
+                rs_assert_invariants(state2)
+            }
+        }
+        rs_assert_invariants(state2)
+        let multi_events_us = rs_elapsed_us(e0)
+
+        // Connection churn: same-ID reconnect cycles plus retirements.
+        let state3 = AppState.new()
+        state3.now_ms = 1000u64
+        state3.disconnect_grace_ms = 500u64
+        assert apply_envelope_from(mut state3, "chr-a", rs_envelope_connected("chr-a", "Chromium A", "chromium"))
+        let one_tab: Vec<Tab> = Vec.with_capacity<Tab>(1u64)
+        one_tab.push(rs_make_tab("chr-a", "one", "w1", 0u64, 1u64))
+        assert apply_envelope_from(mut state3, "chr-a", Envelope {
+            version: PROTOCOL_VERSION
+            payload: .TabSnapshot { tabs: one_tab }
+        })
+        let r0 = std.sys.Clock.now()
+        for cycle in 0..100u64 {
+            assert apply_envelope_from(mut state3, "chr-a", Envelope {
+                version: PROTOCOL_VERSION
+                payload: .Disconnected { reason: .TransportClosed, detail: .None }
+            })
+            if cycle % 2u64 == 0u64 {
+                // Reconnect before grace expiry cancels retirement.
+                assert apply_envelope_from(mut state3, "chr-a", rs_envelope_connected("chr-a", "Chromium A", "chromium"))
+            } else {
+                // Tick past expiry retires and then a new instance snapshot arrives.
+                let now = state3.now_ms + 600u64
+                let _ = tick_browser_lifecycle(mut state3, now)
+                assert state3.browsers.len() == 0u64
+                assert apply_envelope_from(mut state3, "chr-a", rs_envelope_connected("chr-a", "Chromium A", "chromium"))
+                let fresh: Vec<Tab> = Vec.with_capacity<Tab>(1u64)
+                fresh.push(rs_make_tab("chr-a", "one", "w1", 0u64, cycle))
+                assert apply_envelope_from(mut state3, "chr-a", Envelope {
+                    version: PROTOCOL_VERSION
+                    payload: .TabSnapshot { tabs: fresh }
+                })
+            }
+            assert state3.browsers.len() == 1u64
+            assert state3.tabs.len() == 1u64
+            rs_assert_invariants(state3)
+        }
+        let churn_connection_us = rs_elapsed_us(r0)
+
+        // Group churn model: 2,000 deterministic group/membership operations.
+        let g0 = std.sys.Clock.now()
+        sm_group_run_seed(314159u64, 2000u64)
+        let group_churn_us = rs_elapsed_us(g0)
+
+        // Long seeded model replay: 10,000 operations with full model checks.
+        let m10 = std.sys.Clock.now()
+        sm_run_seed(271828u64, 10000u64)
+        let model_10000_us = rs_elapsed_us(m10)
+
+        rs_assert_invariants(state)
+        rs_assert_invariants(state2)
+        rs_assert_invariants(state3)
+        let line = "BENCH m17_stress"
+        line.push(" tab1000_snapshot_us=")
+        std.text.push_u64(mut line, snapshot_us)
+        line.push(" tab1000_churn_1000_us=")
+        std.text.push_u64(mut line, churn_us)
+        line.push(" multi5000_snapshot_us=")
+        std.text.push_u64(mut line, multi_snapshot_us)
+        line.push(" multi5000_events_200_us=")
+        std.text.push_u64(mut line, multi_events_us)
+        line.push(" connection_churn_100_us=")
+        std.text.push_u64(mut line, churn_connection_us)
+        line.push(" group_model_2000_us=")
+        std.text.push_u64(mut line, group_churn_us)
+        line.push(" model_10000_us=")
+        std.text.push_u64(mut line, model_10000_us)
+        std.sys.Stdio.eprintln(line)
+    }
+}

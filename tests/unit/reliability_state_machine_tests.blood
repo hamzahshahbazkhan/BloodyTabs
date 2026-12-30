@@ -1,0 +1,854 @@
+namespace bloodytabs
+
+priv struct SmTab {
+    browser_id: str
+    id: str
+    window_id: str
+    index: u64
+    title: str
+    pinned: bool
+    discarded: bool
+    group_id: Option<str>
+}
+
+priv fn sm_next(seed: u64) -> u64 {
+    (seed * 1103515245u64 + 12345u64) % 2147483648u64
+}
+
+priv fn sm_rand(seed: u64, shift: u64) -> u64 {
+    (seed / (1u64 << shift.to_u8())) % 1_000_003u64
+}
+
+priv fn sm_tab(mt: SmTab) -> Tab {
+    Tab {
+        id: mt.id.clone()
+        browser_id: mt.browser_id.clone()
+        window_id: mt.window_id.clone()
+        index: .Some(mt.index)
+        title: .Some(mt.title.clone())
+        url: .Some("https://${mt.browser_id}.example/${mt.id}")
+        domain: .Some("${mt.browser_id}.example")
+        active: .Some(false)
+        pinned: .Some(mt.pinned)
+        discarded: .Some(mt.discarded)
+        audible: .Some(false)
+        loading: .Some(false)
+        last_accessed_ms: .Some(1_700_000_000_000u64 + mt.index)
+        group_id: mt.group_id.clone()
+    }
+}
+
+priv fn sm_connected(browser_id: str, name: str, family: str) -> Envelope {
+    Envelope {
+        version: PROTOCOL_VERSION
+        payload: .BrowserConnected {
+            browser_id: browser_id.clone()
+            browser_name: name.clone()
+            adapter_name: "m17-sm-adapter"
+            browser_family: .Some(family.clone())
+            capabilities: Capabilities.full()
+        }
+    }
+}
+
+priv fn sm_find(tabs: [SmTab], browser_id: str, id: str) -> Option<u64> {
+    for i in 0..tabs.len() {
+        if tabs[i].browser_id == browser_id && tabs[i].id == id {
+            return .Some(i)
+        }
+    }
+    .None
+}
+
+priv fn sm_find_any(tabs: [SmTab], id: str) -> Option<u64> {
+    for i in 0..tabs.len() {
+        if tabs[i].id == id {
+            return .Some(i)
+        }
+    }
+    .None
+}
+
+priv fn sm_assert_invariants(state: AppState) {
+    for i in 0..state.tabs.len() {
+        let tab = state.tabs[i]
+        assert tab.id.len() > 0u64
+        assert tab.browser_id.len() > 0u64
+        assert tab.window_id.len() > 0u64
+        assert browser_find_index(state, tab.browser_id) is .Some(_)
+        assert find_tab_index_for_browser(state, tab.browser_id, tab.id) is .Some(_)
+        for j in 0..i {
+            assert !(state.tabs[j].browser_id == tab.browser_id && state.tabs[j].id == tab.id)
+        }
+        // Some indices are unique within each browser window representation.
+        match tab.index {
+            .Some(index) => for j in 0..state.tabs.len() {
+                if j != i && state.tabs[j].browser_id == tab.browser_id
+                    && state.tabs[j].window_id == tab.window_id
+                    && state.tabs[j].index == .Some(index)
+                {
+                    assert false
+                }
+            }
+            .None => ()
+        }
+    }
+    assert state.rows.len() == state.tabs.len()
+    let expected_tabs = state.tabs.len()
+    let expected_pinned = 0u64
+    for tab in state.tabs {
+        if tab.pinned == .Some(true) {
+            expected_pinned += 1u64
+        }
+    }
+    let count_tabs = 0u64
+    let count_pinned = 0u64
+    assert state.window_order.len() == state.window_tab_counts.len()
+    assert state.window_order.len() == state.window_pinned_counts.len()
+    for i in 0..state.window_tab_counts.len() {
+        count_tabs += state.window_tab_counts[i]
+        count_pinned += state.window_pinned_counts[i]
+    }
+    assert count_tabs == expected_tabs
+    assert count_pinned == expected_pinned
+    assert state.display_rows.len() == state.visible.len() + state.window_sections.len()
+    for i in 0..state.visible.len() {
+        assert state.visible[i] < state.tabs.len()
+    }
+    if state.visible.len() > 0u64 {
+        assert state.selected_slot < state.visible.len()
+        assert state.selected == state.visible[state.selected_slot]
+        assert find_tab_index(state, state.selected_id) is .Some(_)
+    }
+    for id in state.marked {
+        assert find_tab_index(state, id) is .Some(_)
+    }
+    if state.visual_active {
+        for id in state.visual_selected {
+            assert find_tab_index(state, id) is .Some(_)
+        }
+        if state.visual_selected.len() > 0u64 {
+            assert find_tab_index(state, state.visual_anchor_id) is .Some(_)
+        }
+    }
+    assert state.pending.len() <= MAX_PENDING_OPERATIONS
+    assert state.outbound.len() == state.outbound_targets.len()
+    assert state.replaced_aliases.len() <= 64u64
+    assert state.deferred_discards.len() <= 64u64
+    assert state.deferred_closures.len() <= 64u64
+    assert state.removed_native_group_keys.len() <= 1024u64
+    for i in 0..state.pending.len() {
+        for j in 0..i {
+            assert state.pending[j].request_id != state.pending[i].request_id
+        }
+    }
+}
+
+priv fn sm_assert_model(state: AppState, tabs: [SmTab]) {
+    assert state.tabs.len() == tabs.len()
+    for mt in tabs {
+        let index = match find_tab_index_for_browser(state, mt.browser_id, mt.id) {
+            .Some(value) => value
+            .None => {
+                assert false
+                0u64
+            }
+        }
+        let tab = state.tabs[index]
+        assert tab.browser_id == mt.browser_id
+        assert tab.id == mt.id
+        assert tab.window_id == mt.window_id
+        assert tab.index == .Some(mt.index)
+        assert tab.title == .Some(mt.title.clone())
+        assert tab.pinned == .Some(mt.pinned)
+        assert tab.discarded == .Some(mt.discarded)
+        assert tab.group_id == mt.group_id
+    }
+    sm_assert_invariants(state)
+}
+
+priv fn sm_model_insert(mut tabs: Vec<SmTab>, entry: SmTab) {
+    for i in 0..tabs.len() {
+        if tabs[i].browser_id == entry.browser_id
+            && tabs[i].window_id == entry.window_id
+            && tabs[i].index >= entry.index
+        {
+            tabs[i].index += 1u64
+        }
+    }
+    tabs.push(entry.clone())
+}
+
+priv fn sm_model_close(mut tabs: Vec<SmTab>, browser_id: str, id: str) -> bool {
+    let found = match sm_find(tabs.view_of(), browser_id, id) {
+        .Some(index) => index
+        .None => return false
+    }
+    let removed = tabs.remove(found) ?? SmTab {
+        browser_id: ""
+        id: ""
+        window_id: ""
+        index: 0u64
+        title: ""
+        pinned: false
+        discarded: false
+        group_id: .None
+    }
+    for i in 0..tabs.len() {
+        if tabs[i].browser_id == removed.browser_id
+            && tabs[i].window_id == removed.window_id
+            && tabs[i].index > removed.index
+        {
+            tabs[i].index -= 1u64
+        }
+    }
+    true
+}
+
+priv fn sm_model_move(
+    mut tabs: Vec<SmTab>,
+    browser_id: str,
+    id: str,
+    window_id: str,
+    new_index: u64,
+) -> bool {
+    let found = match sm_find(tabs.view_of(), browser_id, id) {
+        .Some(index) => index
+        .None => return false
+    }
+    let old_window = tabs[found].window_id.clone()
+    let old_index = tabs[found].index
+    if old_window != window_id {
+        for i in 0..tabs.len() {
+            if i != found && tabs[i].browser_id == browser_id && tabs[i].window_id == old_window
+                && tabs[i].index > old_index
+            {
+                tabs[i].index -= 1u64
+            }
+        }
+        for i in 0..tabs.len() {
+            if i != found && tabs[i].browser_id == browser_id && tabs[i].window_id == window_id
+                && tabs[i].index >= new_index
+            {
+                tabs[i].index += 1u64
+            }
+        }
+    } else if new_index > old_index {
+        for i in 0..tabs.len() {
+            if i != found && tabs[i].browser_id == browser_id && tabs[i].window_id == window_id
+                && tabs[i].index > old_index && tabs[i].index <= new_index
+            {
+                tabs[i].index -= 1u64
+            }
+        }
+    } else if new_index < old_index {
+        for i in 0..tabs.len() {
+            if i != found && tabs[i].browser_id == browser_id && tabs[i].window_id == window_id
+                && tabs[i].index >= new_index && tabs[i].index < old_index
+            {
+                tabs[i].index += 1u64
+            }
+        }
+    }
+    tabs[found].window_id = window_id.clone()
+    tabs[found].index = new_index
+    true
+}
+
+priv fn sm_window_index_ok(tabs: [SmTab], browser_id: str, window_id: str, index: u64) -> bool {
+    let count = 0u64
+    for tab in tabs {
+        if tab.browser_id == browser_id && tab.window_id == window_id {
+            count += 1u64
+        }
+    }
+    index <= count
+}
+
+priv fn sm_apply_snapshot_for(
+    mut state: AppState,
+    browser_id: str,
+    tabs: [SmTab],
+) -> bool {
+    let exported: Vec<Tab> = Vec.with_capacity<Tab>(tabs.len())
+    for tab in tabs {
+        if tab.browser_id == browser_id {
+            exported.push(sm_tab(tab))
+        }
+    }
+    apply_envelope_from(mut state, browser_id, Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabSnapshot { tabs: exported }
+    })
+}
+
+priv fn sm_run_seed(seed: u64, steps: u64) {
+    let state = AppState.new()
+    state.now_ms = 1000u64
+    state.disconnect_grace_ms = 500u64
+    assert apply_envelope_from(mut state, "chr-a", sm_connected("chr-a", "Chromium A", "chromium"))
+    assert apply_envelope_from(mut state, "chr-b", sm_connected("chr-b", "Firefox B", "firefox"))
+
+    let model: Vec<SmTab> = Vec.with_capacity<SmTab>(64u64)
+    // Seed duplicate raw IDs across instances plus unique tabs/windows.
+    model.push(SmTab { browser_id: "chr-a", id: "shared-0", window_id: "w1", index: 0u64, title: "A shared 0", pinned: true, discarded: false, group_id: .Some("g1") })
+    model.push(SmTab { browser_id: "chr-b", id: "shared-0", window_id: "w1", index: 0u64, title: "B shared 0", pinned: false, discarded: false, group_id: .None })
+    for i in 1..8u64 {
+        let id = "shared-"
+        std.text.push_u64(mut id, i)
+        model.push(SmTab { browser_id: "chr-a", id: id.clone(), window_id: "w1", index: i, title: "A shared ${i}", pinned: false, discarded: false, group_id: .None })
+        let bwindow = if i % 2u64 == 0u64 { "w1" } else { "w2" }
+        let bindex = if bwindow == "w1" { i } else { i / 2u64 }
+        model.push(SmTab { browser_id: "chr-b", id, window_id: bwindow, index: bindex, title: "B shared ${i}", pinned: false, discarded: false, group_id: .None })
+    }
+    assert sm_apply_snapshot_for(mut state, "chr-a", model.view_of())
+    assert sm_apply_snapshot_for(mut state, "chr-b", model.view_of())
+    sm_assert_model(state, model.view_of())
+
+    let rng = seed
+    let next_id = 1000u64
+    let queries: [str] = ["", "shared", "A ", "B ", "is:pinned", "is:discarded", "domain:chr-a.example", "window:2", "nope"]
+    for step in 0..steps {
+        rng = sm_next(rng)
+        let op = sm_rand(rng, 16u64) % 11u64
+        let browser = if sm_rand(rng, 24u64) % 2u64 == 0u64 { "chr-a" } else { "chr-b" }
+        if op <= 1u64 && model.len() < 60u64 {
+            // Create a tab at a valid index in a random window.
+            let window = if sm_rand(rng, 28u64) % 2u64 == 0u64 { "w1" } else { "w2" }
+            let count = for tab in model {
+                if tab.browser_id == browser && tab.window_id == window { break true }
+            } else {
+                false
+            }
+            let _ = count
+            let index = sm_rand(rng, 32u64) % (model.len() + 1u64)
+            let id = "${browser}-new-"
+            std.text.push_u64(mut id, next_id)
+            next_id += 1u64
+            let entry = SmTab {
+                browser_id: browser.clone()
+                id: id.clone()
+                window_id: window.clone()
+                index
+                title: "Created ${id}"
+                pinned: sm_rand(rng, 40u64) % 5u64 == 0u64
+                discarded: false
+                group_id: .None
+            }
+            sm_model_insert(mut model, entry)
+            assert apply_envelope_from(mut state, browser, Envelope {
+                version: PROTOCOL_VERSION
+                payload: .TabCreated { tab: sm_tab(entry) }
+            })
+        } else if op == 2u64 && model.len() > 4u64 {
+            let pick = sm_rand(rng, 18u64) % model.len()
+            let target = model[pick].clone()
+            // Never remove the shared id from both sides in a way model misses.
+            assert sm_model_close(mut model, target.browser_id, target.id)
+            assert apply_envelope_from(mut state, target.browser_id, Envelope {
+                version: PROTOCOL_VERSION
+                payload: .TabClosed { tab_id: target.id.clone() }
+            })
+        } else if op == 3u64 && model.len() > 0u64 {
+            let pick = sm_rand(rng, 20u64) % model.len()
+            let target = model[pick].clone()
+            let updated = sm_tab(target)
+            let title = "Updated ${step} ${target.id}"
+            updated.title = .Some(title.clone())
+            updated.pinned = .Some(sm_rand(rng, 34u64) % 2u64 == 0u64)
+            updated.discarded = .Some(sm_rand(rng, 36u64) % 3u64 == 0u64)
+            model[pick].title = title
+            model[pick].pinned = updated.pinned == .Some(true)
+            model[pick].discarded = updated.discarded == .Some(true)
+            assert apply_envelope_from(mut state, target.browser_id, Envelope {
+                version: PROTOCOL_VERSION
+                payload: .TabUpdated { tab: updated }
+            })
+        } else if op == 4u64 && model.len() > 0u64 {
+            let pick = sm_rand(rng, 22u64) % model.len()
+            let target = model[pick].clone()
+            let window = if sm_rand(rng, 30u64) % 2u64 == 0u64 { "w1" } else { "w2" }
+            let max_index = for tab in model {
+                if tab.browser_id == target.browser_id && tab.window_id == window {
+                    break tab.index + 1u64
+                }
+            } else {
+                0u64
+            }
+            let index = sm_rand(rng, 38u64) % (max_index + 1u64)
+            assert sm_model_move(mut model, target.browser_id, target.id, window, index)
+            assert apply_envelope_from(mut state, target.browser_id, Envelope {
+                version: PROTOCOL_VERSION
+                payload: .TabMoved {
+                    tab_id: target.id.clone()
+                    window_id: window
+                    index
+                }
+            })
+        } else if op == 5u64 && model.len() > 0u64 {
+            let pick = sm_rand(rng, 20u64) % model.len()
+            let target = model[pick].clone()
+            let pinned = !target.pinned
+            model[pick].pinned = pinned
+            assert apply_envelope_from(mut state, target.browser_id, Envelope {
+                version: PROTOCOL_VERSION
+                payload: .TabPinned { tab_id: target.id.clone(), pinned }
+            })
+        } else if op == 6u64 && model.len() > 0u64 {
+            let pick = sm_rand(rng, 20u64) % model.len()
+            let target = model[pick].clone()
+            let discarded = !target.discarded
+            model[pick].discarded = discarded
+            assert apply_envelope_from(mut state, target.browser_id, Envelope {
+                version: PROTOCOL_VERSION
+                payload: .TabDiscarded { tab_id: target.id.clone(), discarded }
+            })
+        } else if op == 7u64 && model.len() > 0u64 {
+            let pick = sm_rand(rng, 20u64) % model.len()
+            let target = model[pick].clone()
+            let new_id = "${target.browser_id}-repl-"
+            std.text.push_u64(mut new_id, next_id)
+            next_id += 1u64
+            if sm_find_any(model.view_of(), new_id).is_none() {
+                model[pick].id = new_id.clone()
+                assert apply_envelope_from(mut state, target.browser_id, Envelope {
+                    version: PROTOCOL_VERSION
+                    payload: .TabReplaced { old_tab_id: target.id, new_tab_id: new_id }
+                })
+            }
+        } else if op == 8u64 {
+            // Periodic authoritative snapshot refresh for one browser.
+            assert sm_apply_snapshot_for(mut state, browser, model.view_of())
+        } else if op == 9u64 {
+            // Vary search/sort/filter and selection without violating tab state.
+            let query = queries[sm_rand(rng, 42u64) % queries.len()]
+            state.query = query.clone()
+            rebuild_visible(mut state)
+            if state.visible.len() > 0u64 {
+                let slot = sm_rand(rng, 44u64) % state.visible.len()
+                let index = state.visible[slot]
+                let _ = select_row(mut state, index)
+                let _ = toggle_mark_selected(mut state)
+                if sm_rand(rng, 46u64) % 4u64 == 0u64 {
+                    let _ = clear_marked(mut state)
+                }
+            }
+        } else {
+            let mode: SortMode = match sm_rand(rng, 48u64) % 8u64 {
+                0u64 => .Manual
+                1u64 => .NameAsc
+                2u64 => .NameDesc
+                3u64 => .Domain
+                4u64 => .Recent
+                5u64 => .Oldest
+                6u64 => .Pinned
+                _ => .Active
+            }
+            set_sort(mut state, mode)
+            state.query = queries[sm_rand(rng, 50u64) % queries.len()].clone()
+            rebuild_visible(mut state)
+        }
+        // Every operation must keep the independent model and invariants exact.
+        // Failure reporting uses the deterministic seed/step in the test name
+        // context; callers run fixed seeds below so replays are exact.
+        assert state.tabs.len() <= 64u64
+        sm_assert_model(state, model.view_of())
+        let _ = step
+    }
+}
+
+test "M17 seeded tab model seed 17 100 ops preserves identity indices and ownership" {
+    sm_run_seed(17u64, 100u64)
+}
+
+test "M17 seeded tab model seed 29 150 ops preserves identity indices and ownership" {
+    sm_run_seed(29u64, 150u64)
+}
+
+test "M17 seeded tab model seed 137 150 ops preserves identity indices and ownership" {
+    sm_run_seed(137u64, 150u64)
+}
+
+test "M17 seeded tab model seed 555 200 ops preserves identity indices and ownership" {
+    sm_run_seed(555u64, 200u64)
+}
+
+test "M17 seeded tab model seed 9001 400 ops preserves identity indices and ownership" {
+    sm_run_seed(9001u64, 400u64)
+}
+
+priv struct SmGroup {
+    browser_id: str
+    window_id: str
+    id: str
+    title: str
+    color: TabGroupColor
+    collapsed: bool
+}
+
+priv fn sm_native_group(g: SmGroup) -> NativeTabGroup {
+    NativeTabGroup {
+        id: g.id.clone()
+        browser_id: g.browser_id.clone()
+        window_id: g.window_id.clone()
+        title: .Some(g.title.clone())
+        color: .Some(g.color)
+        collapsed: .Some(g.collapsed)
+    }
+}
+
+priv fn sm_find_group(groups: [SmGroup], browser_id: str, window_id: str, id: str) -> Option<u64> {
+    for i in 0..groups.len() {
+        if groups[i].browser_id == browser_id && groups[i].window_id == window_id && groups[i].id == id {
+            return .Some(i)
+        }
+    }
+    .None
+}
+
+priv fn sm_assert_groups(state: AppState, model_tabs: [SmTab], groups: [SmGroup]) {
+    assert state.native_groups.len() == groups.len()
+    for g in groups {
+        let index = match find_native_group_index_in_window(state, g.browser_id, g.window_id, g.id) {
+            .Some(value) => value
+            .None => {
+                assert false
+                0u64
+            }
+        }
+        let actual = state.native_groups[index]
+        assert actual.browser_id == g.browser_id
+        assert actual.window_id == g.window_id
+        assert actual.id == g.id
+        assert actual.title == .Some(g.title.clone())
+        assert actual.color == .Some(g.color)
+        assert actual.collapsed == .Some(g.collapsed)
+        assert find_native_group_index(state, g.browser_id, g.id) is .Some(_)
+    }
+    for mt in model_tabs {
+        let index = match find_tab_index_for_browser(state, mt.browser_id, mt.id) {
+            .Some(value) => value
+            .None => {
+                assert false
+                0u64
+            }
+        }
+        assert state.tabs[index].group_id == mt.group_id
+    }
+    sm_assert_invariants(state)
+}
+
+priv fn sm_group_run_seed(seed: u64, steps: u64) {
+    let state = AppState.new()
+    state.now_ms = 1000u64
+    assert apply_envelope_from(mut state, "chr-a", sm_connected("chr-a", "Chromium A", "chromium"))
+    assert apply_envelope_from(mut state, "chr-b", sm_connected("chr-b", "Firefox B", "firefox"))
+    let model: Vec<SmTab> = Vec.with_capacity<SmTab>(32u64)
+    let groups: Vec<SmGroup> = Vec.with_capacity<SmGroup>(16u64)
+    for i in 0..4u64 {
+        let id = "shared-${i}"
+        model.push(SmTab {
+            browser_id: "chr-a"
+            id: id.clone()
+            window_id: if i % 2u64 == 0u64 { "w1" } else { "w2" }
+            index: i / 2u64
+            title: "A ${id}"
+            pinned: false
+            discarded: false
+            group_id: if i < 2u64 { .Some("g1") } else { .None }
+        })
+        model.push(SmTab {
+            browser_id: "chr-b"
+            id: id.clone()
+            window_id: "w1"
+            index: i
+            title: "B ${id}"
+            pinned: false
+            discarded: false
+            group_id: if i == 0u64 { .Some("g1") } else { .None }
+        })
+    }
+    groups.push(SmGroup { browser_id: "chr-a", window_id: "w1", id: "g1", title: "A Work", color: .Blue, collapsed: false })
+    groups.push(SmGroup { browser_id: "chr-a", window_id: "w2", id: "g1", title: "A Mirror", color: .Purple, collapsed: false })
+    groups.push(SmGroup { browser_id: "chr-b", window_id: "w1", id: "g1", title: "B Work", color: .Green, collapsed: true })
+    assert sm_apply_snapshot_for(mut state, "chr-a", model.view_of())
+    assert sm_apply_snapshot_for(mut state, "chr-b", model.view_of())
+    // Authoritative group snapshots establish initial metadata.
+    for browser in ["chr-a", "chr-b"] {
+        let list: Vec<NativeTabGroup> = Vec.with_capacity<NativeTabGroup>(groups.len())
+        for g in groups {
+            if g.browser_id == browser {
+                list.push(sm_native_group(g))
+            }
+        }
+        assert apply_envelope_from(mut state, browser, Envelope {
+            version: PROTOCOL_VERSION
+            payload: .TabSnapshot {
+                tabs: {
+                    let tabs: Vec<Tab> = Vec.with_capacity<Tab>(model.len())
+                    for mt in model {
+                        if mt.browser_id == browser {
+                            tabs.push(sm_tab(mt))
+                        }
+                    }
+                    tabs
+                }
+                groups: .Some(list)
+            }
+        })
+    }
+    sm_assert_groups(state, model.view_of(), groups.view_of())
+
+    let rng = seed
+    let colors: [TabGroupColor] = [.Grey, .Blue, .Red, .Yellow, .Green, .Pink, .Purple, .Cyan, .Orange]
+    let next_gid = 50u64
+    for step in 0..steps {
+        rng = sm_next(rng)
+        let op = sm_rand(rng, 14u64) % 8u64
+        let browser = if sm_rand(rng, 18u64) % 2u64 == 0u64 { "chr-a" } else { "chr-b" }
+        if op <= 1u64 && groups.len() < 20u64 {
+            let id = if sm_rand(rng, 20u64) % 3u64 == 0u64 && groups.len() > 0u64 {
+                groups[sm_rand(rng, 22u64) % groups.len()].id.clone()
+            } else {
+                let gid = "g"
+                std.text.push_u64(mut gid, next_gid)
+                next_gid += 1u64
+                gid
+            }
+            let window = if sm_rand(rng, 24u64) % 3u64 == 0u64 { "w2" } else { "w1" }
+            let title = "Group ${step}"
+            let color = colors[sm_rand(rng, 26u64) % colors.len()]
+            let collapsed = sm_rand(rng, 28u64) % 2u64 == 0u64
+            let entry = SmGroup { browser_id: browser.clone(), window_id: window.clone(), id: id.clone(), title: title.clone(), color, collapsed }
+            match sm_find_group(groups.view_of(), browser, window, id) {
+                .Some(index) => groups[index] = entry.clone(),
+                .None => groups.push(entry.clone())
+            }
+            assert apply_envelope_from(mut state, browser, Envelope {
+                version: PROTOCOL_VERSION
+                payload: .TabGroupCreated { group: sm_native_group(entry) }
+            })
+        } else if op <= 3u64 && groups.len() > 0u64 {
+            let gi = sm_rand(rng, 28u64) % groups.len()
+            let target = groups[gi].clone()
+            let title = "Updated Group ${step}"
+            let color = colors[sm_rand(rng, 30u64) % colors.len()]
+            let collapsed = !target.collapsed
+            groups[gi].title = title.clone()
+            groups[gi].color = color
+            groups[gi].collapsed = collapsed
+            assert apply_envelope_from(mut state, target.browser_id, Envelope {
+                version: PROTOCOL_VERSION
+                payload: .TabGroupUpdated { group: sm_native_group(groups[gi]) }
+            })
+        } else if op == 4u64 && groups.len() > 2u64 {
+            let gi = sm_rand(rng, 32u64) % groups.len()
+            let target = groups[gi].clone()
+            // Remove all records sharing the same browser-scoped raw id.
+            let kept: Vec<SmGroup> = Vec.with_capacity<SmGroup>(groups.len())
+            for g in groups {
+                if !(g.browser_id == target.browser_id && g.id == target.id) {
+                    kept.push(g.clone())
+                }
+            }
+            groups = kept
+            assert apply_envelope_from(mut state, target.browser_id, Envelope {
+                version: PROTOCOL_VERSION
+                payload: .TabGroupRemoved { group_id: target.id.clone() }
+            })
+        } else if op <= 6u64 && model.len() > 0u64 {
+            // Membership change update for a tab.
+            let pick = sm_rand(rng, 34u64) % model.len()
+            let target = model[pick].clone()
+            let candidate: Option<str> = match sm_rand(rng, 36u64) % 4u64 {
+                0u64 => .None
+                1u64 => .Some("g1")
+                2u64 => .Some("missing")
+                _ => .Some("membership-${step}".clone())
+            }
+            model[pick].group_id = candidate.clone()
+            let updated = sm_tab(target)
+            updated.group_id = candidate
+            assert apply_envelope_from(mut state, target.browser_id, Envelope {
+                version: PROTOCOL_VERSION
+                payload: .TabUpdated { tab: updated }
+            })
+        } else if op == 7u64 {
+            // Periodically refresh both tab and group lists from the model.
+            let list: Vec<NativeTabGroup> = Vec.with_capacity<NativeTabGroup>(groups.len())
+            for g in groups {
+                if g.browser_id == browser {
+                    list.push(sm_native_group(g))
+                }
+            }
+            let tabs: Vec<Tab> = Vec.with_capacity<Tab>(model.len())
+            for mt in model {
+                if mt.browser_id == browser {
+                    tabs.push(sm_tab(mt))
+                }
+            }
+            assert apply_envelope_from(mut state, browser, Envelope {
+                version: PROTOCOL_VERSION
+                payload: .TabSnapshot { tabs, groups: .Some(list) }
+            })
+        } else {
+            // No-op/idempotence branch: duplicate metadata update with same value.
+            if groups.len() > 0u64 {
+                let gi = sm_rand(rng, 38u64) % groups.len()
+                assert apply_envelope_from(mut state, groups[gi].browser_id, Envelope {
+                    version: PROTOCOL_VERSION
+                    payload: .TabGroupCreated { group: sm_native_group(groups[gi]) }
+                })
+            }
+        }
+        assert state.tabs.len() == model.len()
+        assert state.native_groups.len() <= 24u64
+        sm_assert_groups(state, model.view_of(), groups.view_of())
+        let _ = step
+    }
+}
+
+test "M17 seeded group model seed 41 100 ops preserves metadata membership and scoping" {
+    sm_group_run_seed(41u64, 100u64)
+}
+
+test "M17 seeded group model seed 77 150 ops preserves metadata membership and scoping" {
+    sm_group_run_seed(77u64, 150u64)
+}
+
+test "M17 seeded group model seed 313 200 ops preserves metadata membership and scoping" {
+    sm_group_run_seed(313u64, 200u64)
+}
+
+test "M17 seeded group model seed 2048 300 ops preserves metadata membership and scoping" {
+    sm_group_run_seed(2048u64, 300u64)
+}
+
+priv fn sm_settle_mock(mut state: AppState, mut t: MockTransport) -> u64 {
+    let steps = 0u64
+    while (state.pending.len() > 0u64 || state.batches.len() > 0u64
+        || state.move_sequences.len() > 0u64 || state.outbound.len() > 0u64)
+        && steps < 1000u64
+    {
+        while state.outbound.len() > 0u64 {
+            let envelope = state.outbound.remove(0u64) ?? Envelope { version: PROTOCOL_VERSION, payload: .RequestSnapshot }
+            if state.outbound_targets.len() > 0u64 {
+                let _ = state.outbound_targets.remove(0u64) ?? ""
+            }
+            let sent = t.send_from_app(move envelope)
+            if sent is .Err(_) {
+                break
+            }
+        }
+        while true {
+            match t.poll_to_app() {
+                .Some(envelope) => {
+                    let _ = apply_envelope(mut state, move envelope)
+                }
+                .None => break
+            }
+        }
+        let _ = tick_operations(mut state, state.now_ms + 1u64)
+        let _ = tick_browser_lifecycle(mut state, state.now_ms)
+        steps += 1u64
+    }
+    steps
+}
+
+test "M17 seeded mixed operation load settles pending state and preserves invariants" {
+    let t = MockTransport.new(MockOptions.standard())
+    let _ = t.connect()
+    let state = AppState.new()
+    while true {
+        match t.poll_to_app() {
+            .Some(envelope) => {
+                let _ = apply_envelope(mut state, move envelope)
+            }
+            .None => break
+        }
+    }
+    let _ = state
+    let state = state
+    sm_assert_invariants(state)
+
+    let rng = 424242u64
+    let executed = 0u64
+    for step in 0..160u64 {
+        rng = sm_next(rng)
+        if state.visible.len() == 0u64 {
+            // Try restoring a closed tab when everything was closed.
+            let _ = dispatch_restore_closed(mut state)
+            let _ = sm_settle_mock(mut state, mut t)
+            assert state.pending.len() == 0u64
+            if state.visible.len() == 0u64 {
+                continue
+            }
+        }
+        let slot = sm_rand(rng, 20u64) % state.visible.len()
+        let _ = move_selection_to_slot(mut state, slot)
+        let op = sm_rand(rng, 22u64) % 12u64
+        if op < 3u64 {
+            let _ = toggle_mark_selected(mut state)
+        } else if op == 3u64 {
+            let ids = effective_selection_ids(state)
+            if ids.len() > 0u64 {
+                let target_window = if state.window_order.len() > 1u64 {
+                    state.window_order[(sm_rand(rng, 24u64) % state.window_order.len())].clone()
+                } else {
+                    state.window_order[0u64].clone()
+                }
+                let _ = dispatch_move_tabs_existing(mut state, ids, target_window)
+            }
+        } else if op == 4u64 {
+            let ids = effective_selection_ids(state)
+            if ids.len() > 0u64 {
+                let _ = dispatch_move_tabs_new_window_for_browser(mut state, MOCK_BROWSER_ID, ids)
+            }
+        } else if op == 5u64 {
+            let _ = dispatch_restore_closed(mut state)
+        } else if op == 6u64 {
+            let _ = clear_marked(mut state)
+        } else if op == 7u64 {
+            let _ = cycle_sort(mut state)
+        } else if op == 8u64 {
+            let queries = ["", "github", "is:pinned", "is:discarded", "domain:github.com", "zzzz"]
+            state.query = queries[sm_rand(rng, 26u64) % queries.len()].clone()
+            rebuild_visible(mut state)
+        } else {
+            let ids = effective_selection_ids(state)
+            let action_ids = if ids.len() > 0u64 {
+                ids
+            } else {
+                match selected_tab_id(state) {
+                    .Some(id) => {
+                        let one: Vec<str> = Vec.with_capacity<str>(1u64)
+                        one.push(id)
+                        one
+                    }
+                    .None => Vec.with_capacity<str>(0u64)
+                }
+            }
+            if action_ids.len() > 0u64 {
+                if op == 9u64 {
+                    let _ = dispatch_pin_tabs(mut state, action_ids, Option.None)
+                } else if op == 10u64 {
+                    let _ = dispatch_discard_tabs(mut state, action_ids)
+                } else {
+                    let _ = dispatch_activate_tab(mut state, action_ids[0u64].clone(), false)
+                }
+            }
+        }
+        let settled = sm_settle_mock(mut state, mut t)
+        assert settled < 1000u64
+        assert state.pending.len() == 0u64
+        assert state.batches.len() == 0u64
+        assert state.move_sequences.len() == 0u64
+        assert state.outbound.len() == 0u64
+        assert state.outbound_targets.len() == 0u64
+        assert !(state.status_kind is .Pending)
+        sm_assert_invariants(state)
+        executed += 1u64
+        let _ = step
+    }
+    assert executed > 0u64
+}
