@@ -347,11 +347,14 @@ def main():
         })
         wait_for("remove simulated failure")
         wait_for("SEL 1")
-        # Clear selection: Escape returns flat first, then Escape clears marks.
-        send(b"\x1b")
-        wait_for("Idx")
+        # Clear selection: Escape clears independent marks while staying in
+        # Native Groups, then Escape returns to the flat list.
         send(b"\x1b")
         wait_for("Selection cleared")
+        wait_for("NATIVE GROUPS")
+        assert "SEL 1" not in screen.text()
+        send(b"\x1b")
+        wait_for("Idx")
         send(b"T")
         wait_for("NATIVE GROUPS")
 

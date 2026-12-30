@@ -304,13 +304,13 @@ test "multi-selection is stable across sort/filter, prunes closed tabs and clear
     assert find_tab_index(state, "tab-2").is_none()
     assert state.marked.len() == 1u64
     assert state.marked.contains("tab-1")
-    // Esc clears the active filter first, then the selection.
-    assert ops_press(mut state, terminal.KEY_ESCAPE) == .Redraw
-    assert state.query == ""
-    assert state.marked.len() == 1u64
+    // Esc clears independent marks first, then the active filter, then quits.
     assert ops_press(mut state, terminal.KEY_ESCAPE) == .Redraw
     assert state.marked.len() == 0u64
+    assert state.query == "anomalyco"
     assert state.status_message == "Selection cleared"
+    assert ops_press(mut state, terminal.KEY_ESCAPE) == .Redraw
+    assert state.query == ""
     assert ops_press(mut state, terminal.KEY_ESCAPE) == .Quit
 }
 
@@ -888,7 +888,8 @@ test "help overlay documents every implemented shortcut" {
     assert app.contains("Discard eligible selected tab")
     assert app.contains("Wake discarded selected tab")
     assert app.contains("Toggle multi-selection")
-    assert app.contains("Cancel interaction or clear selection")
+    assert app.contains("Cancel modal/visual/marks/filter or exit view")
+    assert app.contains("In search: act on results")
     assert app.contains("Visual range (◉); x p s m u J/K")
     assert app.contains("Toggle multi-selection mark (●)")
     assert tui.lint_layout(app.rt.view.decl, app.rt.laid).len() == 0u64

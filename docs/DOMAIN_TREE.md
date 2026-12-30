@@ -36,22 +36,23 @@ selection, visual mode and operation behavior.
   group key is the registrable domain.
 - **Pinned/discarded representation:** leaf rows retain pin and display status
   (`Active`, `Idle`, `Sleeping`, `Audible`, `Loading`) plus independent `●`
-  mark and `├`/`└` leaf connectors beneath their group (Help explains the mark/
-  cursor/fold legend). Group rows are bold headers with subtle raised
-  background when unselected, ASCII `-`/`+` expanded/collapsed markers distinct
-  from the `▸` selection cursor, and visible/total tab counts plus compact
-  metadata (`ACTIVE`, pinned count, sleeping count). Marked descendant counts
-  (`●N`) stay on the right side of the group row so hierarchy columns do not
-  shift when marking. CJK/emoji/combining browser text is measured by terminal
-  cell width for responsive layout.
+  mark, `◉` visual-range marker and `├`/`└` leaf connectors beneath their group
+  (Help explains the mark/visual/cursor/fold legend). Group rows are bold
+  headers with subtle raised background when unselected, ASCII `-`/`+`
+  expanded/collapsed markers distinct from the `▸` selection cursor, and
+  visible/total tab counts plus compact metadata (`ACTIVE`, pinned count,
+  sleeping count). Marked/visual descendant counts (`●N`, `◉M`) stay on the
+  right side of the group row so hierarchy columns do not shift when
+  marking/visual selecting. CJK/emoji/combining browser text is measured by
+  terminal cell width for responsive layout.
 
 ## Data model and cache
 
 `core/domain_tree.blood` defines the derived cache in `AppState`:
 
 - `DomainGroup`: stable browser-scoped group ID, key, label, kind, all tab
-  indices, visible tab indices, total/visible/pinned/discarded/active counts and
-  cached count/meta text.
+  indices, visible tab indices, total/visible/pinned/discarded/active counts,
+  marked/visual descendant counts and cached count/meta text.
 - `DomainTreeNode`: flattened visible row reference (`Group` or `Tab`) with
   depth, group index, tab index and cached connector `branch` bits (bit0 = last
   child) used to render `├`/`└` branch connectors without per-frame tree scans.
@@ -87,37 +88,65 @@ sort/search order.
 | `Enter` | Toggle selected domain group; activate selected tab leaf |
 | `gg` / `G` or Home / End | First / last visible tree node |
 | `PageUp` / `PageDown` | Move one tree viewport with overlap |
-| `/` | Existing search/filter editor; filters domains and tabs together |
+| `/` | Existing search/filter editor; filters domains and tabs together; `Tab` enters search result action mode (`ACTIONS`) |
 | `n` | Cycle the existing sort mode for tabs inside domains |
-| `x` | Close all tabs in selected domain group (confirmation for multiple tabs) |
-| `p` | Pin/unpin all tabs in selected domain group |
-| `s` | Discard eligible tabs in selected domain group (ineligible tabs skipped) |
-| `m` | Open existing move picker for all tabs in selected domain group |
+| `x` | Close explicit marks/visual tabs, otherwise all tabs in selected domain group (confirmation for multiple tabs) |
+| `p` | Pin/unpin explicit marks/visual tabs, otherwise all tabs in selected domain group |
+| `s` | Discard eligible explicit marks/visual tabs, otherwise all tabs in selected domain group (ineligible tabs skipped) |
+| `m` | Move explicit marks/visual tabs, otherwise all tabs in selected domain group, through the existing move picker |
 | `Space` | On a group: toggle marks for all tabs; on a leaf: toggle that tab's mark |
-| `w` | Wake discarded selected leaf tab |
-| `Esc` | Clear search filter first; otherwise return to Flat Mode |
+| `v` | Start/end visual range over visible tab leaf rows (`◉`); `Esc` cancels visual and preserves independent marks |
+| `w` | Wake one discarded tab/leaf via existing activation-wake; bulk wake of multiple targets is rejected explicitly |
+| `u` | Undo last closed tab/window through the shared restore dispatch |
+| `Esc` | Active modal/search editor → visual range → independent marks → search/filter query → return to Flat Mode |
 | `t` | Toggle between Tree Mode and Flat Mode |
 | `?` | Tree-specific help overlay |
 | `q` | Quit |
 
 Mode switching preserves Flat Mode selection, Space marks, visual selection
-state and search query. Entering Tree Mode is disabled while visual mode is
-active; exit visual mode first. Marks set from either view remain independent
-from tree node selection and survive mode switches. Tree selection is keyed by
-stable group or tab ID and survives events/filtering where possible; a hidden
-selection is restored when the filter clears.
+state and search query. Entering Tree Mode from Flat is disabled while a Flat
+visual mode is active; inside Tree Mode, `v` starts a Tree visual range over
+visible tab leaf nodes with the same stable-ID/selection lifecycle. Marks and
+visual sets are shared with Flat/Native and remain independent of the tree node
+cursor; marking a leaf and moving the cursor does not silently retarget actions
+to the newly selected node. Tree selection is keyed by stable group or tab ID
+and survives events/filtering where possible; a hidden selection is restored
+when the filter clears.
+
+Search result action mode (`Tab` while searching) uses the same Tree target
+selection (`Space`/`v`/`x p s m w` dispatch as actions rather than query text)
+and keeps the query/search active while operations complete.
 
 ## Group operations and safety
 
-Group operations collect all tabs in the selected domain group and delegate to
-the existing operation systems (`dispatch_close_tabs`, `dispatch_pin_tabs`,
-`dispatch_discard_tabs`, `open_move_overlay_for_ids` and `MoveSequence`). There
-is no separate bulk engine.
+Actions delegate to the existing operation systems (`dispatch_close_tabs`,
+`dispatch_pin_tabs`, `dispatch_discard_tabs`, `open_move_overlay_for_ids`,
+`dispatch_restore_closed` and `MoveSequence`). There is no separate bulk
+engine.
 
-- Group actions cover **all tabs in the group**, even when a filter hides some
-  leaves; the group row shows visible/total counts.
+- **Explicit selection precedence:** when any Space mark or visual range is
+  active, `x`/`p`/`s`/`m`/`w` operate on that effective stable-ID selection
+  (union of marks and visual range, composite `browser|tab` refs for ambiguous
+  duplicate raw IDs) instead of the selected domain group/leaf. When no
+  effective selection exists they retain the original selected-node/group
+  fallback behavior.
+- Group/node fallback actions cover **all tabs in the selected domain group**,
+  even when a filter hides some leaves; the group row shows visible/total counts
+  and filtered selection summary exposes hidden selected counts. Clearing a
+  filter never silently drops marks/visual selections.
 - Closing multiple tabs opens the existing confirmation overlay listing the
-  batch count.
+  batch count; confirmation cancellation preserves the selection and query.
+- Pending, capability, ownership, partial-failure and retry semantics are the
+  shared operation semantics: successful target IDs are consumed only on
+  authoritative completion, skipped/failed IDs remain selected for retry or
+  inspection, and pending events never target a different browser/raw ID.
+- Multiple-target wake is not supported in M20 Phase 1 because wake currently
+  activates the tab; pressing `w` with >1 selected target reports an explicit
+  bulk-wake warning and dispatches nothing. Single discarded tab wake keeps the
+  existing activation-wake behavior (background wake is an M20 Phase 3 probe).
+- `u` restores the last closed tab/window through the shared restore operation;
+  marks/visual selection are preserved on failure and consumed per existing
+  restore lifecycle.
 - Pin target follows existing bulk semantics (`bulk_pin_target`): pin all when
   any tab is unpinned, otherwise unpin all.
 - Discard skips active/audible/loading/already-discarded tabs and reports
@@ -138,11 +167,16 @@ is no separate bulk engine.
   operations, pending-cap skips and randomized state-transition invariants;
   `tests/unit/hierarchy_clarity_tests.blood` covers connector/fold helper
   matrices, Domain Tree branch connectors, right-side marker stability,
-  collapse/expand/filter selection restore and responsive sizes.
+  collapse/expand/filter selection restore and responsive sizes;
+  `tests/unit/m20_phase1_interaction_tests.blood` covers M20 Phase 1 Tree
+  visual ranges/marks, composite duplicate-ID action ownership, filtered/
+  collapsed scope, move/discard/wake/undo and partial-failure retention.
 - Mock/real integration: `tests/integration/tui_domain_tree_mock_pty_smoke.py`,
   `tests/integration/tui_hierarchy_clarity_pty_smoke.py` (multi-browser
   deterministic bridge PTY covering hierarchy connectors/fold markers/
-  responsive sizes alongside Native Groups/Flat/Resource) and
+  responsive sizes alongside Native Groups/Flat/Resource),
+  `tests/integration/tui_m20_phase1_interaction_pty_smoke.py` (M20 Phase 1
+  Tree visual/cross-browser duplicate-ID pin/escape priority coverage) and
   `tests/integration/tui_domain_tree_chromium_pty_smoke.py`.
 - Benchmarks: `tests/bench/domain_tree_bench_tests.blood` measure cold/warm
   construction, incremental pin update, filter rebuild, navigation, group

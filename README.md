@@ -35,7 +35,16 @@ safe asynchronous operations and minimal runtime overhead.
 - **Fuzzy search and filters:** title, URL, domain, browser/window metadata and
   status, with `is:pinned`, `is:active`, `is:discarded`/`is:sleeping`,
   `is:audible`, `is:loading`, `is:grouped`, `is:ungrouped`, `group:`, `domain:`
-  and `window:` operators.
+  and `window:` operators. Backspace edits the query and exits empty search;
+  Enter activates the highlighted result and keeps the filter; `Tab` enters
+  distinct `ACTIONS` mode so Space/`v`/`x p s m w` operate on search results
+  without activating them or editing the query; Esc returns from action mode
+  to search editing.
+- **Deterministic Escape cascade:** modals/active search editor consume Esc
+  first, then active visual range, independent Space marks, persistent
+  search/filter query, current view return, and application quit; cancelling
+  visual or a modal never clears unrelated marks, and clearing marks leaves the
+  current view/query intact.
 - **Sorting modes:** Manual, Name A-Z/Z-A, Domain, Recent (newest first),
   Oldest (oldest first), Pinned and Active with deterministic ties and missing
   values last.
@@ -57,11 +66,16 @@ safe asynchronous operations and minimal runtime overhead.
   by browser-scoped registrable domain, with `localhost`/IP/scheme/unknown
   handling, bold group headers with `├`/`└` leaf connectors and `-`/`+`
   expanded/collapsed markers distinct from the `▸` cursor, hierarchy
-  navigation, search/filter-aware counts and collapsed-parent descendant
-  counts right-aligned without shifting labels, domain marks and safe group
-  close/pin/unpin/discard/move using the existing operation batch/confirmation
-  system. Flat Mode remains the default and keeps its own selection/marks
-  across mode switches. See [docs/DOMAIN_TREE.md](docs/DOMAIN_TREE.md).
+  navigation, search/filter-aware counts and collapsed-parent mark/visual
+  descendant counts right-aligned without shifting labels, Space marks,
+  visual ranges (`v`) over visible tab leaves, and safe close/pin/unpin/
+  discard/move/wake/undo operations driven by explicit marks/visual selection
+  (or selected group/leaf when none) through the existing operation
+  batch/confirmation system. Composite browser identities prevent duplicate
+  raw IDs from crossing browsers; bulk wake is rejected explicitly where the
+  current wake command is activation-based. Flat Mode remains the default and
+  keeps its own selection/marks across mode switches. See
+  [docs/DOMAIN_TREE.md](docs/DOMAIN_TREE.md).
 - **Native Groups Mode (`T`):** a separate view for browser-native tab groups
   derived from authoritative group metadata/membership, with a clearly
   indented Browser → Window → Native group → member tabs hierarchy (cached
@@ -209,24 +223,25 @@ all supported widths; `b` is listed in applicable footers and Help.
 | `j`/`k` or arrows | Move selection down/up; in visual mode extend/shrink range |
 | `gg` / `G` | Jump to first/last visible result (Home/End also work) |
 | `PageUp` / `PageDown` | Move one list viewport with overlap; extends visual range |
-| `/` | Search/filter with live syntax hints; Enter opens/activates the highlighted result and keeps the filter; Esc clears and restores cursor |
+| `/` | Search/filter with live syntax hints; Backspace edits and exits empty search; Enter opens/activates the highlighted result and keeps the filter; Esc clears and restores cursor |
+| `Tab` | In active Search: enter `ACTIONS` result mode (`Space`/`v`/`x p s m w` act on results without activation or query edits); `Tab`/Esc returns to search editing; Enter still opens the selected result |
 | `Enter` | Activate selected tab and focus its browser window |
 | `x` | Close selected tab(s); confirms multi-selection close |
 | `p` | Pin/unpin selected tab(s) |
 | `s` | Discard/sleep eligible selected tab(s) |
-| `w` | Wake discarded selected tab |
+| `w` | Wake one discarded tab (bulk wake rejected explicitly in M20 Phase 1) |
 | `m` | Open move-window picker (existing window or New Window; `j`/`k`/`gg`/`G`/Home/End/PageUp/PageDown navigate, Enter confirms, Esc cancels) |
 | `J`/`K` | Move tab/selection down/up in browser order |
 | `Space` | Toggle independent multi-selection mark |
-| `v` | Toggle visual selection mode; direct `x p s m u J/K` act on range |
+| `v` | Toggle visual selection mode; direct `x p s m w u J/K` act on range |
 | `n` | Cycle sort mode (manual/name/domain/recent ↓/oldest ↑/pinned/active) |
 | `b` | Cycle browser-instance filter (all / each connected/known instance; also in Tree/Resource views) |
 | `u` | Undo last closed tab/window (Chromium `sessions.restore`) |
 | `r` | Toggle resource monitor dashboard (`m`/`c`/`t` sort processes; `b` cycles browser-instance filter) |
-| `t` | Toggle Domain Tree Mode (tree: `j/k` move, `h/l` collapse/expand or parent/child, `Enter` toggle/open, `gg/G` first/last, `x/p/s/m` group actions, `Space` mark group/leaf, `w` wake leaf, `n` sort, `Esc` clear search or return to flat) |
-| `T` | Toggle Native Groups Mode (native: `j/k` move, `h/l` TUI-only fold, `Enter`, `c` create, `a` add selected tabs, `d` ungroup selected tabs, `R` rename, `C` color, `z` native browser collapse/expand, `X` remove group/ungroup all keeping tabs open, `Space` mark, `v` visual, `x/p/s/m/w` active-selection actions, `n/b` sort/browser filter, `Esc/T` back; capability-gated) |
+| `t` | Toggle Domain Tree Mode (tree: `j/k` move, `h/l` collapse/expand or parent/child, `Enter` toggle/open, `gg/G` first/last, `Space` mark leaf/domain, `v` visual range over tab leaves, `x/p/s/m` act on marks/visual (or selected group/leaf), `w` wake one leaf, `u` undo restore, `n` sort, `Esc` cancel visual/marks/filter then return to flat) |
+| `T` | Toggle Native Groups Mode (native: `j/k` move, `h/l` TUI-only fold, `Enter`, `c` create, `a` add selected tabs, `d` ungroup selected tabs, `R` rename, `C` color, `z` native browser collapse/expand, `X` remove group/ungroup all keeping tabs open, `Space` mark, `v` visual, `x/p/s/m/w` active-selection actions, `n/b` sort/browser filter, `Esc` cancel visual/marks/filter or return flat; capability-gated) |
 | `?` | Toggle mode-specific help overlay (`j/k`/`PgUp`/`PgDn`/Home/End scroll, `?`/`Esc` close) |
-| `Esc` | Cancel overlay/visual/search or clear selection; quit when nothing to cancel |
+| `Esc` | Modal/active search editor → visual range → marks → persistent query → view/mode → quit; cancels only the top interaction and preserves unrelated state |
 | `q` / `Ctrl-C` | Quit cleanly and restore terminal |
 
 ### Configuration / environment

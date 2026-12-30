@@ -216,6 +216,11 @@ test "domain tree navigation expand collapse and mode switches preserve flat sta
     assert dt_press(mut state, terminal.KEY_ESCAPE) == .Redraw
     assert state.query == ""
     assert state.view_mode is .DomainTree
+    // Escape now clears independent marks before leaving the current view.
+    assert state.marked == ["e1"]
+    assert dt_press(mut state, terminal.KEY_ESCAPE) == .Redraw
+    assert state.marked.len() == 0u64
+    assert state.view_mode is .DomainTree
     assert dt_press(mut state, terminal.KEY_ESCAPE) == .Redraw
     assert state.view_mode is .Flat
 }

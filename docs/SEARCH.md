@@ -8,11 +8,14 @@ not involved in search or visual sorting.
 ## Search fields and matching
 
 Press `/` to enter search mode (or edit an active filter). Typing filters
-immediately; Backspace edits the query; Up/Down (and `j`/`k` when not typing)
-navigate results. Enter activates the highlighted result and keeps the active
-filter; Esc clears the query and restores the full list while preserving the
-selected tab ID. Selection is always associated with stable tab IDs, never row
-indices.
+immediately; Up/Down (and `j`/`k` when not typing) navigate results. Backspace
+deletes one query character; Backspace on an empty active search editor exits
+search and restores the previous interaction/cursor state without closing
+modals or clearing a persistent browser filter. Enter activates the highlighted
+result and keeps the active filter; Esc clears the active search/query and
+restores the full list while preserving the selected tab ID and independent
+marks. `Tab` enters the distinct **search result action mode** described below.
+Selection is always associated with stable tab IDs, never row indices.
 
 Plain terms fuzzy-match case-insensitively across:
 
@@ -97,6 +100,39 @@ Unknown `is:` values and missing `domain:`/`window:`/`group:` values produce an 
 `Invalid filter: ...` state with zero results instead of crashing or silently
 ignoring the filter. Tokens that do not start with a supported operator are
 plain fuzzy text (including URLs and punctuation such as `c++` or `std::vec`).
+
+## Search result action mode
+
+While Search is active, `Tab` moves focus from the query editor to the result
+list without leaving Search or activating a tab. The active row changes from
+`SEARCH` to `ACTIONS` and the footer advertises `Enter open · Tab edit · Esc
+edit · j/k select · Space mark · v visual · x p s m act`. The query stays
+visible and live as operations complete; operation keys never append
+characters to the query.
+
+- Navigation/selection: `j`/`k`, arrows, `gg`/`G`, Home/End, PageUp/PageDown,
+  `Space` independent marks and `v` visual range all use the existing stable-ID
+  selection machinery. Actions operate on effective marks/visual selection, or
+  the selected result when none is selected.
+- Actions: `x` close (bulk confirmation), `p` pin/unpin, `s` discard/sleep
+  eligible tabs, `m` move overlay, `w` wake one discarded tab, `u` restore
+  closed tab/window in Flat, and `n`/`b` sort/browser-filter remain available;
+  Domain Tree/Native Groups also retain their normal target fallback and group
+  actions. Existing capability, ownership, pending, partial-failure, retry and
+  selection-consumption rules are unchanged. Non-activation actions never send
+  `.ActivateTab`; active/already-discarded discard guards still reject with
+  explicit status rather than bypassing safety.
+- Enter always keeps its documented meaning: open/activate the selected result
+  and retain the filter. Tab or Esc in action mode returns to ordinary Search
+  editing with the query/marks preserved; if a visual range is active, Esc
+  cancels the visual range first (current Escape priority). Esc in ordinary
+  Search editing clears the query/exits Search. Nested modals (Help, Move,
+  close confirmation, Native group overlays) consume their own keys first and
+  return to action mode when dismissed.
+- Discoverability lives in Help (`Tab` row in Flat/Tree/Native Help), the
+  `ACTIONS` row, the action footer and prompts. Bulk wake of multiple selected
+  tabs is rejected explicitly in this phase because existing wake semantics
+  still activate the tab (background wake remains an M20 Phase 3 investigation).
 
 ## Sorting modes
 
@@ -265,19 +301,26 @@ defaults were added without maintainer approval.
   per render.
 - When the selected tab is filtered out, selection moves to the top-ranked
   result rather than an arbitrary stale slot, while remembering the pre-filter
-  tab ID. Clearing the query (Esc or editing back to empty) restores that tab
-  as the cursor target if it still exists. Explicit result movement, activation
-  or clicking commits the chosen result; replacement/closure remaps or clears
-  the remembered ID safely.
+  tab ID. Clearing the query (Esc, Backspace-empty editor exit or editing back
+  to empty) restores that tab as the cursor target if it still exists and no
+  persistent browser filter remains. Explicit result movement, activation or
+  clicking commits the chosen result; replacement/closure remaps or clears the
+  remembered ID safely.
 - When the selected tab disappears (for example closed during search), the
   selection moves to the neighboring result at the same slot. Sorting while
   filtered keeps the selected tab ID stable and never changes browser order.
-- `Esc` clears an active filter first, then multi-selection, and quits only
-  when there is nothing left to cancel. Overlays (help, move picker, bulk close
-  confirmation, search editing) consume their own keys before normal tab
-  actions; the move picker supports `j`/`k`, arrows, `gg`/`G`,
-  Home/End and picker-viewport PageUp/PageDown without touching the list cursor
-  or selection.
+- `Esc` follows the deterministic priority: modal/dialog or active search
+  editor → active visual range → independent Space marks → persistent
+  search/filter query → return from current view/mode → application quit.
+  Cancelling visual preserves marks; clearing marks leaves the current view and
+  persistent query/filter intact; clearing the query never clears the browser
+  filter. In Flat this means visual → marks → query → quit; in Domain Tree and
+  Native Groups it clears visual → marks → query while staying in the view,
+  then leaves for Flat and only then quits. Overlays (help, move picker, bulk
+  close confirmation, Native group overlays, action mode) consume their own
+  keys before normal tab actions and never clear unrelated selection; the move
+  picker supports `j`/`k`, arrows, `gg`/`G`, Home/End and picker-viewport
+  PageUp/PageDown without touching the list cursor or selection.
 - The summary shows `TABS N of M tabs`, the active `SORT` mode, window count,
   selection count, source, and link state.
 - Rows show cursor (`▸`), marker, pinned `★`, index, title, domain (wide),
@@ -302,6 +345,10 @@ defaults were added without maintainer approval.
   filter. If an anchor or selected tab disappears externally, remaining IDs
   stay selected and the anchor moves to the cursor or first surviving selected
   tab; if every selected ID disappears, visual mode exits with a warning.
+  Domain Tree implements the same stable-ID visual range over visible tab leaf
+  rows (including collapsed-parent `◉N` counts and shared x/p/s/m action
+  dispatch), while group actions cover all group tabs only when no explicit
+  marks/visual selection exists; see `docs/DOMAIN_TREE.md`.
 - Visual actions work directly on the selected range: `x` close (confirmation
   for multiple tabs), `p` pin/unpin, `s` discard eligible tabs, `m` move,
   `u` undo, and `J`/`K` reorder. Space marks and visual range combine into one

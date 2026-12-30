@@ -312,6 +312,22 @@ priv fn draw_search(mut v: tui.View<Msg>, state: AppState) {
     let th = v.theme()
     let width = v.width()
     if state.searching {
+        if state.search_action_mode {
+            v.row_keyed("search_actions", width: .Fill, height: .fixed(1), background: th.selected, padding: .x(1), gap: 1) { mut v =>
+                v.text("ACTIONS", foreground: th.accent.foreground, bold: true)
+                v.rich(width: .Fill) { mut v =>
+                    v.span(safe_text(state.query), tui.Style { foreground: th.text.foreground, bold: true })
+                }
+                if width >= 84u16 {
+                    v.text("Space mark · v visual · x p s m w act · Tab/Esc edit", foreground: th.quiet.foreground, dim: true)
+                } else if width >= 52u16 {
+                    v.text("Space mark · action keys · Tab/Esc edit", foreground: th.quiet.foreground, dim: true)
+                } else if width >= 28u16 {
+                    v.text("Tab/Esc edit", foreground: th.quiet.foreground, dim: true)
+                }
+            }
+            return
+        }
         v.row_keyed("search_active", width: .Fill, height: .fixed(1), background: th.selected, padding: .x(1), gap: 1) { mut v =>
             v.text("SEARCH", foreground: th.accent.foreground, bold: true)
             v.rich(width: .Fill) { mut v =>
@@ -886,7 +902,10 @@ priv fn draw_footer(mut v: tui.View<Msg>, state: AppState) {
     let width = v.width()
     v.row_keyed("shortcuts", width: .Fill, height: .fixed(1), background: th.sunken, padding: .x(1), gap: 1, clip: true) { mut v =>
         let cursor = footer_cursor(width)
-        let fallback = if state.searching {
+        let fallback = if state.searching && state.search_action_mode {
+            let _ = draw_footer_hints_fit(mut v, search_action_footer_hints(), mut cursor, th)
+            "Tab edit"
+        } else if state.searching {
             let _ = draw_footer_hints_fit(mut v, search_footer_hints(), mut cursor, th)
             "Esc clear"
         } else if state.help_visible {
@@ -921,6 +940,14 @@ priv fn draw_footer(mut v: tui.View<Msg>, state: AppState) {
         } else if state.resource_view {
             let _ = draw_footer_hints_fit(mut v, resource_footer_hints(), mut cursor, th)
             "? help"
+        } else if state.view_mode is .DomainTree && state.visual_active {
+            if width >= 40u16 {
+                if footer_place_text(mut cursor, "VISUAL") {
+                    v.text("VISUAL", foreground: th.danger.foreground, bold: true)
+                }
+            }
+            let _ = draw_footer_hints_fit(mut v, tree_visual_footer_hints(), mut cursor, th)
+            "Esc cancel"
         } else if state.view_mode is .DomainTree {
             if state.query.len() > 0u64 {
                 let _ = draw_footer_hints_fit(mut v, tree_footer_hints_filtered(), mut cursor, th)

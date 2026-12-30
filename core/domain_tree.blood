@@ -15,6 +15,7 @@ pub struct DomainGroup {
     pub discarded_tabs: u64
     pub active_tabs: u64
     pub marked_tabs: u64
+    pub visual_tabs: u64
     pub counts_text: str
     pub meta_text: str
 }
@@ -339,6 +340,7 @@ pub fn refresh_domain_tree_mark_counts(mut state: AppState) {
     }
     for group in mut state.domain_tree.groups {
         group.marked_tabs = 0u64
+        group.visual_tabs = 0u64
     }
     for id in state.marked {
         match find_tab_index(state, id) {
@@ -349,6 +351,19 @@ pub fn refresh_domain_tree_mark_counts(mut state: AppState) {
                 }
             }
             .None => ()
+        }
+    }
+    if state.visual_active {
+        for id in state.visual_selected {
+            match find_tab_index(state, id) {
+                .Some(index) => if index < state.domain_tree.tab_groups.len() {
+                    let gi = state.domain_tree.tab_groups[index]
+                    if gi < state.domain_tree.groups.len() {
+                        state.domain_tree.groups[gi].visual_tabs += 1u64
+                    }
+                }
+                .None => ()
+            }
         }
     }
 }
@@ -386,6 +401,7 @@ pub fn rebuild_domain_tree(mut state: AppState) {
                     discarded_tabs: 0u64
                     active_tabs: 0u64
                     marked_tabs: 0u64
+                    visual_tabs: 0u64
                     counts_text: ""
                     meta_text: ""
                 })
@@ -622,10 +638,6 @@ priv fn selected_group_index(state: AppState) -> Option<u64> {
     }
 }
 
-pub fn domain_tree_selected_group_index(state: AppState) -> Option<u64> {
-    selected_group_index(state)
-}
-
 pub fn domain_tree_selected_tab_id(state: AppState) -> Option<str> {
     if state.domain_tree.nodes.len() == 0u64 || state.domain_tree.selected_node >= state.domain_tree.nodes.len() {
         return .None
@@ -691,6 +703,9 @@ pub fn domain_tree_move_to_node(mut state: AppState, node_index: u64) -> bool {
         return false
     }
     set_tree_selection(mut state, target, true)
+    if state.visual_active {
+        domain_tree_visual_cursor_moved(mut state)
+    }
     true
 }
 
@@ -715,6 +730,9 @@ pub fn domain_tree_move(mut state: AppState, delta: i64) -> bool {
         return false
     }
     set_tree_selection(mut state, target, true)
+    if state.visual_active {
+        domain_tree_visual_cursor_moved(mut state)
+    }
     true
 }
 
@@ -869,6 +887,9 @@ pub fn domain_tree_collapse_or_parent(mut state: AppState) -> bool {
     match group_node_at(state, group_index) {
         .Some(group_node_index) => {
             set_tree_selection(mut state, group_node_index, true)
+            if state.visual_active {
+                domain_tree_visual_cursor_moved(mut state)
+            }
             return true
         }
         .None => false
@@ -895,6 +916,9 @@ pub fn domain_tree_expand_or_child(mut state: AppState) -> bool {
     }
     if node_index + 1u64 < state.domain_tree.nodes.len() && state.domain_tree.nodes[node_index + 1u64].kind is .Tab {
         set_tree_selection(mut state, node_index + 1u64, true)
+        if state.visual_active {
+            domain_tree_visual_cursor_moved(mut state)
+        }
         return true
     }
     false
@@ -971,6 +995,75 @@ pub fn domain_tree_toggle_mark(mut state: AppState) -> bool {
     true
 }
 
+pub fn domain_tree_start_visual(mut state: AppState) -> bool {
+    if state.visual_active {
+        return start_or_exit_visual(mut state)
+    }
+    if state.domain_tree.nodes.len() == 0u64 || state.domain_tree.selected_node >= state.domain_tree.nodes.len() {
+        set_status(mut state, .Error, "Select a tab to start visual selection")
+        return false
+    }
+    let node = state.domain_tree.nodes[state.domain_tree.selected_node]
+    if !(node.kind is .Tab) || node.tab_index >= state.tabs.len() {
+        set_status(mut state, .Error, "Select a tab to start visual selection")
+        return false
+    }
+    let tab_id = tab_selection_ref(state, node.tab_index)
+    state.visual_active = true
+    state.visual_anchor_id = tab_id.clone()
+    state.visual_selected = Vec.with_capacity<str>(8u64)
+    state.visual_selected.push(tab_id)
+    state.visual_session += 1u64
+    set_status(mut state, .Info, "VISUAL · 1 selected · j/k extend · v keep · Esc cancel")
+    refresh_selection_visibility_counts(mut state)
+    true
+}
+
+pub fn domain_tree_visual_cursor_moved(mut state: AppState) {
+    if !state.visual_active {
+        return
+    }
+    let nodes_len = state.domain_tree.nodes.len()
+    if nodes_len == 0u64 {
+        state.visual_selected.clear()
+        return
+    }
+    let anchor_key = "t:"
+    anchor_key.push(state.visual_anchor_id)
+    let anchor_node = match find_node_index_by_key(
+        state,
+        state.domain_tree.nodes,
+        state.domain_tree.groups,
+        anchor_key,
+    ) {
+        .Some(idx) => idx
+        .None => {
+            let current = std.num.min<u64>(state.domain_tree.selected_node, nodes_len - 1u64)
+            let current_node = state.domain_tree.nodes[current]
+            if current_node.kind is .Tab && current_node.tab_index < state.tabs.len() {
+                state.visual_anchor_id = tab_selection_ref(state, current_node.tab_index)
+                current
+            } else {
+                return
+            }
+        }
+    }
+    let current = std.num.min<u64>(state.domain_tree.selected_node, nodes_len - 1u64)
+    let lo = std.num.min<u64>(anchor_node, current)
+    let hi = std.num.max<u64>(anchor_node, current)
+    state.visual_selected.clear()
+    for idx in lo..=hi {
+        let node = state.domain_tree.nodes[idx]
+        if node.kind is .Tab && node.tab_index < state.tabs.len() {
+            state.visual_selected.push(tab_selection_ref(state, node.tab_index))
+        }
+    }
+    let count = effective_selection_count(state)
+    let msg = "VISUAL · ${count} selected · j/k extend · v keep · Esc cancel"
+    set_status(mut state, .Info, msg)
+    refresh_selection_visibility_counts(mut state)
+}
+
 pub fn set_view_mode(mut state: AppState, mode: ViewMode) -> bool {
     if state.view_mode == mode {
         return false
@@ -1019,6 +1112,17 @@ pub fn domain_tree_action_ids(state: AppState) -> Vec<str> {
         ids.push(tab_selection_ref(state, node.tab_index))
     }
     ids
+}
+
+/// Effective action targets for Domain Tree with parity to Flat/Native:
+/// explicit Space marks/visual range take precedence; otherwise the selected
+/// domain group or leaf supplies the target IDs.
+pub fn domain_tree_action_selection_ids(state: AppState) -> Vec<str> {
+    let selected = effective_selection_ids(state)
+    if selected.len() > 0u64 {
+        return selected
+    }
+    domain_tree_action_ids(state)
 }
 
 pub fn domain_tree_selected_is_group(state: AppState) -> bool {

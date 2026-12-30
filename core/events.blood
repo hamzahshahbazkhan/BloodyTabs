@@ -404,6 +404,7 @@ priv fn clear_tabs(mut state: AppState) {
     state.focused_window = .None
     state.search_error = ""
     state.search_hits = Vec.with_capacity<SearchHit>(16u64)
+    state.search_action_mode = false
     state.marked = Vec.with_capacity<str>(8u64)
     state.filter_return_id = ""
     state.g_prefix = false

@@ -274,9 +274,12 @@ def main():
         clients = [a, b]
         assert a.hello["payload"]["type"] == "client_hello"
         assert b.hello["payload"]["type"] == "client_hello"
+        # Register A and its snapshot before B so browser/window order and the
+        # "last visible tab is in B" mark scenario are deterministic.
         a.send(connected("chr-a", "Chromium Alpha Profile", "chromium"))
-        b.send(connected("ffx-b", "Firefox Bravo Profile", "firefox"))
         a.send(a_snapshot())
+        wait_for("Alpha Shared One")
+        b.send(connected("ffx-b", "Firefox Bravo Profile", "firefox"))
         b.send(b_snapshot())
         wait_for("2/2 connected")
         wait_for("5 tabs")

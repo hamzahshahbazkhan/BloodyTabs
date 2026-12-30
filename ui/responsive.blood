@@ -219,7 +219,9 @@ pub fn selection_marker_text(marked: u64, visual: u64, cell_w: u64) -> str {
 }
 
 pub fn tree_marker_cell_width(width: u16) -> u64 {
-    if width >= 40u16 {
+    if width >= 70u16 {
+        7u64
+    } else if width >= 40u16 {
         4u64
     } else if width >= 28u16 {
         3u64

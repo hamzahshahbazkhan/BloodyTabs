@@ -148,6 +148,7 @@ pub struct AppState {
     pub g_prefix: bool,
     pub sort: SortMode,
     pub searching: bool,
+    pub search_action_mode: bool,
     pub query: str,
     pub help_visible: bool,
     pub help_scroll: u64,
@@ -254,6 +255,7 @@ pub fn AppState.new() -> AppState {
         g_prefix: false
         sort: .Manual
         searching: false
+        search_action_mode: false
         query: ""
         help_visible: false
         help_scroll: 0u64
@@ -2214,6 +2216,7 @@ pub fn cycle_sort(mut state: AppState) {
 
 pub fn enter_search(mut state: AppState) {
     state.searching = true
+    state.search_action_mode = false
     if state.input.text() != state.query {
         state.input.set_text(state.query.clone())
     }
@@ -2223,6 +2226,7 @@ pub fn clear_search(mut state: AppState) {
     state.input.clear()
     state.query = ""
     state.searching = false
+    state.search_action_mode = false
     rebuild_visible(mut state)
 }
 

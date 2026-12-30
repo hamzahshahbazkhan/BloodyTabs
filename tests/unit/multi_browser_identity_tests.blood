@@ -574,7 +574,9 @@ test "multi browser filter keeps marks selection visual views and footers intact
     assert filtered.contains("b filter")
     assert tui.lint_layout(filtered.rt.view.decl, filtered.rt.laid).len() == 0u64
     let _ = mbi_press(mut state, terminal.KEY_ESCAPE)
-    assert state.query == ""
+    // Marks have priority over the persistent query in the Escape cascade.
+    assert state.marked.len() == 0u64
+    assert state.query == "Alpha"
     assert mbi_press(mut state, 'b') == .Redraw
     assert state.browser_filter_id == "chr-a"
     let a_index = find_tab_index_scoped(state, "chr-a", "shared") ?? 99u64

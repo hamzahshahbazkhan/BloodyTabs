@@ -1,0 +1,980 @@
+namespace bloodytabs
+
+priv fn m20_press(mut state: AppState, code: u32) -> tui.Action {
+    handle_key(mut state, terminal.Event.Key { code, mods: 0u8, kind: terminal.KEY_PRESS })
+}
+
+priv fn m20_press_shift(mut state: AppState, code: u32) -> tui.Action {
+    handle_key(mut state, terminal.Event.Key { code, mods: terminal.MOD_SHIFT, kind: terminal.KEY_PRESS })
+}
+
+priv fn m20_type(mut state: AppState, text: str) {
+    let bytes: [u8] = text
+    for b in bytes {
+        let _ = m20_press(mut state, b.to_u32())
+    }
+}
+
+priv fn m20_state_from(options: MockOptions) -> AppState {
+    let t = MockTransport.new(options)
+    let _ = t.connect()
+    let state = AppState.new()
+    while true {
+        match t.poll_to_app() {
+            .Some(envelope) => { let _ = apply_envelope(mut state, move envelope) }
+            .None => break
+        }
+    }
+    state
+}
+
+priv fn m20_flush(mut state: AppState, mut t: MockTransport) {
+    while state.outbound.len() > 0u64 {
+        let envelope = state.outbound.remove(0u64) ?? Envelope {
+            version: PROTOCOL_VERSION
+            payload: .RequestSnapshot
+        }
+        let _ = t.send_from_app(move envelope)
+    }
+}
+
+priv fn m20_pump(mut state: AppState, mut t: MockTransport) {
+    while true {
+        match t.poll_to_app() {
+            .Some(envelope) => { let _ = apply_envelope(mut state, move envelope) }
+            .None => break
+        }
+    }
+}
+
+priv fn m20_run_until_idle(mut state: AppState, mut t: MockTransport) -> u64 {
+    let steps = 0u64
+    while (state.pending.len() > 0u64 || state.move_sequences.len() > 0u64 || state.outbound.len() > 0u64 || state.batches.len() > 0u64) && steps < 500u64 {
+        m20_flush(mut state, mut t)
+        m20_pump(mut state, mut t)
+        steps += 1u64
+    }
+    assert steps < 500u64
+    steps
+}
+
+priv fn m20_tab(
+    id: str,
+    browser_id: str,
+    window_id: str,
+    index: u64,
+    title: str,
+    domain: str,
+    active: bool,
+    discarded: bool,
+) -> Tab {
+    Tab {
+        id: id.clone()
+        browser_id: browser_id.clone()
+        window_id: window_id.clone()
+        index: .Some(index)
+        title: .Some(title.clone())
+        url: .Some("https://${domain}/${id}")
+        domain: .Some(domain.clone())
+        active: .Some(active)
+        pinned: .Some(false)
+        discarded: .Some(discarded)
+        audible: .Some(false)
+        loading: .Some(false)
+        last_accessed_ms: .Some(1_700_000_000_000u64 + index)
+    }
+}
+
+priv fn m20_connected(browser_id: str, name: str, family: str) -> Envelope {
+    Envelope {
+        version: PROTOCOL_VERSION
+        payload: .BrowserConnected {
+            browser_id: browser_id.clone()
+            browser_name: name.clone()
+            adapter_name: "m20-test-adapter"
+            browser_family: .Some(family.clone())
+            capabilities: Capabilities.full()
+        }
+    }
+}
+
+priv fn m20_snapshot(move tabs: Vec<Tab>) -> Envelope {
+    Envelope { version: PROTOCOL_VERSION, payload: .TabSnapshot { tabs } }
+}
+
+priv fn m20_multi_state() -> AppState {
+    let state = AppState.new()
+    assert apply_envelope_from(mut state, "chr-a", m20_connected("chr-a", "Chromium Alpha", "chromium"))
+    assert apply_envelope_from(mut state, "chr-b", m20_connected("chr-b", "Firefox Bravo", "firefox"))
+    let a_tabs: Vec<Tab> = Vec.with_capacity<Tab>(4u64)
+    a_tabs.push(m20_tab("dup", "chr-a", "w1", 0u64, "Alpha Shared One", "alpha.test", true, false))
+    a_tabs.push(m20_tab("a2", "chr-a", "w1", 1u64, "Alpha Second", "alpha.test", false, false))
+    a_tabs.push(m20_tab("a3", "chr-a", "w1", 2u64, "Alpha Sleeping", "alpha.test", false, true))
+    a_tabs.push(m20_tab("a4", "chr-a", "w2", 0u64, "Beta Inactive", "beta.test", false, false))
+    assert apply_envelope_from(mut state, "chr-a", m20_snapshot(move a_tabs))
+    let b_tabs: Vec<Tab> = Vec.with_capacity<Tab>(2u64)
+    b_tabs.push(m20_tab("dup", "chr-b", "w1", 0u64, "Bravo Shared One", "alpha.test", true, false))
+    b_tabs.push(m20_tab("b2", "chr-b", "w1", 1u64, "Bravo Beta", "beta.test", false, false))
+    assert apply_envelope_from(mut state, "chr-b", m20_snapshot(move b_tabs))
+    state
+}
+
+priv fn m20_three_state() -> AppState {
+    let state = AppState.new()
+    assert apply_envelope(mut state, m20_connected("b1", "Test Browser", "chromium"))
+    let tabs: Vec<Tab> = Vec.with_capacity<Tab>(3u64)
+    tabs.push(m20_tab("t1", "b1", "w1", 0u64, "Alpha One", "alpha.test", true, false))
+    tabs.push(m20_tab("t2", "b1", "w1", 1u64, "Alpha Two", "alpha.test", false, false))
+    tabs.push(m20_tab("t3", "b1", "w1", 2u64, "Beta Three", "beta.test", false, false))
+    assert apply_envelope(mut state, m20_snapshot(move tabs))
+    state
+}
+
+priv fn m20_tree_leaf_node(state: AppState, tab_ref: str) -> u64 {
+    for i in 0..state.domain_tree.nodes.len() {
+        let node = state.domain_tree.nodes[i]
+        if node.kind is .Tab && node.tab_index < state.tabs.len()
+            && tab_selection_ref(state, node.tab_index) == tab_ref {
+            return i
+        }
+    }
+    9999u64
+}
+
+priv fn m20_tree_group_node(state: AppState, browser_id: str, label: str) -> u64 {
+    for i in 0..state.domain_tree.nodes.len() {
+        let node = state.domain_tree.nodes[i]
+        if node.kind is .Group && node.group_index < state.domain_tree.groups.len() {
+            let group = state.domain_tree.groups[node.group_index]
+            if group.browser_id == browser_id && group.label == label {
+                return i
+            }
+        }
+    }
+    9999u64
+}
+
+priv fn m20_tree_select_leaf(mut state: AppState, tab_ref: str) {
+    assert set_view_mode(mut state, .DomainTree)
+    ensure_domain_tree(mut state)
+    let node = m20_tree_leaf_node(state, tab_ref)
+    assert node < state.domain_tree.nodes.len()
+    assert domain_tree_move_to_node(mut state, node)
+}
+
+priv fn m20_selected_group_index(state: AppState) -> u64 {
+    if state.domain_tree.nodes.len() == 0u64 || state.domain_tree.selected_node >= state.domain_tree.nodes.len() {
+        return 9999u64
+    }
+    let node = state.domain_tree.nodes[state.domain_tree.selected_node]
+    if node.kind is .Group {
+        return node.group_index
+    }
+    9999u64
+}
+
+priv fn m20_tree_select_group(mut state: AppState, browser_id: str, label: str) {
+    assert set_view_mode(mut state, .DomainTree)
+    ensure_domain_tree(mut state)
+    let node = m20_tree_group_node(state, browser_id, label)
+    assert node < state.domain_tree.nodes.len()
+    assert domain_tree_move_to_node(mut state, node)
+}
+
+priv fn m20_pending_count(state: AppState, kind: OperationKind) -> u64 {
+    let count = 0u64
+    for op in state.pending {
+        if op.kind == kind {
+            count += 1u64
+        }
+    }
+    count
+}
+
+priv fn m20_has_outbound_activation(state: AppState) -> bool {
+    for envelope in state.outbound {
+        if envelope.payload is .ActivateTab { return true }
+    }
+    false
+}
+
+test "M20 search Backspace deletes characters, exits empty search, restores cursor and ignores modals" {
+    let t = MockTransport.new_default()
+    let _ = t.connect()
+    let state = AppState.new()
+    m20_pump(mut state, mut t)
+    assert select_row(mut state, 2u64)
+    assert state.selected_id == "tab-3"
+    assert m20_press(mut state, '/') == .Redraw
+    assert state.searching && !state.search_action_mode
+    m20_type(mut state, "githubx")
+    assert state.query == "githubx"
+    assert state.visible.len() == 0u64
+    assert m20_press(mut state, terminal.KEY_BACKSPACE) == .Redraw
+    assert state.query == "github"
+    assert state.visible.len() == 1u64
+    // Six more Backspaces empty the query without exiting search.
+    for _ in 0..6u64 {
+        assert m20_press(mut state, terminal.KEY_BACKSPACE) == .Redraw
+    }
+    assert state.query == ""
+    assert state.searching
+    assert state.visible.len() == 12u64
+    assert state.selected_id == "tab-3"
+    // Backspace on empty query exits search and keeps the restored cursor.
+    assert m20_press(mut state, terminal.KEY_BACKSPACE) == .Redraw
+    assert !state.searching
+    assert !state.search_action_mode
+    assert state.query == ""
+    assert state.selected_id == "tab-3"
+    assert state.visible.len() == 12u64
+
+    // Backspace never closes an unrelated modal.
+    assert m20_press(mut state, '?') == .Redraw
+    assert state.help_visible
+    assert m20_press(mut state, terminal.KEY_BACKSPACE) == .None
+    assert state.help_visible
+    assert m20_press(mut state, terminal.KEY_ESCAPE) == .Redraw
+    assert !state.help_visible
+    assert m20_press(mut state, 'm') == .Redraw
+    assert state.move_open
+    assert m20_press(mut state, terminal.KEY_BACKSPACE) == .None
+    assert state.move_open
+    assert m20_press(mut state, terminal.KEY_ESCAPE) == .Redraw
+    assert !state.move_open
+}
+
+test "M20 search dismissal and Backspace preserve persistent browser filter, marks and cursor" {
+    let state = m20_multi_state()
+    assert m20_press(mut state, 'b') == .Redraw
+    let filter_before = state.browser_filter_id.clone()
+    assert filter_before == "chr-a"
+    let range_before = state.visible.len()
+    assert range_before == 4u64
+    // Mark a visible composite-ID tab so dismissal can be checked for selection safety.
+    state.marked.push("chr-a|dup")
+    assert m20_press(mut state, '/') == .Redraw
+    m20_type(mut state, "Second")
+    assert state.query == "Second"
+    assert state.visible.len() == 1u64
+    // Delete to empty with the final Backspace on empty exiting search.
+    for _ in 0..6u64 {
+        assert m20_press(mut state, terminal.KEY_BACKSPACE) == .Redraw
+    }
+    assert state.query == "" && state.searching
+    assert m20_press(mut state, terminal.KEY_BACKSPACE) == .Redraw
+    assert !state.searching
+    assert state.browser_filter_id == filter_before
+    assert state.visible.len() == range_before
+    assert state.marked == ["chr-a|dup"]
+    // Esc dismissal likewise preserves browser filter and marks.
+    assert m20_press(mut state, '/') == .Redraw
+    m20_type(mut state, "Second")
+    assert m20_press(mut state, terminal.KEY_ESCAPE) == .Redraw
+    assert !state.searching
+    assert state.query == ""
+    assert state.browser_filter_id == filter_before
+    assert state.marked == ["chr-a|dup"]
+    assert state.visible.len() == range_before
+}
+
+test "M20 search result action mode dispatches non-activation actions without editing query" {
+    let t = MockTransport.new_default()
+    let _ = t.connect()
+    let state = AppState.new()
+    m20_pump(mut state, mut t)
+    assert state.tabs[0u64].active == .Some(true)
+    assert m20_press(mut state, '/') == .Redraw
+    m20_type(mut state, "github")
+    assert state.visible.len() == 1u64
+    assert state.selected_id == "tab-2"
+    assert m20_press(mut state, terminal.KEY_TAB) == .Redraw
+    assert state.search_action_mode
+    assert state.searching
+    // In action mode operation keys are dispatch actions, not query characters.
+    assert m20_press(mut state, ' ') == .Redraw
+    assert state.marked == ["tab-2"]
+    assert state.query == "github"
+    assert state.input.text() == "github"
+    assert m20_press(mut state, 's') == .Redraw
+    assert state.query == "github"
+    assert state.search_action_mode
+    assert m20_pending_count(state, .Discard) == 1u64
+    assert !m20_has_outbound_activation(state)
+    assert state.pending[0u64].tab_id == "tab-2"
+    assert state.tabs[0u64].active == .Some(true)
+    assert state.tabs[1u64].active == .Some(false)
+    assert state.tabs[1u64].discarded == .Some(false)
+    m20_run_until_idle(mut state, mut t)
+    assert state.pending.len() == 0u64
+    assert state.marked.len() == 0u64
+    assert state.tabs[0u64].active == .Some(true)
+    assert state.tabs[1u64].active == .Some(false)
+    assert state.tabs[1u64].discarded == .Some(true)
+    assert state.query == "github"
+    assert state.search_action_mode
+    assert state.status_message.contains("Discarded GitHub")
+    // Esc from action mode returns to the ordinary search editor without
+    // activating or clearing the query.
+    assert m20_press(mut state, terminal.KEY_ESCAPE) == .Redraw
+    assert state.searching && !state.search_action_mode
+    assert state.query == "github"
+    assert state.pending.len() == 0u64
+    assert state.tabs[0u64].active == .Some(true)
+    // Esc again clears the search and restores the full list.
+    assert m20_press(mut state, terminal.KEY_ESCAPE) == .Redraw
+    assert !state.searching
+    assert state.query == ""
+    assert state.visible.len() == 12u64
+}
+
+test "M20 search result action mode honors active and already-discarded guards without activation" {
+    let t = MockTransport.new_default()
+    let _ = t.connect()
+    let state = AppState.new()
+    m20_pump(mut state, mut t)
+    assert m20_press(mut state, '/') == .Redraw
+    m20_type(mut state, "Blood Language Guide")
+    assert state.visible.len() == 1u64
+    assert state.selected_id == "tab-1"
+    assert m20_press(mut state, terminal.KEY_TAB) == .Redraw
+    let app = tui.TestApp.new<Msg>(100u16, 24u16)
+    let _ = app.draw { mut v => draw(mut v, state) }
+    assert app.contains("ACTIONS")
+    assert app.contains("Tab edit")
+    assert tui.lint_layout(app.rt.view.decl, app.rt.laid).len() == 0u64
+    assert m20_press(mut state, 's') == .Redraw
+    assert state.pending.len() == 0u64
+    assert state.outbound.len() == 0u64
+    assert state.status_kind is .Warning
+    assert state.status_message.contains("Cannot discard")
+    assert state.status_message.contains("active tab")
+    assert state.query == "Blood Language Guide"
+    assert state.search_action_mode
+    // Already discarded tab is likewise rejected by the shared operation guard.
+    assert m20_press(mut state, terminal.KEY_ESCAPE) == .Redraw
+    assert state.searching && !state.search_action_mode
+    assert m20_press(mut state, terminal.KEY_ESCAPE) == .Redraw
+    assert !state.searching
+    assert m20_press(mut state, '/') == .Redraw
+    m20_type(mut state, "Wikipedia")
+    assert state.visible.len() == 1u64
+    assert state.selected_id == "tab-7"
+    assert m20_press(mut state, terminal.KEY_TAB) == .Redraw
+    assert m20_press(mut state, 's') == .Redraw
+    assert state.pending.len() == 0u64
+    assert m20_has_outbound_activation(state) == false
+    assert state.status_kind is .Warning
+    assert state.status_message.contains("already discarded")
+    assert state.search_action_mode
+}
+
+test "M20 search action mode Enter keeps activation behavior and action mode supports modal nesting" {
+    let t = MockTransport.new_default()
+    let _ = t.connect()
+    let state = AppState.new()
+    m20_pump(mut state, mut t)
+    // Normal Enter in search edits/activates and leaves search with persistent filter.
+    assert m20_press(mut state, '/') == .Redraw
+    m20_type(mut state, "github")
+    assert m20_press(mut state, terminal.KEY_ENTER) == .Redraw
+    assert !state.searching && !state.search_action_mode
+    assert state.query == "github"
+    assert state.pending.len() == 1u64
+    assert state.pending[0u64].kind is .Activate
+    assert state.pending[0u64].tab_id == "tab-2"
+    assert m20_has_outbound_activation(state)
+
+    // Fresh state for action-mode nesting: opening Move/Help inside action mode
+    // keeps the query and action mode under the modal; Esc closes only the modal.
+    let t2 = MockTransport.new_default()
+    let _ = t2.connect()
+    let state2 = AppState.new()
+    m20_pump(mut state2, mut t2)
+    assert m20_press(mut state2, '/') == .Redraw
+    m20_type(mut state2, "github")
+    assert m20_press(mut state2, terminal.KEY_TAB) == .Redraw
+    assert state2.search_action_mode
+    assert m20_press(mut state2, 'm') == .Redraw
+    assert state2.move_open
+    assert m20_press(mut state2, terminal.KEY_BACKSPACE) == .None
+    assert state2.move_open
+    assert state2.search_action_mode
+    assert state2.query == "github"
+    assert m20_press(mut state2, terminal.KEY_ESCAPE) == .Redraw
+    assert !state2.move_open
+    assert state2.searching && state2.search_action_mode
+    assert state2.query == "github"
+    assert m20_press(mut state2, '?') == .Redraw
+    assert state2.help_visible && state2.search_action_mode
+    assert m20_press(mut state2, terminal.KEY_ESCAPE) == .Redraw
+    assert !state2.help_visible && state2.search_action_mode && state2.searching
+    // Enter in action mode still opens the selected result and keeps the filter.
+    assert m20_press(mut state2, terminal.KEY_ENTER) == .Redraw
+    assert !state2.searching && !state2.search_action_mode
+    assert state2.query == "github"
+    assert state2.pending.len() == 1u64
+    assert state2.pending[0u64].kind is .Activate
+}
+
+test "M20 search result action mode handles multiple results, pending failures and retry" {
+    let state = m20_three_state()
+    assert state.tabs[0u64].active == .Some(true)
+    assert m20_press(mut state, '/') == .Redraw
+    m20_type(mut state, "Alpha")
+    assert state.visible.len() == 2u64
+    assert m20_press(mut state, terminal.KEY_TAB) == .Redraw
+    let first = state.selected_id.clone()
+    assert m20_press(mut state, ' ') == .Redraw
+    assert m20_press(mut state, 'j') == .Redraw
+    let second = state.selected_id.clone()
+    assert second != first
+    assert m20_press(mut state, ' ') == .Redraw
+    assert state.marked.len() == 2u64
+    assert state.pending.len() == 0u64
+    assert m20_press(mut state, 'p') == .Redraw
+    assert m20_pending_count(state, .Pin) == 2u64
+    assert state.pending[0u64].tab_id == first || state.pending[0u64].tab_id == second
+    assert !m20_has_outbound_activation(state)
+    // All targets fail: both marks stay retryable without leaving action mode.
+    let steps = 0u64
+    while state.pending.len() > 0u64 && steps < 10u64 {
+        let request_id = state.pending[0u64].request_id
+        let response = Envelope {
+            version: PROTOCOL_VERSION
+            payload: .CommandResponse { ok: false, message: .Some("denied") }
+            request_id: .Some(request_id)
+        }
+        assert apply_envelope(mut state, move response)
+        steps += 1u64
+    }
+    assert steps == 2u64
+    assert state.search_action_mode && state.searching && state.query == "Alpha"
+    assert state.status_kind is .Error
+    assert state.marked.len() == 2u64
+    assert state.marked.contains(first) && state.marked.contains(second)
+    assert state.pending.len() == 0u64
+    assert state.tabs[0u64].active == .Some(true)
+
+    // Retry succeeds: both marks are consumed and no activation is dispatched.
+    assert m20_press(mut state, 'p') == .Redraw
+    assert m20_pending_count(state, .Pin) == 2u64
+    let retry_steps = 0u64
+    while state.pending.len() > 0u64 && retry_steps < 10u64 {
+        let op = state.pending[0u64]
+        let request_id = op.request_id
+        let event = Envelope {
+            version: PROTOCOL_VERSION
+            payload: .TabPinned { tab_id: op.tab_id.clone(), pinned: true }
+        }
+        assert apply_envelope(mut state, move event)
+        let response = Envelope {
+            version: PROTOCOL_VERSION
+            payload: .CommandResponse { ok: true, message: .None }
+            request_id: .Some(request_id)
+        }
+        assert apply_envelope(mut state, move response)
+        retry_steps += 1u64
+    }
+    assert retry_steps == 2u64
+    assert state.search_action_mode && state.query == "Alpha"
+    assert state.marked.len() == 0u64
+    assert state.pending.len() == 0u64
+    assert state.tabs[0u64].active == .Some(true)
+    assert state.tabs[1u64].active == .Some(false)
+}
+
+test "M20 Escape priority matrix for Flat modal search visual marks and query" {
+    let state = m20_state_from(MockOptions.standard())
+    // Modal closes first and preserves marks/query.
+    state.marked.push("tab-1")
+    state.query = "Blood"
+    rebuild_visible(mut state)
+    assert m20_press(mut state, '?') == .Redraw
+    assert state.help_visible
+    assert m20_press(mut state, terminal.KEY_ESCAPE) == .Redraw
+    assert !state.help_visible
+    assert state.marked == ["tab-1"]
+    assert state.query == "Blood"
+
+    // Active visual cancels before independent marks; marks remain.
+    let _ = select_row(mut state, 0u64)
+    assert state.selected_id == "tab-1"
+    assert m20_press(mut state, 'v') == .Redraw
+    assert state.visual_active
+    assert m20_press(mut state, 'j') == .Redraw
+    assert state.visual_selected.len() == 2u64
+    assert m20_press(mut state, terminal.KEY_ESCAPE) == .Redraw
+    assert !state.visual_active
+    assert state.marked == ["tab-1"]
+    assert state.query == "Blood"
+
+    // Marks clear before persistent query, without leaving Flat view.
+    assert m20_press(mut state, terminal.KEY_ESCAPE) == .Redraw
+    assert state.marked.len() == 0u64
+    assert state.query == "Blood"
+    assert state.status_message == "Selection cleared"
+    assert m20_press(mut state, terminal.KEY_ESCAPE) == .Redraw
+    assert state.query == ""
+    assert state.visible.len() == 12u64
+    assert m20_press(mut state, terminal.KEY_ESCAPE) == .Quit
+
+    // Active search editor is tier 1: Esc clears query and exits search, leaving
+    // independent marks/visual handled afterward.
+    let state2 = m20_state_from(MockOptions.standard())
+    state2.marked.push("tab-1")
+    assert m20_press(mut state2, '/') == .Redraw
+    m20_type(mut state2, "github")
+    assert state2.query == "github"
+    assert m20_press(mut state2, terminal.KEY_ESCAPE) == .Redraw
+    assert !state2.searching
+    assert state2.query == ""
+    assert state2.marked == ["tab-1"]
+    assert m20_press(mut state2, terminal.KEY_ESCAPE) == .Redraw
+    assert state2.marked.len() == 0u64
+    assert m20_press(mut state2, terminal.KEY_ESCAPE) == .Quit
+}
+
+test "M20 Escape priority matrix for Domain Tree and Native Groups" {
+    let state = m20_multi_state()
+    assert set_view_mode(mut state, .DomainTree)
+    ensure_domain_tree(mut state)
+    assert m20_press(mut state, ' ') == .Redraw
+    assert state.marked.len() > 0u64
+    state.query = "Alpha"
+    rebuild_visible(mut state)
+    assert state.view_mode is .DomainTree
+    assert state.query == "Alpha"
+    // visual first
+    let leaf = m20_tree_leaf_node(state, "chr-a|dup")
+    assert leaf < state.domain_tree.nodes.len()
+    assert domain_tree_move_to_node(mut state, leaf)
+    assert m20_press(mut state, 'v') == .Redraw
+    assert state.visual_active
+    assert m20_press(mut state, terminal.KEY_ESCAPE) == .Redraw
+    assert !state.visual_active
+    assert state.marked.len() > 0u64
+    assert state.query == "Alpha"
+    // marks second, staying in Domain Tree with query preserved
+    let marked_before = state.marked.len()
+    assert m20_press(mut state, terminal.KEY_ESCAPE) == .Redraw
+    assert state.marked.len() == 0u64
+    assert state.query == "Alpha"
+    assert state.view_mode is .DomainTree
+    // query third, staying in Domain Tree
+    assert m20_press(mut state, terminal.KEY_ESCAPE) == .Redraw
+    assert state.query == ""
+    assert state.view_mode is .DomainTree
+    // view fourth, returning Flat; then Quit
+    assert m20_press(mut state, terminal.KEY_ESCAPE) == .Redraw
+    assert state.view_mode is .Flat
+    assert m20_press(mut state, terminal.KEY_ESCAPE) == .Quit
+    let _ = marked_before
+
+    // Native Groups same priority semantics; marks are cleared before query/view.
+    let native = m20_multi_state()
+    assert set_view_mode(mut native, .NativeGroups)
+    native.marked.push("chr-a|dup")
+    native.query = "Alpha"
+    rebuild_visible(mut native)
+    assert m20_press(mut native, terminal.KEY_ESCAPE) == .Redraw
+    assert native.marked.len() == 0u64
+    assert native.query == "Alpha"
+    assert native.view_mode is .NativeGroups
+    assert m20_press(mut native, terminal.KEY_ESCAPE) == .Redraw
+    assert native.query == ""
+    assert native.view_mode is .NativeGroups
+    assert m20_press(mut native, terminal.KEY_ESCAPE) == .Redraw
+    assert native.view_mode is .Flat
+    assert m20_press(mut native, terminal.KEY_ESCAPE) == .Quit
+}
+
+test "M20 Domain Tree visual range and marks reuse shared actions with composite identity" {
+    let state = m20_multi_state()
+    assert set_view_mode(mut state, .DomainTree)
+    ensure_domain_tree(mut state)
+    // Mark an independent leaf and select another leaf for a visual range.
+    let mark_leaf = m20_tree_leaf_node(state, "a4")
+    assert domain_tree_move_to_node(mut state, mark_leaf)
+    assert m20_press(mut state, ' ') == .Redraw
+    assert state.marked == ["a4"]
+    let start_leaf = m20_tree_leaf_node(state, "chr-a|dup")
+    assert domain_tree_move_to_node(mut state, start_leaf)
+    assert m20_press(mut state, 'v') == .Redraw
+    assert state.visual_active
+    assert m20_press(mut state, 'j') == .Redraw
+    assert state.visual_selected.contains("chr-a|dup")
+    assert state.visual_selected.contains("a2")
+    assert effective_selection_count(state) == 3u64
+    // Visual cancel preserves the independent mark and view.
+    assert m20_press(mut state, terminal.KEY_ESCAPE) == .Redraw
+    assert !state.visual_active
+    assert state.marked == ["a4"]
+    assert state.view_mode is .DomainTree
+
+    // Multiple marks (including composite duplicate-id browser refs) drive pin.
+    state.marked.clear()
+    let b_dup = m20_tree_leaf_node(state, "chr-b|dup")
+    assert domain_tree_move_to_node(mut state, b_dup)
+    assert m20_press(mut state, ' ') == .Redraw
+    let a_dup = m20_tree_leaf_node(state, "chr-a|dup")
+    assert domain_tree_move_to_node(mut state, a_dup)
+    assert m20_press(mut state, ' ') == .Redraw
+    assert state.marked.len() == 2u64
+    assert state.marked.contains("chr-a|dup") && state.marked.contains("chr-b|dup")
+    assert m20_press(mut state, 'p') == .Redraw
+    assert state.pending.len() == 2u64
+    assert state.pending[0u64].browser_id != state.pending[1u64].browser_id
+    assert state.pending[0u64].tab_id == "dup"
+    assert state.pending[1u64].tab_id == "dup"
+    assert state.pending[0u64].selection_id != state.pending[1u64].selection_id
+    assert state.pending[0u64].desired_bool
+    assert !m20_has_outbound_activation(state)
+    // Complete both pinned events/responses; successful composite marks are consumed.
+    let steps = 0u64
+    while state.pending.len() > 0u64 && steps < 10u64 {
+        let op = state.pending[0u64]
+        let source = op.browser_id.clone()
+        let request_id = op.request_id
+        let event = Envelope {
+            version: PROTOCOL_VERSION
+            payload: .TabPinned { tab_id: op.tab_id.clone(), pinned: true }
+        }
+        assert apply_envelope_from(mut state, source, move event)
+        let response = Envelope {
+            version: PROTOCOL_VERSION
+            payload: .CommandResponse { ok: true, message: .None }
+            request_id: .Some(request_id)
+        }
+        assert apply_envelope(mut state, move response)
+        steps += 1u64
+    }
+    assert steps == 2u64
+    assert state.pending.len() == 0u64
+    assert state.marked.len() == 0u64
+    assert state.tabs[find_tab_index_scoped(state, "chr-a", "dup") ?? 0u64].pinned == .Some(true)
+    assert state.tabs[find_tab_index_scoped(state, "chr-b", "dup") ?? 0u64].pinned == .Some(true)
+    assert state.tabs[find_tab_index_scoped(state, "chr-a", "a2") ?? 0u64].pinned == .Some(false)
+}
+
+test "M20 Domain Tree marks scope, filtered/collapsed hidden tabs and close confirmation" {
+    let state = m20_multi_state()
+    assert set_view_mode(mut state, .DomainTree)
+    ensure_domain_tree(mut state)
+    // Mark one tab inside a two-tab domain, collapse the group: action uses the
+    // explicit mark, not all domain descendants; the group count remains visible.
+    let leaf = m20_tree_leaf_node(state, "chr-a|dup")
+    assert domain_tree_move_to_node(mut state, leaf)
+    assert m20_press(mut state, ' ') == .Redraw
+    let group_node = m20_tree_group_node(state, "chr-a", "alpha.test")
+    assert domain_tree_move_to_node(mut state, group_node)
+    assert m20_press(mut state, 'h') == .Redraw
+    assert state.domain_tree.collapsed.len() > 0u64
+    let alpha_group = m20_selected_group_index(state)
+    assert alpha_group < state.domain_tree.groups.len()
+    assert state.domain_tree.groups[alpha_group].marked_tabs == 1u64
+    assert m20_press(mut state, 'p') == .Redraw
+    assert state.pending.len() == 1u64
+    assert state.pending[0u64].tab_id == "dup"
+    assert state.pending[0u64].browser_id == "chr-a"
+    // Cancel/leave pending by applying failure so mark remains retryable; then
+    // verify collapsed group without marks still targets all group tabs.
+    let op = state.pending[0u64]
+    let response = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .CommandResponse { ok: false, message: .Some("denied") }
+        request_id: .Some(op.request_id)
+    }
+    assert apply_envelope(mut state, move response)
+    assert state.pending.len() == 0u64
+    assert state.marked == ["chr-a|dup"]
+    assert state.domain_tree.groups[alpha_group].marked_tabs == 1u64
+
+    // Hidden filtered marks remain explicit and preserved across filter dismissal.
+    state.marked.push("a2")
+    refresh_selection_visibility_counts(mut state)
+    state.query = "Bravo"
+    rebuild_visible(mut state)
+    assert selection_hidden_count(state) == 2u64
+    assert m20_press(mut state, 'x') == .Redraw
+    assert state.confirm_open
+    assert state.confirm_ids.len() == 2u64
+    assert state.confirm_ids.contains("chr-a|dup") && state.confirm_ids.contains("a2")
+    // Esc cancels the confirmation only; marks and filter remain.
+    assert m20_press(mut state, terminal.KEY_ESCAPE) == .Redraw
+    assert !state.confirm_open
+    assert state.marked.len() == 2u64
+    assert state.query == "Bravo"
+    // Clear marks (marks have priority before the persistent query).
+    assert m20_press(mut state, terminal.KEY_ESCAPE) == .Redraw
+    assert state.marked.len() == 0u64
+    assert state.query == "Bravo"
+    assert m20_press(mut state, terminal.KEY_ESCAPE) == .Redraw
+    assert state.query == ""
+    // A group action covers all tabs in the selected group even when collapsed.
+    let group2 = m20_tree_group_node(state, "chr-a", "alpha.test")
+    assert group2 < state.domain_tree.nodes.len()
+    let _ = domain_tree_move_to_node(mut state, group2)
+    assert m20_press(mut state, 'x') == .Redraw
+    assert state.confirm_open
+    assert state.confirm_ids.len() == 3u64
+    assert m20_press(mut state, terminal.KEY_ESCAPE) == .Redraw
+    assert !state.confirm_open
+    assert state.marked.len() == 0u64
+
+    // Cross-browser duplicate raw IDs close together with correct ownership.
+    state.marked.clear()
+    let g = m20_tree_group_node(state, "chr-a", "alpha.test")
+    assert g < state.domain_tree.nodes.len()
+    let _ = domain_tree_move_to_node(mut state, g)
+    let gi = m20_selected_group_index(state)
+    if gi < state.domain_tree.groups.len() && state.domain_tree.collapsed.contains(state.domain_tree.groups[gi].id) {
+        assert m20_press(mut state, 'l') == .Redraw
+    }
+    let a_dup2 = m20_tree_leaf_node(state, "chr-a|dup")
+    let b_dup2 = m20_tree_leaf_node(state, "chr-b|dup")
+    assert a_dup2 < state.domain_tree.nodes.len()
+    assert b_dup2 < state.domain_tree.nodes.len()
+    assert domain_tree_move_to_node(mut state, a_dup2)
+    assert m20_press(mut state, ' ') == .Redraw
+    assert domain_tree_move_to_node(mut state, b_dup2)
+    assert m20_press(mut state, ' ') == .Redraw
+    assert state.marked.len() == 2u64
+    assert m20_press(mut state, 'x') == .Redraw
+    assert state.confirm_open
+    assert state.confirm_ids.len() == 2u64
+    assert m20_press(mut state, terminal.KEY_ENTER) == .Redraw
+    assert !state.confirm_open
+    assert state.pending.len() == 2u64
+    let browser_a = state.pending[0u64].browser_id.clone()
+    let browser_b = state.pending[1u64].browser_id.clone()
+    assert browser_a != browser_b
+    assert (browser_a == "chr-a" && browser_b == "chr-b") || (browser_a == "chr-b" && browser_b == "chr-a")
+    assert state.pending[0u64].tab_id == "dup" && state.pending[1u64].tab_id == "dup"
+    // Complete close events by source browser and responses.
+    let steps = 0u64
+    while state.pending.len() > 0u64 && steps < 10u64 {
+        let op = state.pending[0u64]
+        let source = op.browser_id.clone()
+        let request_id = op.request_id
+        let event = Envelope {
+            version: PROTOCOL_VERSION
+            payload: .TabClosed { tab_id: op.tab_id.clone() }
+        }
+        assert apply_envelope_from(mut state, source, move event)
+        let response = Envelope {
+            version: PROTOCOL_VERSION
+            payload: .CommandResponse { ok: true, message: .None }
+            request_id: .Some(request_id)
+        }
+        assert apply_envelope(mut state, move response)
+        steps += 1u64
+    }
+    assert steps == 2u64
+    assert find_tab_index_scoped(state, "chr-a", "dup").is_none()
+    assert find_tab_index_scoped(state, "chr-b", "dup").is_none()
+    assert find_tab_index_scoped(state, "chr-a", "a2").is_some()
+    assert find_tab_index_scoped(state, "chr-b", "b2").is_some()
+    assert state.marked.len() == 0u64
+}
+
+test "M20 Domain Tree discard skips active tabs, move preserves selection and wake rejects bulk" {
+    let state = m20_multi_state()
+    assert set_view_mode(mut state, .DomainTree)
+    ensure_domain_tree(mut state)
+    // Mark active chr-a|dup and inactive chr-a|a2; discard targets only eligible.
+    let active_leaf = m20_tree_leaf_node(state, "chr-a|dup")
+    assert domain_tree_move_to_node(mut state, active_leaf)
+    assert m20_press(mut state, ' ') == .Redraw
+    let inactive_leaf = m20_tree_leaf_node(state, "a2")
+    assert domain_tree_move_to_node(mut state, inactive_leaf)
+    assert m20_press(mut state, ' ') == .Redraw
+    assert state.marked.len() == 2u64
+    assert m20_press(mut state, 's') == .Redraw
+    assert state.pending.len() == 1u64
+    assert state.pending[0u64].kind is .Discard
+    assert state.pending[0u64].tab_id == "a2"
+    assert state.pending[0u64].browser_id == "chr-a"
+    assert !m20_has_outbound_activation(state)
+    assert state.batches.len() == 1u64
+    assert state.batches[0u64].skipped == 1u64
+    // Complete successful event/response; skipped active mark stays selected.
+    let req = state.pending[0u64].request_id
+    let event = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabDiscarded { tab_id: "a2", discarded: true }
+    }
+    assert apply_envelope_from(mut state, "chr-a", move event)
+    let response = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .CommandResponse { ok: true, message: .None }
+        request_id: .Some(req)
+    }
+    assert apply_envelope(mut state, move response)
+    assert state.pending.len() == 0u64
+    assert state.batches.len() == 0u64
+    assert state.marked == ["chr-a|dup"]
+    assert state.status_kind is .Warning
+    assert state.status_message.contains("Discarded 1 of 2 tabs")
+    assert state.status_message.contains("1 skipped")
+    assert state.tabs[find_tab_index_scoped(state, "chr-a", "a2") ?? 0u64].discarded == .Some(true)
+    assert state.tabs[find_tab_index_scoped(state, "chr-a", "dup") ?? 0u64].active == .Some(true)
+
+    // Bulk move uses explicit marks and cancelling preserves them.
+    state.marked.clear()
+    let a4_leaf = m20_tree_leaf_node(state, "a4")
+    assert domain_tree_move_to_node(mut state, a4_leaf)
+    assert m20_press(mut state, ' ') == .Redraw
+    assert m20_press(mut state, 'm') == .Redraw
+    assert state.move_open
+    assert state.move_selected_ids.len() == 1u64
+    assert state.move_selected_ids[0u64] == "a4"
+    assert m20_press(mut state, terminal.KEY_ESCAPE) == .Redraw
+    assert !state.move_open
+    assert state.marked == ["a4"]
+    // Confirm the marked move through the shared sequence/pending path.
+    assert m20_press(mut state, 'm') == .Redraw
+    assert state.move_open
+    assert m20_press(mut state, terminal.KEY_ENTER) == .Redraw
+    assert !state.move_open
+    assert state.pending.len() == 1u64
+    assert state.pending[0u64].kind is .Move
+    assert state.pending[0u64].tab_id == "a4"
+    assert state.pending[0u64].desired_window == "w1"
+    let move_target = state.pending[0u64].desired_window.clone()
+    let move_index = state.pending[0u64].desired_index
+    let move_req = state.pending[0u64].request_id
+    let moved_event = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabMoved { tab_id: "a4", window_id: move_target, index: move_index }
+    }
+    assert apply_envelope_from(mut state, "chr-a", move moved_event)
+    let moved_resp = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .CommandResponse { ok: true, message: .None }
+        request_id: .Some(move_req)
+    }
+    assert apply_envelope(mut state, move moved_resp)
+    assert state.pending.len() == 0u64
+    assert state.move_sequences.len() == 0u64
+    assert state.marked.len() == 0u64
+    assert state.tabs[find_tab_index_scoped(state, "chr-a", "a4") ?? 0u64].window_id == "w1"
+    state.marked.push("a4")
+    // Multiple marks in a mixed-window combination open the picker but reject
+    // unsafe bulk wake explicitly instead of silently waking/activating tabs.
+    let b2_leaf = m20_tree_leaf_node(state, "b2")
+    assert domain_tree_move_to_node(mut state, b2_leaf)
+    assert m20_press(mut state, ' ') == .Redraw
+    assert state.marked.len() == 2u64
+    let outbound_before = state.outbound.len()
+    assert m20_press(mut state, 'w') == .Redraw
+    assert state.pending.len() == 0u64
+    assert state.outbound.len() == outbound_before
+    assert state.status_kind is .Warning
+    assert state.status_message.contains("Bulk wake")
+    assert state.marked.len() == 2u64
+    // Single discarded leaf wake uses existing activation-wake command for that tab.
+    state.marked.clear()
+    let sleeping_leaf = m20_tree_leaf_node(state, "a3")
+    assert domain_tree_move_to_node(mut state, sleeping_leaf)
+    assert m20_press(mut state, ' ') == .Redraw
+    assert state.marked == ["a3"]
+    assert m20_press(mut state, 'w') == .Redraw
+    assert state.pending.len() == 1u64
+    assert state.pending[0u64].kind is .Wake
+    assert state.pending[0u64].tab_id == "a3"
+    assert state.pending[0u64].browser_id == "chr-a"
+}
+
+test "M20 Domain Tree undo uses shared restore dispatch without clearing marks" {
+    let state = m20_multi_state()
+    assert set_view_mode(mut state, .DomainTree)
+    ensure_domain_tree(mut state)
+    let leaf = m20_tree_leaf_node(state, "a2")
+    assert domain_tree_move_to_node(mut state, leaf)
+    assert m20_press(mut state, ' ') == .Redraw
+    assert state.marked == ["a2"]
+    assert m20_press(mut state, 'u') == .Redraw
+    assert state.pending.len() == 1u64
+    assert state.pending[0u64].kind is .Restore
+    assert state.marked == ["a2"]
+    let request_id = state.pending[0u64].request_id
+    let response = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .CommandResponse { ok: false, message: .Some("nothing to restore") }
+        request_id: .Some(request_id)
+    }
+    assert apply_envelope(mut state, move response)
+    assert state.pending.len() == 0u64
+    assert state.status_kind is .Error
+    assert state.marked == ["a2"]
+}
+
+test "M20 Domain Tree visual total failure preserves retryable range and partial success keeps failed mark" {
+    // Total failure: visual range remains active for retry.
+    let state = m20_multi_state()
+    assert set_view_mode(mut state, .DomainTree)
+    ensure_domain_tree(mut state)
+    let leaf = m20_tree_leaf_node(state, "a2")
+    assert domain_tree_move_to_node(mut state, leaf)
+    assert m20_press(mut state, 'v') == .Redraw
+    assert state.visual_active
+    assert state.visual_selected == ["a2"]
+    assert m20_press(mut state, 'p') == .Redraw
+    assert state.pending.len() == 1u64
+    let op = state.pending[0u64]
+    let response = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .CommandResponse { ok: false, message: .Some("denied") }
+        request_id: .Some(op.request_id)
+    }
+    assert apply_envelope(mut state, move response)
+    assert state.pending.len() == 0u64
+    assert state.visual_active
+    assert state.visual_selected == ["a2"]
+    assert state.status_kind is .Error
+
+    // Partial success: one mark succeeds, the other fails and remains selected.
+    let partial = m20_multi_state()
+    assert set_view_mode(mut partial, .DomainTree)
+    ensure_domain_tree(mut partial)
+    let first = m20_tree_leaf_node(partial, "a2")
+    assert domain_tree_move_to_node(mut partial, first)
+    assert m20_press(mut partial, ' ') == .Redraw
+    let second = m20_tree_leaf_node(partial, "a4")
+    assert domain_tree_move_to_node(mut partial, second)
+    assert m20_press(mut partial, ' ') == .Redraw
+    assert partial.marked.len() == 2u64
+    assert m20_press(mut partial, 'p') == .Redraw
+    assert partial.pending.len() == 2u64
+    let idx0 = partial.pending[0u64].request_id
+    let idx0_browser = partial.pending[0u64].browser_id.clone()
+    let idx0_tab = partial.pending[0u64].tab_id.clone()
+    // Complete first pending successfully.
+    let ev0 = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabPinned { tab_id: idx0_tab, pinned: true }
+    }
+    assert apply_envelope_from(mut partial, idx0_browser, move ev0)
+    let resp0 = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .CommandResponse { ok: true, message: .None }
+        request_id: .Some(idx0)
+    }
+    assert apply_envelope(mut partial, move resp0)
+    // Fail remaining pending.
+    let op1_request = partial.pending[0u64].request_id
+    let failed_mark = partial.pending[0u64].selection_id.clone()
+    let resp1 = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .CommandResponse { ok: false, message: .Some("denied") }
+        request_id: .Some(op1_request)
+    }
+    assert apply_envelope(mut partial, move resp1)
+    assert partial.pending.len() == 0u64
+    assert partial.marked.len() == 1u64
+    assert partial.marked[0u64] == failed_mark
+    assert partial.status_kind is .Error
+    assert partial.status_message.contains("Pinned 1 of 2 tabs")
+    assert partial.status_message.contains("1 failed")
+}

@@ -497,7 +497,7 @@ Browser instance
 | `Enter` | Toggle TUI fold on non-tab rows, or activate selected member tab |
 | `gg` / `G`, Home / End | First/last visible hierarchy node |
 | `PageUp` / `PageDown` | Move one viewport with overlap |
-| `/` | Existing search/filter editor over the same search/sort caches; filters groups/tabs together |
+| `/` | Existing search/filter editor over the same search/sort caches; filters groups/tabs together; `Tab` enters search result action mode (`ACTIONS`) |
 | `n` | Cycle existing sort mode for member/ungrouped tabs |
 | `b` | Cycle browser-instance filter (all / each instance) |
 | `Space` | Toggle marks for selected node's tabs/group members or selected member tab |
@@ -510,15 +510,19 @@ Browser instance
 | `z` | Toggle browser-native collapsed state via `update_tab_group` (collapse/expand flags required) |
 | `X` | Remove group / ungroup all member tabs after explicit confirmation (never closes tabs) |
 | `x` `p` `s` `m` | Existing close/pin/discard/move actions for effective selection, falling back to selected node tabs |
-| `w` | Wake selected discarded member tab |
-| `Esc` | Cancel visual, clear search, or return to Flat mode in that order |
+| `w` | Wake one discarded target via existing activation-wake; bulk wake of multiple selected tabs is rejected explicitly |
+| `Esc` | Active overlay/search editor → visual range → independent marks → search/filter query → return to Flat mode |
 | `?` | Native Groups-specific help overlay |
 | `q` | Quit |
 
 Existing overlays (`move`, close confirmation) and global search/sort/selection
 behavior continue to work; overlay keys are modal and never leak to the
-underlying tree. No configurable keybinding system or generic command palette
-was added in this milestone.
+underlying tree. Escape follows the shared priority contract (modal/active
+search editor, visual range, marks, query, view return), so clearing marks no
+longer leaves Native Groups as a side effect. Search result action mode (`Tab`
+while searching) reuses the same effective selection, x/p/s/m/w and group
+actions without editing the query or activating tabs. No configurable
+keybinding system or generic command palette was added in this milestone.
 
 ### Overlays and capability gating
 

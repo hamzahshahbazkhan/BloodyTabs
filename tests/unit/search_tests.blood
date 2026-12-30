@@ -533,7 +533,7 @@ test "multi-word search does not match long URL boilerplate subsequences" {
 
 test "help overlay and empty states document search filters and sort modes" {
     let state = search_mock_state()
-    let app = tui.TestApp.new<Msg>(100u16, 34u16)
+    let app = tui.TestApp.new<Msg>(100u16, 42u16)
     assert search_press(mut state, '?') == .Redraw
     let _ = app.draw { mut v => draw(mut v, state) }
     assert app.contains("Search filters")

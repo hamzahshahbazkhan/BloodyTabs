@@ -173,6 +173,7 @@ runs all tiers by default for full validation.
 | `tests/unit/multi_browser_identity_tests.blood` | M19 Phase 5 cached browser identity/badges/filter/all indicators/hidden other-browser counts, non-clipping full/compact/badge roster with long names, browser-qualified window headers/Native/Tree/move targets/source/skip status, single-browser label preservation, disconnect/retire/reconnect refresh, marks/selection/visual/footers/overlays across Flat/Tree/Native/Resource at narrow/short sizes |
 | `tests/unit/hierarchy_clarity_tests.blood` | M19 Phase 6 fold/cursor separation (`-`/`+` vs `▸`), static `├`/`└`/`│` hierarchy prefixes wide/compact, Domain Tree leaf connectors/right-side counts, Native multi-browser/window/group/empty/single-child hierarchy, cached branch bits/connector layout, omitted `0 groups` metadata, collapse/expand/mark/visual/filter/duplicate-identity preservation, all target responsive sizes/modes lint-clean |
 | `tests/unit/accessibility_consistency_tests.blood` | M19 Phase 7 distinct leaf `●`/`◉` mark/visual shapes across Flat/Native/monochrome (both-precedence), Help/Tree/Native mark/visual/cursor/fold/`G/U/?` legends and wide Native header membership legend, cell-width `text_cells` for CJK/emoji/combining labels and multi-browser responsive lint |
+| `tests/unit/m20_phase1_interaction_tests.blood` | M20 Phase 1 Backspace edit/empty exit/cursor restore/persistent browser filter/modal isolation, Flat/Tree/Native Escape priority transition matrices, search action mode (`Tab` ACTIONS) non-activating actions/query isolation/Enter activation/modal nesting/active-discarded guards/multiple results/failure-retry/selection cleanup, Domain Tree visual range/marks/visual counts/composite duplicate-ID ownership/collapsed-filtered scope/close confirmation/pin/discard/move/wake rejection/undo/partial-failure-selection retention |
 | `tests/protocol/protocol_tests.blood` | Protocol round-trips, validation, request tracker |
 | `tests/protocol/framing_tests.blood` | Native Messaging framing/limits |
 | `tests/mock/mock_adapter_tests.blood` | Deterministic mock transport/events/commands/metrics |
@@ -349,6 +350,14 @@ legends; a `NO_COLOR=1` run asserts no color SGR while shapes/counts remain
 distinct; a two-browser fake-bridge `--multi` run exercises CJK/emoji/combining
 browser/title/domain data, wide active-filter label, responsive 150/100/80/60/
 44/20-column and 30/24/20/12/5-row resize sweep and clean terminal restore.
+`tui_m20_phase1_interaction_pty_smoke.py` is the M20 Phase 1 deterministic PTY
+fixture: mock scenarios exercise Backspace editing/empty exit/modal isolation,
+`ACTIONS` search result mode with non-activating discard and Enter activation,
+visual→marks→filter Escape priority and short-terminal search Escape; a
+two-browser fake-bridge `--multi` scenario exercises persistent browser filter
+across search dismissal, Domain Tree visual range/cancel preserving marks,
+mixed cross-browser duplicate-ID marks dispatching scoped `set_pinned` commands
+with no `activate_tab`, pending selection retention and completion cleanup.
 `multi_chromium_profiles_smoke.py` launches two
 real headless Chromium profiles/extensions/native hosts concurrently, verifies
 `2/2 connected`, distinct snapshots and `[chr1]`/`[chr2]` ownership badges, and
@@ -359,17 +368,14 @@ native collapse vs TUI fold, remove-group keeping tabs open, TUI reconnect and
 multi-profile isolation. They use temporary profiles/HOME only and never touch
 personal browser data.
 
-## Planned M20/M21 testing strategy (not yet implemented)
+## M20/M21 testing strategy
 
-The M20 investigation (`docs/M20_PRODUCT_DIRECTION_INVESTIGATION.md`) defines
-work that is not yet implemented; until corresponding tests exist, do not claim
-these checks passed:
+M20 Phase 1 interaction coverage is implemented in
+`tests/unit/m20_phase1_interaction_tests.blood` and
+`tests/integration/tui_m20_phase1_interaction_pty_smoke.py` (listed above).
+The remaining M20/M21 work is not implemented; until corresponding tests exist,
+do not claim these checks passed:
 
-- **Interaction transition matrices:** M20 Phase 1 should add deterministic
-  unit + mock PTY coverage for every Flat/Domain Tree/Native Groups/Resource/
-  modal/Search state pair in the approved Escape/Backspace/result-action
-  contract, including marks/visual/collapse/filter preservation and Domain Tree
-  action-target parity. Existing behavior tests remain authoritative until then.
 - **Layout/hierarchy wireframes:** approved M20 Phase 2 defaults (idle search
   removal, bottom search/footer, indentation-only hierarchy, collapsed-by-default
   policy) require text/lint/PTY fixtures across 150/100/80/60/44/20 columns and
