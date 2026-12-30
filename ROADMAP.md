@@ -1,55 +1,503 @@
 # BloodyTabs — Development Roadmap
 
-## Project Vision
+> **Reconciled after Milestone 17 (2026-12-30).** This document preserves the
+> detailed historical M1–M12 records and original deferred planning records
+> below. The canonical current sequence is M18 → M19 → M20 → M21; see
+> `docs/ROADMAP_RECONCILIATION.md` for the evidence-backed audit, historical
+> discrepancies and backlog classification. Historical milestone wording is
+> preserved rather than rewritten; current status is summarized below.
 
-BloodyTabs is a lightweight, high-performance, keyboard-driven terminal application for managing browser tabs.
+## 1. Project Vision and Architectural Principles
+
+BloodyTabs is a lightweight, high-performance, keyboard-driven terminal
+application for managing real browser tabs across Chromium, Firefox, Zen
+Browser and a deterministic mock adapter.
 
 The experience should combine:
 
 - The visual clarity of btop.
 - The navigation and search experience of Vim and Telescope.
 - The responsiveness of a native terminal application.
-- The convenience of a global desktop launcher.
+- The convenience of a global desktop launcher, as an optional future frontend.
 
-BloodyTabs should be:
+Architectural principles that remain mandatory:
 
-- **Blood-first:** Blood owns the application and its core logic.
-- **Browser-agnostic:** Chromium, Firefox and Zen Browser through browser-neutral adapters (Firefox/Zen adapter-sharing investigation is tracked in Milestone 11).
-- **OS-agnostic:** Linux, macOS and Windows as supported platform capabilities permit.
-- **Window-manager-agnostic:** No dependency on Hyprland, KDE, GNOME or another specific environment.
-- **Terminal-agnostic:** Works in standard terminal emulators.
-- **Performance-focused:** Event-driven, lightweight, responsive and resource-conscious.
-- **Keyboard-first:** Normal operation should not require a mouse.
+- **Blood-first:** Blood owns the application core, protocol, state,
+  reconciliation, operations and TUI. JavaScript is limited to thin browser
+  adapters; Python to tests/harnesses; shell to installation/validation tools.
+- **Browser-agnostic core:** browser-specific behavior stays in adapters and is
+  capability-gated. Unsupported operations fail or are hidden honestly; no
+  browser is made to imitate another browser's semantics where APIs differ.
+- **Platform-neutral core:** OS/compositor/window-manager and terminal-specific
+  behavior belongs outside the Blood core, with no dependency on Hyprland, KDE,
+  GNOME or a particular terminal. Support is claimed only after verification.
+- **Separate concepts:** Domain Tree groups (virtual registrable-domain
+  grouping), browser-native tab groups, browser windows, browser instances and
+  Zen workspaces/folders remain distinct concepts and are never silently unified.
+- **Event-driven and bounded:** no busy loops, no blocking browser I/O on the
+  draw path, authoritative confirmation for operations, explicit resource
+  bounds and deterministic lifecycle cleanup.
+- **Performance is project-wide:** startup, idle CPU, memory, rendering, input
+  latency, large tab sets, multi-instance state and lifecycle cleanup are
+  considered in every milestone; use existing benchmarks rather than inventing
+  unmeasured targets.
+- **Keyboard-first:** normal operation must not require a mouse. Optional mouse
+  support may be added as a non-mandatory layer.
+- **Honest observability:** unavailable metrics are explicitly unavailable, never
+  zero or fabricated; browser API limitations are documented, not hidden behind
+  undocumented internal APIs.
+- **Release safety:** no feature work should compromise correctness, resource
+  bounds, selection/retry semantics, or the MIT/licensing/release gates.
 
-The application must manage real browser tabs, not just display information.
+## 2. Current Implementation and Supported Capabilities
+
+Verified against the repository, tests and M14–M17 reports at commit `ea1cf11`
+(M17 documentation commit; fixes `de3a5dd`, tests `7bbbb95`):
+
+| Area | Current repository-backed state |
+| --- | --- |
+| Application version | `0.1.0` in `package.blood` and `bloodytabs --help`; no tagged release exists |
+| Protocol | v1 (`PROTOCOL_VERSION = 1`); additive capabilities/messages only; strict Blood + Chromium/Firefox/Zen JS validation |
+| Blood toolchain | `0.0.23` pinned in `package.blood` and CI; Blood dependency `tui` locked in `package.lock` |
+| Chromium adapter | `adapters/chromium` MV3 service worker, manifest version `0.5.0`, fixed ID `hbifdeolpkkkidgfmiolfhppbjnjjbeb`, permissions `tabs`, `tabGroups`, `nativeMessaging`, `storage`, `alarms`, `sessions` |
+| Firefox/Zen adapter | Shared `adapters/firefox` Gecko MV3 event-page adapter, manifest version `0.2.0`, id `bloodytabs@bloodytabs.dev`, permissions `tabs`, `tabGroups`, `nativeMessaging`, `storage`, `alarms`, `sessions` |
+| Verified browsers | Chromium `159.0.8154.112`, Firefox `162.0.2`, Zen `1.28b` (Gecko `162.0.2`) on Linux x86-64; real headless temporary-profile integration suites |
+| Supported platform status | Linux x86-64 verified; macOS/Windows launchers, host installers and platform collectors are not implemented/verified |
+| Multi-browser | Multiple concurrent profiles/instances, source-attributed bridge transport, browser filter `b`, ownership badges, per-instance pending/metrics/errors, lifecycle grace/retirement, bounded bridge connections/queues |
+| Tab operations | Activate/focus window, close, pin/unpin, discard/sleep with safety guards, wake, move to existing/new window, undo closed tab/window (`u`), physical reorder (`J`/`K`), bulk/visual operations with authoritative confirmation and selection lifecycle |
+| Search/sort/navigation | Fuzzy title/URL/domain/browser/window/status search; operators `is:*`, `domain:`, `window:`, `group:`; sort modes Manual, Name A–Z/Z–A, Domain, Recent, Oldest, Pinned, Active; `j/k`, `gg/G`, Home/End, PageUp/PageDown; window section headers with `continued`/`ACTIVE` markers |
+| Views | Flat list, Domain Tree (`t`), Native Groups (`T`), Resource Monitor (`r`); view-specific help/overlays and state separation |
+| Native groups | Browser-scoped metadata/membership, Chromium/Gecko ordering/intermediate convergence, capability detection including permission-less membership-only flow; create/add/remove-tabs/rename/color/collapse/expand/remove-group with ambiguity blocking; Zen window-sync duplicate raw IDs remain unsafe/ambiguous and are blocked |
+| Resource monitoring | Linux native-host `/proc` process-tree CPU/RSS/process count with explicit estimated/shared/stale labels; per-tab CPU/memory unavailable and never fabricated; sampling only while resource view is active |
+| Reliability/lifecycle | M13 grace/retirement, M15 Zen snapshot retention/session identity, M16 move/connection reliability, M17 source/owner/alias/ambiguity invariants, deterministic adversarial/state-machine tests, stress benchmarks and transport fault injection |
+| Tests | M17 audit recorded 415 Blood test definitions (383 fast + 32 bench/stress) and 415 uncached tests passing, plus CI-safe transport/mock PTY suites and real Chromium/Firefox/Zen lifecycle, native-group, move, multi-profile and TUI PTY integrations. These figures are historical M17 evidence; the reconciliation itself did not re-run the suite. |
+| Missing product features | Action-history popup (`Shift+u`), mute/media controls, close-whole-window command, URL copying/recreation across browsers, context-aware group/domain sorting, validated config file/keymaps/themes/detail pane, mouse layer, desktop frontend, macOS/Windows platform adapters |
+| Known limitations | BUG-056 (Zen window-sync), BUG-057 (cross-instance move by design), BUG-065 (Zen inactive-workspace enumeration/identity), BUG-008 (workspace switching), BUG-035 (Chromium activation timestamp freshness), plus M13–M17 documented limitations |
+
+**No production feature work was added during this roadmap reconciliation.**
+
+## 3. Completed Milestones M1–M17
+
+Historical M1–M12 detailed records are preserved below. M13–M17 are recorded
+here with repository evidence and preserved reports:
+
+| Milestone | Status | Repository evidence / scope |
+| --- | --- | --- |
+| M1 — Native Blood TUI foundation | COMPLETE | Commit `9c0cdfb`; TUI model/app tests and mock PTY smoke |
+| M2 — Browser protocol and mock adapter | COMPLETE | Commit `572719c`; `protocol/`, `adapters/mock/`, protocol/framing/mock tests, `docs/PROTOCOL.md` |
+| M3 — Chromium extension and native messaging | COMPLETE | Commit `d186ba7`; MV3 adapter, native host, bridge socket/host tests |
+| M4 — Real tab management operations | COMPLETE | Commit `72f74fb`; operations/pending/selection/bulk tests, Chromium adapter/PTY smokes |
+| M5 — Search, sorting and advanced interaction | COMPLETE | Commit `785d273`; search/sort/navigation tests, search benchmark |
+| M6 — Stabilization, bug fixes and visual selection | COMPLETE | Commits `203ec62`, `4d85cff`, `d735eac`, `0b013fe`, `199cbca`; BUG-001..028, visual mode, discard/reorder/new-window/undo |
+| M6.1–M6.4 — Chromium integration, audits, races, multi-tab | COMPLETE | Version/capability negotiation, race fixes, visual bulk actions, move/reorder sequences; historical records below |
+| M7 — Resource monitoring and performance dashboard | COMPLETE | Commit `a1903a5`; Linux `/proc` collector, metrics tests, Chromium metrics/PTY tests; per-tab attribution honestly unavailable |
+| M8.1–M8.8 — Reliability, navigation, sorting, windows, move picker, baseline | COMPLETE | Commits `63a0df8`..`d375c26` plus the recorded M8.8 baseline work; BUG-029..037, navigation/sort/window/move-picker tests; see preserved records |
+| M9.1–M9.5 — Performance engineering | COMPLETE | Commits `19bbefa`, `d2055a1`, `f9815d4`, `52b105b`, `69f2e0c`; exhaustive benchmarks/audits; `docs/PERFORMANCE.md` |
+| M10 — Domain Tree and group operations | COMPLETE | Commits `6145e87`, `50b8376`, `6dec6de`; Domain Tree view/ops/tests/bench/`docs/DOMAIN_TREE.md` |
+| M11 — Multi-browser architecture | COMPLETE | Commits `f47c903`, `5317652`, `8abccea`, `807be83`; Chromium/Firefox/Zen identity, concurrent transport, browser filter, multi-profile tests |
+| M12 — Native browser tab groups | COMPLETE | Commits `7221f7e`, `8b0ac0b`, `8759e8a`, `c058963`, `be1086b`; Phases 1–4 protocol/core/adapters/Native Groups TUI, permission/matrix tests, `docs/NATIVE_GROUPS.md` |
+| Post-M12 reliability and product audit (stabilization) | COMPLETE | Commit `d3bf823`; BUG-058..062 fixes and regression coverage; no feature milestone |
+| M13 (post-M12 engineering) — Lifecycle and resource-bound reliability | COMPLETE | Commit `6ecd20b`; BUG-063/064 engine, tests, smokes; **distinct from original planned "Milestone 13 — Action History and Undo"**, which remains deferred |
+| M14 — Cross-instance and Zen workspace investigation | COMPLETE (investigation only) | Commits `94ab2ca`, `86f021b`; `docs/M14_CROSS_INSTANCE_AND_WORKSPACE_INVESTIGATION.md`; no production feature implementation |
+| M15 — Zen snapshot and state reconciliation | COMPLETE | Commits `8d0e04f`, `8ecb433`; BUG-066..069 fixes; `docs/M15_ZEN_SNAPSHOT_RECONCILIATION_AUDIT.md`; BUG-065 remains open |
+| M16 — Cross-browser adapter reliability | COMPLETE | Commits `80e181d`, `4a98c80`, `142d552`; BUG-070..074 fixes; `docs/M16_CROSS_BROWSER_RELIABILITY_AUDIT.md` |
+| M17 — End-to-end reliability and adversarial state testing | COMPLETE | Commits `de3a5dd`, `7bbbb95`, `ea1cf11`; BUG-075..079 fixes; deterministic adversarial/model/stress tests; transport stress; Chromium/Firefox/Zen lifecycle/multi-profile smokes; `docs/M17_END_TO_END_RELIABILITY_AUDIT.md` |
+
+M14–M17 are verified implementation/investigation milestones using the
+existing Blood test and integration architecture; no protocol v1 schema change
+was made in M14–M17. The original planned M13 action-history and M14
+platform/distribution records below are preserved as deferred product planning
+items and are not evidence of completion.
+
+## 4. Current Known Defects and Limitations
+
+### 4.1 Maintained defect backlog (`BUGS.md`)
+
+`BUGS.md` is the authoritative defect backlog. At M17 baseline:
+
+- **BUG-056 — open:** Zen 1.28b default window-sync mirrors tabs/groups across
+  windows and returns mirror IDs; v1 browser-instance-scoped group/tab identity
+  cannot distinguish mirrors. Mitigation: pass-through display, ambiguity
+  blocking, and `zen.window-sync.enabled=false` recommendation. **Browser/API
+  limitation/experimental support, not a core wrong-target defect.**
+- **BUG-057 — limitation by design:** WebExtension move/reorder cannot move a
+  tab to another browser/profile/family; mixed selections skip other-instance
+  tabs explicitly. **Not equivalent to copy-to-browser.** Preserve distinction;
+  any future Copy-to-browser is a separate capability-gated feature proposal.
+- **BUG-065 — open:** Zen exposes only active-workspace `tabs.query` and no
+  public workspace identity; M15 retains previously observed known tabs but
+  never-observed inactive tabs remain unenumerable. **External browser API
+  limitation**; do not use undocumented Zen internals.
+- **BUG-008 — deferred:** OS compositor workspace switching/focus requires a
+  platform adapter; browser window focus works.
+- **BUG-035 — deferred:** Chromium `onActivated`/replacement events lack a
+  refreshed `lastAccessed` timestamp; snapshots/next `tab_updated` reconcile
+  it; no extra polling without a protocol/API reason.
+- Historical BUG-001..079 other entries are fixed as documented in `BUGS.md`;
+  M17 fixed BUG-075..079 with deterministic regression coverage. No
+  evidence-backed status correction was required during this reconciliation.
+- Additional known limitations recorded in `BUGS.md`/M13–M17 reports remain
+  accepted boundaries: unavailable per-tab metrics, commit-message/state
+  cleanup only during retirement ticks, no configurable keymap/UI, Linux-only
+  installers/collectors, Firefox signed-XPI requirement, Chromium stale
+  unpacked-extension reload requirement, legacy untargeted snapshot fixture
+  compatibility, and Gecko temporary-addon reload identity behavior.
+
+### 4.2 Prioritized product backlog
+
+This backlog separates confirmed defects from limitations, features and
+improvements. IDs are planning references; `BUGS.md` remains authoritative for
+defect IDs. At the M17 baseline, **no confirmed defect is open**: BUG-075..079
+are fixed, while BUG-056/BUG-065 are API limitations, BUG-057 is by-design,
+and BUG-008/BUG-035 are deferred. Open product gaps below are missing features,
+UX polish, release/install/documentation work, or maintainer decisions — not
+newly confirmed defects.
+
+| Priority | Item | Classification | Dependency / disposition |
+| --- | --- | --- | --- |
+| **P0** | Confirm legal copyright holder for `LICENSE` (replace exact placeholder without inventing identity) | Release blocker / requires maintainer decision | User decision; M18 |
+| **P0** | Reproducible release artifacts, install/uninstall/upgrade and clean fresh-profile verification | Release blocker / missing installation/release work | M18; depends on user-selected distribution scope/version |
+| **P0** | Release documentation consistency: CHANGELOG lacks M14–M17 entries; `SECURITY.md` stale extension `0.4.1`/permissions; README milestone labels/install scope | Release blocker / documentation issue | M18 |
+| **P1** | Domain Tree/Native Groups btop-like connectors, indentation, group-header hierarchy, counts/state summaries, default-collapse decision and configurable preference; preserve independent TUI folds and filtered/hidden group semantics | UX improvement / missing polish (M10/M12 base exists) | M19; default-collapse decision requires maintainer/user preference before M21 persistence |
+| **P1** | Browser/window/instance presentation: compact identity labels, multi-profile clarity, filter discoverability, browser-qualified window headers, consistent New Window picker | UX improvement (base sections/badges/filter/picker already implemented) | M19; keep view sorting separate from physical browser order |
+| **P1** | Search/keyboard polish: decide Backspace-empty exit behavior, document Esc cascade, search bar/footer/browser info layout, mode-specific key help/discoverability | UX issue/requires decision (existing behavior documented; not a defect) | M19; maintain existing bindings unless explicit decision |
+| **P1** | Flat-view native-group convenience: create/add/move/rename/remove groups from main list, better group-level operations | Missing product feature / UX improvement | M20; M12 Native Groups view already supports create/add/remove/rename/color/collapse/remove |
+| **P1** | Context-aware sorting proposals: Domain Tree domain/count/activity sorts; Native Groups group name/count/browser/activity sorts; clarify sort semantics | Proposed research/UX feature | M19/M20 evaluation; per-view defaults in M21; don't mutate physical browser order |
+| **P1** | Search/help documentation consistency and mouse-free discoverability; optional mouse layer only if low-risk and non-mandatory | UX / optional enhancement | M19/M21; mouse needs investigation against terminal event layer |
+| **P2** | Action history popup (`Shift+u`) distinct from existing `u` closed-tab/window restore; inspect/reverse supported actions with authoritative confirmation | Missing product feature (historical planned M13; now candidate M20) | M20; core-only orchestration, bounded session history, no persistence unless justified |
+| **P2** | Mute/unmute individual and bulk tabs; audible-tab discovery (`is:audible` exists; management missing) | Missing feature / needs API capability verification | M20; verify real API/capability and protocol additive design; never assume mute preserves across replacement |
+| **P2** | Media play/pause controls | Needs investigation / possibly browser-API-blocked | M20 investigation; only implement if a supported WebExtension API exists across target browsers; do not add page scripting |
+| **P2** | Close entire browser window with explicit confirmation | Missing feature; browser `windows.remove` API needs capability/identity verification | M20; new capability/command contract with native-window identity and confirmation; no closing tabs one-by-one as substitute |
+| **P2** | Copy/paste tab URLs/references; open copied URLs in another window/browser/group | Missing product feature; requires explicit Copy-to-browser design, not Move | M20 if prioritized by maintainer; capability-gated `create_tab`/copy semantics per M14 Design C; source preserved; no cross-instance native move |
+| **P2** | URL/title editing in TUI | Needs investigation / browser-API-limited | M20; `tabs.update({url})` navigates (not currently exposed); arbitrary tab title rename independent of page title is not supported by standard APIs—do not promise it |
+| **P2** | Better native group management/move semantics beyond existing commands | Missing feature / capability investigation | M20; verify `tabGroups.move`/API support per browser and avoid Zen mirror ambiguity; reuse M12 capability patterns |
+| **P2** | Resource monitor expansion beyond Linux/process tree if justified | Needs investigation / platform feature | Longer-term; never fabricate per-tab CPU/RSS; keep sampling view-scoped |
+| **P2** | Performance verification and optimization: re-run existing benchmarks after UI/feature/config changes and address only measured regressions or documented allocation/batch-coalescing hot spots | Performance measurement / optimization (no confirmed regression at M17) | M19–M21 gates plus optional M20/M21 work; use existing benchmark suites rather than invented targets |
+| **P3** | Programmable keymaps/themes/colors/config file/default view/filter/tree expansion/per-view sorts/compact/detailed/detail pane/resource settings | Daily-use polish; multi-phase configuration | M21, split into small configuration foundation and UI preference phases; avoid oversized framework |
+| **P3** | Optional mouse interaction layer | Optional UX enhancement | M19/M21 investigation; keyboard must remain complete without mouse |
+| **P3** | Linux compositor/window-manager launcher and workspace switching adapter (BUG-008) | Platform integration; deferred | Longer-term after M18–M21; compositor adapters behind capability interface, no Hyprland coupling in core |
+| **P3** | macOS/Windows host installation, launchers, collectors and platform verification | Deferred platform work | Longer-term; requires actual platform/toolchain testing; do not claim support before verified |
+| **P3** | Optional Raycast-like desktop frontend | Separate future presentation frontend | Longer-term; Blood core owns state/protocol/operations; not a first-release prerequisite or core rewrite |
+| **Deferred** | Zen workspace/folders/logical mirror identity (BUG-056/BUG-065) | Blocked by upstream public WebExtension API | Track upstream Zen; no internal `gZenWorkspaces`/DOM dependency; revisit only with supported API and real tests |
+| **Deferred** | Cross-instance native move (BUG-057) | By-design limitation; not a defect | Preserve explicit skip; only separate explicit Copy-to-browser feature can be considered |
+
+### 4.3 Maintainer decisions required
+
+These decisions gate scope or release and must not be invented by an agent:
+
+| Decision | Needed for | Current default / guardrail |
+| --- | --- | --- |
+| Legal copyright holder for MIT `LICENSE` | Release gate (M18) | Exact placeholder preserved; release remains blocked |
+| First release version, distribution format/target and whether/when to tag or publish | Release gate (M18) | No tags/artifacts; no publishing without explicit request |
+| Firefox/Zen signed-XPI packaging path and Chromium extension distribution format | Release/install gate (M18) | Document signed-XPI requirement honestly; do not claim permanent unsigned Firefox install |
+| Default collapse policy, Backspace-empty/Esc behavior, mouse priority | M19 acceptance and M21 persistence | Preserve current documented bindings/behavior unless changed explicitly |
+| Priority/approval for Copy-to-browser, mute/media, close-window and URL-edit features | M20 scope | Keep BUG-057 move semantics and capability-gated additive design |
+| Configuration/persistence format, defaults and migration policy | M21 scope | Existing env/CLI behavior remains compatible; no mandatory config |
+| Whether/when to pursue Linux compositor, macOS/Windows or desktop-frontend work | Longer-term direction | No support claim; optional separate work after M18–M21 |
+
+## 5. M18 — Release Readiness and Production Hardening
+
+**Status: PROPOSED — BLOCKS FIRST PUBLIC RELEASE.** Do not implement during this
+documentation-only reconciliation.
+
+- **Objective:** Make a fresh external user able to install, configure, operate,
+  upgrade/uninstall where supported, and troubleshoot BloodyTabs from release
+  artifacts, without developer-only knowledge or hidden steps.
+- **Scope:**
+  - Resolve release gates: confirm MIT copyright holder (requires maintainer
+    decision; preserve exact placeholder until then), decide first release
+    version, audit license/third-party notice needs for the exact redistributed
+    artifact type (`docs/LICENSING.md`), and keep no publishing/uploading without
+    explicit request.
+  - Make build/release reproducible on the verified Linux x86-64 target:
+    documented clean-checkout build, version consistency across package,
+    adapters, protocol and toolchain, release artifact layout and checksums.
+  - Install/uninstall/upgrade path: validate native-host registration scripts
+    for Chromium/Firefox/Zen, extension packaging/installation (Chromium unpacked
+    or packaged artifact; Firefox/Zen signed-XPI limitation), manifest paths,
+    permissions, stale-extension reload/upgrade instructions, socket path/mode
+    and cleanup, and a fresh-profile end-to-end run for each verified browser.
+  - First-run/troubleshooting: offline/disconnected/unsupported states, missing
+    host manifest, missing permission (`tabGroups`), stale extension, bridge
+    socket errors, browser not supported/launch failures, clear error/help
+    diagnostics and troubleshooting docs. No silent capability drops.
+  - Documentation release audit: update `CHANGELOG.md` with M14–M17 and release
+    notes, correct stale `SECURITY.md` extension/browser permission statements,
+    align `README.md` supported matrix/installation/limitations/current status,
+    and ensure roadmap/BUGS/known-limitation references are accurate.
+  - CI/release checks: CI-safe Blood/transport/mock/version checks plus
+    documented manual/CI-if-available real-browser release smoke matrix; no claim
+    that ordinary smoke tests equal fresh installation verification.
+  - Supported platform statement: Linux x86-64 with verified Chromium/Firefox/Zen
+    versions; macOS/Windows clearly unsupported/unverified until implemented.
+- **Out of scope:** new TUI features/visual redesign, action history, mute/media
+  controls, cross-browser copy/recreation, configuration framework, new platform
+  adapters, protocol v1 changes without a release defect, publishing artifacts or
+  tags.
+- **Dependencies:** M13–M17 baseline; maintainer decisions on copyright holder,
+  release version/tag and distribution target; actual Linux test environment with
+  Chromium/Firefox/Zen; licensing/notice audit.
+- **Acceptance criteria:**
+  - `LICENSE` placeholder resolved or release explicitly blocked (never invented).
+  - Clean checkout can build/test/lint; version check passes; release artifacts
+    are reproducible and checksummed; release notes/changelog/known limitations
+    complete.
+  - Fresh temporary-profile install/uninstall/upgrade verification passes on
+    Linux x86-64 for documented Chromium/Firefox/Zen paths; Firefox signed-XPI
+    constraint documented honestly; no unverified platform claim.
+  - Troubleshooting guide covers offline, missing manifest, permission, socket,
+    stale extension, unsupported browser and clean uninstall/socket cleanup.
+  - Full release test matrix passes (Blood/tests/lint/builds, CI-safe transport
+    and mock PTY, real browser verification where available, performance baseline
+    comparison), with any unavailable hardware/browser checks reported honestly.
+  - No open P0 confirmed defect or undocumented release-blocking limitation.
+- **Required tests:** version/consistency + license/notice checks; install script
+  path/permission tests; fresh-profile Chromium/Firefox/Zen connection,
+  snapshot, operation, reconnect, shutdown and uninstall checks; `blood check`,
+  `blood test`, `blood lint`, both builds; CI-safe integration suite; manual or
+  environment-provided real-browser matrix; docs/link validation.
+- **Risks:** legal placeholder impossible to auto-resolve; Firefox permanent XPI
+  signing external dependency; host manifest path/permission differences;
+  release scope creep into M19–M21; overstating CI real-browser coverage.
+- **Known limitations:** macOS/Windows not supported; Zen remains experimental
+  with BUG-056/BUG-065; per-tab resource metrics unavailable; Firefox permanent
+  unsigned installation unsupported; no release artifacts/tags yet.
+- **Blocks first release:** **Yes.**
+
+## 6. M19 — TUI Usability and Visual Consistency
+
+**Status: PROPOSED — not release-blocking once M18 criteria pass.**
+
+- **Objective:** Make the terminal UI clearer, more consistent and more
+  discoverable for daily keyboard use while preserving all existing behavior,
+  performance and view separation.
+- **Scope:**
+  - Domain Tree/Native Groups presentation: clear indentation/hierarchy,
+    btop-like visual affordances where terminal/theme support allows, distinct
+    group headers, useful counts/state summaries; evaluate continuous connector
+    lines without breaking width/layout lint. Support an explicit default
+    collapse policy after maintainer/user decision; preserve independent TUI
+    folds and filtered-hidden semantics. Keep Domain Tree, native groups,
+    windows/instances and Zen workspaces distinct.
+  - Browser/window/instance presentation: compact identity labels, multi-profile
+    clarity, browser-filter discoverability, browser-qualified window labels
+    where needed, consistent New Window picker; never mutate physical browser
+    order to satisfy a view sort.
+  - Search/keyboard behavior: settle Backspace-empty and Esc cascade policy,
+    search bar/footer placement (shortcut footer replacement while searching),
+    browser information during search, keymap/help discoverability and
+    mode-specific keybinding documentation; preserve existing bindings unless an
+    explicit user decision changes them. Evaluate optional non-mandatory mouse
+    support.
+  - Context-aware sorting proposals: investigate/implement Domain Tree domain
+    name/count/activity sorts and Native Groups group name/count/browser/activity
+    sorts where they add clear value without collapsing concepts; keep flat sorts
+    global and view-only. Defer persisted per-view sort defaults to M21.
+  - Consistent visual selection/bulk operation affordances across views, hidden
+    filtered tabs and overlays; preserve selection/retry semantics.
+- **Out of scope:** new browser operations/protocol capabilities, action history,
+  media/mute controls, cross-browser copy, config file/keymaps/themes persistence,
+  desktop frontend, physical browser-order changes.
+- **Dependencies:** M18 release baseline; user decision on default collapse,
+  Backspace/Esc policy and mouse priority; existing domain/native-group render
+  and tests; terminal capability/theme infrastructure (without adding a new
+  dependency).
+- **Acceptance criteria:** each approved visual/interaction change is documented
+  and covered by deterministic unit/mock PTY and where practical real browser PTY
+  tests; all existing keybindings and modes remain intact or explicitly migrated;
+  layout lint passes at narrow/wide sizes; large-list/search/render benchmarks
+  show no material regression; Domain Tree/native groups/window sorting semantics
+  remain documented and separate.
+- **Required tests:** unit render/state tests, layout-lint tests in mock PTY and
+  real PTY, browser/filter/window navigation tests, visual/marks/overlay tests,
+  performance baseline/render/navigation benchmarks.
+- **Risks:** visual polish increasing draw allocations/width regressions;
+  changing default collapse/filter behavior surprising existing users; scope
+  creep into new features; conflating Domain Tree/native/window grouping.
+- **Known limitations:** no persistence until M21; mouse support only if
+  terminal/runtime supports it; no configurable themes/keymaps until M21.
+- **Blocks first release:** No.
+
+## 7. M20 — Tab, Group and Media Management
+
+**Status: PROPOSED — post-release feature milestone; prioritize only after M18/M19.**
+
+- **Objective:** Add high-value management capabilities where supported by real
+  browser APIs, without conflating them with native move or broken assumptions.
+- **Scope:**
+  - Action history: preserve `u` closed-tab/window restore; add inspectable,
+    bounded session action history (`Shift+u`) with support classification,
+    explicit reverse confirmation and authoritative browser confirmation; no
+    persistent history unless separately justified.
+  - Mute/unmute individual and bulk tabs plus audible-tab discovery after
+    verifying real API/capability behavior; expose availability honestly.
+  - Media play/pause or related controls only where a supported standard browser
+    API exists; otherwise document as unavailable/browser-API-limited.
+  - Close entire browser window with clear confirmation and safe native window
+    identity/capability contract; never implement as blind sequential tab closes.
+  - Native group management improvements: create/add/move/rename/remove from
+    flat/main TUI where sensible, verify browser group-move API support and
+    preserve Zen ambiguity blocking.
+  - Copy/paste tab URLs/references; explicit Copy-to-browser creation of URLs in
+    another window/browser/group as a separate capability-gated feature (M14
+    Design C), source preserved, property-loss documented; do not change BUG-057
+    move semantics or imply atomic transfer.
+  - URL/title editing only where browser APIs meaningfully support it: document
+    that independent tab title renaming is not generally available; URL
+    navigation requires an explicit capability/protocol decision.
+- **Out of scope:** cross-instance native tab move, Zen workspace navigation/
+  IDs/internal APIs, page content injection/scripting, destructive automation,
+  persistent action database, full configuration framework (M21), desktop
+  frontend.
+- **Dependencies:** M18 release baseline; M19 TUI conventions; real Chromium/
+  Firefox/Zen API/capability verification; additive protocol v1 design and
+  adapter/mock tests where needed; maintainer priority decision for Copy-to-browser
+  and media/window features.
+- **Acceptance criteria:** every added operation has capability flags, explicit
+  unsupported-state behavior, authoritative confirmation/timeout/disconnect/cleanup,
+  selection safety, mock + real browser coverage across supported browsers, and
+  documented property/browser limitations; existing operations/protocol
+  compatibility preserved.
+- **Required tests:** deterministic protocol/mock/core tests; real Chromium/
+  Firefox/Zen command/event/error tests; capability-less fallback tests; undo/
+  history reversal tests; copy-to-browser partial-failure tests; performance
+  checks for history/bulk/media paths.
+- **Risks:** browser API differences/inconsistent support; action-history
+  reversal creating stale-state hazards; media APIs limited/absent; copy creating
+  duplicates or tab storms; closing windows losing multi-tab state; scope growth.
+- **Known limitations:** BUG-056/BUG-057/BUG-065 remain; browser-native title
+  editing impossible in general; media controls may remain unsupported; no
+  inherent atomicity for copied sessions/tabs.
+- **Blocks first release:** No.
+
+## 8. M21 — Configuration and Daily-use Polish
+
+**Status: PROPOSED — optional daily-use polish; may split into phases.**
+
+- **Objective:** Let users tailor common behavior safely without creating an
+  oversized configuration framework or compromising defaults/performance.
+- **Scope:** validated configuration file with explicit precedence (CLI/env/file/
+  defaults), schema/version and validation errors; configurable keymaps with
+  conflict checks and generated help; themes/colors; default view/browser-filter
+  defaults; tree/native-group expansion defaults; compact/detailed layouts;
+  optional detail pane; per-view sort defaults; resource-monitor settings
+  (interval/view defaults, never always-on scanning). Split into small phases
+  (config core → keymaps/help → presentation preferences → resource/layout
+  preferences) if needed.
+- **Out of scope:** mandatory config file, complex plugin system, remote/cloud
+  settings, changing existing defaults without maintainer decision, persistence
+  of sensitive browser data, unrelated new management features.
+- **Dependencies:** M19 view/layout decisions; M20 capabilities/keybindings;
+  user/maintainer decisions on defaults, persistence format and backward
+  compatibility; existing config parsing (`core/config.blood`) and env behavior
+  must remain compatible.
+- **Acceptance criteria:** defaults preserve current behavior; invalid/missing/
+  conflicting config fails clearly with actionable messages and safe fallback;
+  env/CLI precedence documented and tested; keymap help reflects active bindings;
+  themes/layouts have no terminal safety or performance regressions; persistence
+  writes are atomic, bounded and user-readable; no hidden background work.
+- **Required tests:** config parser/validation/precedence/error tests; keymap
+  conflict/fallback tests; theme/layout render/lint tests; persistence upgrade/
+  malformed-file tests; benchmark startup/config-load overhead; mock/PTY and real
+  browser state tests for defaults (no browser API change expected).
+- **Risks:** configuration framework overgrowth; default changes breaking scripts/
+  muscle memory; keymap conflicts and help drift; persistence corruption;
+  startup latency/allocations.
+- **Known limitations:** no config/persistence exists at M17; no keymap/theme
+  framework; resource metrics remain platform/API-scoped; Zen limitations remain.
+- **Blocks first release:** No (defaults are usable without config; M18 should
+  ship a clear "configuration is environment/CLI only" statement).
+
+## 9. Longer-term Direction — Platform Integrations and Optional Desktop Frontend
+
+- **Platform adapters (deferred, separate from browser adapters):** Linux
+  compositor/window-manager integration (Hyprland/KDE/GNOME/wlroots classes),
+  macOS and Windows launch/focus/resource collectors only after real platform/
+  Blood capability verification. Keep core/browser-independent, capability-gated,
+  with no-op fallback and BUG-008 workspace switching honesty. Do not hardcode
+  compositor commands in `core/` or `ui/`. No evidence-backed macOS/Windows
+  support exists today; do not claim it.
+- **Optional desktop frontend (Raycast-like centered/floating UI):** future
+  separate presentation/frontend layer, not a Blood core rewrite and not a first
+  release prerequisite. Blood remains owner of state, protocol, operations,
+  reconciliation and selection semantics; browser extensions remain thin
+  adapters; the desktop frontend should communicate through a separable
+  core/API/protocol boundary and must not fork operation semantics. Evaluate
+  only after M18–M21 and platform/runtime feasibility; no architecture commitment
+  now.
+- **Future cross-instance Copy-to-browser:** if prioritized, remains a separate
+  explicit capability-gated feature (M14 Design C), never a change to native
+  move/BUG-057; preserve source, report property loss and partial failures.
+- **Zen workspace/folders:** tracked upstream for a supported public WebExtension
+  workspace/mirror identity API; until then BUG-056/BUG-065 remain open and
+  internal APIs are prohibited.
+
+## 10. Deferred Items and Dependencies
+
+| Item | Classification | Dependency / trigger |
+| --- | --- | --- |
+| Historical Action History and Undo (`Shift+u`) | Deferred missing feature (preserved planning record below; candidate M20) | User priority; no browser API blocker; core design |
+| Historical Platform Support and Distribution plan | Deferred/split into M18/M21/long-term | M18 release baseline; user platform decisions; verified Blood/platform APIs |
+| Zen window-sync/workspace identity | Blocked by external browser API (BUG-056/BUG-065) | Upstream Zen public workspace/mirror API + semantics + real tests |
+| Cross-instance Copy-to-browser | Needs maintainer decision/design (M14 Design C) | Explicit product priority; additive capability/protocol; not native move |
+| Mute/media controls/window close/URL editing | Needs API verification and capability design | Real browser API probes across Chromium/Firefox/Zen; M20 |
+| Configuration/keymaps/themes/persistence | Deferred daily-use polish | M19/M20 decisions; M21 phased design |
+| Linux compositor workspace switching | Deferred platform feature (BUG-008) | Platform adapter design and environment tests |
+| macOS/Windows installers/launchers/collectors | Deferred platform work | Actual verified platform implementation/toolchain; not claimed |
+| Desktop frontend | Longer-term optional frontend | M18–M21; separable core/protocol contract; not release blocker |
+| Persisted UI state/groups folds/selection | Not implemented (M10/M12/M21) | M21 configuration/persistence design decision |
+
+## 11. Release Criteria
+
+A first public release is **not ready** until all release gates pass:
+
+1. **Legal/licensing gate:** maintainer confirms the legal copyright holder in
+   `LICENSE` (replace the exact placeholder without inventing an identity) and
+   licensing/third-party notice audit matches the actual redistributed artifact
+   type (`docs/LICENSING.md`). No release tag/artifact may be published by the
+   agent without explicit instruction.
+2. **Version/release metadata:** application/extension/protocol/toolchain
+   versions and release notes/changelog are consistent; `scripts/check-version.sh`
+   passes; current known limitations and experimental statuses are explicit.
+3. **Reproducible Linux release path:** clean-checkout documented build produces
+   `bloodytabs`/`bloodytabs-host` (and documented extension packaging if any)
+   with checksums; no generated binaries/profiles/secrets committed.
+4. **Fresh-profile installation/upgrade/uninstall:** documented Chromium, Firefox
+   and Zen temporary/isolated profile flows work from a fresh user setup,
+   including native-host manifest registration, extension permission/reload
+   steps, socket permissions/cleanup and troubleshooting; signed-XPI and
+   unsupported-platform limits are stated honestly.
+5. **Correctness/reliability gate:** M13–M17 invariants and tests pass; no open
+   confirmed P0 defect and no undocumented wrong-tab/data-loss/security issue;
+   BUG-056/BUG-057/BUG-065/BUG-008/BUG-035 remain documented limitations with
+   honest capability behavior (Zen experimental and `zen.window-sync.enabled=false`
+   guidance preserved).
+6. **Performance/resource gate:** existing benchmarks and lifecycle/transport
+   audits show no material regression; memory/CPU/socket/queue bounds remain
+   enforced; no busy loops or fabricated metrics.
+7. **Documentation gate:** README, CHANGELOG, SECURITY, LICENSING,
+   ROADMAP/BUGS, browser/platform/troubleshooting docs match actual supported
+   versions and behavior; no stale extension versions/milestone claims.
+8. **Explicit release decision:** maintainer approves release version/tag and
+   publishing; absent that, remain in pre-release `0.1.0` development state.
 
 ---
 
-# Current Status
+# Preserved Historical Milestone and Planning Records
 
-| Milestone | Description                                      | Status   |
-| --------- | ------------------------------------------------ | -------- |
-| 1         | Native Blood TUI foundation                      | COMPLETE |
-| 2         | Browser protocol and mock adapter                | COMPLETE |
-| 3         | Chromium extension and native bridge             | COMPLETE |
-| 4         | Real tab management operations                   | COMPLETE |
-| 5         | Search, sorting and advanced interaction         | COMPLETE |
-| 6         | Stabilization, bug fixes and visual selection    | COMPLETE |
-| 6.4       | Multi-tab operations and visual mode             | COMPLETE |
-| 7         | Resource monitoring and performance dashboard     | COMPLETE |
-| 8         | Reliability, navigation and UX refinement        | COMPLETE |
-| 9         | Performance engineering                          | COMPLETE |
-| 10        | Domain tree and group operations                 | COMPLETE |
-| 11        | Multi-browser architecture                       | COMPLETE |
-| 12        | Native browser tab groups                        | COMPLETE |
-| 13        | Action history and undo                          | PLANNED  |
-| 14        | Platform support and distribution                | PLANNED  |
+> The detailed M1–M12 records below are preserved as historical project
+> documentation. The original planned "Milestone 13 — Action History and Undo"
+> and "Milestone 14 — Platform Support and Distribution" sections are preserved
+> as deferred historical planning records; they are not the completed M13–M17
+> milestones summarized in §3 above. Actual M14 was the cross-instance/workspace
+> investigation; M15–M17 were Zen reconciliation, adapter reliability and
+> end-to-end reliability audits. See `docs/ROADMAP_RECONCILIATION.md`.
 
-The post-M12 engineering milestone M13 (Lifecycle and Resource-Bound
-Reliability, BUG-063/BUG-064) is **COMPLETE**. Planned Milestone 13 — Action
-History and Undo remains **PLANNED** and was not started.
+## Historical roadmap revision (confirmed after Milestone 7)
 
-### Upcoming roadmap revision (confirmed after Milestone 7)
+> Preserved historical planning record. Its old milestone-number mapping was
+> superseded by the reconciled sequence after M17 (M18–M21); the product
+> decisions and deferred tasks remain part of project history.
 
 The upcoming sequence prioritizes reliability and measured performance before
 new structural views, multi-browser support and distribution. Historical
@@ -60,9 +508,9 @@ their tasks:
 | Previous planned milestone | Now covered by |
 | -------------------------- | -------------- |
 | 8 — Firefox Integration | Milestone 11 — Multi-Browser Architecture (expanded with Chromium/Firefox/Zen unification and adapter-sharing investigation) |
-| 9 — Cross-Platform Launcher and Focus Integration | Milestone 14 — Platform Support and Distribution |
-| 10 — Performance and Polish | Milestone 9 — Performance Engineering (measurement/optimization) and Milestone 14 (configuration/UI polish/distribution) |
-| 11 — Release and Packaging | Milestone 14 — Platform Support and Distribution |
+| 9 — Cross-Platform Launcher and Focus Integration | Milestone 14 — Platform Support and Distribution (now deferred; see reconciled M18/longer-term sections) |
+| 10 — Performance and Polish | Milestone 9 — Performance Engineering (measurement/optimization) and Milestone 14 (configuration/UI polish/distribution; now split across M18/M21/long-term) |
+| 11 — Release and Packaging | Milestone 14 — Platform Support and Distribution (release readiness now M18) |
 
 Confirmed product decisions recorded in this revision:
 
@@ -79,13 +527,11 @@ Confirmed product decisions recorded in this revision:
 - **Action history is separate from existing undo:** `u` retains its existing
   closed-tab/window restoration behavior; `Shift+u` will open an action-history
   popup for inspecting and reversing actions. This is a future feature
-  (Milestone 13), not part of the immediate implementation.
+  (originally planned Milestone 13), not part of the immediate implementation.
 - **Performance is a project-wide requirement:** every milestone must account
   for CPU, memory, rendering, input latency, allocation overhead and large tab
   collections. Milestone 9 provides dedicated baseline/optimization work, but
   earlier milestones must not introduce avoidable regressions.
-
----
 
 # Milestone 1 — Native Blood TUI Foundation
 
@@ -1809,6 +2255,8 @@ them distinct from BloodyTabs' virtual Domain Tree (Milestone 10).
 
 # Milestone 13 — Action History and Undo
 
+> Historical planning record (deferred; see reconciled Roadmap §7/M20). This is not the completed post-M12 engineering M13.
+
 **Status: PLANNED**
 
 ### Objective
@@ -1857,6 +2305,8 @@ closed-tab/window restoration.
 ---
 
 # Milestone 14 — Platform Support and Distribution
+
+> Historical planning record (deferred; distribution/release readiness is now M18 and platform/polish items are split across M18/M21/long-term). Actual M14 was the cross-instance/workspace investigation.
 
 **Status: PLANNED**
 
@@ -2158,48 +2608,19 @@ Verify the actual interface and keyboard interactions, not just compilation.
 
 # Current Next Action
 
-Milestone 8.1 (external discard/wake reliability), Milestone 8.2
-implementation (project foundations, modularization, open-source documentation,
-CI, versioning policy and licensing audit), Milestone 8.3 (selection lifecycle
-correctness), Milestone 8.4 (navigation improvements), Milestone 8.5
-(chronological sorting in both directions), Milestone 8.6 (window sections),
-Milestone 8.7 (move window picker consistency), and Milestone 9.1
-(comprehensive performance audit/profile),
-Milestone 9.2 (snapshot/event reconciliation and row-cache pipeline),
-Milestone 9.3 (stable-ID indexing and selection/visual membership),
-Milestone 9.4 (search, filtering and sorting hot paths) and Milestone 9.5
-(lifecycle, protocol/memory and polish) are complete. The MIT `LICENSE` still
-contains the explicit placeholder
-`[COPYRIGHT HOLDER — MAINTAINER CONFIRMATION REQUIRED]` awaiting maintainer
-confirmation before the license is finalized.
+Milestone 17 is complete (see `docs/M17_END_TO_END_RELIABILITY_AUDIT.md` and
+commit `ea1cf11`). BloodyTabs is in pre-release development at `0.1.0`; no tag
+or release artifact has been published. **Next: M18 — Release Readiness and
+Production Hardening**, as proposed in the reconciled sections above and in
+`docs/ROADMAP_RECONCILIATION.md`. Do not start M19–M21 until M18 scope is
+approved; do not implement features during roadmap reconciliation.
 
-Milestone 9 is complete; review the cumulative M9 results and limitations in
-`docs/PERFORMANCE.md`. **Milestone 10 — Domain Tree and Group Operations** is
-now complete with domain grouping, separate Tree Mode, group operations,
-search/sort integration, incremental cache updates, mock/real Chromium coverage
-and recorded performance measurements (see `docs/DOMAIN_TREE.md` and
-`docs/PERFORMANCE.md`). Preserve all completed Milestone 1–10 behavior,
-including stabilized mock/Chromium operations, visual/multi-tab actions, move
-picker, search/sorting, navigation, window sections, performance/memory
-behavior, honest resource monitoring and the flat list's default behavior.
-Milestone 11 is complete as well: BloodyTabs now supports multiple concurrent
-Chromium/Firefox/Zen instances through browser-neutral core contracts, source-
-aware concurrent bridge transport, capability-aware mixed operations and a
-shared verified Firefox/Zen adapter. The subsequent post-M11 reliability audit
-closed confirmed issues BUG-040, BUG-041, BUG-044, BUG-051, BUG-052, BUG-054
-and BUG-055 with regression tests; BUG-056 (Zen window-sync) and BUG-057
-(cross-instance move/reorder skips) remain documented limitations. **Milestone
-12 — Native Browser Tab Groups** is now complete across Phases 1–4 (protocol,
-core/mock, real Chromium/Firefox/Zen adapters and the separate Native Groups
-TUI view; see `docs/NATIVE_GROUPS.md` and `docs/PERFORMANCE.md`). A post-M12
-reliability and product audit then closed confirmed issues BUG-058–BUG-062
-(browser-scoped identity/reconciliation, stale view/filter/overlay state,
-native-group ambiguity/overlay safety, protocol validator alignment and
-transport/native-host lifecycle resilience) with regression tests and refreshed
-performance/memory measurements; BUG-056 (Zen workspace mirroring) and BUG-057
-(cross-instance move/reorder skip limitation) remain documented, and newly
-subsequent post-M12 engineering milestone M13 (Lifecycle and Resource-Bound
-Reliability) closed BUG-063 and BUG-064 with deterministic browser grace/
-retirement and hard bridge connection/queue bounds. Preserve all completed
-Milestone 1–12 behavior. Planned Milestone 13 (Action History popup) remains
-planned and was not started.
+Release blocker reminders: confirm the legal copyright holder for the MIT
+`LICENSE` placeholder `[COPYRIGHT HOLDER — MAINTAINER CONFIRMATION REQUIRED]`
+(do not invent one); complete licensing/notice audit for actual release
+artifacts; reconcile CHANGELOG/SECURITY/README current-status claims; validate
+fresh-profile installation/uninstall/upgrade on the verified Linux x86-64
+Chromium/Firefox/Zen paths; keep BUG-056/BUG-057/BUG-065 documented and Zen
+experimental. Preserve all completed M1–M17 behavior, protocol v1
+compatibility, M13 lifecycle/resource bounds, M15 Zen snapshot safety, M16
+adapter semantics and M17 reliability invariants.
