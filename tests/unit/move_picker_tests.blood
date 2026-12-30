@@ -92,7 +92,7 @@ test "move picker rows share consistent metadata and New Window identity" {
     let state = mp_three_window_state()
     assert mp_press(mut state, 'm') == .Redraw
     assert state.move_open
-    assert state.move_targets.len() == 3u64
+    assert state.move_targets.len() == 4u64
     let t0 = state.move_targets[0u64]
     assert !t0.is_new_window
     assert t0.window_id == "window-2"
@@ -108,7 +108,11 @@ test "move picker rows share consistent metadata and New Window identity" {
     assert t1.count_text == "1 tab"
     assert t1.pinned_text == "1 pinned"
     assert !t1.active
-    let tnew = state.move_targets[2u64]
+    let tgroup = state.move_targets[2u64]
+    assert tgroup.is_new_group && !tgroup.is_new_window && !tgroup.is_group
+    assert tgroup.window_id == ""
+    assert tgroup.label == "+ New Group"
+    let tnew = state.move_targets[3u64]
     assert tnew.is_new_window
     assert tnew.window_id == ""
     assert tnew.label.contains("New Window")
@@ -118,7 +122,7 @@ test "move picker rows share consistent metadata and New Window identity" {
     assert tnew.pinned_count == 0u64
     assert !tnew.active
     for target in state.move_targets {
-        if !target.is_new_window {
+        if !target.is_new_window && !target.is_new_group {
             assert target.window_id.len() > 0u64
             assert target.window_id != tnew.window_id
         }
@@ -144,6 +148,7 @@ test "move picker rows share consistent metadata and New Window identity" {
     assert app.contains("WINDOW 3")
     assert app.contains("ACTIVE")
     assert app.contains("New Window")
+    assert app.contains("New Group")
     assert tui.lint_layout(app.rt.view.decl, app.rt.laid).len() == 0u64
 
     // Narrow layout degrades columns while keeping labels/navigation readable.
@@ -177,7 +182,7 @@ test "move picker supports full navigation keys prefix cancel and isolation" {
     let selected_id = state.selected_id.clone()
     assert mp_press(mut state, 'm') == .Redraw
     assert state.move_open
-    assert state.move_targets.len() == 25u64
+    assert state.move_targets.len() == 26u64
     assert state.move_selected == 0u64
     assert mp_press(mut state, 'j') == .Redraw
     assert state.move_selected == 1u64
@@ -189,7 +194,7 @@ test "move picker supports full navigation keys prefix cancel and isolation" {
     assert state.move_selected == 0u64
     assert mp_press(mut state, terminal.KEY_UP) == .None
     assert mp_press(mut state, terminal.KEY_END) == .Redraw
-    assert state.move_selected == 24u64
+    assert state.move_selected == 25u64
     assert mp_press(mut state, terminal.KEY_END) == .None
     assert mp_press(mut state, terminal.KEY_HOME) == .Redraw
     assert state.move_selected == 0u64
@@ -210,13 +215,13 @@ test "move picker supports full navigation keys prefix cancel and isolation" {
     assert state.move_open
     assert state.move_selected == 1u64
     assert mp_press_shift(mut state, 'G') == .Redraw
-    assert state.move_selected == 24u64
+    assert state.move_selected == 25u64
     assert mp_press(mut state, 'g') == .None
     assert mp_press_shift(mut state, 'G') == .None
     assert !state.g_prefix
-    assert state.move_selected == 24u64
+    assert state.move_selected == 25u64
     assert mp_press_shift(mut state, 'G') == .None
-    assert state.move_selected == 24u64
+    assert state.move_selected == 25u64
 
     // Page navigation derives visible picker rows, not a fixed count.
     assert mp_press(mut state, terminal.KEY_HOME) == .Redraw
@@ -225,7 +230,7 @@ test "move picker supports full navigation keys prefix cancel and isolation" {
     assert mp_press(mut state, terminal.KEY_PAGE_DOWN) == .Redraw
     assert state.move_selected == step
     assert mp_press(mut state, terminal.KEY_PAGE_DOWN) == .Redraw
-    assert state.move_selected == std.num.min<u64>(step * 2u64, 24u64)
+    assert state.move_selected == std.num.min<u64>(step * 2u64, 25u64)
     assert mp_press(mut state, terminal.KEY_PAGE_UP) == .Redraw
     assert state.move_selected == step
 
@@ -256,7 +261,7 @@ test "move picker refreshes counts pinned active markers and new windows while o
         tabs
     })
     assert mp_press(mut state, 'm') == .Redraw
-    assert state.move_targets.len() == 4u64
+    assert state.move_targets.len() == 5u64
     assert state.move_targets[0u64].window_id == "window-2"
     assert state.move_targets[0u64].count_text == "2 tabs"
     assert state.move_targets[0u64].pinned_text == ""
@@ -297,7 +302,7 @@ test "move picker refreshes counts pinned active markers and new windows while o
     }
     assert apply_envelope(mut state, move created)
     assert state.move_open
-    assert state.move_targets.len() == 5u64
+    assert state.move_targets.len() == 6u64
     assert state.move_targets[state.move_selected].window_id == "window-3"
     assert state.move_targets[3u64].window_id == "window-5"
     assert state.move_targets[3u64].count_text == "1 tab"
@@ -306,7 +311,7 @@ test "move picker refreshes counts pinned active markers and new windows while o
 test "selected destination disappearance falls back explicitly and never silently misroutes" {
     let state = mp_three_window_state()
     assert mp_press(mut state, 'm') == .Redraw
-    assert mp_window_ids(state) == ["window-2", "window-3", ""]
+    assert mp_window_ids(state) == ["window-2", "window-3", "", ""]
     assert mp_press(mut state, 'j') == .Redraw
     assert state.move_selected == 1u64
     assert state.move_targets[1u64].window_id == "window-3"
@@ -326,7 +331,7 @@ test "selected destination disappearance falls back explicitly and never silentl
     assert state.move_targets[state.move_selected].window_id == "window-2"
     assert mp_close_window(mut state, "window-2")
     assert state.move_open
-    assert state.move_targets.len() == 1u64
+    assert state.move_targets.len() == 2u64
     assert state.move_targets[state.move_selected].is_new_window
     assert state.move_targets[state.move_selected].window_id == ""
     assert state.status_message.contains("Destination unavailable")
@@ -341,7 +346,7 @@ test "selected destination disappearance falls back explicitly and never silentl
     let kept_window = fresh.move_targets[fresh.move_selected].window_id.clone()
     assert mp_close_window(mut fresh, "window-2")
     assert fresh.move_targets[fresh.move_selected].window_id == kept_window
-    assert fresh.move_targets.len() == 2u64
+    assert fresh.move_targets.len() == 3u64
 }
 
 test "single-window empty and unsupported new-window picker cases" {
@@ -350,9 +355,11 @@ test "single-window empty and unsupported new-window picker cases" {
     let one = mp_state(move one_tabs)
     assert mp_press(mut one, 'm') == .Redraw
     assert one.move_open
-    assert one.move_targets.len() == 1u64
-    assert one.move_targets[0u64].is_new_window
-    assert one.move_targets[0u64].label.contains("New Window")
+    assert one.move_targets.len() == 2u64
+    assert one.move_targets[0u64].is_new_group
+    assert one.move_targets[0u64].label == "+ New Group"
+    assert one.move_targets[1u64].is_new_window
+    assert one.move_targets[1u64].label.contains("New Window")
     assert mp_press(mut one, terminal.KEY_ESCAPE) == .Redraw
 
     let caps = Capabilities.full()
@@ -362,9 +369,22 @@ test "single-window empty and unsupported new-window picker cases" {
     let no_new = mp_state(move no_new_tabs)
     no_new.capabilities = .Some(caps)
     assert mp_press(mut no_new, 'm') == .Redraw
-    assert !no_new.move_open
-    assert no_new.status_kind == .Error
-    assert no_new.status_message.contains("No destination windows available")
+    assert no_new.move_open
+    assert no_new.move_targets.len() == 1u64
+    assert no_new.move_targets[0u64].is_new_group
+    assert mp_press(mut no_new, terminal.KEY_ESCAPE) == .Redraw
+    // Without any group capability either, no destination remains.
+    let none_caps = Capabilities.full()
+    none_caps.move_tab_to_new_window = false
+    none_caps.tab_group_create = false
+    let none_tabs: Vec<Tab> = Vec.with_capacity<Tab>(1u64)
+    none_tabs.push(mp_tab("only", "window-1", 0u64, "Only", false, true))
+    let no_dest = mp_state(move none_tabs)
+    no_dest.capabilities = .Some(none_caps)
+    assert mp_press(mut no_dest, 'm') == .Redraw
+    assert !no_dest.move_open
+    assert no_dest.status_kind == .Error
+    assert no_dest.status_message.contains("No move destinations available")
 
     let two_tabs: Vec<Tab> = Vec.with_capacity<Tab>(2u64)
     two_tabs.push(mp_tab("a", "window-1", 0u64, "A", false, true))
@@ -375,9 +395,10 @@ test "single-window empty and unsupported new-window picker cases" {
     two.capabilities = .Some(caps2)
     assert mp_press(mut two, 'm') == .Redraw
     assert two.move_open
-    assert two.move_targets.len() == 1u64
+    assert two.move_targets.len() == 2u64
     assert two.move_targets[0u64].window_id == "window-2"
     assert !two.move_targets[0u64].is_new_window
+    assert two.move_targets[1u64].is_new_group
 
     let empty = AppState.new()
     empty.connected = true
@@ -591,12 +612,13 @@ test "large 5000-tab multi-window state opens and navigates picker using cached 
     let sections_before = state.window_sections.len()
     assert mp_press(mut state, 'm') == .Redraw
     assert state.move_open
-    assert state.move_targets.len() == 20u64
+    assert state.move_targets.len() == 21u64
     assert state.move_source_window == "window-1"
     assert state.move_targets[0u64].window_id == "window-2"
     assert state.move_targets[0u64].tab_count == 250u64
     assert state.move_targets[0u64].count_text == "250 tabs"
-    assert state.move_targets[19u64].is_new_window
+    assert state.move_targets[19u64].is_new_group
+    assert state.move_targets[20u64].is_new_window
     assert state.selected_id == selected_id
     assert state.visible == visible_before
     assert state.window_sections.len() == sections_before
@@ -631,7 +653,7 @@ test "move picker short terminal keeps selected target visible and rejects invis
     assert state.terminal_rows == 5u16
     assert mp_press(mut state, 'm') == .Redraw
     assert state.move_open
-    assert state.move_targets.len() == 3u64
+    assert state.move_targets.len() == 4u64
     assert move_overlay_selection_visible(state)
     let layout = move_overlay_layout(state, 5u64)
     assert layout.list_rows == 1u64
@@ -657,19 +679,25 @@ test "move picker short terminal keeps selected target visible and rejects invis
 
     assert mp_press(mut state, 'j') == .Redraw
     assert state.move_selected == 2u64
-    assert state.move_targets[state.move_selected].is_new_window
+    assert state.move_targets[state.move_selected].is_new_group
     assert move_overlay_selection_visible(state)
     let app2 = tui.TestApp.new<Msg>(80u16, 5u16)
     let _ = app2.draw { mut v => draw(mut v, state) }
-    assert app2.contains("New Window")
+    assert app2.contains("New Group")
     assert tui.lint_layout(app2.rt.view.decl, app2.rt.laid).len() == 0u64
 
+    assert mp_press(mut state, 'j') == .Redraw
+    assert state.move_selected == 3u64
+    assert state.move_targets[state.move_selected].is_new_window
     assert mp_press(mut state, 'j') == .None
     assert mp_press(mut state, 'G') == .None
-    assert state.move_selected == 2u64
+    assert state.move_selected == 3u64
 
     // Move back to WINDOW 3 and confirm: the dispatched destination must be
     // exactly the visibly selected target.
+    assert mp_press(mut state, 'k') == .Redraw
+    assert state.move_selected == 2u64
+    assert state.move_targets[state.move_selected].is_new_group
     assert mp_press(mut state, 'k') == .Redraw
     assert state.move_selected == 1u64
     let app3 = tui.TestApp.new<Msg>(80u16, 5u16)

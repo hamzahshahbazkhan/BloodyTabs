@@ -524,7 +524,7 @@ Browser instance
 | `z` | Toggle browser-native collapsed state via `update_tab_group` (collapse/expand flags required) |
 | `X` | Remove group / ungroup all member tabs after explicit confirmation (never closes tabs) |
 | `x` `p` `s` `m` | Existing close/pin/discard/move actions for effective selection, falling back to selected node tabs |
-| `w` | Wake one discarded target via existing activation-wake; bulk wake of multiple selected tabs is rejected explicitly |
+| `w` | Wake one discarded target in the background (non-activating reload); bulk wake of multiple selected tabs is rejected explicitly |
 | `Esc` | Active overlay/search editor → visual range → independent marks → search/filter query → return to Flat mode |
 | `?` | Native Groups-specific help overlay |
 | `q` | Quit |
@@ -556,6 +556,31 @@ keybinding system or generic command palette was added in this milestone.
 - **Remove tabs (`d`)** ungroups selected/marked tabs; already-ungrouped tabs are
   skipped, successful member marks are consumed, and skipped tabs keep their
   marks. No tab is closed.
+- **Scope and confirmations:** multi-tab close on a Native group, window or
+  browser node shows explicit scope in the confirmation title (for example
+  `Close 3 tabs in group [chr1] Work?`, `Close 4 tabs in WINDOW chr1:10?`, or
+  `Close 6 tabs in browser [chr1] Chromium Alpha?`) and states that only those
+  tabs close. Explicit marks/visual selection keeps the generic selected-tabs
+  wording; cancellation preserves selection and the confirmation context is
+  cleared on completion/disconnect/closure.
+- **Flat move destinations:** the Flat move picker (`m`) can add selected tabs
+  to an existing same-browser/same-window native group or create `+ New Group`
+  using the existing `add_tabs_to_group`/`create_tab_group` commands. Labels
+  show `GROUP <title>` (or `GROUP [badge] <title>` in multi-browser sessions);
+  mixed-window/cross-browser selections and ambiguous/pending/metadata-invalid
+  groups are omitted. Native Groups retains its full create/add/remove/rename/
+  color/native-fold/remove-group workflows.
+- **Whole-group move probe:** `tabGroups.move` was probed in
+  `tests/integration/operation_capability_probe.py` (M20 Phase 3). Chromium and
+  Firefox moved whole groups between windows preserving group ID/members/order
+  and active/focus state; Zen returned an unexpected error and mirrored group/
+  tab entries across windows (BUG-056). Whole-group `tabGroups.move` is **not
+  exposed** in M20 because no protocol capability was added and Zen remains
+  unsafe; it stays a capability-gated M21 candidate with ambiguity blocking.
+- **Background wake:** `w` now sends existing `set_discarded {discarded:false}`;
+  both adapters use `tabs.reload(id)` without activation/focus and confirm via
+  events. Bulk wake remains rejected; Chromium discard ID replacement/alias
+  handling is unchanged.
 - **Rename (`R`)** and **color (`C`)** prefill the current title/color, show
   explicit capability/metadata/ambiguous/offline errors without opening an
   overlay or sending a command, and dispatch only when the browser supports the
@@ -600,8 +625,12 @@ hierarchy:
   when marks/visual mode begin; collapsed parents retain those counts. CJK/
   emoji/combining labels are measured by terminal cell width for responsive
   layout.
-- Browser footer action hints are dynamically capability-gated; unsupported
-  actions are not advertised as enabled. Search `is:grouped`, `is:ungrouped`
+- Browser footer action hints are dynamically capability- and context-gated;
+  unsupported actions are not advertised as enabled. `c`/`a`/`d` appear only
+  when the selected tab row or an explicit mark/visual selection makes them
+  actionable (`d` additionally requires a grouped selection/tab); browser,
+  window and group rows do not advertise create/add/ungroup-tab actions that
+  would be rejected (PI-04). Search `is:grouped`, `is:ungrouped`
   and `group:<text>` operators apply to the Native Groups view through the same
   flat caches, with unknown metadata intentionally not matching `group:`.
 
@@ -625,6 +654,11 @@ hierarchy:
   parent mark/visual counts, empty/single-child groups and responsive target
   sizes), `tests/integration/tui_m20_phase2_layout_hierarchy_pty_smoke.py`
   (Phase 2 default collapse/filter restore/boundary labels/roster/metrics),
+  `tests/integration/tui_m20_phase3_operations_pty_smoke.py` (Phase 3 Native
+  footer gating, group close scope, Flat group destinations) and
+  `tests/unit/m20_phase3_operations_tests.blood` cover Phase 3 Native/footer/
+  group-target consistency; `tests/integration/operation_capability_probe.py`
+  records real wake/group-move results, and
   `tests/unit/hierarchy_clarity_tests.blood` and
   `tests/unit/m20_phase2_layout_hierarchy_tests.blood` cover Native hierarchy
   indentation/selection/fold/filter/default-collapse/ACTIONS invariants.
@@ -644,7 +678,10 @@ hierarchy:
 
 ### Known limitations
 
-- TUI expansion state and selection are in-memory only; there is no persistence
+- Whole-group move via `tabGroups.move` is not exposed (probe-only in M20;
+  Zen fails/mirrors unsafely, BUG-056); cross-window group add/move remains
+  rejected by the adapter/core guards. TUI expansion state and selection are
+  in-memory only; there is no persistence
   across process restarts. M20 Phase 2 changed the default to all branches
   collapsed with session-only manual/`H`/`L` state and filter auto-reveal;
   M21 config plans persist explicit collapse defaults (no config added yet).

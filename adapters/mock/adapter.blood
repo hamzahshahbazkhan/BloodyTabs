@@ -978,20 +978,10 @@ pub fn MockTransport.send_from_app(mut t: MockTransport, move envelope: Envelope
                 t.tabs[found].discarded = .Some(true)
                 events.push(.TabDiscarded { tab_id: tab_id.clone(), discarded: true })
             } else {
-                // Chromium's set_discarded(false) wakes via activation/focus
-                // (and reload if still discarded), rather than only clearing
-                // the discarded flag.
-                let target_window = t.tabs[found].window_id.clone()
-                for i in 0..t.tabs.len() {
-                    if t.tabs[i].window_id == target_window {
-                        t.tabs[i].active = .Some(t.tabs[i].id == tab_id)
-                    }
-                }
+                // Background wake reloads the discarded tab in place without
+                // changing active tabs or focusing its window.
                 t.tabs[found].discarded = .Some(false)
-                t.focused_window = .Some(target_window.clone())
-                events.push(.TabActivated { tab_id: tab_id.clone(), window_id: target_window.clone() })
                 events.push(.TabDiscarded { tab_id: tab_id.clone(), discarded: false })
-                events.push(.WindowFocused { window_id: target_window })
             }
             {
                 command_succeeds(mut t, move events, request_id)

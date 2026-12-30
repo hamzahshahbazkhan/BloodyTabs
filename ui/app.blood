@@ -898,6 +898,21 @@ priv fn footer_roster_text(state: AppState, width: u16) -> str {
     ""
 }
 
+priv fn native_footer_allows_tab_group_action(state: AppState, require_grouped_tab: bool) -> bool {
+    if state.marked.len() > 0u64 || (state.visual_active && state.visual_selected.len() > 0u64) {
+        return true
+    }
+    match native_groups_selected_node(state) {
+        .Some(node) if node.kind is .Tab => {
+            if node.tab_index >= state.tabs.len() {
+                return false
+            }
+            !require_grouped_tab || state.tabs[node.tab_index].group_id is .Some(_)
+        }
+        _ => false
+    }
+}
+
 priv fn draw_footer(mut v: tui.View<Msg>, state: AppState) {
     let th = v.theme()
     let width = v.width()
@@ -973,9 +988,11 @@ priv fn draw_footer(mut v: tui.View<Msg>, state: AppState) {
                 if connected && membership {
                     match caps {
                         .Some(value) => {
-                            if all && value.tab_group_create && !draw_footer_hint_fit(mut v, KeyHint { key: "c", label: "create" }, mut cursor, th) { all = false }
-                            if all && value.tab_group_add_tabs && !draw_footer_hint_fit(mut v, KeyHint { key: "a", label: "add" }, mut cursor, th) { all = false }
-                            if all && value.tab_group_remove_tabs && !draw_footer_hint_fit(mut v, KeyHint { key: "d", label: "ungroup tab" }, mut cursor, th) { all = false }
+                            let can_group_target = native_footer_allows_tab_group_action(state, false)
+                            let can_ungroup_target = native_footer_allows_tab_group_action(state, true)
+                            if all && can_group_target && value.tab_group_create && !draw_footer_hint_fit(mut v, KeyHint { key: "c", label: "create" }, mut cursor, th) { all = false }
+                            if all && can_group_target && value.tab_group_add_tabs && !draw_footer_hint_fit(mut v, KeyHint { key: "a", label: "add" }, mut cursor, th) { all = false }
+                            if all && can_ungroup_target && value.tab_group_remove_tabs && !draw_footer_hint_fit(mut v, KeyHint { key: "d", label: "ungroup tab" }, mut cursor, th) { all = false }
                             if all {
                                 match native_groups_selected_group_index(state) {
                                     .Some(gi) => if gi < state.native_groups_view.groups.len() {
@@ -1146,7 +1163,7 @@ priv fn draw_move_target_row(
     show_pinned: bool,
     th: tui.Theme,
 ) {
-    let label_fg = if target.is_new_window { th.accent.foreground } else { th.text.foreground }
+    let label_fg = if target.is_new_window || target.is_new_group { th.accent.foreground } else { th.text.foreground }
     let count_text = if target.count_text.len() > 0u64 { target.count_text } else { " " }
     let pinned_text = if target.pinned_text.len() > 0u64 { target.pinned_text } else { " " }
     v.row_keyed("move_target", width: .Fill, height: .fixed(1), padding: .x(1), gap: 1, background: if chosen { th.selected } else { th.overlay }) { mut v =>
@@ -1282,7 +1299,17 @@ priv fn draw_confirm_overlay(mut v: tui.View<Msg>, state: AppState) {
     let panel_h = std.num.min<u16>(8u16, total_rows)
     let content_rows = close_confirmation_content_rows(total_rows.to_u64())
     let count = state.confirm_ids.len()
-    let title = "Close ${count} selected tabs?"
+    let title = if state.confirm_context.len() > 0u64 {
+        let t = "Close "
+        std.text.push_u64(mut t, count)
+        t.push(" tabs in ")
+        t.push(state.confirm_context)
+        t.push("?")
+        t
+    } else {
+        "Close ${count} selected tabs?"
+    }
+    let body = "Only these tabs close; others stay open."
     v.overlay("confirm_close", tui.Overlay {
         width: .fixed(panel_w)
         height: .fixed(panel_h)
@@ -1294,9 +1321,9 @@ priv fn draw_confirm_overlay(mut v: tui.View<Msg>, state: AppState) {
         backdrop_alpha: 120u8
     }) { mut v =>
         if content_rows >= 4u64 {
-            v.text(title, foreground: th.warn.foreground, bold: true)
+            v.text(title, width: .Fill, height: .fixed(1), cut: .Right, foreground: th.warn.foreground, bold: true)
             v.divider(foreground: th.border)
-            v.text("This closes the selected tabs in the browser.", width: .Fill, height: .fixed(1), cut: .Right, foreground: th.text.foreground)
+            v.text(body, width: .Fill, height: .fixed(1), cut: .Right, foreground: th.text.foreground)
             v.text("Enter confirm  ·  Esc cancel", foreground: th.quiet.foreground)
         } else if content_rows >= 1u64 {
             v.text(title, foreground: th.warn.foreground, bold: true)

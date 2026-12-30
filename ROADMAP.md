@@ -1,17 +1,17 @@
 # BloodyTabs — Development Roadmap
 
-> **Reconciled after M20 Phase 2 implementation (2026-12-31).** This document
+> **Reconciled after M20 Phase 3 implementation (2026-12-31).** This document
 > preserves the detailed historical M1–M12 records and original deferred
 > planning records below. M19 is complete (Phases 1–7; commit `d163775`), the
 > M20 product-direction/UX/architecture investigation is complete
 > (`docs/M20_PRODUCT_DIRECTION_INVESTIGATION.md`, commit `75d7c86`), and
-> **M20 Phases 1–2 are complete and verified** (§7; report §9–§10). M20 Phase 3
-> remains not started. The canonical sequence is M18
+> **M20 Phases 1–3 are complete and verified** (§7; report §9–§11). M21 and
+> M22+ remain not started. The canonical sequence is M18
 > (incomplete/release-gated, blockers unchanged) → M19 (complete) → M20
-> (Phases 1–2 complete, Phase 3 pending) → M21 → M22+; see
+> (complete, Phases 1–3) → M21 (not started) → M22+; see
 > `docs/ROADMAP_RECONCILIATION.md` for the earlier evidence-backed M17 audit
 > and `docs/M20_PRODUCT_DIRECTION_INVESTIGATION.md` for the current backlog,
-> priorities, capability matrix, staged roadmap and Phase 1/2 results.
+> priorities, capability matrix, staged roadmap and Phase 1–3 results.
 > Historical milestone wording is preserved rather than rewritten; current
 > status is summarized below.
 
@@ -117,7 +117,7 @@ Post-M17 status (reconciled 2026-12-31):
 | --- | --- | --- |
 | M18 — Release readiness and production hardening | **INCOMPLETE — release still blocked/not release-ready** | Installers, diagnostics, deterministic packaging, notices and Linux temp-profile verification implemented; release tag/artifact approval, signed Firefox/Zen XPI distribution, notice-provenance limits and macOS/Windows support remain unresolved. All M18 blockers preserved in §5 and `docs/M18_RELEASE_READINESS_AUDIT.md`. |
 | M19 — TUI usability and visual consistency | **COMPLETE (Phases 1–7)** | Commit `d163775` (`feat(tui): improve accessibility consistency and terminal support`); Phases 1–7 completed from investigation through accessibility/terminal compatibility; BUG-082 fixed; `docs/M19_TUI_USABILITY_INVESTIGATION.md`; PI-01–PI-11 reconciliation in §6 below. |
-| M20 — Interaction, calm layout/hierarchy and existing operations | **PHASES 1–2 COMPLETE; PHASE 3 NOT STARTED** | Investigation/roadmap committed as `75d7c86`; Phase 1 implemented Backspace/Escape/search result `ACTIONS` mode/Domain Tree mark+visual action parity; Phase 2 implemented bottom-only Search/filter, no idle search row, footer browser roster, boundary browser identity/raw tab titles, metric-column visibility, non-manual `Win` ownership column/omitted repeated window headers, `WINDOW <id> (local)` local-ID wording, one-cell ASCII `+ New Window`, indentation-only hierarchy, default-collapsed Tree/Native branches, filter auto-reveal/manual restore, H/L all controls and Help/docs/unit/PTY/benchmark coverage. No adapter, protocol, config, benchmark directory, media/copy, mouse or packaging changes. Phase 3 operation/wake consistency remains (§7; report §9–§10). |
+| M20 — Interaction, calm layout/hierarchy, wake and existing operations | **COMPLETE (Phases 1–3)** | Investigation/roadmap committed as `75d7c86`; Phase 1 implemented Backspace/Escape/search result `ACTIONS` mode/Domain Tree mark+visual action parity; Phase 2 implemented bottom-only Search/filter, no idle search row, footer browser roster, boundary browser identity/raw tab titles, metric-column visibility, non-manual `Win` ownership column/omitted repeated window headers, `WINDOW <id> (local)` local-ID wording, one-cell ASCII `+ New Window`, indentation-only hierarchy, default-collapsed Tree/Native branches, filter auto-reveal/manual restore and H/L all controls; Phase 3 implemented probed non-activating background wake (Chromium/Firefox/Zen `tabs.reload` via existing `set_discarded`), scope-labelled close confirmations, Native footer context gating (PI-04), and Flat same-window native-group/`+ New Group` move destinations with ownership/ambiguity/pending/retry guards, real-browser probes, unit/PTY/benchmark coverage and Help/docs. No protocol, config, benchmark directory, media/copy, mouse or packaging changes. M21/M22+ not started (§7; report §9–§11). |
 
 M14–M19 are verified implementation/investigation milestones using the
 existing Blood test and integration architecture; no protocol v1 schema change
@@ -177,16 +177,16 @@ newly confirmed defects.
 | **P1** | Domain Tree/Native Groups indentation, group-header hierarchy, counts/state summaries, default-collapse policy and configurable preference; preserve independent TUI folds and filtered/hidden group semantics | UX improvement / missing polish (M10/M12 base exists) | M19 Phase 6 implemented hierarchy clarity; M20 Phase 1 added Domain Tree visual/marks action parity and `◉N`/`●N` descendant counts; **M20 Phase 2 complete:** indentation-only hierarchy, all Tree/Native branches default collapsed, manual h/l/Enter + H/L all, filter auto-reveal without overwriting manual expansion, clear restores state; persistence/config remains M21 |
 | **P1** | Browser/window/instance presentation: compact identity labels, multi-profile clarity, filter discoverability, browser-qualified window headers, consistent New Window picker | UX improvement (base sections/badges/filter/picker already implemented) | M19 Phase 5 implemented identity/filter/roster/window clarity; **M20 Phase 2 complete:** removes repeated per-tab browser prefixes, moves restrained roster to footer, fixes one-cell ASCII `+ New Window`, labels local opaque IDs `(local)`/badge-scoped, omits non-manual repeated window headers with `Win` column; view sorting stays separate from physical order |
 | **P1** | Search/keyboard polish: decide Backspace-empty exit behavior, document Esc cascade, search bar/footer/browser info layout, mode-specific key help/discoverability | UX issue/requires decision (existing behavior documented; not a defect) | **M20 Phase 1 complete:** Backspace edit/empty exit restores cursor, deterministic Escape priority (modal/active editor→visual→marks→query→view→quit), search result `ACTIONS` mode via `Tab`, Enter activation preserved. **M20 Phase 2 complete:** idle search row removed; active Search/filter occupies bottom footer slot without overlapping status/modals; footer roster/indicators; Help/key reference updated for bottom search, indentation, H/L and local window IDs |
-| **P1** | Flat-view native-group convenience: create/add/move/rename/remove groups from main list, better group-level operations | Missing product feature / UX improvement | M20 Phase 3 consistency for existing group/window operations; move-to-group/new-group picker from Flat in M20 late/M21 Phase 1; M12 Native Groups view already supports create/add/remove/rename/color/collapse/remove |
+| **P1** | Flat-view native-group convenience: create/add/move/rename/remove groups from main list, better group-level operations | Missing product feature / UX improvement | **M20 Phase 3 complete:** Flat move picker offers same-browser/same-window existing native group destinations and `+ New Group` reusing existing group commands with ownership/ambiguity/pending/retry guards. Full Flat group management (rename/color/remove/ungroup-tab dedicated actions) is not added and remains a later UX candidate; M12 Native Groups view already supports the full workflows |
 | **P1** | Context-aware sorting proposals: Domain Tree domain/count/activity sorts; Native Groups group name/count/browser/activity sorts; clarify sort semantics | Proposed research/UX feature | M19 Phase 7 retained shared view-only sort; M20 investigation recommends per-view sort system in M21 Phase 2 with cached aggregate keys, clear labels and no physical-order mutation |
 | **P1** | Search/help documentation consistency and mouse-free discoverability; optional mouse layer only if low-risk and non-mandatory | UX / optional enhancement | M19 Phase 3/7 improved Help/footer/shapes and disabled production mouse capture; M20 Phase 2 completed Help/layout clarity; broad mouse deferred pending explicit priority |
 | **P2** | Action history popup (`Shift+u`) distinct from existing `u` closed-tab/window restore; inspect/reverse supported actions with authoritative confirmation | Missing product feature (historical planned M13; preserved candidate) | Not part of M20 investigation's first implementation scope; maintainer priority decision, candidate M21+; core-only orchestration, bounded session history, no persistence unless justified |
 | **P2** | Mute/unmute individual and bulk tabs; audible-tab discovery (`is:audible` exists; management missing) | Missing feature / needs API capability verification | M21 Phase 2; verify real `mutedInfo`/`tabs.update({muted})` capabilities across Chromium/Firefox/Zen, additive protocol design, `is:muted` and lightweight Audible view; never infer muted from audible or assume mute survives ID replacement |
 | **P2** | Media play/pause controls | Needs investigation / browser-API-blocked | **Rejected/deferred for thin-adapter core:** no standard tab API; requires content scripts/host permissions/page injection, outside current architecture; document honestly and offer mute/activation |
-| **P2** | Close entire browser window with explicit confirmation | Missing feature; browser `windows.remove` API needs capability/identity verification | Existing Native Window node batch `x/p/s/m/w`/confirmation remains M20 Phase 3; additive capability-gated `close_window` command (`windows.remove`) with real Chromium/Firefox/Zen probes in M21 Phase 2; never blind sequential tab closes |
+| **P2** | Close entire browser window with explicit confirmation | Missing feature; browser `windows.remove` API needs capability/identity verification | Existing Native Window node batch `x/p/s/m/w` and scope-labelled confirmations completed M20 Phase 3; additive capability-gated `close_window` command (`windows.remove`) with real Chromium/Firefox/Zen probes remains M21 Phase 2; never blind sequential tab closes |
 | **P2** | Copy/paste tab URLs/references; open copied URLs in another window/browser/group | Missing product feature; requires explicit Copy-to-browser design, not Move | M21 Phase 3 (candidate priority); internal yank + OSC52 URL copy + additive `create_tab`/`duplicate` capability and M14 Design C Copy-to-browser; source preserved; no cross-instance native move; resolve `p` pin/paste key conflict |
 | **P2** | URL/title editing in TUI | Needs investigation / browser-API-limited | Title rename **rejected** (no standard existing-tab API; Firefox discarded-create title is not rename); URL navigation (`tabs.update({url})`) optional P3/M21 after capability/confirmation design with privileged-URL safety; never call navigation metadata edit |
-| **P2** | Better native group management/move semantics beyond existing commands | Missing feature / capability investigation | Existing group ops surfaced/confirmed M20 Phase 3; Flat move-to-group/new-group M20 late/M21 Phase 1; `tabGroups.move` probe and additive capability in M21 Phase 2 with Zen mirror ambiguity blocking |
+| **P2** | Better native group management/move semantics beyond existing commands | Missing feature / capability investigation | **M20 Phase 3:** existing group ops surfaced/context-gated/confirmed; Flat move-to-group/new-group implemented; `tabGroups.move` probed (Chromium/Firefox work; Zen fails/mirrors per BUG-056) and **not exposed** without an approved additive capability. Whole-group move stays M21 Phase 2 candidate with Zen ambiguity blocking |
 | **P2** | Resource monitor expansion beyond Linux/process tree if justified | Needs investigation / platform feature | Longer-term M22+/platform work; never fabricate per-tab CPU/RSS; keep sampling view-scoped; Resource remains the evidence surface for metrics |
 | **P2** | Performance verification and optimization: re-run existing benchmarks after UI/feature/config changes and address only measured regressions or documented allocation/batch-coalescing hot spots | Performance measurement / optimization (no confirmed regression at M17) | M20/M21 gates; existing benchmarks retained; M20 investigation recommends metadata/result-schema standardization and optional unified runner in M21 infrastructure (no invented targets) |
 | **P3** | Programmable keymaps/themes/colors/config file/default view/filter/tree expansion/per-view sorts/compact/detailed/detail pane/resource settings | Daily-use polish; multi-phase configuration | M21 Phase 1 minimal JSON v1 config with strict validation/precedence and theme/ASCII/metrics/collapse/view defaults; Phase 2 per-view sorts/mouse opt-in decision; Phase 3 action-registry keymaps/generated Help; avoid oversized framework |
@@ -208,8 +208,8 @@ These decisions gate scope or release and must not be invented by an agent:
 | Firefox/Zen signed-XPI packaging path and Chromium extension distribution format | Release/install gate (M18) | Document signed-XPI requirement honestly; do not claim permanent unsigned Firefox install |
 | Default collapse policy, Backspace-empty/Esc behavior, mouse priority | M20 Phase 2 implemented and M21 persistence | **Phase 1 implemented:** explicit Escape priority, Backspace-empty exit, `Tab` search result `ACTIONS` mode, Domain Tree marks/visual parity; mouse remains disabled. **Phase 2 implemented and verified:** indentation-only hierarchy; Domain Tree domains and Native browser/window/group branches start collapsed; filter auto-reveals without overwriting session expansion; H/L all controls; no persistence/config yet (M21) |
 | Hierarchy direction: indentation-only vs connectors, window/group styling, browser boundary labels | M20 Phase 2 implemented | **Phase 2 decision implemented:** indentation-only hierarchy (no connector lines), clear parent/leaf styling, browser badges at boundary rows only, no repeated per-tab `[chrN]` prefixes; Help/README/Tree/Native docs/tests updated |
-| Wake behavior: background restore vs activation fallback | M20 Phase 3 / M21 preference | Current wake activates; separate background wake requires real browser probe and honest fallback, not assumed |
-| Priority/approval for Copy-to-browser, mute/media, close-window, URL navigate, group-move, containers | M20/M21 scope | Keep BUG-057 move semantics, capability-gated additive protocol; title rename and media play/pause rejected; Zen workspaces deferred/upstream-blocked |
+| Wake behavior: background restore vs activation fallback | M20 Phase 3 implemented / M21 preference | **M20 Phase 3 verified and implemented:** `tabs.reload` wakes discarded tabs in background without activation/focus on Chromium/Firefox/Zen; wake now uses non-activating reload, while Enter remains activation. Optional M21 `wake_activate`/preference remains unimplemented |
+| Priority/approval for Copy-to-browser, mute/media, close-window, URL navigate, group-move, containers | M20/M21 scope | Keep BUG-057 move semantics, capability-gated additive protocol; title rename and media play/pause rejected; Zen workspaces deferred/upstream-blocked. M20 Phase 3 probed group move but did not expose it (Zen fails/mirrors); additive capability requires separate M21 approval |
 | Configuration/persistence format, defaults and migration policy | M21 Phase 1/2 | Existing env/CLI behavior compatible; no mandatory config; proposed JSON v1 schema, strict validation/fallback, startup-only loading; keymaps Phase 3 |
 | Benchmark directory/runner ownership, metadata schema and CI scope | M21 infrastructure | No `benchmarks/` directory created; keep existing scripts; document reproducibility protocol first, no invented thresholds |
 | Whether/when to pursue Linux compositor, macOS/Windows or desktop-frontend work | M22+ longer-term direction | No support claim; separate UI-independent controller/frontend work after M20/M21 |
@@ -447,17 +447,17 @@ follow-ups rather than silently closing them. See
 
 | ID | Reconciled status | Disposition / next owner |
 | --- | --- | --- |
-| PI-01 | **OPEN** — source-confirmed Flat filtered-empty empty-query state can show `Esc clear search` while Flat Esc quits when no effective marks/query exist | Not changed in Phase 1/2; deterministic unit/PTY reproduction and copy/behavior fix remain M20 Phase 3/M21 follow-up |
-| PI-02 | **OPEN** — Domain Tree empty state does not distinguish disconnected browser from connected empty browser | Not changed in Phase 2; honest empty-state copy + test remain M20 Phase 3/M21 follow-up |
-| PI-03 | **OPEN** — single-line status truncation and generic adapter error context lack browser identity at narrow widths | Not changed in Phase 2; status copy/identity test + compact layout preservation remain M20 Phase 3/M21 follow-up |
-| PI-04 | **OPEN** — Native Groups footer advertises create/add on browser/window nodes where cross-window validation may reject | M20 Phase 3 UX decision (hide/disable per node or keep explicit error); deterministic reproduction first |
+| PI-01 | **OPEN** — source-confirmed Flat filtered-empty empty-query state can show `Esc clear search` while Flat Esc quits when no effective marks/query exist | Not changed in Phase 1–3; deterministic unit/PTY reproduction and copy/behavior fix remain follow-up work |
+| PI-02 | **OPEN** — Domain Tree empty state does not distinguish disconnected browser from connected empty browser | Not changed in Phase 1–3; honest empty-state copy + test remain follow-up work |
+| PI-03 | **OPEN** — single-line status truncation and generic adapter error context lack browser identity at narrow widths | Not changed in Phase 1–3; status copy/identity test + compact layout preservation remain follow-up work |
+| PI-04 | **RESOLVED (M20 Phase 3)** — Native Groups footer advertises create/add on browser/window nodes where cross-window validation may reject | Native footer now gates `c`/`a`/`d` on actionable tab or explicit mark/visual context (and grouped tab for `d`); browser/window/group rows no longer advertise group actions. Deterministic unit/PTY coverage added |
 | PI-05 | **ADDRESSED (Phase 7 scoped)** — cell-width budgeting/CJK/emoji/combining coverage implemented; non-UTF-8 locale matrix and full ASCII label mode remain deferred | M21 terminal/config scope; do not claim complete ASCII mode |
 | PI-06 | **EVALUATED (Phase 7)** — production mouse capture disabled (`RunConfig { mouse: false }`); broad optional mouse layer deferred | No priority assumed; revisit only with explicit maintainer decision |
 | PI-07 | **RESOLVED (M20 Phase 2)** — indentation-only hierarchy; Domain Tree domains and Native browser/window/group branches default collapsed; manual `h/l/Enter` + `H/L` all controls; filter auto-reveals without overwriting manual expansion and clear restores it | Closed by Phase 2 implementation/tests; persistence/config of explicit collapse defaults remains M21 |
 | PI-08 | **RESOLVED (M20 Phase 1)** — Backspace-empty exits Search/restores cursor; deterministic Escape priority implemented and tested across Flat/Tree/Native/modal/search/action mode; search result action mode does not edit query or auto-activate; Help/docs/PTY updated | Closed by M20 Phase 1 implementation and tests (report §9) |
 | PI-09 | **COMPLETE (Phase 5)** — dedicated deterministic multi-browser bridge PTY suite implemented | Closed with reported verification |
 | PI-10 | **EVALUATED (Phase 7) / DEFERRED** — shared view-only sort retained; per-view Domain/Native aggregate sorts are new product semantics | M21 Phase 2 per-view sorts with cached aggregate keys/defaults; preserve physical browser order |
-| PI-11 | **OPEN** — Resource narrow layout/long localization copy remains unverified/clipping | Not claimed fixed in Phase 2; compact/long-copy verification remains Phase 3/M21 follow-up |
+| PI-11 | **OPEN** — Resource narrow layout/long localization copy remains unverified/clipping | Not claimed fixed in Phase 1–3; compact/long-copy verification remains follow-up work |
 
 ### Phase 1 — Investigation (COMPLETE)
 
@@ -701,20 +701,23 @@ maintainer decision changes behavior:
 
 ## 7. M20 — Tab, Group and Media Management / Core Interaction, Hierarchy and Existing Operation Consistency
 
-**Status: M20 PHASES 1–2 COMPLETE AND VERIFIED; PHASE 3 NOT STARTED.**
+**Status: M20 PHASES 1–3 COMPLETE AND VERIFIED; M21/M22+ NOT STARTED.**
 Phase 1 implemented Backspace/Escape/search-result `ACTIONS` interaction and
 Domain Tree mark/visual/action parity; Phase 2 implemented the calmer layout,
 boundary identity, metric visibility, window-label cleanup, ASCII New Window
 glyph, indentation-only hierarchy, default-collapsed Tree/Native branches,
-filter auto-reveal/manual restore and H/L controls with deterministic unit/PTY
-coverage, Help/docs and benchmark comparison (non-release work; M18 release
-blockers remain unchanged). Phase 3 operation/wake consistency and real-browser
-wake probes remain not started; no adapter, protocol, configuration, benchmark
-directory, media/copy, mouse or packaging changes were made. The full evidence,
-21 issue classifications, capability matrix, seven wireframes, priority
-matrix, unresolved decisions and Phase 1/2 results are in
+filter auto-reveal/manual restore and H/L controls; Phase 3 verified and
+implemented non-activating background wake on Chromium/Firefox/Zen, explicit
+close-confirmation scope, Native footer context gating (PI-04), and Flat
+same-window native-group/`+ New Group` move destinations with deterministic
+unit/PTY/benchmark coverage and real-browser probe evidence. No protocol,
+configuration, benchmark directory, media/copy, mouse or packaging changes
+were made; adapters changed only to use verified background `tabs.reload` for
+existing `set_discarded`. M18 release blockers remain unchanged. The full
+evidence, 21 issue classifications, capability matrix, seven wireframes,
+priority matrix, unresolved decisions and Phase 1–3 results are in
 [`docs/M20_PRODUCT_DIRECTION_INVESTIGATION.md`](docs/M20_PRODUCT_DIRECTION_INVESTIGATION.md)
-§9–§10.
+§9–§11.
 
 ### 7.1 M20 investigation-backed implementation plan
 
@@ -780,25 +783,41 @@ Resource/Help/overlays/on request.
      first paint and explicit expanded baseline are reported separately;
      results in report §10.4. No adapter/protocol/config/mouse/persistence
      changes; `BUGS.md` unchanged.
-3. **M20 Phase 3 — Consistent multi-tab and existing group/window operations (P1/P2):**
-   - Expose/confirm existing group and whole-window batch operations
-     consistently (Native window/group nodes `x/p/s/m/w`; explicit hidden/
-     filtered scope/confirmations; address PI-04 footer suitability); Flat
-     surface only if calm and key-safe.
-   - Investigate/probe background wake vs activate (`tabs.reload`/restore
-     without activation on Chromium/Firefox/Zen); implement capability-gated
-     separation only if verified, otherwise report honest activation fallback;
-     keep M21 wake preference if needed.
-   - Clarify browser filter `b` vs disconnected/offline state and hidden
-     counts; preserve `b` global quick filter (multi-hide/per-view persistence
-     deferred M21).
-   - Move-to-group/New-Group target support from Flat move picker (existing
-     same-window capabilities; typed window/group targets, stale/ambiguous/
-     cross-window guards) is P2 late-M20/M21 Phase 1; group-move API probe
-     later.
-   - **Deliverable:** operation-scope matrix tests, PTY/real-browser probe
-     evidence for wake, no protocol expansion unless narrowly approved and
-     additive; existing actions/confirmation semantics preserved.
+3. **M20 Phase 3 — Consistent multi-tab and existing group/window operations (P1/P2) — COMPLETE:**
+   - **Implemented:** background wake now uses existing
+     `set_discarded {discarded:false}` (both Chromium and Gecko adapters use
+     `tabs.reload` without activation/focus; mock matches); verified reliable
+     on Chromium 159, Firefox 162 and Zen 1.28b with active tab/focus/window
+     preservation and authoritative event confirmation. Bulk wake remains
+     explicitly rejected. Close confirmation carries explicit scope for
+     Native group/window/browser and Domain Tree domain nodes
+     (`Close N tabs in ...?`) while explicit marks/visual selection keeps the
+     generic `Close N selected tabs?` wording; cancellation/events clear scope.
+     Native footer `c`/`a`/`d` hints are gated by actionable tab/selection
+     context (and grouped tab for `d`), resolving PI-04. Flat move picker now
+     offers same-browser/same-window native groups (`GROUP [badge] title` in
+     multi-browser sessions) and `+ New Group` using existing
+     `add_tabs_to_group`/`create_tab_group`, with `+ New Window` kept last;
+     mixed-window/cross-browser, ambiguous, pending, already-in-group and
+     metadata-invalid targets are omitted; cancellation preserves selection/
+     query and partial failures preserve retryable selection. `tabGroups.move`
+     was probed (Chromium/Firefox reliable; Zen errors and mirrors per
+     BUG-056) and whole-group move is not exposed because no protocol expansion
+     was approved; `BUGS.md` unchanged. Existing group/window batch actions,
+     skipped/unsupported/failed reporting and retry selection were preserved
+     and documented in an operation support matrix.
+   - **Delivered tests/probes:** 9 deterministic tests in
+     `tests/unit/m20_phase3_operations_tests.blood`; mock/bridge
+     `tests/integration/tui_m20_phase3_operations_pty_smoke.py`; reproducible
+     real-browser `tests/integration/operation_capability_probe.py`
+     (Chromium/Firefox/Zen wake + group move) and real wake assertions in
+     `external_discard_wake_chromium_smoke.py`/`gecko_adapter_smoke.py`;
+     `tests/bench/m20_phase3_operations_bench_tests.blood` plus existing move
+     picker benchmark comparison; Help/docs updated. Results in report §11.
+   - **Out of scope/preserved:** no protocol/config/keymap/theme/persistence,
+     media/mute/play-pause, clipboard, create/duplicate, packaging, native
+     frontend, mouse, broad sorting or M22 work; browser filter semantics
+     unchanged (M21 preference).
 4. **M20 explicit non-goals:** no config file/keymaps/themes implementation
    (M21); no content-script media play/pause; no title rename; no
    copy/duplicate/create protocol expansion or packaging/release changes; no
@@ -807,22 +826,25 @@ Resource/Help/overlays/on request.
    action-history popup stays a preserved candidate for a later maintainer
    priority decision, not silently dropped.
 
-**Next implementation task (unambiguous):** implement **M20 Phase 3 —
-consistent multi-tab and existing group/window operation scope plus real-browser
-wake probe gate** (R4/R10/R14 operation/wake consistency; no config/persistence
-or speculative protocol addition). Phase 1 and Phase 2 are complete and locked;
-M21 configuration depends on their key/default decisions. PI-01, PI-02, PI-03,
-PI-04 and PI-11 remain follow-ups as scoped in §6/report §9–§10; PI-07 default
-collapse was implemented in Phase 2 and future persistence remains M21.
+**Next implementation task:** M20 Phases 1–3 are complete and locked. M21 and
+M22+ have not started; any next step requires explicit maintainer priority
+selection (candidate M21 config/keymaps/per-view sorts/copy/create after
+separate capability probes) and must resolve M18 release blockers separately.
+PI-01, PI-02, PI-03 and PI-11 remain open follow-ups as scoped in §6/report
+§9; PI-04 was resolved in Phase 3 and PI-07 default collapse was implemented
+in Phase 2 (persistence remains M21).
 
-**M20 dependencies/risks:** Phase 1 interaction contract and Phase 2 layout/
-hierarchy/default-collapse policy are locked (Escape priority, `Tab` search
-result mode, query/mark semantics, bottom search slot, indentation-only,
-collapsed-by-default session state, filter auto-reveal/manual restore);
+**M20 dependencies/risks:** Phase 1 interaction contract, Phase 2 layout/
+hierarchy/default-collapse policy and Phase 3 operation/wake consistency are
+locked (Escape priority, `Tab` search result mode, query/mark semantics, bottom
+search slot, indentation-only, collapsed-by-default session state, filter
+auto-reveal/manual restore, background non-activating wake, explicit close
+scope, context-gated Native hints, same-window Flat group destinations);
 existing selection/pending/retry lifecycle and responsive layout/PTY suites;
-real-browser probe gates for wake and future close-window/group-move; high test
-churn handled through explicit transition matrices and snapshot/lint tests;
-never reopen M18 blockers or silently overwrite M19 Phase 6/7 records.
+real-browser probe evidence recorded for wake and future close-window/group-
+move; high test churn handled through explicit transition matrices and
+snapshot/lint tests; never reopen M18 blockers or silently overwrite M19
+Phase 6/7 records.
 
 ### 7.2 Preserved original M20 — Tab, Group and Media Management scope
 
@@ -918,7 +940,7 @@ group-move and URL navigation capability-gated M21 candidates after probes).
    diagnostics/Linux package investigation; preserve all M18 release blockers
    and never claim release approval.
 
-**M21 blockers/dependencies:** M20 Phase 1/2 key/default decisions; real
+**M21 blockers/dependencies:** M20 Phase 1–3 key/default decisions; real
 protocol/API probes on verified browser versions; maintainer approval for any
 new extension permission (containers), for copy/duplicate scope, and for
 config schema/fallback. Do not implement features whose capability is
@@ -1001,7 +1023,7 @@ unverified; keep M18 release gates separate.
 | URL editing/navigation | Optional M21 Phase 2 after capability/confirmation design | `tabs.update({url})` navigates (not metadata edit); privileged URL rules; independent title rename rejected |
 | Native group move (`tabGroups.move`) / Flat group move picker | Capability investigation M21 Phase 2; existing same-window group destination picker M20 late/M21 Phase 1 | Real-browser `tabGroups.move` probe; Zen ambiguity blocking; cross-window rules |
 | Audible/Media dedicated view | Deferred until mute capability (M21 Phase 2) | `is:audible` exists; add `is:muted` and lightweight Audible view only after mute state; no fake media controls |
-| Configuration/keymaps/themes/persistence | Deferred daily-use polish | M20 Phase 1/2 decisions; M21 Phase 1 config, Phase 2 sorts/visibility, Phase 3 keymaps/help |
+| Configuration/keymaps/themes/persistence | Deferred daily-use polish | M20 Phase 1–3 decisions; M21 Phase 1 config, Phase 2 sorts/visibility, Phase 3 keymaps/help |
 | Benchmark reproducibility runner/metadata schema | Proposed infrastructure (no `benchmarks/` directory created) | M20/M21 maintenance task; wrap existing `tests/bench`/Python audits; no invented thresholds |
 | Linux compositor workspace switching | Deferred platform feature (BUG-008) | M22+ platform adapter design and environment tests |
 | macOS/Windows installers/launchers/collectors | Deferred platform work | M22+ actual verified platform implementation/toolchain; not claimed |
@@ -3213,8 +3235,8 @@ complete (`docs/M20_PRODUCT_DIRECTION_INVESTIGATION.md`, commit `75d7c86`):
 it reconciles M19 PI-01–PI-11, classifies all 21 existing issues with
 current-code/test/PTY evidence, documents the browser capability matrix and
 seven target wireframes, and defines the M20/M21/M22+ priority matrix,
-unresolved maintainer decisions and staged roadmap. **M20 Phases 1–2 are
-IMPLEMENTED AND VERIFIED** (report §9–§10): Phase 1 delivered Backspace
+unresolved maintainer decisions and staged roadmap. **M20 Phases 1–3 are
+IMPLEMENTED AND VERIFIED** (report §9–§11): Phase 1 delivered Backspace
 edit/empty-exit with cursor/filter/modal preservation, deterministic Escape
 priority transition table, search result `ACTIONS` mode via `Tab` preserving
 Enter activation and non-activating actions, and Domain Tree visual/multi-
@@ -3223,13 +3245,18 @@ search row, footer browser roster and boundary identity, automatic metric-
 column visibility, non-manual `Win` window ownership without repeated headers,
 clear local-window labels, one-cell ASCII `+ New Window`, indentation-only
 hierarchy, default-collapsed Tree/Native branches, H/L all controls and filter
-auto-reveal/manual restore with selection preservation. New Phase 1/2 unit and
-mock/bridge PTY fixtures added; Help/README/DOMAIN_TREE/NATIVE_GROUPS/TESTING/
-M20 report/ROADMAP updated; benchmarks compared against prior baseline;
-`BUGS.md` unchanged; no adapter, protocol, config, benchmark directory, mouse
-or release artifacts were added. **Next implementation task: M20 Phase 3 —
-operation scope/wake consistency and real-browser wake probe gate.** All
-existing M18/M19 records, blockers and BUGS.md entries are preserved.
+auto-reveal/manual restore with selection preservation; Phase 3 delivered
+probed non-activating background wake on Chromium/Firefox/Zen via existing
+`set_discarded`, explicit scope-labelled close confirmations, context-gated
+Native footer `c`/`a`/`d` hints (PI-04 resolved), and Flat same-window native-
+group/`+ New Group` move destinations with ownership/ambiguity/pending/retry
+guards, plus reproducible real-browser wake/group-move probes and Phase 3
+unit/PTY/benchmarks. New Phase 1–3 unit and mock/bridge PTY fixtures added;
+Help/README/DOMAIN_TREE/NATIVE_GROUPS/SEARCH/TESTING/M20 report/ROADMAP updated;
+benchmarks compared against prior baseline; `BUGS.md` unchanged; no protocol,
+config, benchmark directory, media/copy, mouse or release artifacts were
+added. **M20 is complete; M21 and M22+ have not started.** All existing
+M18/M19 records, blockers and BUGS.md entries are preserved.
 
 Release blocker reminders: project `LICENSE` is finalized MIT (Copyright (c)
 2026 Hamzah Shahbaz Khan) and `THIRD_PARTY_NOTICES.md` is present; keep packaging

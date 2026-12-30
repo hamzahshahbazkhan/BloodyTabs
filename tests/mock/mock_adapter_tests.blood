@@ -570,28 +570,21 @@ test "mock disconnect drops queued delayed commands events and metrics" {
     assert state.metrics is .None
 }
 
-test "mock set_discarded false wakes, activates and focuses window" {
+test "mock set_discarded false wakes in background without activation or focus" {
     let t = mock_connected()
     let state = mock_state_from_transport(mut t)
     assert state.focused_window is .None
+    let active_before = t.tabs[6u64].active
+    let active0_before = t.tabs[0u64].active
     let wake = Envelope {
         version: PROTOCOL_VERSION
         payload: .SetDiscarded { tab_id: "tab-7", discarded: false }
         request_id: .Some(40u64)
     }
     assert t.send_from_app(move wake) is .Ok(())
-    let activated = mock_take(mut t)
     let discarded = mock_take(mut t)
-    let focused = mock_take(mut t)
     let response = mock_take(mut t)
     assert response.request_id == .Some(40u64)
-    match activated.payload {
-        .TabActivated { tab_id, window_id } => {
-            assert tab_id == "tab-7"
-            assert window_id == MOCK_WINDOW_PRIMARY
-        }
-        _ => assert false
-    }
     match discarded.payload {
         .TabDiscarded { tab_id, discarded } => {
             assert tab_id == "tab-7"
@@ -599,19 +592,17 @@ test "mock set_discarded false wakes, activates and focuses window" {
         }
         _ => assert false
     }
-    assert focused.payload is .WindowFocused { .. }
     assert mock_find_tab(t, "tab-7") is .Some(6u64)
     assert t.tabs[6u64].discarded == .Some(false)
-    assert t.tabs[6u64].active == .Some(true)
-    assert t.tabs[0u64].active == .Some(false)
-    assert t.focused_window == .Some(MOCK_WINDOW_PRIMARY)
-    assert apply_envelope(mut state, move activated)
+    assert t.tabs[6u64].active == active_before
+    assert t.tabs[0u64].active == active0_before
+    assert t.focused_window is .None
     assert apply_envelope(mut state, move discarded)
-    assert apply_envelope(mut state, move focused)
     assert apply_envelope(mut state, move response)
     assert state.tabs[6u64].discarded == .Some(false)
-    assert state.tabs[6u64].active == .Some(true)
-    assert state.focused_window == .Some(MOCK_WINDOW_PRIMARY)
+    assert state.tabs[6u64].active == active_before
+    assert state.tabs[0u64].active == active0_before
+    assert state.focused_window is .None
 }
 
 test "mock pin and unpin reorder physical tabs with matching events" {

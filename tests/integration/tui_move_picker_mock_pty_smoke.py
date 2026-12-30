@@ -96,7 +96,7 @@ class Session:
 
     def picker_selected_line(self):
         for line in self.text().splitlines():
-            if "▸" in line and ("WINDOW " in line or "New Window" in line):
+            if "▸" in line and ("WINDOW " in line or "New Window" in line or "New Group" in line):
                 return line
         return ""
 
@@ -151,9 +151,14 @@ def wide_scenario():
             lambda _t: "WINDOW 2" in s.picker_selected_line() and "4 tabs" in s.picker_selected_line(),
             "existing destination row",
         )
+        s.wait_for("New Group")
         s.wait_for("New Window")
         s.send(b"j")
+        s.wait_until(lambda _t: "New Group" in s.picker_selected_line(), "j selects New Group")
+        s.send(b"j")
         s.wait_until(lambda _t: "New Window" in s.picker_selected_line(), "j selects New Window")
+        s.send(b"k")
+        s.wait_until(lambda _t: "New Group" in s.picker_selected_line(), "k selects New Group")
         s.send(b"k")
         s.wait_until(lambda _t: "WINDOW 2" in s.picker_selected_line(), "k selects existing window")
         s.send(b"G")
@@ -237,9 +242,12 @@ def narrow_scenario():
         s.wait_for("MOVE 1 TAB TO")
         s.wait_for("FROM WINDOW 1")
         s.wait_until(lambda _t: "WINDOW 2" in s.picker_selected_line(), "narrow existing row")
+        s.wait_for("New Group")
         s.wait_for("New Window")
         s.send(b"j")
-        s.wait_until(lambda _t: "New Window" in s.picker_selected_line(), "narrow navigation")
+        s.wait_until(lambda _t: "New Group" in s.picker_selected_line(), "narrow navigation New Group")
+        s.send(b"j")
+        s.wait_until(lambda _t: "New Window" in s.picker_selected_line(), "narrow navigation New Window")
         s.send(b"\x1b")
         s.wait_for("Move cancelled")
         s.finish()

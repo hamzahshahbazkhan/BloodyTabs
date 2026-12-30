@@ -1,0 +1,772 @@
+namespace bloodytabs
+
+priv fn p3_tab(
+    id: str,
+    browser_id: str,
+    window_id: str,
+    index: u64,
+    title: str,
+    group_id: Option<str>,
+) -> Tab {
+    let tab = Tab {
+        id: id.clone()
+        browser_id: browser_id.clone()
+        window_id: window_id.clone()
+        index: .Some(index)
+        title: .Some(title.clone())
+        url: .Some("https://p3.example/${id}")
+        domain: .Some("p3.example")
+        active: .Some(false)
+        pinned: .Some(false)
+        discarded: .Some(false)
+        audible: .Some(false)
+        loading: .Some(false)
+        last_accessed_ms: .Some(1_700_000_000_000u64 + index)
+    }
+    tab.group_id = group_id.clone()
+    tab
+}
+
+priv fn p3_group(
+    id: str,
+    browser_id: str,
+    window_id: str,
+    title: str,
+) -> NativeTabGroup {
+    NativeTabGroup {
+        id: id.clone()
+        browser_id: browser_id.clone()
+        window_id: window_id.clone()
+        title: .Some(title.clone())
+        color: .Some(.Blue)
+        collapsed: .Some(false)
+    }
+}
+
+priv fn p3_connected(browser_id: str, name: str, family: str) -> Envelope {
+    Envelope {
+        version: PROTOCOL_VERSION
+        payload: .BrowserConnected {
+            browser_id: browser_id.clone()
+            browser_name: name.clone()
+            adapter_name: "p3-test-adapter"
+            browser_family: .Some(family.clone())
+            capabilities: Capabilities.full()
+        }
+    }
+}
+
+priv fn p3_snapshot(tabs: Vec<Tab>, groups: Vec<NativeTabGroup>) -> Envelope {
+    Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabSnapshot { tabs: tabs.clone(), groups: .Some(groups.clone()) }
+    }
+}
+
+priv fn p3_single_state(tabs: Vec<Tab>, groups: Vec<NativeTabGroup>) -> AppState {
+    let state = AppState.new()
+    assert apply_envelope(mut state, p3_connected("b1", "Test Browser", "chromium"))
+    assert apply_envelope(mut state, p3_snapshot(tabs, groups))
+    state
+}
+
+priv fn p3_plain_state(tabs: Vec<Tab>, groups: Vec<NativeTabGroup>) -> AppState {
+    let state = AppState.new()
+    state.connected = true
+    state.connection_label = "connected"
+    state.browser_id = "b1"
+    state.browser_label = "Test Browser"
+    state.adapter_label = "p3-test-adapter"
+    state.capabilities = .Some(Capabilities.full())
+    state.tabs = tabs.clone()
+    state.native_groups = groups.clone()
+    rebuild_native_group_indices(mut state)
+    refresh_rows(mut state)
+    rebuild_visible(mut state)
+    state
+}
+
+priv fn p3_multi_state() -> AppState {
+    let state = AppState.new()
+    assert apply_envelope_from(mut state, "chr-a", p3_connected("chr-a", "Chromium Alpha", "chromium"))
+    assert apply_envelope_from(mut state, "ffx-b", p3_connected("ffx-b", "Firefox Bravo", "firefox"))
+    let a_tabs: Vec<Tab> = Vec.with_capacity<Tab>(3u64)
+    a_tabs.push(p3_tab("a1", "chr-a", "w1", 0u64, "Alpha One", .None))
+    a_tabs.push(p3_tab("a2", "chr-a", "w1", 1u64, "Alpha Two", .Some("ag1")))
+    a_tabs.push(p3_tab("a3", "chr-a", "w1", 2u64, "Alpha Three", .Some("ag1")))
+    let a_groups: Vec<NativeTabGroup> = Vec.with_capacity<NativeTabGroup>(1u64)
+    a_groups.push(p3_group("ag1", "chr-a", "w1", "Alpha Work"))
+    assert apply_envelope_from(mut state, "chr-a", p3_snapshot(a_tabs, a_groups))
+    let b_tabs: Vec<Tab> = Vec.with_capacity<Tab>(2u64)
+    b_tabs.push(p3_tab("b1", "ffx-b", "w1", 0u64, "Bravo One", .None))
+    b_tabs.push(p3_tab("b2", "ffx-b", "w1", 1u64, "Bravo Two", .Some("bg1")))
+    let b_groups: Vec<NativeTabGroup> = Vec.with_capacity<NativeTabGroup>(1u64)
+    b_groups.push(p3_group("bg1", "ffx-b", "w1", "Bravo Work"))
+    assert apply_envelope_from(mut state, "ffx-b", p3_snapshot(b_tabs, b_groups))
+    state
+}
+
+priv fn p3_mock_transport(options: MockOptions) -> MockTransport {
+    let t = MockTransport.new(options)
+    let _ = t.connect()
+    t
+}
+
+priv fn p3_pump(mut state: AppState, mut t: MockTransport) {
+    while true {
+        match t.poll_to_app() {
+            .Some(envelope) => {
+                let _ = apply_envelope(mut state, move envelope)
+            }
+            .None => break
+        }
+    }
+}
+
+priv fn p3_flush(mut state: AppState, mut t: MockTransport) {
+    while state.outbound.len() > 0u64 {
+        let envelope = state.outbound.remove(0u64) ?? Envelope {
+            version: PROTOCOL_VERSION
+            payload: .RequestSnapshot
+        }
+        let _ = state.outbound_targets.remove(0u64) ?? ""
+        let _ = t.send_from_app(move envelope)
+    }
+}
+
+priv fn p3_idle(mut state: AppState, mut t: MockTransport) {
+    let steps = 0u64
+    while (state.pending.len() > 0u64 || state.outbound.len() > 0u64) && steps < 200u64 {
+        p3_flush(mut state, mut t)
+        p3_pump(mut state, mut t)
+        steps += 1u64
+    }
+    assert steps < 200u64
+}
+
+priv fn p3_mock_state(options: MockOptions) -> (AppState, MockTransport) {
+    let t = p3_mock_transport(options)
+    let state = AppState.new()
+    p3_pump(mut state, mut t)
+    (state, t)
+}
+
+priv fn p3_press(mut state: AppState, code: u32) -> tui.Action {
+    handle_key(mut state, terminal.Event.Key { code, mods: 0u8, kind: terminal.KEY_PRESS })
+}
+
+priv fn p3_type(mut state: AppState, text: str) {
+    let bytes: [u8] = text
+    for b in bytes {
+        let _ = p3_press(mut state, b.to_u32())
+    }
+}
+
+priv fn p3_native_node_index(state: AppState, key: str) -> Option<u64> {
+    for i in 0..state.native_groups_view.nodes.len() {
+        if native_groups_node_key(state, state.native_groups_view.nodes[i]) == key {
+            return .Some(i)
+        }
+    }
+    .None
+}
+
+priv fn p3_select_native_node(mut state: AppState, key: str) -> bool {
+    match p3_native_node_index(state, key) {
+        .Some(idx) => {
+            if state.native_groups_view.selected_node != idx {
+                let _ = native_groups_move_to_node(mut state, idx)
+            }
+            true
+        }
+        .None => false
+    }
+}
+
+priv fn p3_native_state(tabs: Vec<Tab>, groups: Vec<NativeTabGroup>) -> AppState {
+    let state = p3_single_state(tabs, groups)
+    state.view_mode = .NativeGroups
+    rebuild_native_groups_view(mut state)
+    let _ = native_groups_expand_all(mut state)
+    state
+}
+
+priv fn p3_find_move_target(state: AppState, group_id: str) -> Option<u64> {
+    for i in 0..state.move_targets.len() {
+        if state.move_targets[i].is_group && state.move_targets[i].group_id == group_id {
+            return .Some(i)
+        }
+    }
+    .None
+}
+
+test "M20 Phase 3 background wake sends non-activating reload and confirms authoritatively" {
+    let options = MockOptions.standard()
+    let t = p3_mock_transport(options)
+    let state = AppState.new()
+    p3_pump(mut state, mut t)
+    let focus_event = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .WindowFocused { window_id: MOCK_WINDOW_PRIMARY }
+    }
+    assert apply_envelope(mut state, move focus_event)
+    assert select_row(mut state, 6u64)
+    let active_before = state.tabs[0u64].active
+    let target_active_before = state.tabs[6u64].active
+    let active_window_before = state.active_tab_window_id.clone()
+    assert state.tabs[6u64].discarded == .Some(true)
+    assert p3_press(mut state, 'w') == .Redraw
+    assert state.pending.len() == 1u64
+    assert state.pending[0u64].kind is .Wake
+    assert state.tabs[6u64].discarded == .Some(true)
+    assert state.outbound.len() == 1u64
+    match state.outbound[0u64].payload {
+        .SetDiscarded { tab_id, discarded } => {
+            assert tab_id == "tab-7"
+            assert !discarded
+        }
+        _ => assert false
+    }
+    p3_flush(mut state, mut t)
+    let saw_activation = false
+    let saw_discard = false
+    while true {
+        match t.poll_to_app() {
+            .Some(envelope) => {
+                match envelope.payload {
+                    .TabActivated { .. } => saw_activation = true
+                    .TabDiscarded { discarded, .. } => if !discarded { saw_discard = true }
+                    _ => ()
+                }
+                let _ = apply_envelope(mut state, move envelope)
+            }
+            .None => break
+        }
+    }
+    assert !saw_activation
+    assert saw_discard
+    assert state.pending.len() == 0u64
+    assert state.tabs[6u64].discarded == .Some(false)
+    assert state.tabs[6u64].active == target_active_before
+    assert state.tabs[0u64].active == active_before
+    let focused_after = match state.focused_window { .Some(value) => value, .None => "none" }
+    assert focused_after == "window-1"
+    assert state.active_tab_window_id == active_window_before
+    assert state.status_kind == .Success
+    assert state.status_message == "Woke Wikipedia"
+
+    // Failed wake preserves authoritative discarded state and clears pending.
+    let failed_t = p3_mock_transport(MockOptions {
+        fail_tab_ids: ["tab-7"]
+        ..MockOptions.standard()
+    })
+    let failed = AppState.new()
+    p3_pump(mut failed, mut failed_t)
+    assert select_row(mut failed, 6u64)
+    assert p3_press(mut failed, 'w') == .Redraw
+    p3_idle(mut failed, mut failed_t)
+    assert failed.pending.len() == 0u64
+    assert failed.status_kind is .Error
+    assert failed.status_message.contains("Wake failed")
+    assert failed.tabs[6u64].discarded == .Some(true)
+    assert failed.tabs[6u64].active == .Some(false)
+}
+
+test "M20 Phase 3 wake is capability-gated and bulk wake remains rejected" {
+    let caps = Capabilities.full()
+    caps.discard_tab = false
+    let t = p3_mock_transport(MockOptions {
+        capabilities: caps
+        ..MockOptions.standard()
+    })
+    let state = AppState.new()
+    p3_pump(mut state, mut t)
+    assert select_row(mut state, 6u64)
+    assert p3_press(mut state, 'w') == .Redraw
+    assert state.outbound.len() == 0u64
+    assert state.pending.len() == 0u64
+    assert state.status_kind is .Error
+    assert state.status_message.contains("does not support waking tabs")
+
+    let bulk_t = p3_mock_transport(MockOptions.standard())
+    let bulk = AppState.new()
+    p3_pump(mut bulk, mut bulk_t)
+    bulk.marked.push("tab-7")
+    bulk.marked.push("tab-10")
+    assert p3_press(mut bulk, 'w') == .Redraw
+    assert bulk.outbound.len() == 0u64
+    assert bulk.pending.len() == 0u64
+    assert bulk.status_kind is .Warning
+    assert bulk.status_message.contains("Bulk wake is not supported")
+}
+
+test "M20 Phase 3 Native footer hides group actions without actionable context" {
+    let tabs: Vec<Tab> = Vec.with_capacity<Tab>(4u64)
+    tabs.push(p3_tab("t1", "b1", "w1", 0u64, "Tab One", .None))
+    tabs.push(p3_tab("t2", "b1", "w1", 1u64, "Tab Two", .Some("g1")))
+    tabs.push(p3_tab("t3", "b1", "w1", 2u64, "Tab Three", .Some("g1")))
+    tabs.push(p3_tab("t4", "b1", "w1", 3u64, "Tab Four", .None))
+    let groups: Vec<NativeTabGroup> = Vec.with_capacity<NativeTabGroup>(1u64)
+    groups.push(p3_group("g1", "b1", "w1", "Work"))
+    let state = p3_native_state(tabs, groups)
+    let bkey = state.native_groups_view.browsers[0u64].key.clone()
+    let wkey = state.native_groups_view.windows[0u64].key.clone()
+    let gkey = state.native_groups_view.groups[0u64].key.clone()
+
+    let app = tui.TestApp.new<Msg>(160u16, 30u16)
+    assert p3_select_native_node(mut state, bkey)
+    let _ = app.draw { mut v => draw(mut v, state) }
+    assert !app.contains("create")
+    assert !app.contains("ungroup tab")
+    assert p3_select_native_node(mut state, wkey)
+    let _ = app.draw { mut v => draw(mut v, state) }
+    assert !app.contains("create")
+    assert !app.contains("ungroup tab")
+    assert p3_select_native_node(mut state, gkey)
+    let _ = app.draw { mut v => draw(mut v, state) }
+    assert !app.contains("create")
+    assert !app.contains("ungroup tab")
+
+    let t1_key = "t:"
+    t1_key.push(tab_selection_ref(state, 0u64))
+    let _ = p3_select_native_node(mut state, t1_key)
+    let _ = app.draw { mut v => draw(mut v, state) }
+    assert app.contains("create")
+    assert !app.contains("ungroup tab")
+    let t2_key = "t:"
+    t2_key.push(tab_selection_ref(state, 1u64))
+    let _ = p3_select_native_node(mut state, t2_key)
+    let _ = app.draw { mut v => draw(mut v, state) }
+    assert app.contains("create")
+    assert app.contains("ungroup tab")
+
+    // Explicit marks make group actions actionable even from a parent node.
+    state.marked.push(tab_selection_ref(state, 1u64))
+    let _ = p3_select_native_node(mut state, bkey)
+    let _ = app.draw { mut v => draw(mut v, state) }
+    assert app.contains("create")
+    assert app.contains("ungroup tab")
+}
+
+test "M20 Phase 3 close confirmation carries explicit node scope and clears safely" {
+    let tabs: Vec<Tab> = Vec.with_capacity<Tab>(4u64)
+    tabs.push(p3_tab("t1", "b1", "w1", 0u64, "Tab One", .None))
+    tabs.push(p3_tab("t2", "b1", "w1", 1u64, "Tab Two", .Some("g1")))
+    tabs.push(p3_tab("t3", "b1", "w1", 2u64, "Tab Three", .Some("g1")))
+    tabs.push(p3_tab("t4", "b1", "w2", 0u64, "Tab Four", .None))
+    let groups: Vec<NativeTabGroup> = Vec.with_capacity<NativeTabGroup>(1u64)
+    groups.push(p3_group("g1", "b1", "w1", "Work"))
+    let state = p3_native_state(tabs, groups)
+    let gkey = state.native_groups_view.groups[0u64].key.clone()
+    assert p3_select_native_node(mut state, gkey)
+    assert p3_press(mut state, 'x') == .Redraw
+    assert state.confirm_open
+    assert state.confirm_context == "group Work"
+    assert state.confirm_ids.len() == 2u64
+    let app = tui.TestApp.new<Msg>(100u16, 24u16)
+    let _ = app.draw { mut v => draw(mut v, state) }
+    assert app.contains("Close 2 tabs in group Work?")
+    assert app.contains("Only these tabs close")
+    assert p3_press(mut state, terminal.KEY_ESCAPE) == .Redraw
+    assert !state.confirm_open
+    assert state.confirm_context == ""
+
+    // Window and browser node scopes.
+    let wkey = state.native_groups_view.windows[0u64].key.clone()
+    assert p3_select_native_node(mut state, wkey)
+    assert p3_press(mut state, 'x') == .Redraw
+    assert state.confirm_context == "WINDOW w1 (local)"
+    let _ = app.draw { mut v => draw(mut v, state) }
+    assert app.contains("Close 3 tabs in WINDOW w1 (local)?")
+    assert p3_press(mut state, terminal.KEY_ESCAPE) == .Redraw
+    let bkey = state.native_groups_view.browsers[0u64].key.clone()
+    assert p3_select_native_node(mut state, bkey)
+    assert p3_press(mut state, 'x') == .Redraw
+    assert state.confirm_context == "browser Test Browser"
+    assert state.confirm_ids.len() == 4u64
+    assert p3_press(mut state, terminal.KEY_ESCAPE) == .Redraw
+
+    // Explicit selection reverts to generic selected-tabs wording.
+    state.marked.push(tab_selection_ref(state, 1u64))
+    state.marked.push(tab_selection_ref(state, 2u64))
+    assert p3_press(mut state, 'x') == .Redraw
+    assert state.confirm_open
+    assert state.confirm_context == ""
+    let _ = app.draw { mut v => draw(mut v, state) }
+    assert app.contains("Close 2 selected tabs?")
+    assert p3_press(mut state, terminal.KEY_ESCAPE) == .Redraw
+    let _ = state.marked.clear()
+    refresh_selection_visibility_counts(mut state)
+
+    // Closing all confirmation targets cancels the confirmation and clears scope.
+    assert p3_select_native_node(mut state, gkey)
+    assert p3_press(mut state, 'x') == .Redraw
+    assert state.confirm_open && state.confirm_context == "group Work"
+    let close_t2 = Envelope { version: PROTOCOL_VERSION, payload: .TabClosed { tab_id: "t2" } }
+    let close_t3 = Envelope { version: PROTOCOL_VERSION, payload: .TabClosed { tab_id: "t3" } }
+    assert apply_envelope(mut state, move close_t2)
+    assert apply_envelope(mut state, move close_t3)
+    assert !state.confirm_open
+    assert state.confirm_context == ""
+
+    // Domain Tree group confirmation names the virtual domain scope.
+    let tree_tabs: Vec<Tab> = Vec.with_capacity<Tab>(2u64)
+    tree_tabs.push(p3_tab("d1", "b1", "w1", 0u64, "Alpha One", .None))
+    tree_tabs.push(p3_tab("d2", "b1", "w1", 1u64, "Alpha Two", .None))
+    let tree = p3_single_state(tree_tabs, Vec.with_capacity<NativeTabGroup>(0u64))
+    assert set_view_mode(mut tree, .DomainTree)
+    ensure_domain_tree(mut tree)
+    let _ = domain_tree_expand_all(mut tree)
+    let group_node = 0u64
+    let found = for i in 0..tree.domain_tree.nodes.len() {
+        if tree.domain_tree.nodes[i].kind is .Group {
+            group_node = i
+            break true
+        }
+    } else { false }
+    assert found
+    assert domain_tree_move_to_node(mut tree, group_node) || tree.domain_tree.selected_node == group_node
+    assert p3_press(mut tree, 'x') == .Redraw
+    assert tree.confirm_open
+    assert tree.confirm_context.contains("domain ")
+    assert tree.confirm_context.contains("p3.example")
+    let tree_app = tui.TestApp.new<Msg>(100u16, 24u16)
+    let _ = tree_app.draw { mut v => draw(mut v, tree) }
+    assert tree_app.contains("Close 2 tabs in domain")
+}
+
+test "M20 Phase 3 Flat move targets expose safe same-window groups and ownership" {
+    let tabs: Vec<Tab> = Vec.with_capacity<Tab>(7u64)
+    tabs.push(p3_tab("t1", "b1", "w1", 0u64, "Tab One", .None))
+    tabs.push(p3_tab("t2", "b1", "w1", 1u64, "Tab Two", .Some("g1")))
+    tabs.push(p3_tab("t3", "b1", "w1", 2u64, "Tab Three", .Some("g1")))
+    tabs.push(p3_tab("t4", "b1", "w1", 3u64, "Tab Four", .Some("g2")))
+    tabs.push(p3_tab("t5", "b1", "w1", 4u64, "Tab Five", .None))
+    tabs.push(p3_tab("t6", "b1", "w2", 0u64, "Other Window", .None))
+    tabs.push(p3_tab("t7", "b1", "w2", 1u64, "Pinned Other", .None))
+    let groups: Vec<NativeTabGroup> = Vec.with_capacity<NativeTabGroup>(2u64)
+    groups.push(p3_group("g1", "b1", "w1", "Work"))
+    groups.push(p3_group("g2", "b1", "w1", "Other"))
+    let state = p3_plain_state(tabs, groups)
+
+    let one = build_move_targets_for_selection(state, "b1", "w1", ["t1"], true)
+    let saw_work = false
+    let saw_other = false
+    let saw_new_group = false
+    let saw_new_window = false
+    for i in 0..one.len() {
+        let target = one[i]
+        if target.is_group && target.group_id == "g1" {
+            saw_work = true
+            assert target.label == "GROUP Work"
+            assert target.count_text == "2 tabs"
+            assert target.window_id == "w1"
+            assert target.tab_count == 2u64
+        }
+        if target.is_group && target.group_id == "g2" {
+            saw_other = true
+            assert target.label == "GROUP Other"
+        }
+        if target.is_new_group {
+            saw_new_group = true
+            assert target.label == "+ New Group"
+        }
+        if target.is_new_window {
+            saw_new_window = true
+            assert i == one.len() - 1u64
+            assert target.label == "+ New Window"
+        }
+    }
+    assert saw_work && saw_other && saw_new_group && saw_new_window
+
+    // Already-in-group selection omits only that group; mixed groups keep both.
+    let in_work = build_move_targets_for_selection(state, "b1", "w1", ["t2", "t3"], true)
+    for target in in_work {
+        assert !(target.is_group && target.group_id == "g1")
+    }
+    let mixed_groups = build_move_targets_for_selection(state, "b1", "w1", ["t1", "t4"], true)
+    let mixed_work = false
+    let mixed_other = false
+    for target in mixed_groups {
+        if target.is_group && target.group_id == "g1" { mixed_work = true }
+        if target.is_group && target.group_id == "g2" { mixed_other = true }
+    }
+    assert mixed_work && mixed_other
+
+    // Mixed-window selection offers no group destinations or New Group.
+    let mixed_windows = build_move_targets_for_selection(state, "b1", "w1", ["t1", "t6"], true)
+    for target in mixed_windows {
+        assert !target.is_group && !target.is_new_group
+    }
+    // Tree/Native callers disable group targets explicitly.
+    let non_flat = build_move_targets_for_selection(state, "b1", "w1", ["t1"], false)
+    for target in non_flat {
+        assert !target.is_group && !target.is_new_group
+    }
+
+    // Capability gating and no pending/ambiguous broken destinations.
+    let no_add = p3_plain_state(state.tabs, state.native_groups)
+    no_add.capabilities = .Some(Capabilities {
+        tab_group_add_tabs: false
+        ..Capabilities.full()
+    })
+    let gated = build_move_targets_for_selection(no_add, "b1", "w1", ["t1"], true)
+    let gated_new_group = false
+    for target in gated {
+        assert !target.is_group
+        if target.is_new_group { gated_new_group = true }
+    }
+    assert gated_new_group
+    let no_membership = p3_plain_state(state.tabs, state.native_groups)
+    no_membership.capabilities = .Some(Capabilities {
+        tab_group_membership: false
+        ..Capabilities.full()
+    })
+    let gated2 = build_move_targets_for_selection(no_membership, "b1", "w1", ["t1"], true)
+    for target in gated2 {
+        assert !target.is_group && !target.is_new_group
+    }
+    let pending_state = p3_plain_state(state.tabs, state.native_groups)
+    let add_ids: Vec<str> = Vec.with_capacity<str>(1u64)
+    add_ids.push("t1")
+    assert dispatch_add_tabs_to_group_for_browser(mut pending_state, "b1", "g2", add_ids)
+    assert pending_state.pending.len() == 1u64
+    let with_pending = build_move_targets_for_selection(pending_state, "b1", "w1", ["t4"], true)
+    for target in with_pending {
+        assert !(target.is_group && target.group_id == "g2")
+    }
+    // Duplicate raw group ID across windows is ambiguous and never offered.
+    let ambiguous_tabs: Vec<Tab> = Vec.with_capacity<Tab>(4u64)
+    ambiguous_tabs.push(p3_tab("a1", "b1", "w1", 0u64, "One", .None))
+    ambiguous_tabs.push(p3_tab("a2", "b1", "w1", 1u64, "Two", .Some("g1")))
+    ambiguous_tabs.push(p3_tab("a3", "b1", "w2", 0u64, "Three", .Some("g1")))
+    let ambiguous_groups: Vec<NativeTabGroup> = Vec.with_capacity<NativeTabGroup>(1u64)
+    ambiguous_groups.push(p3_group("g1", "b1", "w1", "Work"))
+    let ambiguous = p3_plain_state(ambiguous_tabs, ambiguous_groups)
+    let ambiguous_targets = build_move_targets_for_selection(ambiguous, "b1", "w1", ["a1"], true)
+    for target in ambiguous_targets {
+        assert !target.is_group
+    }
+
+    // Metadata-capable orphan membership is not offered (dispatch would reject),
+    // while membership-only (no metadata capability) can offer the tab-derived group.
+    let orphan_tabs: Vec<Tab> = Vec.with_capacity<Tab>(2u64)
+    orphan_tabs.push(p3_tab("o1", "b1", "w1", 0u64, "Orphan One", .None))
+    orphan_tabs.push(p3_tab("o2", "b1", "w1", 1u64, "Orphan Two", .Some("org1")))
+    let orphan = p3_plain_state(orphan_tabs, Vec.with_capacity<NativeTabGroup>(0u64))
+    let orphan_targets = build_move_targets_for_selection(orphan, "b1", "w1", ["o1"], true)
+    for target in orphan_targets {
+        assert !target.is_group
+    }
+    let membership_only = p3_plain_state(orphan.tabs, Vec.with_capacity<NativeTabGroup>(0u64))
+    membership_only.capabilities = .Some(Capabilities {
+        tab_group_metadata: false
+        ..Capabilities.full()
+    })
+    let membership_targets = build_move_targets_for_selection(membership_only, "b1", "w1", ["o1"], true)
+    let saw_membership_group = false
+    for target in membership_targets {
+        if target.is_group {
+            assert target.group_id == "org1"
+            assert target.label == "GROUP Unknown group"
+            saw_membership_group = true
+        }
+    }
+    assert saw_membership_group
+
+    // Multi-browser group labels include explicit browser ownership and never
+    // mix groups across browser instances.
+    let multi = p3_multi_state()
+    let alpha = build_move_targets_for_selection(multi, "chr-a", "w1", ["a1"], true)
+    let saw_owned_group = false
+    let saw_other_browser = false
+    for target in alpha {
+        if target.is_group {
+            assert target.group_id == "ag1"
+            assert target.label.contains("GROUP [chr")
+            assert target.label.contains("Alpha Work")
+            saw_owned_group = true
+        }
+        if target.group_id == "bg1" || target.label.contains("Bravo Work") {
+            saw_other_browser = true
+        }
+    }
+    assert saw_owned_group
+    assert !saw_other_browser
+    let cross_browser = build_move_targets_for_selection(multi, "chr-a", "w1", ["a1", "b1"], true)
+    for target in cross_browser {
+        assert !target.is_group && !target.is_new_group
+    }
+}
+
+test "M20 Phase 3 Flat group moves reuse authoritative group commands and retry safely" {
+    let (state, t) = p3_mock_state(MockOptions.standard())
+    let create_ids: Vec<str> = Vec.with_capacity<str>(2u64)
+    create_ids.push("tab-3")
+    create_ids.push("tab-4")
+    assert dispatch_create_tab_group(mut state, create_ids, .Some("Work"), .Some(.Blue), .Some(false))
+    p3_idle(mut state, mut t)
+    assert state.native_groups.len() == 1u64
+    assert state.native_groups[0u64].title == .Some("Work")
+
+    state.marked.push("tab-5")
+    state.marked.push("tab-6")
+    assert p3_press(mut state, 'm') == .Redraw
+    assert state.move_open
+    let group_target = match p3_find_move_target(state, "group-1") { .Some(i) => i, .None => 0u64 }
+    assert state.move_targets[group_target].is_group
+    assert state.move_targets[group_target].label.contains("GROUP Work")
+    assert move_overlay_to(mut state, group_target)
+    t.fail_tab_ids.push("tab-6")
+    assert p3_press(mut state, terminal.KEY_ENTER) == .Redraw
+    assert !state.move_open
+    assert state.pending.len() == 1u64
+    match state.outbound[0u64].payload {
+        .AddTabsToGroup { group_id, tab_ids } => {
+            assert group_id == "group-1"
+            assert tab_ids == ["tab-5", "tab-6"]
+        }
+        _ => assert false
+    }
+    p3_idle(mut state, mut t)
+    assert state.pending.len() == 0u64
+    assert state.status_kind is .Error
+    assert state.status_message.contains("Add tabs to group failed")
+    assert state.marked == ["tab-5", "tab-6"]
+    assert state.tabs[4u64].group_id.is_none()
+    assert state.tabs[5u64].group_id.is_none()
+    assert state.native_groups[0u64].title == .Some("Work")
+
+    // Clearing the failure condition and retrying succeeds without duplicate switches.
+    let _ = t.fail_tab_ids.clear()
+    assert p3_press(mut state, 'm') == .Redraw
+    assert find_move_target_empty(state, "group-1") == false
+    let retry_target = match p3_find_move_target(state, "group-1") { .Some(i) => i, .None => 0u64 }
+    assert move_overlay_to(mut state, retry_target)
+    assert p3_press(mut state, terminal.KEY_ENTER) == .Redraw
+    assert state.outbound.len() == 1u64
+    p3_idle(mut state, mut t)
+    assert state.status_kind is .Success
+    assert state.status_message.contains("Added tabs to group Work")
+    assert state.tabs[4u64].group_id == .Some("group-1")
+    assert state.tabs[5u64].group_id == .Some("group-1")
+    assert state.marked.len() == 0u64
+
+    // New Group destination uses CreateTabGroup and consumes selection on success.
+    state.marked.push("tab-8")
+    assert p3_press(mut state, 'm') == .Redraw
+    let new_group = state.move_targets.len() - 2u64
+    assert state.move_targets[new_group].is_new_group
+    assert state.move_targets[state.move_targets.len() - 1u64].is_new_window
+    assert move_overlay_to(mut state, new_group)
+    assert p3_press(mut state, terminal.KEY_ENTER) == .Redraw
+    match state.outbound[0u64].payload {
+        .CreateTabGroup { tab_ids, .. } => assert tab_ids == ["tab-8"]
+        _ => assert false
+    }
+    p3_idle(mut state, mut t)
+    assert state.status_kind is .Success
+    assert state.status_message.contains("Created group")
+    assert state.native_groups.len() == 2u64
+    let tab8 = match find_tab_index(state, "tab-8") { .Some(i) => i, .None => 0u64 }
+    assert state.tabs[tab8].group_id.is_some()
+    assert state.marked.len() == 0u64
+
+    // Cancellation preserves query and marks without dispatching.
+    state.query = "Hacker"
+    rebuild_visible(mut state)
+    state.marked.push("tab-3")
+    assert p3_press(mut state, 'm') == .Redraw
+    assert state.move_open
+    assert p3_press(mut state, terminal.KEY_ESCAPE) == .Redraw
+    assert !state.move_open
+    assert state.query == "Hacker"
+    assert state.marked == ["tab-3"]
+    assert state.outbound.len() == 0u64
+}
+
+priv fn find_move_target_empty(state: AppState, group_id: str) -> bool {
+    p3_find_move_target(state, group_id).is_none()
+}
+
+test "M20 Phase 3 Flat group targets refresh rename removal and preserve identity" {
+    let tabs: Vec<Tab> = Vec.with_capacity<Tab>(5u64)
+    tabs.push(p3_tab("t1", "b1", "w1", 0u64, "Tab One", .None))
+    tabs.push(p3_tab("t2", "b1", "w1", 1u64, "Tab Two", .Some("g1")))
+    tabs.push(p3_tab("t3", "b1", "w1", 2u64, "Tab Three", .Some("g1")))
+    tabs.push(p3_tab("t4", "b1", "w2", 0u64, "Other One", .None))
+    tabs.push(p3_tab("t5", "b1", "w2", 1u64, "Other Two", .None))
+    let groups: Vec<NativeTabGroup> = Vec.with_capacity<NativeTabGroup>(1u64)
+    groups.push(p3_group("g1", "b1", "w1", "Work"))
+    let state = p3_single_state(tabs, groups)
+    state.selected_id = "t1"
+    state.marked.push("t1")
+    assert p3_press(mut state, 'm') == .Redraw
+    let gi = match p3_find_move_target(state, "g1") { .Some(i) => i, .None => 0u64 }
+    assert move_overlay_to(mut state, gi)
+    let updated = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabGroupUpdated { group: p3_group("g1", "b1", "w1", "Renamed") }
+    }
+    assert apply_envelope(mut state, move updated)
+    assert state.move_open
+    assert state.move_targets[state.move_selected].is_group
+    assert state.move_targets[state.move_selected].group_id == "g1"
+    assert state.move_targets[state.move_selected].label == "GROUP Renamed"
+
+    // Removing membership and metadata drops the target and falls back with warning.
+    let member2 = state.tabs[1u64].clone()
+    member2.group_id = .None
+    let member3 = state.tabs[2u64].clone()
+    member3.group_id = .None
+    let up2 = Envelope { version: PROTOCOL_VERSION, payload: .TabUpdated { tab: member2 } }
+    let up3 = Envelope { version: PROTOCOL_VERSION, payload: .TabUpdated { tab: member3 } }
+    let removed = Envelope { version: PROTOCOL_VERSION, payload: .TabGroupRemoved { group_id: "g1" } }
+    assert apply_envelope(mut state, move up2)
+    assert apply_envelope(mut state, move up3)
+    assert apply_envelope(mut state, move removed)
+    assert state.move_open
+    assert p3_find_move_target(state, "g1").is_none()
+    assert state.move_targets[state.move_selected].window_id == "w2"
+    assert !state.move_targets[state.move_selected].is_group
+    assert !state.move_targets[state.move_selected].is_new_window
+    assert state.status_kind is .Warning
+    assert state.status_message.contains("Destination unavailable")
+    assert state.status_message.contains("WINDOW w2")
+    assert state.outbound.len() == 0u64
+}
+
+test "M20 Phase 3 wake waits for authoritative event when response arrives first" {
+    let t = p3_mock_transport(MockOptions {
+        response_before_event: true
+        ..MockOptions.standard()
+    })
+    let state = AppState.new()
+    p3_pump(mut state, mut t)
+    assert select_row(mut state, 6u64)
+    assert p3_press(mut state, 'w') == .Redraw
+    p3_flush(mut state, mut t)
+    let response = match t.poll_to_app() {
+        .Some(envelope) => envelope
+        .None => Envelope { version: 0u16, payload: .RequestSnapshot }
+    }
+    assert response.payload is .CommandResponse { ok: true, .. }
+    assert apply_envelope(mut state, move response)
+    assert state.pending.len() == 1u64
+    assert state.pending[0u64].kind is .Wake
+    assert state.pending[0u64].response_received
+    assert !state.pending[0u64].event_confirmed
+    assert state.tabs[6u64].discarded == .Some(true)
+    assert state.status_kind is .Pending
+    let discarded = match t.poll_to_app() {
+        .Some(envelope) => envelope
+        .None => Envelope { version: 0u16, payload: .RequestSnapshot }
+    }
+    assert discarded.payload is .TabDiscarded { discarded: false, .. }
+    assert apply_envelope(mut state, move discarded)
+    assert state.pending.len() == 0u64
+    assert state.tabs[6u64].discarded == .Some(false)
+    assert state.tabs[6u64].active == .Some(false)
+    assert state.status_kind == .Success
+    assert state.status_message == "Woke Wikipedia"
+}

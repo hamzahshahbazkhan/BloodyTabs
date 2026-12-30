@@ -879,7 +879,7 @@ test "M20 Domain Tree discard skips active tabs, move preserves selection and wa
     assert state.status_kind is .Warning
     assert state.status_message.contains("Bulk wake")
     assert state.marked.len() == 2u64
-    // Single discarded leaf wake uses existing activation-wake command for that tab.
+    // Single discarded leaf wake uses the non-activating wake command for that tab.
     state.marked.clear()
     let sleeping_leaf = m20_tree_leaf_node(state, "a3")
     assert domain_tree_move_to_node(mut state, sleeping_leaf)

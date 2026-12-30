@@ -72,6 +72,8 @@ test "key reference help rows cover documented mode keys without wrong-mode comm
     assert hc_has_key(flat, "?")
     assert hc_has_desc(flat, "Move selection down")
     assert hc_has_desc(flat, "Search title, domain, or status")
+    assert hc_has_desc(flat, "window or native group")
+    assert hc_has_desc(flat, "background")
     assert hc_has_desc(flat, "Toggle this help")
     assert hc_has_desc(flat, "title/URL/domain/browser/window/status")
     assert hc_has_desc(flat, "Local opaque browser IDs")
@@ -86,6 +88,7 @@ test "key reference help rows cover documented mode keys without wrong-mode comm
     assert hc_has_desc(tree, "Return to the flat tab list")
     assert hc_has_desc(tree, "Switch to Native Groups view")
     assert hc_has_desc(tree, "Branches start collapsed")
+    assert hc_has_desc(tree, "background")
 
     let native = native_help_rows()
     assert hc_has_key(native, "c")
@@ -99,6 +102,7 @@ test "key reference help rows cover documented mode keys without wrong-mode comm
     assert hc_has_key(native, "n / b")
     assert hc_has_key(native, "t / T")
     assert hc_has_desc(native, "capability-gated")
+    assert hc_has_desc(native, "tab/selection context")
     assert hc_has_desc(native, "group:title · untitled · color")
     assert hc_has_desc(native, "Branches start collapsed")
 
@@ -284,7 +288,7 @@ test "help renders mode-specific content and responsive compact fallbacks" {
     let native_top = tui.TestApp.new<Msg>(100u16, 24u16)
     let _ = native_top.draw { mut v => draw(mut v, native) }
     assert native_top.contains("Native Groups shortcuts")
-    assert native_top.contains("Close/pin/discard/move/wake tabs")
+    assert native_top.contains("Close (scope shown)/pin/discard/move/wake")
     assert native_top.contains("Cycle sort / browser-instance filter")
     assert hc_press(mut native, terminal.KEY_END) == .Redraw
     let native_app = tui.TestApp.new<Msg>(100u16, 24u16)

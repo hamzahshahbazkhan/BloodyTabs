@@ -299,7 +299,7 @@ def main():
 
         # Group close confirms all four tabs and removes them from real Chromium.
         send(b"x")
-        wait_for("Close 4 selected tabs?")
+        wait_for("Close 4 tabs in domain 127.0.0.1?")
         send(b"\r")
         wait_for("Closed 4 tabs")
         wait_for("1 domain")

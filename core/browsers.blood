@@ -396,7 +396,8 @@ pub fn operation_supported_for_browser(
     }
     match browser_capabilities(state, browser_id) {
         .Some(caps) => match kind {
-            .Activate | .Wake => caps.activate_tab
+            .Activate => caps.activate_tab
+            .Wake => caps.discard_tab
             .Close => caps.close_tab
             .Pin => caps.pin_tab
             .Move => caps.move_tab
@@ -415,7 +416,8 @@ pub fn operation_supported_for_browser(
 
 pub fn operation_unsupported_label(kind: OperationKind) -> str {
     match kind {
-        .Activate | .Wake => "activating tabs"
+        .Activate => "activating tabs"
+        .Wake => "waking tabs"
         .Close => "closing tabs"
         .Pin => "pinning tabs"
         .Move => "moving tabs"

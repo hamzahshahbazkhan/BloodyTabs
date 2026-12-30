@@ -230,18 +230,26 @@ test "move overlay lists other windows, navigates, confirms and preserves select
     let state = ops_standard_state(mut t)
     assert ops_press(mut state, 'm') == .Redraw
     assert state.move_open
-    assert state.move_targets.len() == 2u64
+    assert state.move_targets.len() == 3u64
     assert state.move_targets[0].window_id == MOCK_WINDOW_SECONDARY
     assert state.move_targets[0].label == "WINDOW 2 (local)"
     assert state.move_targets[0].count_text == "4 tabs"
     assert !state.move_targets[0].is_new_window
-    assert state.move_targets[1].is_new_window
+    assert state.move_targets[1].is_new_group
     assert state.move_targets[1].window_id == ""
-    assert state.move_targets[1].label.contains("New Window")
-    // Existing window first, then New Window; j/k clamps at both ends.
+    assert state.move_targets[1].label == "+ New Group"
+    assert state.move_targets[2].is_new_window
+    assert state.move_targets[2].window_id == ""
+    assert state.move_targets[2].label.contains("New Window")
+    // Existing window, New Group, then New Window; j/k clamps at both ends.
     assert ops_press(mut state, 'j') == .Redraw
     assert state.move_selected == 1u64
+    assert ops_press(mut state, 'j') == .Redraw
+    assert state.move_selected == 2u64
+    assert state.move_targets[2].is_new_window
     assert ops_press(mut state, 'j') == .None
+    assert ops_press(mut state, 'k') == .Redraw
+    assert state.move_selected == 1u64
     assert ops_press(mut state, 'k') == .Redraw
     assert state.move_selected == 0u64
     assert ops_press(mut state, 'k') == .None
@@ -529,7 +537,7 @@ test "bulk pin sets one target and bulk discard skips unsafe tabs" {
     assert state.status_message.contains("3 skipped")
 }
 
-test "discard safety rejects active, audible or loading tabs and wake uses activation" {
+test "discard safety rejects active, audible or loading tabs and wake reloads without activation" {
     let t = ops_connected_transport()
     let state = ops_standard_state(mut t)
     assert ops_press(mut state, 's') == .Redraw
@@ -545,21 +553,27 @@ test "discard safety rejects active, audible or loading tabs and wake uses activ
     assert ops_press(mut state, 's') == .Redraw
     assert state.outbound.len() == 0u64
     assert state.status_message.contains("loading tab")
-    // Wake a discarded tab through activate_tab, not set_discarded.
+    // Wake a discarded tab through the non-activating set_discarded reload path.
     state.tabs[2].loading = .Some(false)
     assert select_row(mut state, 6u64)
     assert state.tabs[6].discarded == .Some(true)
+    let active_before = state.tabs[6].active
+    let active_window_before = state.active_tab_window_id.clone()
     assert ops_press(mut state, 'w') == .Redraw
     assert state.outbound.len() == 1u64
     match state.outbound[0].payload {
-        .ActivateTab { tab_id } => assert tab_id == "tab-7"
+        .SetDiscarded { tab_id, discarded } => {
+            assert tab_id == "tab-7"
+            assert !discarded
+        }
         _ => assert false
     }
     assert state.status_message.contains("Waking")
     ops_flush_to_transport(mut state, mut t)
     ops_pump_to_state(mut state, mut t)
     assert state.tabs[6].discarded == .Some(false)
-    assert state.tabs[6].active == .Some(true)
+    assert state.tabs[6].active == active_before
+    assert state.active_tab_window_id == active_window_before
     assert state.pending.len() == 0u64
     assert state.status_message == "Woke Wikipedia"
     // Waking an already awake tab sends nothing.
@@ -751,17 +765,23 @@ test "move overlay navigates multiple windows and handles destination disappeari
     rebuild_visible(mut state)
     assert ops_press(mut state, 'm') == .Redraw
     assert state.move_open
-    assert state.move_targets.len() == 3u64
+    assert state.move_targets.len() == 4u64
     let first_window = state.move_targets[0].window_id.clone()
     let second_window = state.move_targets[1].window_id.clone()
     assert first_window != second_window
-    assert state.move_targets[2].is_new_window
+    assert state.move_targets[2].is_new_group
+    assert state.move_targets[3].is_new_window
     assert state.move_selected == 0u64
     assert ops_press(mut state, 'j') == .Redraw
     assert state.move_selected == 1u64
     assert ops_press(mut state, 'j') == .Redraw
     assert state.move_selected == 2u64
+    assert ops_press(mut state, 'j') == .Redraw
+    assert state.move_selected == 3u64
     assert ops_press(mut state, terminal.KEY_DOWN) == .None
+    assert ops_press(mut state, 'k') == .Redraw
+    assert state.move_selected == 2u64
+    assert state.move_targets[state.move_selected].is_new_group
     assert ops_press(mut state, 'k') == .Redraw
     assert state.move_selected == 1u64
     assert ops_press(mut state, 'k') == .Redraw
@@ -788,7 +808,7 @@ test "move overlay navigates multiple windows and handles destination disappeari
     // The selected destination disappeared; explicitly fall back to the nearest
     // remaining real window (never silently retargeting to New Window).
     assert state.move_open
-    assert state.move_targets.len() == 2u64
+    assert state.move_targets.len() == 3u64
     assert state.move_targets[state.move_selected].window_id == "window-3"
     assert !state.move_targets[state.move_selected].is_new_window
     assert state.status_kind == .Warning
@@ -812,7 +832,7 @@ test "move overlay preserves selected destination identity when another window c
     refresh_rows(mut state)
     rebuild_visible(mut state)
     assert ops_press(mut state, 'm') == .Redraw
-    assert state.move_targets.len() == 3u64
+    assert state.move_targets.len() == 4u64
     let first_window = state.move_targets[0].window_id.clone()
     let selected_window = state.move_targets[1].window_id.clone()
     assert ops_press(mut state, 'j') == .Redraw
@@ -834,7 +854,7 @@ test "move overlay preserves selected destination identity when another window c
     }
     ops_pump_to_state(mut state, mut t)
     assert state.move_open
-    assert state.move_targets.len() == 2u64
+    assert state.move_targets.len() == 3u64
     assert state.move_targets[state.move_selected].window_id == selected_window
     assert !state.move_targets[state.move_selected].is_new_window
     assert ops_press(mut state, terminal.KEY_ENTER) == .Redraw
@@ -884,9 +904,9 @@ test "help overlay documents every implemented shortcut" {
     assert app.contains("Activate selected tab")
     assert app.contains("Close selected tab or marked tabs")
     assert app.contains("Pin or unpin selected tab")
-    assert app.contains("Move tab to another window")
+    assert app.contains("Move tab to window or native group")
     assert app.contains("Discard eligible selected tab")
-    assert app.contains("Wake discarded selected tab")
+    assert app.contains("Wake discarded tab in background")
     assert app.contains("Toggle multi-selection")
     assert app.contains("Cancel modal/visual/marks/filter or exit view")
     assert app.contains("In search: act on results")

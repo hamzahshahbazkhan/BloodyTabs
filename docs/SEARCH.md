@@ -106,7 +106,7 @@ plain fuzzy text (including URLs and punctuation such as `c++` or `std::vec`).
 While Search is active, `Tab` moves focus from the query editor to the result
 list without leaving Search or activating a tab. The active row changes from
 `SEARCH` to `ACTIONS` and the footer advertises `Enter open · Tab edit · Esc
-edit · j/k select · Space mark · v visual · x p s m act`. The query stays
+edit · j/k select · Space mark · v visual · x p s m w act`. The query stays
 visible and live as operations complete; operation keys never append
 characters to the query.
 
@@ -115,7 +115,7 @@ characters to the query.
   selection machinery. Actions operate on effective marks/visual selection, or
   the selected result when none is selected.
 - Actions: `x` close (bulk confirmation), `p` pin/unpin, `s` discard/sleep
-  eligible tabs, `m` move overlay, `w` wake one discarded tab, `u` restore
+  eligible tabs, `m` move overlay, `w` background-wake one discarded tab, `u` restore
   closed tab/window in Flat, and `n`/`b` sort/browser-filter remain available;
   Domain Tree/Native Groups also retain their normal target fallback and group
   actions. Existing capability, ownership, pending, partial-failure, retry and
@@ -131,8 +131,11 @@ characters to the query.
   return to action mode when dismissed.
 - Discoverability lives in Help (`Tab` row in Flat/Tree/Native Help), the
   `ACTIONS` row, the action footer and prompts. Bulk wake of multiple selected
-  tabs is rejected explicitly in this phase because existing wake semantics
-  still activate the tab (background wake remains an M20 Phase 3 investigation).
+  tabs is rejected explicitly; single-tab wake now reloads in the background
+  without activation/focus (verified on Chromium, Firefox and Zen in M20
+  Phase 3). Move targets from Flat include same-window native groups and
+  `+ New Group`; mixed-window/cross-browser/ambiguous/pending targets are not
+  offered.
 
 ## Sorting modes
 
@@ -251,13 +254,20 @@ defaults were added without maintainer approval.
   `New Window` use the same aligned row layout, selection marker, row height
   and spacing: stable `WINDOW <short id>` label (never a fabricated title),
   optional `ACTIVE` marker, cached tab count and pinned count. `New Window` has
-  a distinct stable identity and is shown only when the connected adapter
-  advertises `move_tab_to_new_window`; already-selected destinations (the
-  source window) are not offered. In multi-browser mode labels are
-  browser-qualified (`WINDOW chr1:12`, `FROM WINDOW chr1:12`) and only that
-  browser's destination windows are listed; single-browser labels remain
-  `WINDOW 12`. Narrow terminals drop secondary columns while keeping labels,
-  selection and `New Window` readable.
+  a distinct stable identity, stays last, and is shown only when the connected
+  adapter advertises `move_tab_to_new_window`; already-selected destinations
+  (the source window) are not offered. In Flat mode, a uniform
+  same-browser/same-window selection also offers same-window native groups
+  (`GROUP <title>` with count/pinned metadata) and `+ New Group` when
+  `tab_group_membership` plus `tab_group_add_tabs`/`tab_group_create` are
+  supported. Groups with pending mutations, ambiguous IDs across windows (Zen),
+  missing required metadata or already containing the whole selection are
+  omitted; mixed-window/cross-browser selections offer only window/New Window
+  targets (no cross-browser mixing). Labels are browser-qualified in
+  multi-browser mode (`WINDOW chr1:12`, `FROM WINDOW chr1:12`, `GROUP [chr1]
+  Work`); single-browser labels remain `WINDOW 12`/`GROUP Work`. Narrow
+  terminals drop secondary columns while keeping labels, selection and `New
+  Window` readable.
 - Header/source context names the source window and selected tab count, with
   `ACTIVE` when the source is the active window. Existing targets come from
   cached `window_order`/window metadata rather than scanning all tabs per
@@ -277,12 +287,18 @@ defaults were added without maintainer approval.
   real destination (or `New Window` when no real destination remains); if no
   destination exists it cancels. It never silently retargets Enter. Tabs
   already in the chosen destination are skipped and reported instead of sent.
-- Single and bulk moves execute sequentially through the existing
+- Single and bulk window moves execute sequentially through the existing
   `MoveSequence` flow: stable IDs preserve physical relative order, moving to
   a new window creates it once and appends the remaining tabs, partial/total
   failures preserve failed selections per the selection lifecycle, disconnect
   and late responses are handled safely, and reports show moved/skipped/failed
   counts. Bulk moves are sequential, not falsely atomic.
+- Native-group destinations reuse existing single-batch
+  `add_tabs_to_group`/`create_tab_group` pending operations with authoritative
+  membership events; no optimistic membership is shown, failed batches preserve
+  retryable selection, and cancellation preserves marks/query. Group destinations
+  refresh on group metadata/membership events and fall back explicitly (with a
+  warning) if a selected group disappears; zero protocol changes were needed.
 
 ## Navigation and presentation
 

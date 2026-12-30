@@ -177,6 +177,7 @@ runs all tiers by default for full validation.
 | `tests/unit/accessibility_consistency_tests.blood` | M19 Phase 7 distinct leaf `●`/`◉` mark/visual shapes across Flat/Native/monochrome (both-precedence), Help/Tree/Native mark/visual/cursor/fold/`G/U/?` legends and wide Native header membership legend, cell-width `text_cells` for CJK/emoji/combining labels and multi-browser responsive lint |
 | `tests/unit/m20_phase1_interaction_tests.blood` | M20 Phase 1 Backspace edit/empty exit/cursor restore/persistent browser filter/modal isolation, Flat/Tree/Native Escape priority transition matrices, search action mode (`Tab` ACTIONS) non-activating actions/query isolation/Enter activation/modal nesting/active-discarded guards/multiple results/failure-retry/selection cleanup, Domain Tree visual range/marks/visual counts/composite duplicate-ID ownership/collapsed-filtered scope/close confirmation/pin/discard/move/wake rejection/undo/partial-failure-selection retention |
 | `tests/unit/m20_phase2_layout_hierarchy_tests.blood` | M20 Phase 2 no-idle-search/bottom Search+filter layout at wide/compact/tiny + status, boundary browser identity/raw titles/footer roster, metric-column hide/show/filter/selection stability with real tab metrics, `(local)`/scoped window labels + Manual headers vs non-manual `Win` column + ASCII `+ New Window` picker alignment, Tree/Native default collapse/manual/filter reveal+restore/H-L/no-dispatch, collapsed hidden counts, selection/ACTIONS query isolation after expansion |
+| `tests/unit/m20_phase3_operations_tests.blood` | M20 Phase 3 non-activating background wake (`SetDiscarded false`, active/focus preservation, no `TabActivated`, response-before-event authoritative wait, failure preservation, capability/bulk rejection), Native footer `c/a/d` tab/selection context gating (PI-04), close-confirmation scope wording for Native group/window/browser and Domain Tree domain + safe clearing, Flat move same-window group/`New Group` targets with browser ownership/capability/pending/ambiguous/orphan/mixed-window/mixed-browser guards, reused group commands with partial-failure atomic retention and retry, rename/removal target refresh/fallback identity |
 | `tests/protocol/protocol_tests.blood` | Protocol round-trips, validation, request tracker |
 | `tests/protocol/framing_tests.blood` | Native Messaging framing/limits |
 | `tests/mock/mock_adapter_tests.blood` | Deterministic mock transport/events/commands/metrics |
@@ -234,6 +235,8 @@ blood test --release -k "domain tree construction updates" --show-output
 blood test --release -k "multi browser snapshot event filter and tree latency" --show-output
 blood test --release -k "native group snapshot update membership and search latency" --show-output
 blood test --release -k "native groups view construction navigation search updates and rendering" --show-output
+blood test --tag bench -k "M20 Phase 3 large selection" --show-output
+blood test --release -k "move picker opening" --show-output
 ```
 
 Interactive and IPC audit harnesses (measurement-only; built binary required):
@@ -262,6 +265,9 @@ python3 tests/integration/native_group_chromium_smoke.py ./bloodytabs-host
 python3 tests/integration/multi_chromium_profiles_smoke.py
 python3 tests/integration/stabilization_chromium_smoke.py ./bloodytabs-host
 python3 tests/integration/external_discard_wake_chromium_smoke.py ./bloodytabs-host
+python3 tests/integration/operation_capability_probe.py chromium
+python3 tests/integration/operation_capability_probe.py firefox
+python3 tests/integration/operation_capability_probe.py zen
 python3 tests/integration/sort_timestamps_chromium_smoke.py ./bloodytabs-host
 python3 tests/integration/chromium_metrics_smoke.py ./bloodytabs-host
 python3 tests/integration/tui_chromium_pty_smoke.py
@@ -320,7 +326,12 @@ python3 tests/integration/multi_browser_worker_smoke.py
 
 `gecko_adapter_smoke.py` verifies real `browser_connected` family/ID/
 capabilities, initial and correlated snapshots, real tab creation/update,
-`set_pinned` command/response and `tab_pinned` event. `native_group_gecko_smoke.py`
+`set_pinned` command/response and `tab_pinned` event, plus Phase 3 background
+non-activating `set_discarded false` wake preserving the active tab;
+`external_discard_wake_chromium_smoke.py` verifies Chromium activation and
+background reload wake paths, active/focus preservation and no `tab_activated`
+for background wake; `operation_capability_probe.py` records the reproducible
+real wake and group-move capability probes for Chromium/Firefox/Zen. `native_group_gecko_smoke.py`
 verifies real native group capability detection (with and without `tabGroups`),
 snapshots, event ordering/intermediate updates, all five group commands,
 cross-window rejection, stale IDs, closures, reconnect, and Zen workspace
@@ -372,6 +383,14 @@ titles, real per-tab metric update hiding/restoring columns through browser
 filter, scoped/local window labels, Tree/Native default collapse/filter
 restore, no repeated group/leaf browser prefixes, and zero browser commands
 from expansion/filter toggles.
+`tui_m20_phase3_operations_pty_smoke.py` is the M20 Phase 3 deterministic PTY
+fixture: mock scenarios cover background search-ACTIONS wake, bulk-wake
+rejection, Flat picker `+ New Group`/existing-group destinations and Native
+group close-scope confirmation; two-browser bridge scenarios cover explicit
+`GROUP [chr1]` ownership/no cross-browser targets, authoritative
+`add_tabs_to_group` pending/completion, Native footer context gating on
+browser/window/group/member rows, and group/window/domain close-confirmation
+scope.
 `multi_chromium_profiles_smoke.py` launches two
 real headless Chromium profiles/extensions/native hosts concurrently, verifies
 `2/2 connected`, distinct snapshots and `[chr1]`/`[chr2]` ownership badges, and
@@ -389,19 +408,25 @@ M20 Phase 1 interaction coverage is implemented in
 `tests/integration/tui_m20_phase1_interaction_pty_smoke.py`; **M20 Phase 2
 layout/hierarchy/collapse coverage is implemented** in
 `tests/unit/m20_phase2_layout_hierarchy_tests.blood` and
-`tests/integration/tui_m20_phase2_layout_hierarchy_pty_smoke.py` (listed
-above), alongside updated responsive/hierarchy/multi-browser/help/accessibility
-suites. Phase 2 verified no-idle-search bottom Search/filter, footer roster and
-boundary identity, metric visibility, non-manual `Win` ownership, local window
-labels, ASCII `+ New Window`, indentation-only hierarchy, default-collapsed
-Tree/Native branches, manual `H/L`/filter auto-reveal/restore, hidden counts
-and selection/ACTIONS isolation across responsive/NO_COLOR/CJK coverage.
+`tests/integration/tui_m20_phase2_layout_hierarchy_pty_smoke.py`; **M20 Phase 3
+operation consistency, background wake and Flat group destinations are
+implemented and verified** in
+`tests/unit/m20_phase3_operations_tests.blood`,
+`tests/integration/tui_m20_phase3_operations_pty_smoke.py`,
+`tests/bench/m20_phase3_operations_bench_tests.blood`, the real wake additions
+in `external_discard_wake_chromium_smoke.py`/`gecko_adapter_smoke.py`, and the
+reproducible `operation_capability_probe.py`. Phase 1–3 are listed
+above alongside updated responsive/hierarchy/multi-browser/help/accessibility
+suites. Phase 3 verified non-activating background wake on Chromium, Firefox
+and Zen; explicit close scopes and Native footer context gating (PI-04);
+same-window Flat group/`New Group` destinations with capability, ownership,
+ambiguity, pending and partial-failure/retry safety; whole-group move probes
+(Chromium/Firefox reliable, Zen fails/mirrors per BUG-056, not exposed).
 Remaining M20/M21 work is not implemented; until corresponding tests exist, do
 not claim these checks passed:
 
-- **M20 Phase 3 and capability probes:** operation-scope/wake consistency and
-  future mute, window-close,
-  group-move, URL navigation, copy/create/duplicate work requires real-browser
+- **Future capability probes:** mute, window-close, group-move exposure, URL
+  navigation, copy/create/duplicate work requires real-browser
   Chromium/Firefox/Zen probes in isolated temporary profiles/HOME before
   capability flags or protocol additions are promised; unsupported/fallback
   paths need explicit tests.

@@ -1,0 +1,214 @@
+namespace bloodytabs
+
+priv fn p3b_tab(index: u64, windows: u64, groups: u64) -> Tab {
+    let id = "p3b-tab-"
+    std.text.push_u64(mut id, index)
+    let window_index = index % windows
+    let window = "window-"
+    std.text.push_u64(mut window, window_index + 1u64)
+    let title = "Phase 3 Bench Tab "
+    std.text.push_u64(mut title, index)
+    let group_id: Option<str> = if groups > 0u64 && window_index == 0u64 {
+        let gid = "p3b-group-"
+        std.text.push_u64(mut gid, (index / windows) % groups)
+        .Some(gid)
+    } else {
+        .None
+    }
+    let tab = Tab {
+        id
+        browser_id: MOCK_BROWSER_ID
+        window_id: window
+        index: .Some(index / windows)
+        title: .Some(title)
+        url: .Some("https://p3b.example/${index}")
+        domain: .Some("p3b.example")
+        active: .Some(false)
+        pinned: .Some(index % 11u64 == 0u64)
+        discarded: .Some(index % 13u64 == 0u64)
+        audible: .Some(false)
+        loading: .Some(false)
+        last_accessed_ms: .Some(1_700_000_000_000u64 + index)
+    }
+    tab.group_id = group_id
+    tab
+}
+
+priv fn p3b_groups(count: u64) -> Vec<NativeTabGroup> {
+    let groups: Vec<NativeTabGroup> = Vec.with_capacity<NativeTabGroup>(count)
+    for i in 0..count {
+        let id = "p3b-group-"
+        std.text.push_u64(mut id, i)
+        let title = "Group "
+        std.text.push_u64(mut title, i)
+        let window = "window-1"
+        groups.push(NativeTabGroup {
+            id
+            browser_id: MOCK_BROWSER_ID
+            window_id: window
+            title: .Some(title)
+            color: .Some(.Blue)
+            collapsed: .Some(false)
+        })
+    }
+    groups
+}
+
+priv fn p3b_state(tabs_count: u64, windows: u64, groups_count: u64) -> AppState {
+    let tabs: Vec<Tab> = Vec.with_capacity<Tab>(tabs_count)
+    for i in 0..tabs_count {
+        tabs.push(p3b_tab(i, windows, groups_count))
+    }
+    let state = AppState.new()
+    state.connected = true
+    state.connection_label = "connected"
+    state.browser_id = MOCK_BROWSER_ID
+    state.browser_label = MOCK_BROWSER_NAME
+    state.adapter_label = MOCK_ADAPTER_NAME
+    state.capabilities = .Some(Capabilities.full())
+    state.tabs = tabs
+    state.native_groups = p3b_groups(groups_count)
+    rebuild_native_group_indices(mut state)
+    refresh_rows(mut state)
+    rebuild_visible(mut state)
+    state
+}
+
+priv fn p3b_now() -> u64 needs { std.sys.Clock } {
+    std.sys.Clock.now()
+}
+
+priv fn p3b_push(mut output: str, label: str, us: u64) {
+    output.push(" ")
+    output.push(label)
+    output.push("=")
+    std.text.push_u64(mut output, us)
+}
+
+priv fn p3b_ids(state: AppState, window_index: u64, count: u64) -> Vec<str> {
+    let ids: Vec<str> = Vec.with_capacity<str>(count)
+    let picked = 0u64
+    for tab in state.tabs {
+        if tab.window_id != "window-1" {
+            continue
+        }
+        // Preserve physical order for the first N source-window tabs.
+        if picked < count {
+            ids.push(tab_selection_ref(state, find_tab_index(state, tab.id) ?? 0u64))
+            picked += 1u64
+        }
+    }
+    ids
+}
+
+@tag("bench")
+test "M20 Phase 3 large selection group target build overlay and dispatch latency" {
+    provide { std.sys.Clock.Live, std.sys.SystemStdio } {
+        // 5000 tabs across 10 windows (500 source-window tabs), 100 groups.
+        let state = p3b_state(5000u64, 10u64, 100u64)
+        let ids = p3b_ids(state, 0u64, 500u64)
+        assert ids.len() == 500u64
+        let source_window = state.tabs[0u64].window_id.clone()
+        let iter = 100u64
+        let b0 = p3b_now()
+        for _ in 0..iter {
+            let targets = build_move_targets_for_selection(state, MOCK_BROWSER_ID, source_window, ids.view_of(), false)
+            assert targets.len() > 0u64
+        }
+        let window_only_ns = (p3b_now() - b0) / iter
+        let b1 = p3b_now()
+        for _ in 0..iter {
+            let targets = build_move_targets_for_selection(state, MOCK_BROWSER_ID, source_window, ids.view_of(), true)
+            assert targets.len() > 100u64
+        }
+        let with_groups_ns = (p3b_now() - b1) / iter
+        let o0 = p3b_now()
+        for _ in 0..iter {
+            let _ = open_move_overlay_for_ids(mut state, ids)
+            close_move_overlay(mut state)
+        }
+        let open_ns = (p3b_now() - o0) / iter
+        let _ = open_move_overlay_for_ids(mut state, ids)
+        let r0 = p3b_now()
+        for _ in 0..iter {
+            refresh_move_targets(mut state)
+        }
+        let refresh_ns = (p3b_now() - r0) / iter
+        close_move_overlay(mut state)
+
+        let output = "BENCH m20_phase3 shape tabs=5000 windows=10 groups=100 selected=500"
+        p3b_push(mut output, "window_only_ns", window_only_ns)
+        p3b_push(mut output, "with_groups_ns", with_groups_ns)
+        p3b_push(mut output, "open_us", open_ns / 1000u64)
+        p3b_push(mut output, "refresh_us", refresh_ns / 1000u64)
+        std.sys.Stdio.eprintln(output)
+
+        // 5000 tabs in one window with 500 groups and 1000 selected tabs:
+        // exercises large group lists and dedupe-heavy group preflight.
+        let dense = p3b_state(5000u64, 1u64, 500u64)
+        let dense_ids = p3b_ids(dense, 0u64, 1000u64)
+        assert dense_ids.len() == 1000u64
+        let dense_source = dense.tabs[0u64].window_id.clone()
+        let build_iter = 50u64
+        let d0 = p3b_now()
+        for _ in 0..build_iter {
+            let targets = build_move_targets_for_selection(dense, MOCK_BROWSER_ID, dense_source, dense_ids.view_of(), true)
+            assert targets.len() > 500u64
+        }
+        let dense_build_ns = (p3b_now() - d0) / build_iter
+        let do0 = p3b_now()
+        for _ in 0..build_iter {
+            let _ = open_move_overlay_for_ids(mut dense, dense_ids)
+            close_move_overlay(mut dense)
+        }
+        let dense_open_ns = (p3b_now() - do0) / build_iter
+
+        let add_iter = 100u64
+        let _ = open_move_overlay_for_ids(mut dense, dense_ids)
+        let group_target = 0u64
+        for i in 0..dense.move_targets.len() {
+            if dense.move_targets[i].is_group {
+                group_target = i
+                break
+            }
+        }
+        assert dense.move_targets[group_target].is_group
+        let _ = move_overlay_to(mut dense, group_target)
+        let a0 = p3b_now()
+        for _ in 0..add_iter {
+            let _ = open_move_overlay_for_ids(mut dense, dense_ids)
+            let _ = move_overlay_to(mut dense, group_target)
+            let _ = confirm_move_overlay(mut dense)
+            dense.pending.clear()
+            dense.outbound.clear()
+            dense.outbound_targets.clear()
+            dense.tracker = request_tracker_new(DEFAULT_COMMAND_TIMEOUT_MS)
+            dense.suppress_enter_until_event = false
+        }
+        let add_init_ns = (p3b_now() - a0) / add_iter
+
+        let _ = open_move_overlay_for_ids(mut dense, dense_ids)
+        let new_group_target = dense.move_targets.len() - 2u64
+        assert dense.move_targets[new_group_target].is_new_group
+        let _ = move_overlay_to(mut dense, new_group_target)
+        let n0 = p3b_now()
+        for _ in 0..add_iter {
+            let _ = open_move_overlay_for_ids(mut dense, dense_ids)
+            let _ = move_overlay_to(mut dense, new_group_target)
+            let _ = confirm_move_overlay(mut dense)
+            dense.pending.clear()
+            dense.outbound.clear()
+            dense.outbound_targets.clear()
+            dense.tracker = request_tracker_new(DEFAULT_COMMAND_TIMEOUT_MS)
+            dense.suppress_enter_until_event = false
+        }
+        let new_group_init_ns = (p3b_now() - n0) / add_iter
+
+        let dense_out = "BENCH m20_phase3 shape tabs=5000 windows=1 groups=500 selected=1000"
+        p3b_push(mut dense_out, "build_targets_ns", dense_build_ns)
+        p3b_push(mut dense_out, "open_us", dense_open_ns / 1000u64)
+        p3b_push(mut dense_out, "add_group_init_ns", add_init_ns)
+        p3b_push(mut dense_out, "new_group_init_ns", new_group_init_ns)
+        std.sys.Stdio.eprintln(dense_out)
+    }
+}

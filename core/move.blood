@@ -37,6 +37,7 @@ pub struct MoveOverlayLayout {
 @derive(Eq, Show)
 pub struct MoveTarget {
     pub window_id: str
+    pub group_id: str
     pub label: str
     pub count_text: str
     pub pinned_text: str
@@ -44,6 +45,14 @@ pub struct MoveTarget {
     pub pinned_count: u64,
     pub active: bool,
     pub is_new_window: bool,
+    pub is_group: bool,
+    pub is_new_group: bool,
+}
+
+struct MoveGroupCandidate {
+    group_id: str,
+    tab_count: u64,
+    pinned_count: u64,
 }
 
 pub fn dispatch_move(mut state: AppState, tab_id: str, window_id: str, index: u64) -> bool {
@@ -962,7 +971,11 @@ pub fn build_move_targets(state: AppState, source_window: str) -> Vec<MoveTarget
     build_move_targets_for(state, current_browser_id(state), source_window)
 }
 
-pub fn build_move_targets_for(state: AppState, browser_id: str, source_window: str) -> Vec<MoveTarget> {
+priv fn build_move_window_targets_for(
+    state: AppState,
+    browser_id: str,
+    source_window: str,
+) -> Vec<MoveTarget> {
     let targets: Vec<MoveTarget> = Vec.with_capacity(state.window_order.len() + 1u64)
     let active_window = active_window_id_for_browser(state, browser_id)
     for rank in 0..state.window_order.len() {
@@ -982,6 +995,7 @@ pub fn build_move_targets_for(state: AppState, browser_id: str, source_window: s
         let pinned_text = if pinned > 0u64 { format_target_pinned(pinned) } else { "" }
         targets.push(MoveTarget {
             window_id: window_id.clone()
+            group_id: ""
             label
             count_text: format_target_count(count)
             pinned_text
@@ -989,21 +1003,272 @@ pub fn build_move_targets_for(state: AppState, browser_id: str, source_window: s
             pinned_count: pinned
             active: active_window.len() > 0u64 && window_id == active_window
             is_new_window: false
-        })
-    }
-    if operation_supported_for_browser(state, browser_id, .NewWindow) {
-        targets.push(MoveTarget {
-            window_id: ""
-            label: "+ New Window"
-            count_text: ""
-            pinned_text: ""
-            tab_count: 0u64
-            pinned_count: 0u64
-            active: false
-            is_new_window: true
+            is_group: false
+            is_new_group: false
         })
     }
     targets
+}
+
+priv fn move_push_new_window_target(
+    mut targets: Vec<MoveTarget>,
+    state: AppState,
+    browser_id: str,
+    caps: Option<Capabilities>,
+) {
+    if !browser_is_connected(state, browser_id) {
+        return
+    }
+    let supported = match caps {
+        .Some(value) => value.move_tab_to_new_window
+        .None => false
+    }
+    if !supported {
+        return
+    }
+    targets.push(MoveTarget {
+        window_id: ""
+        group_id: ""
+        label: "+ New Window"
+        count_text: ""
+        pinned_text: ""
+        tab_count: 0u64
+        pinned_count: 0u64
+        active: false
+        is_new_window: true
+        is_group: false
+        is_new_group: false
+    })
+}
+
+pub fn build_move_targets_for(state: AppState, browser_id: str, source_window: str) -> Vec<MoveTarget> {
+    let caps = browser_capabilities(state, browser_id)
+    let targets = build_move_window_targets_for(state, browser_id, source_window)
+    move_push_new_window_target(mut targets, state, browser_id, caps)
+    targets
+}
+
+priv fn move_group_target_label(state: AppState, browser_id: str, group_id: str) -> str {
+    let title = match find_native_group(state, browser_id, group_id) {
+        .Some(group) => match group.title {
+            .Some(value) => if value.len() > 0u64 { value.clone() } else { "Untitled group" }
+            .None => "Untitled group"
+        }
+        .None => "Unknown group"
+    }
+    let label = "GROUP "
+    if state.browsers.len() > 1u64 && browser_id.len() > 0u64 {
+        label.push(browser_badge_tag(state, browser_id))
+        label.push(" ")
+    }
+    label.push(title)
+    label
+}
+
+priv fn move_group_has_pending_op(state: AppState, browser_id: str, group_id: str) -> bool {
+    for op in state.pending {
+        if op.browser_id.len() > 0u64 && op.browser_id != browser_id {
+            continue
+        }
+        if op.group_id != group_id {
+            continue
+        }
+        if op.kind is .CreateGroup || op.kind is .UpdateGroup
+            || op.kind is .RemoveGroup || op.kind is .AddGroupTabs {
+            return true
+        }
+    }
+    false
+}
+
+/// Full Flat move destinations: windows, existing native groups and
+/// `+ New Group` for a uniform same-browser/same-window selection, with
+/// `+ New Window` kept last. Mixed-browser or multi-window selections keep
+/// window destinations only so cross-browser/cross-window group APIs never
+/// silently move unrelated tabs. Ambiguous groups (e.g. Zen mirrored raw
+/// IDs), groups with pending mutations, and the group already holding every
+/// selected tab are not offered.
+pub fn build_move_targets_for_selection(
+    state: AppState,
+    browser_id: str,
+    source_window: str,
+    ids: [str],
+    include_groups: bool,
+) -> Vec<MoveTarget> {
+    let caps = browser_capabilities(state, browser_id)
+    let targets = build_move_window_targets_for(state, browser_id, source_window)
+    let connected = browser_is_connected(state, browser_id)
+    let uniform = ids.len() > 0u64
+    let first_group_id = ""
+    let all_same_group = uniform
+    for i in 0..ids.len() {
+        let index = match find_tab_index(state, ids[i]) {
+            .Some(value) => value
+            .None => {
+                uniform = false
+                all_same_group = false
+                continue
+            }
+        }
+        if index >= state.tabs.len()
+            || state.tabs[index].browser_id != browser_id
+            || state.tabs[index].window_id != source_window {
+            uniform = false
+            all_same_group = false
+            continue
+        }
+        let gid = match state.tabs[index].group_id {
+            .Some(value) => if value.len() > 0u64 { value.clone() } else { "" }
+            .None => ""
+        }
+        if i == 0u64 {
+            first_group_id = gid
+        } else if gid != first_group_id {
+            all_same_group = false
+        }
+    }
+    if first_group_id.len() == 0u64 {
+        all_same_group = false
+    }
+    if include_groups && connected && uniform {
+        match caps {
+            .Some(value) => {
+                if value.tab_group_membership && value.tab_group_add_tabs {
+                    let candidate_ids: Vec<str> = Vec.with_capacity<str>(4u64)
+                    let candidate_counts: Vec<u64> = Vec.with_capacity<u64>(4u64)
+                    let candidate_pinned: Vec<u64> = Vec.with_capacity<u64>(4u64)
+                    let candidate_index: Map<str, u64> = Map.new<str, u64>()
+                    let group_windows: Map<str, str> = Map.new<str, str>()
+                    let ambiguous: Set<str> = Set.new<str>()
+                    let scan_groups = true
+                    if value.tab_group_metadata {
+                        scan_groups = false
+                        for group in state.native_groups {
+                            if group.browser_id == browser_id {
+                                scan_groups = true
+                                break
+                            }
+                        }
+                    }
+                    if scan_groups {
+                    for tab in state.tabs {
+                        if tab.browser_id != browser_id {
+                            continue
+                        }
+                        let gid = match tab.group_id {
+                            .Some(value) => if value.len() > 0u64 { value.clone() } else { continue }
+                            .None => continue
+                        }
+                        match group_windows.lookup(gid) {
+                            .Some(owner) => if owner != tab.window_id {
+                                ambiguous.insert(gid.clone())
+                            }
+                            .None => group_windows.insert(gid.clone(), tab.window_id.clone())
+                        }
+                        if tab.window_id != source_window {
+                            continue
+                        }
+                        match candidate_index.lookup(gid) {
+                            .Some(ci) => if ci < candidate_counts.len() && ci < candidate_pinned.len() {
+                                candidate_counts[ci] += 1u64
+                                if tab.pinned == .Some(true) {
+                                    candidate_pinned[ci] += 1u64
+                                }
+                            }
+                            .None => {
+                                let ci = candidate_ids.len()
+                                candidate_ids.push(gid.clone())
+                                candidate_counts.push(1u64)
+                                candidate_pinned.push(if tab.pinned == .Some(true) { 1u64 } else { 0u64 })
+                                candidate_index.insert(gid, ci)
+                            }
+                        }
+                    }
+                    let group_meta_counts: Map<str, u64> = Map.new<str, u64>()
+                    for group in state.native_groups {
+                        if group.browser_id != browser_id {
+                            continue
+                        }
+                        match group_meta_counts.lookup(group.id) {
+                            .Some(count) => {
+                                if count == 1u64 {
+                                    ambiguous.insert(group.id.clone())
+                                }
+                                group_meta_counts.insert(group.id.clone(), count + 1u64)
+                            }
+                            .None => group_meta_counts.insert(group.id.clone(), 1u64)
+                        }
+                    }
+                    for ci in 0..candidate_ids.len() {
+                        let gid = candidate_ids[ci].clone()
+                        if ambiguous.contains(gid) {
+                            continue
+                        }
+                        if value.tab_group_metadata && find_native_group(state, browser_id, gid).is_none() {
+                            continue
+                        }
+                        if all_same_group && gid == first_group_id {
+                            continue
+                        }
+                        if move_group_has_pending_op(state, browser_id, gid) {
+                            continue
+                        }
+                        let count = candidate_counts[ci]
+                        let pinned = candidate_pinned[ci]
+                        let pinned_text = if pinned > 0u64 { format_target_pinned(pinned) } else { "" }
+                        targets.push(MoveTarget {
+                            window_id: source_window.clone()
+                            group_id: gid.clone()
+                            label: move_group_target_label(state, browser_id, gid)
+                            count_text: format_target_count(count)
+                            pinned_text
+                            tab_count: count
+                            pinned_count: pinned
+                            active: false
+                            is_new_window: false
+                            is_group: true
+                            is_new_group: false
+                        })
+                    }
+                    }
+                }
+                if value.tab_group_create && value.tab_group_membership {
+                    targets.push(MoveTarget {
+                        window_id: ""
+                        group_id: ""
+                        label: "+ New Group"
+                        count_text: ""
+                        pinned_text: ""
+                        tab_count: 0u64
+                        pinned_count: 0u64
+                        active: false
+                        is_new_window: false
+                        is_group: false
+                        is_new_group: true
+                    })
+                }
+            }
+            .None => ()
+        }
+    }
+    move_push_new_window_target(mut targets, state, browser_id, caps)
+    targets
+}
+
+priv fn move_target_matches(previous: MoveTarget, candidate: MoveTarget) -> bool {
+    if previous.is_new_window {
+        return candidate.is_new_window
+    }
+    if previous.is_new_group {
+        return candidate.is_new_group
+    }
+    if previous.is_group {
+        return candidate.is_group
+            && candidate.group_id == previous.group_id
+            && candidate.window_id == previous.window_id
+    }
+    !candidate.is_new_window && !candidate.is_new_group && !candidate.is_group
+        && candidate.window_id == previous.window_id
 }
 
 pub fn move_overlay_layout(state: AppState, total_rows: u64) -> MoveOverlayLayout {
@@ -1062,6 +1327,25 @@ pub fn open_move_overlay(mut state: AppState) -> bool {
     open_move_overlay_for_ids(mut state, raw_ids)
 }
 
+priv fn move_default_target_index(targets: Vec<MoveTarget>) -> u64 {
+    for i in 0..targets.len() {
+        if !targets[i].is_new_window && !targets[i].is_new_group {
+            return i
+        }
+    }
+    for i in 0..targets.len() {
+        if targets[i].is_new_window {
+            return i
+        }
+    }
+    for i in 0..targets.len() {
+        if targets[i].is_new_group {
+            return i
+        }
+    }
+    0u64
+}
+
 pub fn open_move_overlay_for_ids(mut state: AppState, raw_ids: Vec<str>) -> bool {
     if has_active_move_sequence(state) {
         set_status(mut state, .Info, "Move operation already pending")
@@ -1099,9 +1383,20 @@ pub fn open_move_overlay_for_ids(mut state: AppState, raw_ids: Vec<str>) -> bool
     }
     let source_window = state.tabs[index].window_id.clone()
     let source_title = tab_title(state, source_id)
-    let targets = build_move_targets_for(state, source_browser, source_window)
+    let include_groups = state.view_mode is .Flat
+    let targets = if include_groups {
+        build_move_targets_for_selection(
+            state,
+            source_browser,
+            source_window,
+            ids.view_of(),
+            true,
+        )
+    } else {
+        build_move_targets_for(state, source_browser, source_window)
+    }
     if targets.len() == 0u64 {
-        set_status(mut state, .Error, "No destination windows available")
+        set_status(mut state, .Error, "No move destinations available")
         return true
     }
     let count = ids.len()
@@ -1113,15 +1408,16 @@ pub fn open_move_overlay_for_ids(mut state: AppState, raw_ids: Vec<str>) -> bool
     state.move_source_window = source_window
     state.move_source_browser = source_browser.clone()
     state.move_selected_ids = ids
+    let default_target = move_default_target_index(targets)
     state.move_targets = move targets
-    state.move_selected = 0u64
+    state.move_selected = default_target
     if count > 1u64 {
         let msg = "Choose destination for "
         std.text.push_u64(mut msg, count)
         msg.push(" tabs · Enter move · Esc cancel")
         set_status(mut state, .Info, msg)
     } else {
-        set_status(mut state, .Info, "Choose destination window · Enter move · Esc cancel")
+        set_status(mut state, .Info, "Choose destination · Enter move · Esc cancel")
     }
     true
 }
@@ -1256,24 +1552,34 @@ pub fn refresh_move_targets(mut state: AppState) {
     state.move_source_context.push(window_display_label(state, source_browser, source_window))
     let had_selection = state.move_selected < state.move_targets.len()
     let previous_selected = state.move_selected
-    let selected_window = if had_selection { state.move_targets[previous_selected].window_id.clone() } else { "" }
-    let selected_new = had_selection && state.move_targets[previous_selected].is_new_window
-    let targets = build_move_targets_for(state, source_browser, source_window)
+    let previous_target: Option<MoveTarget> = if had_selection {
+        Option.Some(state.move_targets[previous_selected].clone())
+    } else {
+        Option.None
+    }
+    let include_groups = state.view_mode is .Flat
+    let selected_ids = state.move_selected_ids.clone()
+    let targets = if include_groups {
+        build_move_targets_for_selection(
+            state,
+            source_browser,
+            source_window,
+            selected_ids.view_of(),
+            true,
+        )
+    } else {
+        build_move_targets_for(state, source_browser, source_window)
+    }
     if targets.len() == 0u64 {
         close_move_overlay(mut state)
-        set_status(mut state, .Error, "Move cancelled: no destination windows available")
+        set_status(mut state, .Error, "Move cancelled: no move destinations available")
         return
     }
     let next_selected = 0u64
     let found_selection = false
-    if had_selection {
+    if previous_target is .Some(previous) {
         for i in 0..targets.len() {
-            let matches = if selected_new {
-                targets[i].is_new_window
-            } else {
-                targets[i].window_id == selected_window && !targets[i].is_new_window
-            }
-            if matches {
+            if move_target_matches(previous, targets[i]) {
                 next_selected = i
                 found_selection = true
                 break
@@ -1283,34 +1589,53 @@ pub fn refresh_move_targets(mut state: AppState) {
         found_selection = true
     }
     if !found_selection {
-        // Preserve identity by window ID when possible; otherwise explicitly
-        // fall back to the nearest remaining real window (or New Window when
-        // no real destination remains) and announce the change rather than
-        // silently retargeting Enter.
-        if !selected_new {
-            let start = std.num.min<u64>(previous_selected, targets.len())
-            for i in start..targets.len() {
-                if !targets[i].is_new_window {
-                    next_selected = i
-                    found_selection = true
-                    break
-                }
-            }
-            if !found_selection {
-                let j = std.num.min<u64>(previous_selected, targets.len())
-                while j > 0u64 {
-                    j -= 1u64
-                    if !targets[j].is_new_window {
-                        next_selected = j
+        // Preserve identity when possible; otherwise explicitly fall back to
+        // the nearest remaining existing window/group (avoiding a silent
+        // retarget to New Window/New Group), and announce the change.
+        if previous_target is .Some(previous) {
+            if !previous.is_new_window && !previous.is_new_group {
+                let start = std.num.min<u64>(previous_selected, targets.len())
+                for i in start..targets.len() {
+                    if !targets[i].is_new_window && !targets[i].is_new_group {
+                        next_selected = i
                         found_selection = true
                         break
+                    }
+                }
+                if !found_selection {
+                    let j = std.num.min<u64>(previous_selected, targets.len())
+                    while j > 0u64 {
+                        j -= 1u64
+                        if !targets[j].is_new_window && !targets[j].is_new_group {
+                            next_selected = j
+                            found_selection = true
+                            break
+                        }
                     }
                 }
             }
         }
         if !found_selection {
             for i in 0..targets.len() {
+                if !targets[i].is_new_window && !targets[i].is_new_group {
+                    next_selected = i
+                    found_selection = true
+                    break
+                }
+            }
+        }
+        if !found_selection {
+            for i in 0..targets.len() {
                 if targets[i].is_new_window {
+                    next_selected = i
+                    found_selection = true
+                    break
+                }
+            }
+        }
+        if !found_selection {
+            for i in 0..targets.len() {
+                if targets[i].is_new_group {
                     next_selected = i
                     found_selection = true
                     break
@@ -1343,14 +1668,27 @@ pub fn confirm_move_overlay(mut state: AppState) -> bool {
     let ids = state.move_selected_ids.clone()
     let fallback_id = state.move_source_id.clone()
     let source_browser = state.move_source_browser.clone()
-    let target = state.move_targets[state.move_selected]
+    let target = state.move_targets[state.move_selected].clone()
     let window_id = target.window_id.clone()
+    let group_id = target.group_id.clone()
     let is_new_window = target.is_new_window
+    let is_group = target.is_group
+    let is_new_group = target.is_new_group
     close_move_overlay(mut state)
     state.suppress_enter_until_event = true
     if ids.len() == 0u64 {
         if fallback_id.len() == 0u64 {
             set_status(mut state, .Error, "Move failed: no tab selected")
+            return true
+        }
+        if is_group || is_new_group {
+            let one: Vec<str> = Vec.with_capacity<str>(1u64)
+            one.push(fallback_id)
+            if is_group {
+                dispatch_add_tabs_to_group_for_browser(mut state, source_browser, group_id, one)
+            } else {
+                dispatch_create_tab_group(mut state, one, .None, .None, .None)
+            }
             return true
         }
         if is_new_window {
@@ -1362,6 +1700,14 @@ pub fn confirm_move_overlay(mut state: AppState) -> bool {
             .None => count_tabs_in_window(state, window_id)
         }
         dispatch_move(mut state, fallback_id, window_id, dest_index)
+        return true
+    }
+    if is_group {
+        dispatch_add_tabs_to_group_for_browser(mut state, source_browser, group_id, ids)
+        return true
+    }
+    if is_new_group {
+        dispatch_create_tab_group(mut state, ids, .None, .None, .None)
         return true
     }
     if is_new_window {

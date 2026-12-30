@@ -102,7 +102,7 @@ def mode_help_footer_scenario():
         s.send(b"?")
         s.wait_for("Native Groups shortcuts")
         s.send(b"\x1b[F")
-        s.wait_for("Close/pin/discard/move/wake tabs")
+        s.wait_for("Close (scope shown)/pin/discard/move/wake")
         s.wait_for("Cycle sort / browser-instance filter")
         s.wait_for("Sends update_tab_group collapsed state")
         s.wait_for("j/k scroll")

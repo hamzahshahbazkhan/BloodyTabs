@@ -32,9 +32,14 @@ safe asynchronous operations and minimal runtime overhead.
   exact same-ID reconnect, and are deterministically retired afterwards; the
   TUI bridge enforces configurable live-connection (default 16) and per-peer
   queued-byte (default 2 MiB) bounds with slow/malformed-peer isolation.
-- **Tab operations:** activate/focus window, close, pin/unpin, discard/sleep,
-  wake, move to another window, move to a new window, undo closed tab/window,
-  and physical tab reorder (`J`/`K`).
+- **Tab operations:** activate/focus window, close (scope-labelled confirmation
+  for group/window/browser/domain batches), pin/unpin, discard/sleep,
+  background wake (reloads a discarded tab in place without activation or
+  focus change; bulk wake remains rejected), move to another window, move to a
+  new window, move same-window tabs into existing native groups or a new
+  native group from Flat, undo closed tab/window, and physical tab reorder
+  (`J`/`K`). Skipped/unsupported/failed targets are reported and failed
+  selections remain retryable.
 - **Fuzzy search and filters:** title, URL, domain, browser/window metadata and
   status, with `is:pinned`, `is:active`, `is:discarded`/`is:sleeping`,
   `is:audible`, `is:loading`, `is:grouped`, `is:ungrouped`, `group:`, `domain:`
@@ -58,10 +63,16 @@ safe asynchronous operations and minimal runtime overhead.
   browser-session-local opaque IDs (`WINDOW <short> (local)` single-browser;
   `WINDOW <badge>:<short>` multi-browser), preserving global sorting and
   tab-only navigation.
-- **Move picker:** consistent aligned destination rows for existing windows and
-  one-cell ASCII `+ New Window`, active/count/pinned metadata, full keyboard
-  navigation, explicit unavailable-destination warnings, already-destination
-  skip reporting and sequential bulk moves that preserve failed selections.
+- **Move picker:** consistent aligned destination rows for existing windows,
+  same-browser/same-window native groups (`GROUP [badge] title` in multi-browser
+  sessions), `+ New Group`, and one-cell ASCII `+ New Window` (kept last), with
+  active/count/pinned metadata, full keyboard navigation, explicit unavailable-
+  destination warnings, already-destination skip reporting and sequential bulk
+  moves that preserve failed selections. Group destinations are capability- and
+  context-gated: mixed-window/cross-browser selections and ambiguous, pending
+  or metadata-invalid groups are never offered, and cancellation preserves
+  selection and query. No new protocol command was needed (existing
+  `add_tabs_to_group`/`create_tab_group` are reused).
 - **Visual selection and Space marks:** Vim-style `v` range selection with
   distinct `◉` visual markers versus `●` Space marks (shape distinction without
   relying on color), Help mark/visual legends, stable tab-ID tracking across
@@ -81,10 +92,10 @@ safe asynchronous operations and minimal runtime overhead.
   expand locally and `H`/`L` collapse/expand all branches for the session.
   Search/filter auto-reveals matching descendants without changing manual
   expansion preferences and clearing restores the prior state. Composite
-  browser identities prevent duplicate raw IDs from crossing browsers; bulk
-  wake is rejected explicitly where the current wake command is activation-
-  based. Flat Mode remains the default and keeps its own selection/marks
-  across mode switches. See [docs/DOMAIN_TREE.md](docs/DOMAIN_TREE.md).
+  browser identities prevent duplicate raw IDs from crossing browsers;
+  background wake reloads one discarded tab in place without activating it and
+  bulk wake is rejected explicitly. Flat Mode remains the default and keeps its
+  own selection/marks across mode switches. See [docs/DOMAIN_TREE.md](docs/DOMAIN_TREE.md).
 - **Native Groups Mode (`T`):** a separate view for browser-native tab groups
   derived from authoritative group metadata/membership, with an
   indentation-only Browser → Window → Native group → member tabs hierarchy
@@ -95,8 +106,10 @@ safe asynchronous operations and minimal runtime overhead.
   collapsed; `H`/`L` collapse/expand all for the session; filter auto-reveal
   restores manual preferences), right-aligned descendant mark/visual counts
   that stay put when marking, capability-gated create/add/remove-tabs/rename/
-  color/native collapse/remove-group actions, explicit overlays/confirmations,
-  honest metadata-unavailable/membership-only and ambiguous-group states,
+  color/native collapse/remove-group actions, explicit overlays/confirmations
+  (close confirms group/window/browser scope; `c`/`a`/`d` footer hints appear
+  only for actionable tab/selection context), honest
+  metadata-unavailable/membership-only and ambiguous-group states,
   distinct leaf `●`/`◉` shapes plus Help/wide-header `G`/`U`/`?` membership
   legends, and removal that always ungroups and keeps tabs open. See
   [docs/NATIVE_GROUPS.md](docs/NATIVE_GROUPS.md).
@@ -237,11 +250,11 @@ all supported widths; `b` is listed in applicable footers and Help.
 | `/` | Search/filter with live syntax hints; Backspace edits and exits empty search; Enter opens/activates the highlighted result and keeps the filter; Esc clears and restores cursor |
 | `Tab` | In active Search: enter `ACTIONS` result mode (`Space`/`v`/`x p s m w` act on results without activation or query edits); `Tab`/Esc returns to search editing; Enter still opens the selected result |
 | `Enter` | Activate selected tab and focus its browser window |
-| `x` | Close selected tab(s); confirms multi-selection close |
+| `x` | Close selected tab(s); confirms multi-selection close and labels group/window/browser/domain scope when acting on a node |
 | `p` | Pin/unpin selected tab(s) |
 | `s` | Discard/sleep eligible selected tab(s) |
-| `w` | Wake one discarded tab (bulk wake rejected explicitly in M20 Phase 1) |
-| `m` | Open move-window picker (existing window or New Window; `j`/`k`/`gg`/`G`/Home/End/PageUp/PageDown navigate, Enter confirms, Esc cancels) |
+| `w` | Wake one discarded tab in the background without activation/focus change (bulk wake rejected explicitly) |
+| `m` | Open move picker (existing window, same-browser/same-window native group, `+ New Group`, or `+ New Window`; `j`/`k`/`gg`/`G`/Home/End/PageUp/PageDown navigate, Enter confirms, Esc cancels) |
 | `J`/`K` | Move tab/selection down/up in browser order |
 | `Space` | Toggle independent multi-selection mark |
 | `v` | Toggle visual selection mode; direct `x p s m w u J/K` act on range |
@@ -249,8 +262,8 @@ all supported widths; `b` is listed in applicable footers and Help.
 | `b` | Cycle browser-instance filter (all / each connected/known instance; also in Tree/Resource views) |
 | `u` | Undo last closed tab/window (Chromium `sessions.restore`) |
 | `r` | Toggle resource monitor dashboard (`m`/`c`/`t` sort processes; `b` cycles browser-instance filter) |
-| `t` | Toggle Domain Tree Mode (tree: `j/k` move, `h/l` collapse/expand or parent/child, `Enter` toggle/open, `gg/G` first/last, `Space` mark leaf/domain, `v` visual range over tab leaves, `x/p/s/m` act on marks/visual (or selected group/leaf), `w` wake one leaf, `u` undo restore, `n` sort, `Esc` cancel visual/marks/filter then return to flat) |
-| `T` | Toggle Native Groups Mode (native: `j/k` move, `h/l` TUI-only fold, `Enter`, `c` create, `a` add selected tabs, `d` ungroup selected tabs, `R` rename, `C` color, `z` native browser collapse/expand, `X` remove group/ungroup all keeping tabs open, `Space` mark, `v` visual, `x/p/s/m/w` active-selection actions, `n/b` sort/browser filter, `Esc` cancel visual/marks/filter or return flat; capability-gated) |
+| `t` | Toggle Domain Tree Mode (tree: `j/k` move, `h/l` collapse/expand or parent/child, `Enter` toggle/open, `gg/G` first/last, `Space` mark leaf/domain, `v` visual range over tab leaves, `x/p/s/m` act on marks/visual (or selected group/leaf; close confirms domain scope), `w` background-wake one leaf, `u` undo restore, `n` sort, `Esc` cancel visual/marks/filter then return to flat) |
+| `T` | Toggle Native Groups Mode (native: `j/k` move, `h/l` TUI-only fold, `Enter`, `c` create, `a` add selected tabs, `d` ungroup selected tabs, `R` rename, `C` color, `z` native browser collapse/expand, `X` remove group/ungroup all keeping tabs open, `Space` mark, `v` visual, `x/p/s/m/w` active-selection actions (close confirms node scope; `c/a/d` hints follow tab/selection context), `n/b` sort/browser filter, `Esc` cancel visual/marks/filter or return flat; capability-gated) |
 | `?` | Toggle mode-specific help overlay (`j/k`/`PgUp`/`PgDn`/Home/End scroll, `?`/`Esc` close) |
 | `Esc` | Modal/active search editor → visual range → marks → persistent query → view/mode → quit; cancels only the top interaction and preserves unrelated state |
 | `q` / `Ctrl-C` | Quit cleanly and restore terminal |

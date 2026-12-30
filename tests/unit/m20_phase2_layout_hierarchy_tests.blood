@@ -322,6 +322,7 @@ test "M20 phase 2 window labels clarify local IDs omit non-manual headers and us
     let _ = select_row(mut state, 0u64)
     assert open_move_overlay(mut state)
     assert move_overlay_to(mut state, state.move_targets.len() - 1u64)
+    assert state.move_targets[state.move_selected].is_new_window
     let picker = tui.TestApp.new<Msg>(100u16, 24u16)
     let _ = picker.draw { mut v => draw(mut v, state) }
     assert picker.contains("▸ + New Window")

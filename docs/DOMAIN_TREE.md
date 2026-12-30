@@ -110,7 +110,7 @@ sort/search order.
 | `m` | Move explicit marks/visual tabs, otherwise all tabs in selected domain group, through the existing move picker |
 | `Space` | On a group: toggle marks for all tabs; on a leaf: toggle that tab's mark |
 | `v` | Start/end visual range over visible tab leaf rows (`◉`); `Esc` cancels visual and preserves independent marks |
-| `w` | Wake one discarded tab/leaf via existing activation-wake; bulk wake of multiple targets is rejected explicitly |
+| `w` | Wake one discarded tab/leaf in the background (non-activating reload); bulk wake of multiple targets is rejected explicitly |
 | `u` | Undo last closed tab/window through the shared restore dispatch |
 | `Esc` | Active modal/search editor → visual range → independent marks → search/filter query → return to Flat Mode |
 | `t` | Toggle between Tree Mode and Flat Mode |
@@ -151,15 +151,20 @@ engine.
   and filtered selection summary exposes hidden selected counts. Clearing a
   filter never silently drops marks/visual selections.
 - Closing multiple tabs opens the existing confirmation overlay listing the
-  batch count; confirmation cancellation preserves the selection and query.
+  batch count; a selected domain group with no explicit marks/visual selection
+  is confirmed with explicit `domain <label>` scope (multi-browser labels carry
+  the browser badge) and body `Only these tabs close; others stay open.`.
+  Confirmation cancellation preserves the selection and query.
 - Pending, capability, ownership, partial-failure and retry semantics are the
   shared operation semantics: successful target IDs are consumed only on
   authoritative completion, skipped/failed IDs remain selected for retry or
   inspection, and pending events never target a different browser/raw ID.
-- Multiple-target wake is not supported in M20 Phase 1 because wake currently
-  activates the tab; pressing `w` with >1 selected target reports an explicit
-  bulk-wake warning and dispatches nothing. Single discarded tab wake keeps the
-  existing activation-wake behavior (background wake is an M20 Phase 3 probe).
+- Single discarded tab wake now uses the M20 Phase 3 verified background
+  `set_discarded {discarded:false}` reload path: adapters reload the discarded
+  tab in place without activating it or changing window focus, and authoritative
+  `tab_discarded` confirmation clears pending state. Multiple-target wake is
+  still rejected explicitly (pressing `w` with >1 selected target reports a
+  bulk-wake warning and dispatches nothing).
 - `u` restores the last closed tab/window through the shared restore operation;
   marks/visual selection are preserved on failure and consumed per existing
   restore lifecycle.
@@ -189,7 +194,9 @@ engine.
   collapsed scope, move/discard/wake/undo and partial-failure retention;
   `tests/unit/m20_phase2_layout_hierarchy_tests.blood` covers default-collapsed
   groups, manual expansion, filter auto-reveal/restore, H/L, selection/ACTIONS
-  isolation and no-dispatch expansion.
+  isolation and no-dispatch expansion; `tests/unit/m20_phase3_operations_tests.blood`
+  and `tests/integration/tui_m20_phase3_operations_pty_smoke.py` cover domain
+  close-confirmation scope, background wake and operation consistency.
 - Mock/real integration: `tests/integration/tui_domain_tree_mock_pty_smoke.py`,
   `tests/integration/tui_hierarchy_clarity_pty_smoke.py` (multi-browser
   deterministic bridge PTY covering indentation-only hierarchy/fold markers/
@@ -197,7 +204,9 @@ engine.
   `tests/integration/tui_m20_phase1_interaction_pty_smoke.py` (M20 Phase 1
   Tree visual/cross-browser duplicate-ID pin/escape priority coverage),
   `tests/integration/tui_m20_phase2_layout_hierarchy_pty_smoke.py` (Phase 2
-  default collapse/filter restore/ACTIONS/identity/roster) and
+  default collapse/filter restore/ACTIONS/identity/roster),
+  `tests/integration/tui_m20_phase3_operations_pty_smoke.py` (Phase 3 operation
+  scope/background wake/group move) and
   `tests/integration/tui_domain_tree_chromium_pty_smoke.py`.
 - Benchmarks: `tests/bench/domain_tree_bench_tests.blood` measure cold/warm
   construction, incremental pin update, filter rebuild, navigation, group

@@ -199,6 +199,7 @@ pub struct AppState {
     pub move_selected: u64,
     pub confirm_open: bool,
     pub confirm_ids: Vec<str>,
+    pub confirm_context: str,
     pub suppress_enter_until_event: bool,
     pub status_message: str,
     pub status_kind: StatusKind,
@@ -309,6 +310,7 @@ pub fn AppState.new() -> AppState {
         move_selected_ids: Vec.with_capacity<str>(4u64)
         confirm_open: false
         confirm_ids: Vec.with_capacity<str>(8u64)
+        confirm_context: ""
         suppress_enter_until_event: false
         status_message: ""
         status_kind: .Info

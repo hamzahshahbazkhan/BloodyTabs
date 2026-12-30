@@ -1950,10 +1950,11 @@ async function handleCommand(conn, type, payload, requestId) {
           return;
         }
       } else {
-        // Chromium exposes no separate background-undiscard API; activating,
-        // focusing and, if still discarded (already active/focused), reloading
-        // wakes discarded contents reliably.
-        await activateAndWakeTab(resolved.localId, resolved.tab.windowId);
+        // Firefox/Zen `tabs.reload` wakes a discarded tab in the background
+        // without activating it or focusing its window (verified by
+        // tests/integration/operation_capability_probe.py). The reload still
+        // loads in the tab's original window and emits discarded/status events.
+        await browserApi.tabs.reload(resolved.localId);
       }
       postCommandResponse(conn, requestId, true);
     } catch (err) {

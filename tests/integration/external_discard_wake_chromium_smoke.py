@@ -335,6 +335,83 @@ def main():
             "background externally discarded tab woke",
         )
         print("chromium external discard/wake: background discarded tab wake verified")
+
+        # --- Background non-activating wake via set_discarded false ----------------
+        local_reload = sw_eval(
+            port,
+            "(async()=>{const t=await chrome.tabs.create({"
+            "url:'data:text/html,<title>ExtWakeReload</title>',active:false});return t.id;})()",
+        )
+        wait_snapshot(
+            lambda tabs: next(
+                (
+                    t for t in tabs
+                    if t.get("title") == "ExtWakeReload"
+                    and t.get("active") is False
+                    and t.get("loading") is False
+                ),
+                None,
+            ),
+            "background ExtWakeReload loaded",
+        )
+        active_before_reload = wait_snapshot(
+            lambda tabs: next((t for t in tabs if t.get("active") is True), None),
+            "active tab before background reload wake",
+        )
+        focused_before = sw_eval(port, "chrome.windows.getLastFocused().then(w=>w.id)")
+        reload_discard = sw_eval(
+            port,
+            f"(async()=>{{const r=await chrome.tabs.discard({local_reload});"
+            "const t=await chrome.tabs.get(r.id);"
+            "return {id:r.id,discarded:t.discarded,active:t.active};})()",
+        )
+        assert reload_discard["discarded"] is True, reload_discard
+        reload_old = wait_snapshot(
+            lambda tabs: next(
+                (t for t in tabs if t.get("title") == "ExtWakeReload" and t.get("discarded") is True),
+                None,
+            ),
+            "background ExtWakeReload discarded",
+        )
+        reload_new = reload_old["id"]
+        reload_event_start = len(tui.messages)
+        reload_wake = send_command({"type": "set_discarded", "tab_id": reload_new, "discarded": False})
+        assert reload_wake["payload"]["ok"] is True, reload_wake
+        wait_event(
+            "tab_discarded",
+            lambda p: p.get("tab_id") == reload_new and p.get("discarded") is False,
+            "background set_discarded false tab_discarded",
+            start=reload_event_start,
+        )
+        reloaded = wait_snapshot(
+            lambda tabs: next(
+                (
+                    t for t in tabs
+                    if t.get("title") == "ExtWakeReload"
+                    and t.get("discarded") is False
+                    and t.get("loading") is False
+                ),
+                None,
+            ),
+            "background ExtWakeReload woke",
+        )
+        assert reloaded["active"] is False, reloaded
+        active_after_reload = wait_snapshot(
+            lambda tabs: next((t for t in tabs if t.get("active") is True), None),
+            "active tab after background reload wake",
+        )
+        assert active_after_reload["id"] == active_before_reload["id"], (active_after_reload, active_before_reload)
+        assert active_after_reload["title"] == active_before_reload["title"], active_after_reload
+        focused_after = sw_eval(port, "chrome.windows.getLastFocused().then(w=>w.id)")
+        assert focused_after == focused_before, (focused_after, focused_before)
+        with tui.lock:
+            wake_messages = list(tui.messages[reload_event_start:])
+        assert not any(
+            m.get("payload", {}).get("type") == "tab_activated"
+            and m.get("payload", {}).get("tab_id") == reload_new
+            for m in wake_messages
+        ), "background wake must not emit tab_activated"
+        print("chromium external discard/wake: background set_discarded false preserves active tab and window focus")
         print("all external discard/wake Chromium integration tests passed")
         return 0
     except Exception:

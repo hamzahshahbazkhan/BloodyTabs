@@ -1,10 +1,10 @@
 # M20 — Product Direction, UX Investigation and Roadmap Reconciliation
 
 **Date:** 2026-12-31
-**Status:** **M20 PHASES 1–2 IMPLEMENTED AND VERIFIED (interaction/selection correctness; calm layout, hierarchy and collapse); PHASE 3 NOT STARTED.** Sections 1–8 preserve the original investigation/planning findings and recommendations as the baseline; §9 records the Phase 1 implementation result and §10 records the Phase 2 result.
+**Status:** **M20 PHASES 1–3 IMPLEMENTED AND VERIFIED (interaction/selection correctness; calm layout, hierarchy and collapse; operation consistency, background wake and group workflows); M21/M22+ NOT STARTED.** Sections 1–8 preserve the original investigation/planning findings and recommendations as the baseline; §9 records the Phase 1 result, §10 records the Phase 2 result and §11 records the Phase 3 result.
 **Investigation baseline:** commit `d163775` (`feat(tui): improve accessibility consistency and terminal support`), after M19 Phases 1–7; investigation/roadmap documentation committed as `75d7c86`.
-**Scope:** inspect the actual repository, current code, tests, documentation, Git history and backlog; turn deferred product ideas, usability observations, known defects and architectural questions into a coherent, technically grounded M20/M21/M22+ roadmap; implement M20 Phase 1 and Phase 2 only.
-**Non-scope:** no browser adapter, protocol v1, configuration, benchmark-directory, media/copy, packaging, mouse or M20 Phase 3 implementation was added. No new dependency or persistence was added. `BUGS.md` was not modified; all existing M18 release blockers remain unchanged.
+**Scope:** inspect the actual repository, current code, tests, documentation, Git history and backlog; turn deferred product ideas, usability observations, known defects and architectural questions into a coherent, technically grounded M20/M21/M22+ roadmap; implement M20 Phases 1–3 only.
+**Non-scope:** no protocol v1 change, configuration, benchmark-directory, media/copy/create/duplicate, packaging, mouse, native frontend or M21/M22 implementation was added. No new dependency or persistence was added. Adapters changed only the existing `set_discarded {discarded:false}` wake path to the probed background `tabs.reload` behavior (no new command/capability). `BUGS.md` was not modified; all existing M18 release blockers remain unchanged.
 
 Evidence labels used below:
 
@@ -68,7 +68,7 @@ The next milestone should **not** become a giant dashboard or a collection of un
 
 ### 2.2 What is absent, incomplete or inconsistent
 
-*(Investigation baseline; Phase 1 resolved Search/Escape/Domain Tree actions in §9, and Phase 2 resolved the layout/hierarchy/collapse items listed below in §10. Phase 3 operation/wake items remain open.)*
+*(Investigation baseline; Phase 1 resolved Search/Escape/Domain Tree actions in §9, Phase 2 resolved the layout/hierarchy/collapse items listed below in §10, and Phase 3 resolved operation consistency/background wake/Flat group workflows in §11.)*
 
 - Backspace-empty exit, explicit Escape priority, action-on-search-result without activation, Domain Tree visual/multi-selection action parity.
 - Background wake separated from activation (currently wake activates).
@@ -136,6 +136,8 @@ The next milestone should **not** become a giant dashboard or a collection of un
 **Priority/milestone:** **P1/M20** (Phase 1 interaction contract; high everyday value).
 
 ### 3.3 Sleep and wake semantics
+
+> **Resolved in M20 Phase 3 (§11):** real-browser probes found `tabs.reload(discardedTabId)` clears discarded state in the background without activating/focusing on Chromium 159.0.8154.112, Firefox 162.0.2 and Zen 1.28b. Existing `set_discarded {discarded:false}` now uses that path; wake no longer activates, while Enter/explicit activation still does. Bulk wake remains rejected. The baseline below is preserved as investigation history.
 
 **Classification:** Existing behavior needing intentional product change/architecture decision; browser capability investigation.
 
@@ -451,6 +453,8 @@ Open design point for maintainer: user-listed order puts independent marks befor
 **Priority/milestone:** **P1/P2 M20** for surfacing existing group ops/consistency and explicit confirmation; **M21** for new group move capability/Flat integration after probes.
 
 #### 3.9.5 Group movement from Flat Mode
+
+> **Resolved in M20 Phase 3 (§11):** Flat move picker now offers same-browser/same-window existing native groups and `+ New Group` using existing `add_tabs_to_group`/`create_tab_group`, with `+ New Window` kept last and mixed-window/cross-browser/ambiguous/pending/metadata-invalid targets omitted. Whole-group `tabGroups.move` was probed but is not exposed (Zen fails/mirrors per BUG-056). The baseline below is preserved as investigation history.
 
 **Classification:** New feature/workflow improvement + architecture extension of move picker; preserves BUG-057/no cross-browser native move.
 
@@ -986,7 +990,7 @@ P0 = correctness/data loss/wrong-tab/crash; P1 = important everyday usability/co
 
 ## 9. M20 Phase 1 Implementation Result (IMPLEMENTED AND VERIFIED)
 
-**Status:** Phase 1 implementation, tests, documentation and validation complete. At Phase 1 completion Phases 2–3 were not started; Phase 2 is now complete in §10 and Phase 3 remains **not started**. Protocol v1, browser adapters, composite ownership validation, selection/pending/retry lifecycle, existing M19 visual/hierarchy behavior and all M18 release blockers were preserved.
+**Status:** Phase 1 implementation, tests, documentation and validation complete. At Phase 1 completion Phases 2–3 were not started; Phase 2 is complete in §10 and Phase 3 is complete in §11. Protocol v1, browser adapters (unchanged in Phase 1), composite ownership validation, selection/pending/retry lifecycle, existing M19 visual/hierarchy behavior and all M18 release blockers were preserved.
 
 ### 9.1 Implemented interaction contract
 
@@ -1012,7 +1016,7 @@ P0 = correctness/data loss/wrong-tab/crash; P1 = important everyday usability/co
 
 Visual cancel always uses `cancel_visual_selection` (preserves independent marks); all clear/leave steps preserve browser filter. Modals return to the underlying state (including search action mode) with unrelated selection untouched. Short-terminal Escape uses the same branches (search Esc verified at 80×5).
 
-**Search result action mode (`Tab`):** distinct `state.search_action_mode` while `searching` remains true; `Tab` enters only when results exist (Flat visible rows, Tree/Native nodes), showing an `ACTIONS <query>` row and a dedicated action footer (`Enter open · Tab edit · Esc edit · j/k select · Space mark · v visual · x p s m act · ? help`). Navigation/selection reuse `move_selection`/Domain Tree/Native navigation and existing stable-ID marks/visual state; actions reuse existing dispatch (`x/p/s/m/w/u/J/K` Flat; `x/p/s/m/w/u` Tree; `x p s m w` plus native group actions and modal overlays Native) and operate on effective marks/visual selection, falling back to the current search result/node only when no explicit selection exists. Operation keys never edit the query; query text and search mode remain active through pending/completion. Enter retains documented `search_submit_result` activation/open behavior and filter retention; Esc/Tab returns to search editing with query preserved; Help/Move/confirm/group overlays have priority and return to action mode when closed. Active/discarded discard guards still reject explicitly without activation; non-activation actions do not dispatch `.ActivateTab`. Bulk wake (>1 target) is rejected explicitly because Phase 1 preserves existing activation-wake semantics.
+**Search result action mode (`Tab`):** distinct `state.search_action_mode` while `searching` remains true; `Tab` enters only when results exist (Flat visible rows, Tree/Native nodes), showing an `ACTIONS <query>` row and a dedicated action footer (`Enter open · Tab edit · Esc edit · j/k select · Space mark · v visual · x p s m act · ? help`). Navigation/selection reuse `move_selection`/Domain Tree/Native navigation and existing stable-ID marks/visual state; actions reuse existing dispatch (`x/p/s/m/w/u/J/K` Flat; `x/p/s/m/w/u` Tree; `x p s m w` plus native group actions and modal overlays Native) and operate on effective marks/visual selection, falling back to the current search result/node only when no explicit selection exists. Operation keys never edit the query; query text and search mode remain active through pending/completion. Enter retains documented `search_submit_result` activation/open behavior and filter retention; Esc/Tab returns to search editing with query preserved; Help/Move/confirm/group overlays have priority and return to action mode when closed. Active/discarded discard guards still reject explicitly without activation; non-activation actions do not dispatch `.ActivateTab`. Bulk wake (>1 target) is rejected explicitly; Phase 1 preserved activation-wake semantics, and Phase 3 later implemented verified background wake while keeping bulk wake guarded (§11).
 
 **Domain Tree selection/multi-action parity:** added Tree visual mode start/exit/cursor range over visible tab leaf nodes, stable-ID visual set, `Esc` cancel preserving marks, `v` keep-as-marks using shared selection helpers; DomainGroup now caches `visual_tabs` alongside `marked_tabs` and renders `●N`/`◉M` (visual precedence leaf shapes) without shifting columns. `domain_tree_action_selection_ids` prefers explicit effective marks/visual selection and falls back to selected group/leaf `domain_tree_action_ids`; all `x/p/s/m/w/u` use shared dispatch (close confirmation, pin, discard guards, move picker/sequence, restore) with no Tree-specific operation engine. Bulk close/move include composite `browser|tab` refs for duplicate raw IDs and pending per-browser ownership; partial failure consumes successes and retains failures/skips; total failure preserves visual retry range; hidden filtered/collapsed descendant counts remain explicit via selection summary/caches. Group fallback still covers all group tabs when no explicit marks/visual exist. `u` restore is now bound in Tree visual/normal; Native behavior otherwise preserved.
 
@@ -1031,7 +1035,7 @@ Performance (release benchmarks, pre-change baseline vs post-change, same host/n
 
 ## 10. M20 Phase 2 Implementation Result (IMPLEMENTED AND VERIFIED)
 
-**Status:** Phase 2 implementation, deterministic tests, documentation, PTY coverage and benchmark comparison are complete. M20 Phase 3 operations/wake consistency remains **not started**. Protocol v1, browser adapters, composite ownership, browser-native group state, existing operation/pending/retry semantics, M20 Phase 1 Escape/Backspace/ACTIONS contract and all M18 release blockers are preserved unchanged.
+**Status:** Phase 2 implementation, deterministic tests, documentation, PTY coverage and benchmark comparison are complete. At Phase 2 completion Phase 3 was not started; Phase 3 is complete in §11. Protocol v1, browser adapters (unchanged in Phase 2), composite ownership, browser-native group state, existing operation/pending/retry semantics, M20 Phase 1 Escape/Backspace/ACTIONS contract and all M18 release blockers were preserved unchanged.
 
 ### 10.1 Implemented layout, identity and hierarchy changes
 
@@ -1063,4 +1067,88 @@ Phase 1 baseline values are from §9.2; Phase 2 values are final-tree release ru
 - Window/section layout benchmark: 100/1k/5k render `195/164/176 µs`, nav-render `171/166/180 µs`, filter `14/118/738 µs`; non-manual Name sort omits repeated headers (`sort_name` `9/62/407 µs`). Search 5k fuzzy `871 µs` vs `744 µs` (1k `160 µs` vs `269 µs`); navigation 5k search `2200 µs` vs `2308 µs`, visual nav `1092 ns` vs `1064 ns`; selection 5k visual extend `169 µs` vs `210 µs`, cancel `10.4 µs` vs `11.5 µs`.
 - `performance_baseline.py`: startup `11.6 ms` (same), idle CPU `0.00%`, RSS `5.08 MB` vs `5.06 MB`, input-to-render avg `1.85 ms` (p95 `2.41`, max `2.47`, 22 samples) vs avg `2.03 ms` (within previously observed noise range). No per-frame full-tab scan, new collection or unnecessary hierarchy rebuild was added: visible metric flags are refreshed on rebuild/row-metric updates only, window sections/display rows are cached, expansion toggles operate on cached nodes, and render walks only the viewport.
 
-**Result:** M20 Phase 2 complete; Phase 3 operations/wake consistency remains open/not started. `BUGS.md` unchanged; M18 release blockers remain unchanged.
+**Result:** M20 Phase 2 complete at this milestone; Phase 3 operation/wake consistency was still pending then and is now complete in §11. `BUGS.md` unchanged; M18 release blockers remain unchanged.
+
+
+---
+
+## 11. M20 Phase 3 Implementation Result (IMPLEMENTED AND VERIFIED)
+
+**Status:** M20 Phase 3 operation consistency, background wake and Flat group workflows are implemented, tested and documented. M21 and M22+ are **not started**. Protocol v1 was not changed; adapters were modified only to use verified background `tabs.reload` for the existing `set_discarded {discarded:false}` command. M18 release blockers, M19 records, all prior M20 Phase 1/2 contracts and `BUGS.md` are preserved unchanged (untracked `.gitattributes`/lowercase `bugs.md` untouched).
+
+### 11.1 Implemented changes
+
+- **Background wake (non-activating):** core wake now sends existing `SetDiscarded { tab_id, discarded: false }` instead of `.ActivateTab`; `OperationKind.Wake` is capability-gated by `discard_tab` (unsupported label `waking tabs`). Both Chromium and Gecko adapters use `tabs.reload(resolved.localId)` for `discarded:false` only (no `tabs.update(active)` or `windows.update(focused)`), and the deterministic mock wakes in place without activation/focus/`WindowFocused`/`TabActivated`. Wake still requires a discarded tab, uses authoritative `tab_discarded {discarded:false}` + response confirmation (including response-before-event), preserves existing Chromium discard replacement-ID aliasing, reports failures without optimistic state/selection loss, and keeps bulk wake explicitly rejected (`Bulk wake is not supported; wake one tab at a time`). Explicit `Enter`/activation still uses `.ActivateTab` plus focus/reload behavior unchanged.
+- **Operation consistency and scope wording:** close confirmations now carry explicit scope context for Native Groups group/window/browser nodes and Domain Tree domain nodes: `Close <n> tabs in group <label>?`, `Close <n> tabs in WINDOW <label>?`, `Close <n> tabs in browser <identity>?`, `Close <n> tabs in domain <label>?` (multi-browser labels include `[badge]`); explicit Space marks/visual selection keep `Close <n> selected tabs?`. Overlay body states `Only these tabs close; others stay open.`; status shows `Confirm close in <scope>`; cancel/confirm/tab-close/disconnect/browser removal clear the scope, and pending/skipped/unsupported/partial-failure reporting remains the shared batch lifecycle. Existing Native `x/p/s/m/w` node and whole-window actions, group create/add/remove-tabs/rename/color/fold/remove-group, capability guards, ambiguity guards and retryable selection are preserved and covered by the support matrix below.
+- **Native footer context gating (PI-04 resolved):** `c`/`a`/`d` hints are shown only when the selected row is a member tab or an explicit mark/visual selection exists; `d` additionally appears only for a grouped tab (or explicit selection). Browser/window/group rows no longer advertise create/add/ungroup-tab hints that validation would reject; `R`/`C`/`z`/`X` remain gated by selected group metadata/capability.
+- **Flat move picker native-group destinations:** `MoveTarget` now distinguishes group/new-group targets alongside windows/new-window. For a uniform same-browser/same-window selection in Flat, targets include existing same-window native groups (`GROUP <title>`, `GROUP [badge] <title>` in multi-browser sessions) with count/pinned metadata and `+ New Group` when `tab_group_membership` + `tab_group_add_tabs`/`tab_group_create` permit; `+ New Window` remains last. Mixed-window/cross-browser selections offer only window/`+ New Window`; Tree/Native callers keep window/`+ New Window` only. Groups with ambiguous IDs across windows/metadata, pending group operations, required-but-missing metadata (metadata-capable orphan membership), or all selected tabs already in that group are not offered; membership-only adapters without metadata can offer tab-derived groups. Targets refresh on group metadata/membership events: renames keep child identity by `(window_id, group_id)`, removed groups explicitly warn and fall back to nearest surviving real target or `+ New Window`/`+ New Group` (never silent misrouting). Confirmation dispatches existing `add_tabs_to_group`/`create_tab_group` pending operations; cancellation preserves marks/query, total batch failure preserves retryable selection and authoritative membership, and successful retries consume selection once.
+- **Performance/scans:** group-target building queries capabilities once, uses O(T + G + S) scanning/maps (no per-candidate `native_group_is_ambiguous` scans or nested selection scans), skips the tab scan when metadata-capable browsers have no native groups, and is event-driven on open/refresh (no per-frame scan). Group preflight dedupe uses `Set` instead of quadratic list scans; default target selection preserves prior behavior (first real destination, otherwise `+ New Window` when no other real destination exists) while `+ New Group` stays reachable by navigation. No new protocol command, adapter capability or capability fabrication was added.
+
+### 11.2 Operation support matrix
+
+| Operation | Flat | Domain Tree | Native Groups | Search `ACTIONS` |
+| --- | --- | --- | --- | --- |
+| Activate/open (`Enter`) | Selected tab via `.ActivateTab` + focus | Selected leaf / toggle group | Selected member tab / toggle TUI fold | Open/activate selected result (filter retained) |
+| Close (`x`) | Effective marks/visual/current tab; generic selected-tabs confirmation for >1 | Effective marks/visual else all tabs in selected domain group (`domain` scope confirmation) | Effective marks/visual else selected node tabs (`group`/`WINDOW`/`browser` scope confirmation) | Same view-specific target rules without editing query |
+| Pin/unpin (`p`) | Effective selection/current tab; bulk target rule | Effective selection else domain tabs | Effective selection else node tabs | Same view-specific target rules |
+| Discard/sleep (`s`) | Effective selection/current tab; active/audible/loading/already-discarded guards/skips | Effective selection else domain tabs | Effective selection else node tabs | Same guards/target rules |
+| Wake (`w`) | One discarded tab via background `SetDiscarded false`; >1 rejected | Same, mark/visual/node fallback; >1 rejected | Same, mark/visual/node fallback; >1 rejected | Same view-specific target rules; >1 rejected |
+| Move (`m`) | Existing windows + same-window native groups + `+ New Group` + `+ New Window`; mixed-window/cross-browser group targets omitted | Existing windows + `+ New Window` (group targets disabled) | Existing windows + `+ New Window` (full group actions via `a`/`c` overlays) | Opens current view's move picker; Flat uses group targets, Tree/Native window-only |
+| Reorder (`J`/`K`) | Physical selection reorder; skips incompatible/pinned boundaries | Not bound | Not bound | Flat only; same physical reorder semantics |
+| Undo closed (`u`) | Restore closed tab/window | Restore; marks/visual preserved | Restore; marks/visual preserved | Restore in Flat/Tree/Native per view |
+| Group create/add/remove tabs | Via move picker group targets / `+ New Group` (add/create only) | Not available | `c`/`a`/`d` contextual; capability/ambiguity/same-window guards; footer `c/a/d` only with actionable tab/selection | Same Native actions available; footer/overlay rules preserved |
+| Group rename/color/fold/remove group | Not available | Not available | `R`/`C`/`z`/`X`; metadata/ambiguity/capability guards; remove-group ungroups only and confirms | Same Native actions available |
+| Whole-group move (`tabGroups.move`) | Not exposed (probe-only; Zen fails/mirrors) | Not exposed | Not exposed | Not exposed |
+
+Shared invariants across all views: skipped/unsupported/failed targets are reported honestly; successful IDs are consumed only on authoritative completion; failed/skipped selections remain retryable; no optimistic success; composite browser ownership is never mixed; conflicting browser/cross-window operations reject rather than silently moving unrelated tabs; pending op cap remains guarded.
+
+### 11.3 Real-browser background wake probe results
+
+Reproducible script: `tests/integration/operation_capability_probe.py <chromium|firefox|zen>` (also embedded in `docs/TESTING.md`). Real browser versions: Chromium `159.0.8154.112`, Firefox `162.0.2`, Zen `1.28b`. Chromium discard can replace the tab ID; the probe reloads the post-discard ID.
+
+| Browser | `tabs.reload(discarded id)` | Discarded → awake | Active tab / window focus / window / index / ID | `tab_activated` | Invalid/missing tab reload |
+| --- | --- | --- | --- | --- | --- |
+| Chromium 159 | succeeds | `true` → `false`, status `complete` | original active tab/focus preserved; same post-discard ID/window/index; tab remains inactive | none | rejects (`No tab with id`) |
+| Firefox 162 | succeeds | `true` → `false`, status `complete` | original active tab/focus preserved; same ID/window/index; tab remains inactive | none | rejects (`Invalid tab ID`) |
+| Zen 1.28b | succeeds | `true` → `false`, status `complete` | original active tab/focus preserved; same ID/window/index; tab remains inactive | none | rejects (`Invalid tab ID`) |
+
+Observed reload events include `discarded:false` plus status/loading/complete updates; no activation/focus events. Real regression coverage was added to `external_discard_wake_chromium_smoke.py` (active/focused discarded reload case plus background `set_discarded false` preserving active tab/focus and emitting no `tab_activated`) and `gecko_adapter_smoke.py` (Firefox and Zen background `set_discarded false` preserving active tab). **Implementation choice:** reuse existing `set_discarded {discarded:false}` instead of adding a protocol command; activation remains separate. Bulk wake remains guarded because the product asks for explicit single-tab wake and avoids surprising multi-tab focus/reload semantics.
+
+### 11.4 Native group move and membership probe results
+
+Same probe script, real browsers/windows/groups in isolated temporary profiles (no personal browser data). "Reject" means the browser API rejected and the probe confirmed state remained authoritative.
+
+| Probe | Chromium 159 | Firefox 162 | Zen 1.28b |
+| --- | --- | --- | --- |
+| `tabGroups.move` exists | yes | yes | yes |
+| Whole group to second window | succeeds; group ID/members/order and active tab/focus preserved | succeeds; group ID/members/order and active tab/focus preserved | returns `An unexpected error occurred`; mirrored entries appear across windows and group/member sets diverge (BUG-056) |
+| Member moved out cross-window via `tabs.move` | succeeds; becomes ungrouped (`groupId:-1`) | succeeds; becomes ungrouped | API succeeds but mirror behavior makes window/group observations inconsistent (BUG-056 caveat) |
+| Ungrouped tab into existing same-window group | succeeds | succeeds | succeeds in this isolated same-window probe |
+| New group from ungrouped tabs | succeeds | succeeds | fails with `An unexpected error occurred` in the multi-window/window-sync probe (BUG-056 caveat) |
+| Cross-window tab into existing group (`tabs.group`) | succeeds and moves tab into group window | succeeds and moves tab into group window (application adapters still reject cross-window by design) | API returns success but tab remains in its original window/mirror state — unreliable under window sync |
+| Missing destination window | rejects (`No window with id`) | rejects (`Invalid window ID`) | rejects (`Invalid window ID`) |
+| Partial batch with missing/invalid tab ID | rejects atomically (`No tab with id`); valid tab unchanged | rejects atomically (`Invalid tab ID`); valid tab unchanged | rejects atomically (`Invalid tab ID`); valid tab unchanged |
+| Stale group ID | rejects (`No group with id`) for add/move | rejects (`No group with id`) for add/move | rejects/fails with unexpected error in multi-window sync state |
+| Cross-browser native move | not supported by architecture (no API; explicit skip/no cross-browser mixing) | same | same |
+
+**Disposition:** whole-group `tabGroups.move` is **not exposed** in M20: Chromium/Firefox work, but Zen is not reliable and no protocol capability was approved. It remains an M21 candidate behind a verified additive `tab_group_move` capability with explicit Zen ambiguity blocking. Existing adapter/core same-window group validation remains unchanged; Flat picker group targets rely on those guards and omit ambiguous/cross-window/broken destinations. No new reproducible defect was discovered, so `BUGS.md` was not changed; BUG-056 remains open/experimental.
+
+### 11.5 Files changed
+
+- **Implementation:** `core/operations.blood` (wake payload/capability/close confirmation context helpers), `core/browsers.blood` (`Wake` capability/label), `core/move.blood` (`MoveTarget` group/new-group targets, selection scope/ownership/pending/ambiguity guards, refresh/default target/confirm dispatch, O(T+G+S) candidate scan, set-based preflight dedupe), `core/state.blood` (`confirm_context`), `core/events.blood` (context clearing and group-event target refresh), `adapters/chromium/background.js` and `adapters/firefox/background.js` (`set_discarded false` background `tabs.reload`), `adapters/mock/adapter.blood` (non-activating wake), `ui/input.blood` (scope context for Tree/Native close, bulk-wake copy, group action context), `ui/app.blood` (scoped confirmation title/body, Native footer context gating), `ui/key_reference.blood` (Help copy for background wake/move groups/close scope/context hints).
+- **Tests/benchmarks:** new `tests/unit/m20_phase3_operations_tests.blood` (9 tests), new `tests/integration/tui_m20_phase3_operations_pty_smoke.py`, new `tests/bench/m20_phase3_operations_bench_tests.blood`, new `tests/integration/operation_capability_probe.py`; updated `tests/mock/mock_adapter_tests.blood`, `tests/unit/operations_tests.blood`, `tests/unit/reconciliation_tests.blood`, `tests/unit/m20_phase1_interaction_tests.blood`, `tests/unit/m20_phase2_layout_hierarchy_tests.blood`, `tests/unit/move_picker_tests.blood`, `tests/unit/move_operations_tests.blood`, `tests/unit/stabilization_tests.blood`, `tests/unit/navigation_tests.blood`, `tests/unit/help_content_tests.blood`; updated `tests/integration/external_discard_wake_chromium_smoke.py`, `tests/integration/gecko_adapter_smoke.py`, `tests/integration/tui_help_search_consistency_pty_smoke.py`, `tests/integration/tui_move_picker_mock_pty_smoke.py`, `tests/integration/tui_short_terminal_modal_pty_smoke.py`, `tests/integration/tui_stabilization_chromium_pty_smoke.py`, `tests/integration/tui_domain_tree_chromium_pty_smoke.py`.
+- **Documentation:** `README.md`, `ROADMAP.md`, this report, `docs/TESTING.md`, `docs/DOMAIN_TREE.md`, `docs/NATIVE_GROUPS.md`, `docs/SEARCH.md` plus Help/key reference. `BUGS.md` unchanged; untracked `.gitattributes`/lowercase `bugs.md` untouched.
+
+### 11.6 Tests and validation
+
+- `blood check` passed; `blood lint` 0 findings; `blood build` passed; `blood test --skip-tag bench` passed (446 picked, 382 executed, 64 cached, 0 failed); full `blood test` passed (479 picked, 415 executed, 64 cached, 0 failed); `git diff --check` clean.
+- New Phase 3 deterministic unit tests (9) cover: non-activating background wake protocol/state/status/event ordering/no `TabActivated`/failure preservation/capability/bulk rejection; Native footer `c/a/d` context gating (PI-04); explicit close scope wording for Native group/window/browser and Domain Tree domain + cancel/clear/selection preservation; Flat group targets same-window/ownership/capability/pending/ambiguous/orphan/membership-only/mixed selection guards; authoritative `AddTabsToGroup`/`CreateTabGroup` dispatch, partial batch failure retention and retry, cancellation/selection/query preservation; target rename/removal refresh and explicit fallback.
+- New deterministic mock/bridge PTY fixture `tui_m20_phase3_operations_pty_smoke.py` covers background search-ACTIONS wake, bulk wake rejection, Flat `+ New Group`/existing-group destinations, Native group close scope, multi-browser group destination ownership/no cross-browser mixing, authoritative pending/completion, Native footer node/member gating, and group/window/domain confirmation scopes; all 16 deterministic TUI mock/bridge PTY suites passed (including updated navigation/help fixtures).
+- Real-browser suites on available Linux binaries passed: Chromium adapter smoke, Chromium move reliability, Chromium external discard/wake smoke (including new background preserving active/focus), Chromium native-groups full/permission-less/multi-profile, Chromium operations/stabilization/multitab/Domain Tree/search-sort/native-groups PTY suites; Firefox and Zen adapter smoke (including new background wake) and move reliability; Firefox/Zen native-groups smoke (permission-less/full, Zen mirroring documented) and native-groups PTY suites; `operation_capability_probe.py` completed Chromium/Firefox/Zen wake + group-move probes; `release_tooling_smoke.py` and `multi_browser_worker_smoke.py` passed. Protocol configs/schema unchanged; unrelated real suites are not claimed beyond runs listed here.
+
+### 11.7 Performance comparison (same host, noisy shared environment)
+
+- New Phase 3 benchmark (`tests/bench/m20_phase3_operations_bench_tests.blood`): 5,000 tabs / 10 windows / 100 groups / 500 selected — window-only target build `121 µs`, group-enabled target build `587 µs`, Flat picker open (with group targets) `874 µs`, refresh `721 µs`; 5,000 tabs / 1 window / 500 groups / 1,000 selected — target build `3.10 ms`, picker open `3.70 ms`, synchronous `add_tabs_to_group` initiation `4.69 ms`, synchronous `create_tab_group` initiation `4.10 ms` (includes 1,000-tab validation/dedupe, one pending command only; no per-frame work). Exact numbers vary with host load; no thresholds are invented.
+- Existing move-picker release benchmark after the scan-skip optimization matches Phase 2 baseline behavior: 5,000-tab states open `0–14 µs` vs baseline `0–14 µs`; switch/render `178–267 µs` vs `219–326 µs`; navigation nanoseconds and bulk initiation remain in the same noisy range. Metadata-capable no-group states skip the group tab scan; group-enabled states scan once on explicit open/refresh (event-driven, not per frame) and use O(T+G+S) maps/Set dedupe. No new protocol/capability query duplication or per-frame scan was added.
+
+**Result:** M20 Phase 3 complete; M20 Phases 1–3 complete and verified. PI-04 resolved; PI-01, PI-02, PI-03 and PI-11 remain open follow-up items. M21/M22+ not started. `BUGS.md` unchanged; M18 release blockers remain unchanged.

@@ -285,7 +285,7 @@ priv fn capability_ok_for_browser(mut state: AppState, browser_id: str, kind: Op
     }
     let ok = match kind {
         .Activate => caps.activate_tab
-        .Wake => caps.activate_tab
+        .Wake => caps.discard_tab
         .Close => caps.close_tab
         .Pin => caps.pin_tab
         .Move => caps.move_tab
@@ -300,7 +300,8 @@ priv fn capability_ok_for_browser(mut state: AppState, browser_id: str, kind: Op
     }
     if !ok {
         let label = match kind {
-            .Activate | .Wake => "activating tabs"
+            .Activate => "activating tabs"
+            .Wake => "waking tabs"
             .Close => "closing tabs"
             .Pin => "pinning tabs"
             .Move => "moving tabs"
@@ -325,7 +326,8 @@ pub fn operation_supported(state: AppState, kind: OperationKind) -> bool {
     }
     match state.capabilities {
         .Some(caps) => match kind {
-            .Activate | .Wake => caps.activate_tab
+            .Activate => caps.activate_tab
+            .Wake => caps.discard_tab
             .Close => caps.close_tab
             .Pin => caps.pin_tab
             .Move => caps.move_tab
@@ -1554,9 +1556,14 @@ pub fn dispatch_activate_tab(mut state: AppState, tab_id: str, wake: bool) -> bo
     let title = tab_title(state, tab_id)
     let verb = if wake { "Waking" } else { "Activating" }
     set_status(mut state, .Pending, "${verb} ${title}…")
+    let payload = if wake {
+        MessagePayload.SetDiscarded { tab_id: tab_id.clone(), discarded: false }
+    } else {
+        MessagePayload.ActivateTab { tab_id: tab_id.clone() }
+    }
     let _ = begin_pending(
         mut state,
-        .ActivateTab { tab_id: tab_id.clone() },
+        payload,
         kind,
         tab_id,
         title,
@@ -1933,6 +1940,7 @@ priv fn dispatch_create_tab_group(
     let indices: Vec<u64> = Vec.with_capacity<u64>(tab_ids.len())
     let selection_ids: Vec<str> = Vec.with_capacity<str>(tab_ids.len())
     let raw_ids: Vec<str> = Vec.with_capacity<str>(tab_ids.len())
+    let seen_selection: Set<str> = Set.new<str>()
     let active_browser = ""
     let active_window = ""
     for input_id in tab_ids {
@@ -1958,14 +1966,8 @@ priv fn dispatch_create_tab_group(
             }
         }
         let selection_ref = tab_selection_ref(state, index)
-        let seen = for existing in selection_ids {
-            if existing == selection_ref {
-                break true
-            }
-        } else {
-            false
-        }
-        if !seen {
+        if !seen_selection.contains(selection_ref) {
+            seen_selection.insert(selection_ref.clone())
             indices.push(index)
             selection_ids.push(selection_ref)
             raw_ids.push(tab.id.clone())
@@ -2286,6 +2288,7 @@ priv fn dispatch_add_tabs_to_group_for_browser(
     }
     let raw_ids: Vec<str> = Vec.with_capacity<str>(tab_ids.len())
     let selection_ids: Vec<str> = Vec.with_capacity<str>(tab_ids.len())
+    let seen_raw: Set<str> = Set.new<str>()
     for input_id in tab_ids {
         let index = match resolve_dispatch_tab(state, owner, input_id) {
             .Some(value) => value
@@ -2307,7 +2310,8 @@ priv fn dispatch_add_tabs_to_group_for_browser(
             continue
         }
         let raw = tab.id.clone()
-        if !raw_ids.contains(raw) {
+        if !seen_raw.contains(raw) {
+            seen_raw.insert(raw.clone())
             raw_ids.push(raw)
             selection_ids.push(tab_selection_ref(state, index))
         }
@@ -2386,6 +2390,7 @@ priv fn dispatch_remove_tabs_from_group_for_browser(
     }
     let raw_ids: Vec<str> = Vec.with_capacity<str>(resolved.len())
     let selection_ids: Vec<str> = Vec.with_capacity<str>(resolved.len())
+    let seen_raw: Set<str> = Set.new<str>()
     for index in resolved {
         let tab = state.tabs[index]
         if tab.group_id is .None {
@@ -2395,7 +2400,8 @@ priv fn dispatch_remove_tabs_from_group_for_browser(
             continue
         }
         let raw = tab.id.clone()
-        if !raw_ids.contains(raw) {
+        if !seen_raw.contains(raw) {
+            seen_raw.insert(raw.clone())
             raw_ids.push(raw)
             selection_ids.push(tab_selection_ref(state, index))
         }
@@ -2469,6 +2475,14 @@ pub fn close_confirmation_visible(state: AppState) -> bool {
 }
 
 pub fn open_close_confirmation(mut state: AppState, ids: Vec<str>) -> bool {
+    open_close_confirmation_with_context(mut state, ids, "")
+}
+
+pub fn open_close_confirmation_with_context(
+    mut state: AppState,
+    ids: Vec<str>,
+    context: str,
+) -> bool {
     if ids.len() == 0u64 {
         set_status(mut state, .Error, "No tab selected")
         return true
@@ -2478,7 +2492,12 @@ pub fn open_close_confirmation(mut state: AppState, ids: Vec<str>) -> bool {
     }
     state.confirm_open = true
     state.confirm_ids = ids.clone()
-    set_status(mut state, .Warning, "Confirm close of selected tabs")
+    state.confirm_context = context.clone()
+    if context.len() > 0u64 {
+        set_status(mut state, .Warning, "Confirm close in ${context}")
+    } else {
+        set_status(mut state, .Warning, "Confirm close of selected tabs")
+    }
     true
 }
 
@@ -2488,6 +2507,7 @@ pub fn cancel_close_confirmation(mut state: AppState) -> bool {
     }
     state.confirm_open = false
     state.confirm_ids.clear()
+    state.confirm_context = ""
     set_status(mut state, .Info, "Close cancelled")
     true
 }
@@ -2503,6 +2523,7 @@ pub fn confirm_close_confirmation(mut state: AppState) -> bool {
     let ids: Vec<str> = std.mem.take(mut state.confirm_ids)
     state.confirm_ids = Vec.with_capacity<str>(8u64)
     state.confirm_open = false
+    state.confirm_context = ""
     state.suppress_enter_until_event = true
     dispatch_close_tabs(mut state, ids)
     true

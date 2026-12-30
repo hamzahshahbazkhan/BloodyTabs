@@ -339,6 +339,116 @@ def run_smoke(browser_bin, expected_family):
             label="tab_pinned event",
         )
 
+        # Background wake via set_discarded false preserves the active tab/window
+        # and does not emit tab_activated for the woken tab.
+        snap_seq = 100
+        def wake_snapshot(predicate, label):
+            nonlocal snap_seq
+            end = time.time() + 12.0
+            last = []
+            while time.time() < end:
+                snap_seq += 1
+                rid = snap_seq
+                tui.send({"version": 1, "request_id": rid, "payload": {"type": "request_snapshot"}})
+                snap = tui.wait_for(
+                    lambda msgs: next(
+                        (m for m in msgs if m.get("request_id") == rid
+                         and m.get("payload", {}).get("type") == "tab_snapshot"),
+                        None,
+                    ),
+                    label=f"snapshot {rid}",
+                )
+                last = snap["payload"].get("tabs", [])
+                if predicate(last):
+                    return last
+                time.sleep(0.08)
+            raise AssertionError(f"timed out waiting for {label}; tabs={last}")
+        before_tabs = wake_snapshot(lambda _tabs: True, "snapshot before Gecko Wake Tab")
+        before_ids = {t["id"] for t in before_tabs}
+        mn.command("WebDriver:ExecuteScript", {
+            "script": (
+                "const tab = gBrowser.addTab('data:text/html,<title>Gecko Wake Tab</title>', "
+                "{ triggeringPrincipal: Services.scriptSecurityManager.getSystemPrincipal(), "
+                "inBackground: true }); return true;"
+            ),
+            "args": [],
+        })
+        wake_created = tui.wait_for(
+            lambda msgs: next(
+                (m for m in msgs if m.get("payload", {}).get("type") == "tab_created"
+                 and m["payload"].get("tab", {}).get("id") not in before_ids),
+                None,
+            ),
+            label="tab_created Gecko Wake Tab",
+        )
+        wake_id = wake_created["payload"]["tab"]["id"]
+        wake_snapshot(
+            lambda tabs: any(
+                t.get("id") == wake_id and t.get("title") == "Gecko Wake Tab"
+                and t.get("active") is False and t.get("loading") is False
+                for t in tabs
+            ),
+            "inactive Gecko Wake Tab loaded",
+        )
+        active_before = wake_snapshot(
+            lambda tabs: any(t.get("active") is True for t in tabs),
+            "active tab before background wake",
+        )
+        active_before_id = next(t["id"] for t in active_before if t.get("active") is True)
+        snap_seq += 1
+        discard_rid = snap_seq
+        tui.send({"version": 1, "request_id": discard_rid, "payload": {
+            "type": "set_discarded", "tab_id": wake_id, "discarded": True,
+        }})
+        discard_resp = tui.wait_for(
+            lambda msgs: next(
+                (m for m in msgs if m.get("request_id") == discard_rid
+                 and m.get("payload", {}).get("type") in ("command_response", "error")),
+                None,
+            ),
+            label="set_discarded true response",
+        )
+        assert discard_resp["payload"].get("type") == "command_response" and discard_resp["payload"].get("ok") is True, discard_resp
+        wake_snapshot(
+            lambda tabs: any(t.get("id") == wake_id and t.get("discarded") is True for t in tabs),
+            "Gecko Wake Tab discarded",
+        )
+        with tui.lock:
+            wake_start = len(tui.messages)
+        snap_seq += 1
+        wake_rid = snap_seq
+        tui.send({"version": 1, "request_id": wake_rid, "payload": {
+            "type": "set_discarded", "tab_id": wake_id, "discarded": False,
+        }})
+        wake_resp = tui.wait_for(
+            lambda msgs: next(
+                (m for m in msgs if m.get("request_id") == wake_rid
+                 and m.get("payload", {}).get("type") in ("command_response", "error")),
+                None,
+            ),
+            label="set_discarded false response",
+        )
+        assert wake_resp["payload"].get("type") == "command_response" and wake_resp["payload"].get("ok") is True, wake_resp
+        woke = wake_snapshot(
+            lambda tabs: any(
+                t.get("id") == wake_id and t.get("discarded") is False and t.get("loading") is False
+                for t in tabs
+            ),
+            "Gecko Wake Tab woke in background",
+        )
+        wake_tab = next(t for t in woke if t.get("id") == wake_id)
+        assert wake_tab.get("active") is False, wake_tab
+        active_after = next(t for t in woke if t.get("active") is True)
+        assert active_after.get("id") == active_before_id, active_after
+        with tui.lock:
+            wake_messages = list(tui.messages[wake_start:])
+        assert not any(
+            m.get("payload", {}).get("type") == "tab_activated"
+            and m.get("payload", {}).get("tab_id") == wake_id
+            for m in wake_messages
+        ), "background wake must not emit tab_activated"
+        print(f"{expected_family} adapter smoke: background set_discarded false wake preserved active tab")
+
         try:
             mn.command("Marionette:Quit", {"flags": []})
         except Exception:

@@ -187,6 +187,7 @@ def move_short_resize_scenario():
             "default WINDOW 2 target visible",
         )
         s.send(b"j")
+        s.send(b"j")
         s.wait_until(
             lambda _t: "New Window" in s.selected_line(["New Window"]),
             "New Window selected at normal height",
@@ -205,10 +206,21 @@ def move_short_resize_scenario():
         # Navigation in the short viewport scrolls the selected target into view.
         s.send(b"k")
         s.wait_until(
+            lambda _t: "New Group" in s.selected_line(["New Group"]),
+            "New Group selected/visible at 80x5",
+        )
+        assert "▸ New Window" not in s.text()
+        s.send(b"k")
+        s.wait_until(
             lambda _t: "WINDOW 2" in s.selected_line(["WINDOW 2"]),
             "WINDOW 2 selected/visible at 80x5",
         )
         assert "▸ New Window" not in s.text()
+        s.send(b"j")
+        s.wait_until(
+            lambda _t: "New Group" in s.selected_line(["New Group"]),
+            "New Group selected again at 80x5",
+        )
         s.send(b"j")
         s.wait_until(
             lambda _t: "New Window" in s.selected_line(["New Window"]),

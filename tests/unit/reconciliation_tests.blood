@@ -526,7 +526,10 @@ test "external active discard replacement confirms pending wake after browser re
     assert state.pending[0].desired_bool == false
     assert state.outbound.len() == 1u64
     match state.outbound[0].payload {
-        .ActivateTab { tab_id } => assert tab_id == "ext-new"
+        .SetDiscarded { tab_id, discarded } => {
+            assert tab_id == "ext-new"
+            assert !discarded
+        }
         _ => assert false
     }
     let request_id = state.outbound[0].request_id ?? 0u64

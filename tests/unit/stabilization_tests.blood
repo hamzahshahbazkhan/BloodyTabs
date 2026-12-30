@@ -347,11 +347,13 @@ test "move to new window option creates a window and preserves selection" {
     let state = stab_state()
     assert stab_press(mut state, 'm') == .Redraw
     assert state.move_open
-    assert state.move_targets.len() == 2u64
-    assert state.move_targets[1].is_new_window
-    assert state.move_targets[1].label.contains("New Window")
-    assert stab_press(mut state, 'j') == .Redraw
-    assert state.move_selected == 1u64
+    assert state.move_targets.len() == 3u64
+    assert state.move_targets[1].is_new_group
+    assert state.move_targets[1].label == "+ New Group"
+    assert state.move_targets[2].is_new_window
+    assert state.move_targets[2].label.contains("New Window")
+    assert move_overlay_to(mut state, 2u64)
+    assert state.move_selected == 2u64
     assert stab_press(mut state, terminal.KEY_ENTER) == .Redraw
     assert !state.move_open
     assert state.pending.len() == 1u64
@@ -391,8 +393,9 @@ test "legacy adapter without new-window capability hides option and refuses comm
     }
     assert stab_press(mut state, 'm') == .Redraw
     assert state.move_open
-    assert state.move_targets.len() == 1u64
+    assert state.move_targets.len() == 2u64
     assert state.move_targets[0].window_id == MOCK_WINDOW_SECONDARY
+    assert state.move_targets[1].is_new_group
     for target in state.move_targets {
         assert !target.is_new_window
     }
@@ -419,7 +422,7 @@ test "move to new window failure is reported without creating a window" {
     }
     assert state.selected_id == "tab-1"
     assert stab_press(mut state, 'm') == .Redraw
-    assert stab_press(mut state, 'j') == .Redraw
+    assert move_overlay_to(mut state, state.move_targets.len() - 1u64)
     assert stab_press(mut state, terminal.KEY_ENTER) == .Redraw
     stab_flush(mut state, mut t)
     stab_pump(mut state, mut t)
@@ -713,7 +716,7 @@ test "mock move to new window activates an inactive moved tab" {
     let state = stab_state()
     assert select_row(mut state, 2u64) // tab-3 inactive
     assert stab_press(mut state, 'm') == .Redraw
-    assert stab_press(mut state, 'j') == .Redraw
+    assert move_overlay_to(mut state, state.move_targets.len() - 1u64)
     assert stab_press(mut state, terminal.KEY_ENTER) == .Redraw
     stab_flush(mut state, mut t)
     stab_pump(mut state, mut t)

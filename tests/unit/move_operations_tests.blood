@@ -77,8 +77,8 @@ test "bulk move new window groups selected tabs in relative order" {
     state.marked.push("tab-3")
     assert ops_press(mut state, 'm') == .Redraw
     assert state.move_selected_ids == ["tab-3", "tab-5"]
-    assert state.move_targets[1].is_new_window
-    assert ops_press(mut state, 'j') == .Redraw
+    assert state.move_targets[state.move_targets.len() - 1u64].is_new_window
+    assert move_overlay_to(mut state, state.move_targets.len() - 1u64)
     assert state.move_targets[state.move_selected].is_new_window
     assert ops_press(mut state, terminal.KEY_ENTER) == .Redraw
     assert state.move_sequences.len() == 1u64
@@ -454,7 +454,7 @@ test "bulk move to new window partial failure continues and reports counts" {
     state.marked.push("tab-3")
     state.marked.push("tab-4")
     assert ops_press(mut state, 'm') == .Redraw
-    assert ops_press(mut state, 'j') == .Redraw
+    assert move_overlay_to(mut state, state.move_targets.len() - 1u64)
     assert ops_press(mut state, terminal.KEY_ENTER) == .Redraw
     assert state.status_message.contains("Creating new window for selected tabs (1/2)")
     ops_run_until_idle(mut state, mut t)

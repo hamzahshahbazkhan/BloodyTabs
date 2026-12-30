@@ -280,8 +280,13 @@ def main():
         print("chromium tui stabilization: pinned discard + id replacement pin verified")
 
         # --- Externally/browser-discarded active tab wake ----------------------------
+        # Background wake above deliberately preserves the previous active tab;
+        # explicitly activate Beta to exercise the active/focused discard edge.
         search_select("TUI Beta")
         assert "TUI Beta" in selected_line()
+        send(b"\r")
+        wait_for("Activated TUI Beta")
+        wait_until(lambda _t: "TUI Beta" in selected_line() and "Active" in selected_line(), "TUI Beta active before external discard")
         discard = sw_eval(
             debug_port,
             "(async()=>{const ts=await chrome.tabs.query({active:true,lastFocusedWindow:true});"

@@ -116,7 +116,7 @@ priv fn trigger_wake_ids(mut state: AppState, ids: Vec<str>) {
         return
     }
     if ids.len() > 1u64 {
-        set_status(mut state, .Warning, "Bulk wake is not supported in M20 Phase 1; wake one tab at a time")
+        set_status(mut state, .Warning, "Bulk wake is not supported; wake one tab at a time")
         return
     }
     let _ = dispatch_activate_tab(mut state, ids[0u64].clone(), true)
@@ -220,7 +220,7 @@ priv fn search_action_dispatch(mut state: AppState, ev: terminal.Event) -> tui.A
             .Redraw
         } else if key_is(ev, 'x') {
             let ids = domain_tree_action_selection_ids(state)
-            trigger_close_ids(mut state, ids)
+            trigger_close_ids_with_context(mut state, ids, tree_close_scope(state))
             .Redraw
         } else if key_is(ev, 'p') {
             let ids = domain_tree_action_selection_ids(state)
@@ -286,7 +286,7 @@ priv fn search_action_dispatch(mut state: AppState, ev: terminal.Event) -> tui.A
             .Redraw
         } else if key_is(ev, 'x') {
             let ids = native_groups_action_selection_ids(state)
-            trigger_close_ids(mut state, ids)
+            trigger_close_ids_with_context(mut state, ids, native_groups_close_scope(state))
             .Redraw
         } else if key_is(ev, 'p') {
             let ids = native_groups_action_selection_ids(state)
@@ -365,10 +365,70 @@ priv fn search_action_dispatch(mut state: AppState, ev: terminal.Event) -> tui.A
 }
 
 priv fn trigger_close_ids(mut state: AppState, ids: Vec<str>) {
+    trigger_close_ids_with_context(mut state, ids, "")
+}
+
+priv fn trigger_close_ids_with_context(mut state: AppState, ids: Vec<str>, context: str) {
     if ids.len() > 1u64 {
-        let _ = open_close_confirmation(mut state, ids)
+        let _ = open_close_confirmation_with_context(mut state, ids, context)
     } else {
         let _ = dispatch_close_tabs(mut state, ids)
+    }
+}
+
+priv fn tree_close_scope(state: AppState) -> str {
+    if effective_selection_count(state) > 0u64 {
+        return ""
+    }
+    if state.domain_tree.nodes.len() == 0u64 || state.domain_tree.selected_node >= state.domain_tree.nodes.len() {
+        return ""
+    }
+    let node = state.domain_tree.nodes[state.domain_tree.selected_node]
+    if !(node.kind is .Group) || node.group_index >= state.domain_tree.groups.len() {
+        return ""
+    }
+    let group = state.domain_tree.groups[node.group_index]
+    let label = if group.display_label.len() > 0u64 {
+        group.display_label.clone()
+    } else {
+        browser_prefixed_label(state, group.browser_id, group.label)
+    }
+    let scope = "domain "
+    scope.push(label)
+    scope
+}
+
+priv fn native_groups_close_scope(state: AppState) -> str {
+    if effective_selection_count(state) > 0u64 {
+        return ""
+    }
+    match native_groups_selected_node(state) {
+        .None => ""
+        .Some(node) => match node.kind {
+            .Tab => ""
+            .Group => if node.group_index < state.native_groups_view.groups.len() {
+                let group = state.native_groups_view.groups[node.group_index]
+                let label = if group.display_label.len() > 0u64 {
+                    group.display_label.clone()
+                } else {
+                    group.label.clone()
+                }
+                let prefixed = browser_prefixed_label(state, group.browser_id, label)
+                let scope = "group "
+                scope.push(prefixed)
+                scope
+            } else { "" }
+            .Window => if node.window_index < state.native_groups_view.windows.len() {
+                let window = state.native_groups_view.windows[node.window_index]
+                window_display_label(state, window.browser_id, window.window_id)
+            } else { "" }
+            .Browser => if node.browser_index < state.native_groups_view.browsers.len() {
+                let browser = state.native_groups_view.browsers[node.browser_index]
+                let scope = "browser "
+                scope.push(browser_identity_label(state, browser.browser_id))
+                scope
+            } else { "" }
+        }
     }
 }
 
@@ -814,7 +874,7 @@ priv fn handle_key_inner(mut state: AppState, ev: terminal.Event) -> tui.Action 
             .Redraw
         } else if key_is(ev, 'x') {
             let ids = domain_tree_action_selection_ids(state)
-            trigger_close_ids(mut state, ids)
+            trigger_close_ids_with_context(mut state, ids, tree_close_scope(state))
             .Redraw
         } else if key_is(ev, 'p') {
             let ids = domain_tree_action_selection_ids(state)
@@ -933,7 +993,7 @@ priv fn handle_key_inner(mut state: AppState, ev: terminal.Event) -> tui.Action 
             .Redraw
         } else if key_is(ev, 'x') {
             let ids = native_groups_action_selection_ids(state)
-            trigger_close_ids(mut state, ids)
+            trigger_close_ids_with_context(mut state, ids, native_groups_close_scope(state))
             .Redraw
         } else if key_is(ev, 'p') {
             let ids = native_groups_action_selection_ids(state)
