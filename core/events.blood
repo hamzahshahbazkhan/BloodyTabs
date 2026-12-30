@@ -631,6 +631,63 @@ priv fn clear_deferred_events_for_browser(mut state: AppState, browser_id: str) 
     }
 }
 
+priv fn clear_deferred_events_for_tab(mut state: AppState, browser_id: str, tab_id: str) {
+    let di = 0u64
+    while di < state.deferred_discards.len() {
+        if state.deferred_discards[di].tab_id == tab_id
+            && deferred_owner_matches(state.deferred_discards[di].browser_id, browser_id)
+        {
+            let _ = state.deferred_discards.remove(di) ?? DeferredDiscard { browser_id: "", tab_id: "", discarded: false }
+        } else {
+            di += 1u64
+        }
+    }
+    let ci = 0u64
+    while ci < state.deferred_closures.len() {
+        if state.deferred_closures[ci].tab_id == tab_id
+            && deferred_owner_matches(state.deferred_closures[ci].browser_id, browser_id)
+        {
+            let _ = state.deferred_closures.remove(ci) ?? DeferredClosure { browser_id: "", tab_id: "" }
+        } else {
+            ci += 1u64
+        }
+    }
+}
+
+priv fn clear_replaced_alias_for_live_tab(mut state: AppState, browser_id: str, tab_id: str) {
+    let i = 0u64
+    while i < state.replaced_aliases.len() {
+        let alias = state.replaced_aliases[i]
+        if alias.old_tab_id == tab_id
+            && (alias.browser_id == browser_id || alias.browser_id.len() == 0u64)
+        {
+            let _ = state.replaced_aliases.remove(i) ?? ReplacedTabAlias { browser_id: "", old_tab_id: "", new_tab_id: "" }
+        } else {
+            i += 1u64
+        }
+    }
+}
+
+priv fn prune_replaced_aliases_for_live_tabs(mut state: AppState) {
+    if state.replaced_aliases.len() == 0u64 {
+        return
+    }
+    let i = 0u64
+    while i < state.replaced_aliases.len() {
+        let alias = state.replaced_aliases[i]
+        let live = if alias.browser_id.len() > 0u64 {
+            find_tab_index_for_browser(state, alias.browser_id, alias.old_tab_id).is_some()
+        } else {
+            find_tab_index(state, alias.old_tab_id).is_some()
+        }
+        if live {
+            let _ = state.replaced_aliases.remove(i) ?? ReplacedTabAlias { browser_id: "", old_tab_id: "", new_tab_id: "" }
+        } else {
+            i += 1u64
+        }
+    }
+}
+
 priv fn remember_replacement_alias(mut state: AppState, browser_id: str, old_tab_id: str, new_tab_id: str) {
     let exists = false
     for alias in state.replaced_aliases {
@@ -651,6 +708,17 @@ priv fn remember_replacement_alias(mut state: AppState, browser_id: str, old_tab
 }
 
 pub fn resolve_tab_alias_for(state: AppState, browser_id: str, tab_id: str) -> str {
+    // A live tab with the requested id is authoritative. Replacement aliases
+    // only resolve ids that are no longer live (e.g. discarded-ID replacement)
+    // and must never capture a raw id after the browser reuses it for a new tab.
+    let live = if browser_id.len() > 0u64 {
+        find_tab_index_for_browser(state, browser_id, tab_id).is_some()
+    } else {
+        find_tab_index(state, tab_id).is_some()
+    }
+    if live {
+        return tab_id.clone()
+    }
     let current = tab_id.clone()
     for _ in 0..state.replaced_aliases.len() {
         let changed = false
@@ -726,6 +794,9 @@ priv fn remap_tab_references(
     }
     state.visual_anchor_id = remap_selection_ref_for_browser(state.visual_anchor_id, ambiguous_old, browser_id, old_tab_id, new_tab_id)
     for item in mut state.visual_selected {
+        item = remap_selection_ref_for_browser(item, ambiguous_old, browser_id, old_tab_id, new_tab_id)
+    }
+    for item in mut state.group_overlay.tab_ids {
         item = remap_selection_ref_for_browser(item, ambiguous_old, browser_id, old_tab_id, new_tab_id)
     }
     for i in 0..state.deferred_discards.len() {
@@ -935,6 +1006,18 @@ priv fn snapshot_replacement_key(tab: Tab) -> str {
         .None => key.push("n")
     }
     key
+}
+
+priv fn snapshot_has_duplicate_tab_identity(tabs: [Tab]) -> bool {
+    let seen: Set<str> = Set.new<str>()
+    for tab in tabs {
+        let key = scoped_tab_key(tab.browser_id, tab.id)
+        if seen.contains(key) {
+            return true
+        }
+        seen.insert(key)
+    }
+    false
 }
 
 priv fn snapshot_tabs_equal(left: [Tab], right: [Tab]) -> bool {
@@ -1171,6 +1254,39 @@ priv fn apply_envelope_inner(
         .Some(err) => state.last_error = .Some(err)
         .None => ()
     }
+    if source_browser_id.len() > 0u64 {
+        let source_index = browser_find_index(state, source_browser_id)
+        let source_known = source_index is .Some(_)
+        let source_connected = match source_index {
+            .Some(index) => state.browsers[index].connected
+            .None => false
+        }
+        if !source_known || !source_connected {
+            let allowed = match payload {
+                .BrowserConnected { .. } => true
+                .Disconnected { .. } => true
+                .Error { .. } => true
+                .ClientHello { .. }
+                | .RequestCapabilities
+                | .RequestSnapshot
+                | .CapabilitiesReport { .. }
+                | .CommandResponse { .. } => true
+                _ => false
+            }
+            if !allowed {
+                let detail = if source_known {
+                    "message source browser is disconnected"
+                } else {
+                    "message source browser is not a known instance"
+                }
+                record_browser_error(mut state, source_browser_id, ProtocolError {
+                    code: .InvalidMessage
+                    message: detail
+                })
+                return false
+            }
+        }
+    }
     match move payload {
         .BrowserConnected { browser_id, browser_name, adapter_name, browser_family, capabilities } => {
             let family = infer_browser_family(browser_family, browser_id, browser_name, adapter_name)
@@ -1314,9 +1430,19 @@ priv fn apply_envelope_inner(
                 }
             }
             let targeted = snapshot_browser.len() > 0u64 && browser_find_index(state, snapshot_browser).is_some() && state.browsers.len() > 1u64
-            if targeted {
+            // Owner validation applies in single-browser sessions too whenever
+            // the connection source is known. Legacy untargeted snapshots
+            // (empty source, single/legacy state) retain their historical path.
+            let owner_validation = if source_browser_id.len() > 0u64 {
+                source_browser_id.clone()
+            } else if targeted {
+                snapshot_browser.clone()
+            } else {
+                ""
+            }
+            if owner_validation.len() > 0u64 {
                 let owner_ok = for tab in tabs {
-                    if tab.browser_id != snapshot_browser {
+                    if tab.browser_id != owner_validation {
                         break false
                     }
                 } else {
@@ -1324,7 +1450,7 @@ priv fn apply_envelope_inner(
                 }
                 let groups_ok = match groups {
                     .Some(group_list) => for group in group_list {
-                        if group.browser_id != snapshot_browser {
+                        if group.browser_id != owner_validation {
                             break false
                         }
                     } else {
@@ -1333,12 +1459,19 @@ priv fn apply_envelope_inner(
                     .None => true
                 }
                 if !owner_ok || !groups_ok {
-                    record_browser_error(mut state, snapshot_browser, ProtocolError {
+                    record_browser_error(mut state, owner_validation, ProtocolError {
                         code: .InvalidMessage
                         message: "tab snapshot contains records owned by another browser instance"
                     })
                     return false
                 }
+            }
+            if owner_validation.len() > 0u64 && snapshot_has_duplicate_tab_identity(tabs.view_of()) {
+                record_browser_error(mut state, owner_validation, ProtocolError {
+                    code: .InvalidMessage
+                    message: "tab snapshot contains duplicate tab identities"
+                })
+                return false
             }
             let new_view: [Tab] = tabs.view_of()
             let unchanged = if targeted {
@@ -1410,6 +1543,7 @@ priv fn apply_envelope_inner(
             } else {
                 clear_deferred_events(mut state)
             }
+            prune_replaced_aliases_for_live_tabs(mut state)
             if !unchanged {
                 refresh_rows(mut state)
                 rebuild_visible(mut state)
@@ -1461,6 +1595,8 @@ priv fn apply_envelope_inner(
             }
             let created_id = tab.id.clone()
             let created_browser = tab.browser_id.clone()
+            clear_deferred_events_for_tab(mut state, created_browser.clone(), created_id.clone())
+            clear_replaced_alias_for_live_tab(mut state, created_browser.clone(), created_id.clone())
             state.tabs.push(tab)
             refresh_rows(mut state)
             rebuild_visible(mut state)

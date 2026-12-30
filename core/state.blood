@@ -674,6 +674,101 @@ pub fn refresh_rows(mut state: AppState) {
         label.push(" windows")
         state.windows_label = label
     }
+    normalize_selection_refs_for_ambiguity(mut state)
+}
+
+priv fn normalize_ambiguity_ref(state: AppState, value: str) -> str {
+    if value.len() == 0u64 || !state.ambiguous_tab_ids.contains(value) {
+        return value.clone()
+    }
+    match find_tab_index(state, value) {
+        .Some(index) => {
+            let tab = state.tabs[index]
+            if tab.browser_id.len() == 0u64 {
+                return value.clone()
+            }
+            scoped_tab_key(tab.browser_id, tab.id)
+        }
+        .None => value.clone()
+    }
+}
+
+priv fn normalize_prefixed_tab_ref(state: AppState, value: str) -> str {
+    if value.len() >= 3u64 && value[0u64..2u64] == "t:" {
+        let inner = value[2u64..value.len()].clone()
+        let mapped = normalize_ambiguity_ref(state, inner)
+        let key = "t:"
+        key.push(mapped)
+        return key
+    }
+    value.clone()
+}
+
+/// When duplicate raw IDs first appear across browser instances, existing raw
+/// selection/mark/overlay references must be pinned to the instance that owned
+/// them before ambiguity so later removal of that instance cannot redirect
+/// them to an unrelated tab in another browser.
+priv fn normalize_selection_refs_for_ambiguity(mut state: AppState) {
+    if state.ambiguous_tab_ids.len() == 0u64 {
+        return
+    }
+    state.selected_id = normalize_ambiguity_ref(state, state.selected_id)
+    state.filter_return_id = normalize_ambiguity_ref(state, state.filter_return_id)
+    for i in 0..state.marked.len() {
+        let normalized = normalize_ambiguity_ref(state, state.marked[i].clone())
+        state.marked[i] = normalized
+    }
+    state.visual_anchor_id = normalize_ambiguity_ref(state, state.visual_anchor_id)
+    for i in 0..state.visual_selected.len() {
+        let normalized = normalize_ambiguity_ref(state, state.visual_selected[i].clone())
+        state.visual_selected[i] = normalized
+    }
+    state.move_source_id = normalize_ambiguity_ref(state, state.move_source_id)
+    for i in 0..state.move_selected_ids.len() {
+        let normalized = normalize_ambiguity_ref(state, state.move_selected_ids[i].clone())
+        state.move_selected_ids[i] = normalized
+    }
+    for i in 0..state.confirm_ids.len() {
+        let normalized = normalize_ambiguity_ref(state, state.confirm_ids[i].clone())
+        state.confirm_ids[i] = normalized
+    }
+    for i in 0..state.pending.len() {
+        let normalized = normalize_ambiguity_ref(state, state.pending[i].selection_id.clone())
+        state.pending[i].selection_id = normalized
+        for j in 0..state.pending[i].selection_ids.len() {
+            let item = normalize_ambiguity_ref(state, state.pending[i].selection_ids[j].clone())
+            state.pending[i].selection_ids[j] = item
+        }
+    }
+    for i in 0..state.batches.len() {
+        for j in 0..state.batches[i].succeeded_ids.len() {
+            let item = normalize_ambiguity_ref(state, state.batches[i].succeeded_ids[j].clone())
+            state.batches[i].succeeded_ids[j] = item
+        }
+    }
+    for i in 0..state.move_sequences.len() {
+        for j in 0..state.move_sequences[i].remaining_ids.len() {
+            let item = normalize_ambiguity_ref(state, state.move_sequences[i].remaining_ids[j].clone())
+            state.move_sequences[i].remaining_ids[j] = item
+        }
+        for j in 0..state.move_sequences[i].member_ids.len() {
+            let item = normalize_ambiguity_ref(state, state.move_sequences[i].member_ids[j].clone())
+            state.move_sequences[i].member_ids[j] = item
+        }
+        for j in 0..state.move_sequences[i].succeeded_ids.len() {
+            let item = normalize_ambiguity_ref(state, state.move_sequences[i].succeeded_ids[j].clone())
+            state.move_sequences[i].succeeded_ids[j] = item
+        }
+        state.move_sequences[i].current_tab_id = normalize_ambiguity_ref(state, state.move_sequences[i].current_tab_id.clone())
+    }
+    for i in 0..state.group_overlay.tab_ids.len() {
+        let item = normalize_ambiguity_ref(state, state.group_overlay.tab_ids[i].clone())
+        state.group_overlay.tab_ids[i] = item
+    }
+    state.domain_tree.selected_key = normalize_prefixed_tab_ref(state, state.domain_tree.selected_key)
+    state.domain_tree.return_key = normalize_prefixed_tab_ref(state, state.domain_tree.return_key)
+    state.native_groups_view.selected_key = normalize_prefixed_tab_ref(state, state.native_groups_view.selected_key)
+    state.native_groups_view.return_key = normalize_prefixed_tab_ref(state, state.native_groups_view.return_key)
 }
 
 /// Rebuild only one cached row after a non-structural tab change.
