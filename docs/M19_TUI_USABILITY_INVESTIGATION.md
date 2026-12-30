@@ -1,21 +1,25 @@
-# M19 — TUI Usability and Visual Consistency Investigation (Phases 1–4 Results)
+# M19 — TUI Usability and Visual Consistency Investigation (Phases 1–5 Results)
 
 **Date:** 2026-12-30
 **Status:** **PHASE 1 INVESTIGATION COMPLETE; PHASES 2 (BUG-082), 3
-(HELP/FOOTER/KEY/SEARCH CONSISTENCY) AND 4 (RESPONSIVE LAYOUT/STATUS/SELECTION
-VISIBILITY) IMPLEMENTED AND VERIFIED. M19 OVERALL INCOMPLETE — remaining
-phases 5–7 not started.** Phase 1 was documentation-only. Phase 2 is the narrow
+(HELP/FOOTER/KEY/SEARCH CONSISTENCY), 4 (RESPONSIVE LAYOUT/STATUS/SELECTION
+VISIBILITY) AND 5 (MULTI-BROWSER IDENTITY/FILTER/NAVIGATION CLARITY)
+IMPLEMENTED AND VERIFIED. M19 OVERALL INCOMPLETE — remaining phases 6–7 not
+started.** Phase 1 was documentation-only. Phase 2 is the narrow
 short-terminal modal-safety fix; Phase 3 is the help/footer/key-consistency and
 search-guidance/copy fix; Phase 4 is the responsive width/height tier,
-footer-priority, status-retention and selection-visibility fix touching
-UI/core helper state, tests and documentation only. No protocol, adapter,
-keybinding semantics, operation dispatch, selection lifecycle or view
-separation changed.
-**Repository baseline:** Phase 1 `2b2549c` (`docs(licensing): finalize MIT
-license and third-party notices`); Phase 2 `f06d99d` (`docs(m19): add TUI
-usability investigation`); Phase 3 `04821ef` (`fix(tui): prevent invisible modal
-target confirmation`); Phase 4 `798b765` (`feat(tui): unify mode help, footers
-and search guidance`).
+footer-priority, status-retention and selection-visibility fix; Phase 5 adds
+persistent multi-browser filter/roster/window identity and discoverability
+without changing multi-browser semantics, stable IDs, protocol or adapters.
+Changes are UI/core presentation helper state, tests and documentation only.
+No protocol, adapter, keybinding semantics, operation dispatch, selection
+lifecycle or view separation changed.
+**Repository baseline:** Phase 1 audit baseline `2b2549c` (`docs(licensing):
+finalize MIT license and third-party notices`), report commit `f06d99d`
+(`docs(m19): add TUI usability investigation`); Phase 2 `04821ef` (`fix(tui):
+prevent invisible modal target confirmation`); Phase 3 `798b765` (`feat(tui):
+unify mode help, footers and search guidance`); Phase 4 `95a697d` (`feat(tui):
+improve responsive layout and selection visibility`, also the Phase 5 baseline).
 **Scope:** evidence-backed audit of the current Blood TUI: architecture,
 mode-by-mode interaction, keybinding consistency, visual layout, terminal
 responsiveness, discoverability, accessibility/compatibility, performance
@@ -23,8 +27,9 @@ constraints, confirmed defects/findings, investigation follow-ups, prioritized
 recommendations, proposed implementation phases, regression/test strategy,
 non-goals, unresolved questions and final M19 recommendation; plus the Phase 2
 implementation/verification result for BUG-082, Phase 3 implementation/
-verification result for M19-F02/F03/F04/F10 and Phase 4 implementation/
-verification result for M19-F05/F06/F08.
+verification result for M19-F02/F03/F04/F10, Phase 4 implementation/
+verification result for M19-F05/F06/F08 and Phase 5 implementation/
+verification result for M19-F07/PI-09.
 **Related records:** `ROADMAP.md` §6 (M19 status and implementation phases),
 `BUGS.md` BUG-082 (new confirmed P1 defect from Phase 1; fixed in Phase 2),
 `docs/M18_RELEASE_READINESS_AUDIT.md` (unchanged M18 blockers),
@@ -44,9 +49,10 @@ The M18 release blockers are unchanged: no release tag/artifact/publication
 approval; Firefox/Zen signed-XPI distribution path unresolved; third-party
 notice scope limitations remain; macOS/Windows unsupported/unverified.
 M19 Phase 2 fixed BUG-082 only; Phase 3 addressed M19-F02/F03/F04/F10 only;
-Phase 4 addresses M19-F05/F06/F08 only. None claims M18 or M19 completion;
-F07/F09/F11 and Phases 5–7 remain open. `BUGS.md` was not changed in Phases 3–4
-because no new tracked correctness defect was confirmed.
+Phase 4 addressed M19-F05/F06/F08 only; Phase 5 addressed M19-F07/PI-09 only.
+None claims M18 or M19 completion; F09/F11 and Phases 6–7 remain open.
+`BUGS.md` was not changed in Phases 3–5 because no new tracked correctness
+defect was confirmed.
 
 ---
 
@@ -101,6 +107,7 @@ confirmed **usability/visual/discoverability gaps**:
 - **Multi-browser identity (P2, source-confirmed):** `b` works in all relevant
   modes but is absent from every footer, and the persistent `BROWSER` filter
   label appears only at width ≥110; window headers are not browser-qualified.
+  **Addressed and verified in M19 Phase 5 (§10.4).**
 - **Search/hierarchy/accessibility polish (P2/P3):** search syntax was
   under-exposed in placeholders/empty states (**addressed in Phase 3**); Domain
   Tree/Native Groups hierarchy cues remain mostly indentation/arrows without
@@ -113,10 +120,11 @@ modified in Phase 1. Phase 2 implemented and verified the P1 short-terminal
 modality fix only; Phase 3 implemented and verified the help/footer/key/search
 consistency fix (F02/F03/F04/F10) only; Phase 4 implemented and verified the
 responsive layout/footer/status and selection-visibility fix (F05/F06/F08)
-only. F07/F09/F11 remain open. The remaining recommended path is independently
-testable M19 phases: multi-browser identity/filter discoverability, hierarchy
-polish after maintainer decisions, and optional accessibility/mouse/sort
-evaluation.
+only; Phase 5 implemented and verified the multi-browser identity/filter/
+window/navigation clarity fix (F07/PI-09) only. F09/F11 and Phases 6–7 remain
+open. The remaining recommended path is independently
+testable M19 phases: hierarchy polish after maintainer decisions (Phase 6) and
+optional accessibility/mouse/sort evaluation (Phase 7).
 
 ### 1.1 Evidence and checks performed
 
@@ -199,6 +207,21 @@ of ~1.6–2.0 and release benchmark results also overlapped interleaved pre/post
 ranges, with no consistent input/render regression. All 5k/10k render/nav/search
 benchmarks and selection/filter/sort benchmarks were rerun and recorded in
 §10.3. Details, tests and limitations are in §10.3.
+
+**Phase 5 verification (multi-browser identity/filter/window clarity):** added
+5 deterministic Blood tests in `tests/unit/multi_browser_identity_tests.blood`
+and updated deterministic footer/help assertions (full `blood test`: 443
+passed, 380 executed + 63 cached, 0 failed/skipped/refused; fast
+`blood test --skip-tag bench`: 411 passed, 348 executed + 63 cached),
+`blood check` passed, `blood lint` reported 0 findings, `blood build` succeeded
+and `release_tooling_smoke.py` passed. All existing mock/bridge PTY suites plus
+the new dedicated `tests/integration/tui_multi_browser_identity_pty_smoke.py`
+passed. Post-Phase-5 `performance_baseline.py` runs reported startup 11.3–12.6
+ms, idle CPU 0.00%, idle RSS 5.05–5.10 MB, input-to-render avg 2.62–2.94
+ms/p95 3.03–3.70 ms under host load average ~2.8–3.2 (overlapping loaded-host
+ranges); release multi-browser/move-picker/native-groups/domain-tree/navigation
+benchmarks were rerun and stayed within noisy shared-host ranges (see §10.4).
+Details, tests and limitations are in §10.4.
 
 ---
 
@@ -1168,8 +1191,11 @@ inflated into existing BUGS entries.
   tests at narrow/medium widths, filtering, and window collision IDs.
 - **Dependencies:** F03/F05/F06; multi-browser test harness fixture needed for
   narrow PTY coverage.
-- **Confidence:** **High for source facts; part of user-visible impact awaits
-  dedicated multi-browser PTY confirmation.**
+- **Confidence / status:** **High; CONFIRMED; FIXED in M19 Phase 5 — see
+  §10.4** (persistent filter/all indicator and hidden counts at all supported
+  widths, `b` footer hints, browser-qualified windows/move/skip labels,
+  non-clipping roster, and dedicated deterministic multi-browser PTY
+  coverage).
 
 ### M19-F08 — Marked/selected state becomes invisible for collapsed or hidden groups at widths <100 / short heights
 
@@ -1812,6 +1838,165 @@ correctness defects; BUG-082 remains fixed).
   `BUGS.md` unchanged. Real-browser PTY suites were not rerun (mock +
   deterministic bridge PTY only); no browser semantics changed.
 
+### M19 Phase 5 implementation result — F07/PI-09 (IMPLEMENTED)
+
+**Status:** Phase 5 implemented and verified for M19-F07 and PI-09 only. M19
+overall remains incomplete; M19-F09/F11 and Phases 6–7 remain open/proposed.
+No protocol, adapter, keybinding semantics, operation dispatch, selection
+lifecycle, filter cycling order, physical tab ordering, stable tab IDs,
+duplicate-ID scoping or view separation changed. `BUGS.md` is unchanged
+(F07/PI-09 are presentation/discoverability/test-coverage findings, not a new
+tracked correctness defect; BUG-082 remains fixed).
+
+- **Original problems (Phase 1 evidence preserved above):**
+  - **F07:** with 2+ browsers the active browser filter could disappear once
+    the transient status was replaced: `BROWSER` summary shown only at width
+    ≥110, no indicator at narrow widths/short heights/Resource view; no hidden
+    other-browser tab count; `b` absent from Flat/filtered/Tree/Visual footers;
+    idle browser list only at ≥84 columns with `cut: .Right` clipping long
+    names and no badge/filter marker; window headers, move picker source/target
+    labels and same-window skip status showed unqualified `WINDOW <short>` even
+    when raw window IDs collided across browser instances; row/group/tab badge
+    labels were rebuilt per frame.
+  - **PI-09:** no dedicated deterministic multi-browser bridge PTY fixture
+    existed for badges/filter/roster/window collision/move picker/narrow widths.
+- **Root causes:** browser/filter/window identity display was computed ad hoc
+  in draw paths from raw names/short IDs, with thresholds scattered between
+  header/summary/search; browser roster rendering was a single clipped line;
+  window/move labels were built once from short IDs without browser context;
+  no cached presentation state tied to browser metadata/filter/tab counts.
+- **Correction (exact implementation):**
+  - **`core/browsers.blood`:** added cached `BrowserInstance` presentation
+    fields `badge_code`, `badge_tag`, `safe_name`, `identity_label`, `tab_count`;
+    `refresh_browser_identity()` computes tiered badge/identity labels and
+    sanitizes browser metadata; `refresh_browser_filter_and_roster()` computes
+    cached full/compact/tiny filter labels (`BROWSER Chromium Profile A (on) ·
+    2 hidden`, `B:chr1 2 hidden`, `B:chr1+2`; offline `(off)`/`off`/`!`;
+    all-state `BROWSER all`/`B:all`/`B:all`), cached roster variants
+    (`BROWSERS Chromium Profile A [chr1] ● (filter) · Firefox B [ffx2] ●`,
+    badge-only compact `BROWSERS [chr1]● (filter) · [ffx2]●`, tiny badge form
+    `▸chr1● ffx2●`) and cached `browser_count_label` (`n/m BROWSERS`);
+    `refresh_browser_presentation()` composes both; helpers
+    `browser_prefixed_label()`, `browser_badge_tag()`, `browser_safe_name()`
+    and `browser_filter_hidden_tab_count()` avoid per-frame formatting.
+    `browser_ensure()` and `cycle_browser_filter()` refresh presentation;
+    badge numbering/order, filter cycling and status text semantics unchanged.
+  - **`core/state.blood` / `core/events.blood`:** added
+    `TabRow.display_title` (cached multi-browser `[badge] title`) and
+    `row_display_title()`; `TabRow`/window labels use cached browser identity;
+    added `window_display_label()` (`WINDOW <badge>:<short>` when multiple
+    browsers exist, unchanged `WINDOW <short>` for single browser) used by
+    `rebuild_window_view()`; added `AppState.browser_filter_full/compact/tiny`,
+    `browser_list_full/compact/badges`, `browser_count_label` and
+    `move_source_context`; `refresh_rows()` maintains per-browser cached
+    `tab_count`, refreshes identity before row build and filter/roster after
+    counts; `refresh_row_only()`/`refresh_row_fields()` keep cached display
+    titles and counts current; connect/disconnect/retire/reconnect refresh
+    cached presentation from existing lifecycle events (same retirement/grace
+    semantics as before).
+  - **`core/move.blood`:** `build_move_targets_for()` labels destinations via
+    `window_display_label()`; `open_move_overlay_for_ids()` and
+    `refresh_move_targets()` cache qualified `FROM WINDOW ...` source context;
+    same-window skip status becomes `Move skipped: tab is already in WINDOW
+    chr1:1` in multi-browser mode; single-browser labels/status unchanged.
+  - **`core/domain_tree.blood` / `core/native_groups_view.blood`:** added cached
+    `DomainGroup.display_label` and `NativeGroupView.display_label`, cached
+    Native browser identity via `browser_identity_label()`, Native window
+    labels via `window_display_label()`; Domain Tree/Native UI consume cached
+    group/tab/window labels instead of interpolating badges per frame.
+  - **`ui/app.blood`:** `draw_header()` rewritten with badge-padding-aware
+    priority packing and tier fallback; persistent multi-browser filter/all
+    indicator at every supported width and height, including Resource view,
+    preferring full name → compact badge → tiny `B:` form, reserving link space
+    on short/compact heights and dropping decorative brand only if needed for
+    the indicator; `draw_summary()` adaptively shows the cached filter label at
+    wide widths with full/compact/tiny fallback and prioritizes it over sort/
+    selection when space is tight; `draw_search()` renders the cached roster
+    only when a complete full/compact/badge variant fits (never clipped),
+    shares the row with shortened multi-browser idle hints and uses fixed-width
+    roster text; `draw_tab_row()` and move overlay use cached row/source labels.
+  - **`ui/key_reference.blood`:** added `b filter` hints to Flat, filtered,
+    Visual and Domain Tree clear/filtered footers (Native already exposes
+    `n/b sort/filter`, Resource `b filter`; Help rows already describe `b`);
+    added shorter multi-browser idle-search hint tiers while preserving
+    single-browser search copy; Native/Resource/help metadata otherwise intact.
+  - **`ui/responsive.blood`:** `browser_filter_badge_text()` now returns cached
+    full/compact/tiny labels by `WidthTier`; tiny multi-browser link badge
+    uses `L:<n>/<m>` for tight header packing; existing width/height tiers and
+    footer packing preserved.
+  - **`ui/domain_tree_view.blood` / `ui/native_groups_view.blood` /
+    `ui/resource_view.blood`:** consume cached group/row/browser labels
+    (`display_label`, `row_display_title`, `browser_safe_name`).
+- **Presentation contracts (display-only; no semantic changes):**
+  - Browser badges stay family code + 1-based instance order in multi-browser
+    mode (`chr1`, `chr2`, `ffx3`, …), refreshed from existing connection/
+    retirement events; single-browser labels stay unchanged (`WINDOW 1`, plain
+    browser name, no filter/roster indicator).
+  - Filter labels expose active state and hidden tab count at all supported
+    widths: wide/standard `BROWSER <name> (on|off) · <N> hidden`, compact
+    `B:<code> [off] [<N> hidden]`, tiny `B:<code>[!][+<N>]`; all-state labels
+    `BROWSER all`/`B:all`/`B:all`. Hidden count is other-browser tabs hidden
+    by the active browser filter, derived from cached tab counts.
+  - Browser roster entries show badge, connection status (`●`/`○`) and active
+    filter marker (`(filter)`; tiny `▸` prefix); variants are selected only if
+    the whole variant fits, otherwise the compact/badge fallback or omission
+    prevents clipping.
+  - Window/move/skip identity is `WINDOW <badge>:<short>` only when multiple
+    browsers exist; single-browser labels/status remain legacy-compatible with
+    existing assertions.
+- **Tests added/updated:**
+  - New `tests/unit/multi_browser_identity_tests.blood` (5 deterministic
+    tests): same raw window IDs/duplicate raw tab IDs/same family/multiple
+    families/long and hazard-sanitized labels; cached badge/identity/roster/
+    window-label assertions; disconnect/retire/reconnect reindexing/single-
+    browser legacy compatibility; filter cycling/order/hidden counts/offline
+    labels and responsive rendering at 150/140/110/100/80/60/44/20 cols ×
+    30/24/20/12/7/5 rows; roster long-name non-clipping/fallback/marker/omission;
+    Domain Tree/Native Groups cached hierarchy + move targets/source/skip
+    qualification + single-browser return; marks/selection restoration/visual/
+    filtered/Tree/Native/Resource footers/overlays at narrow widths.
+  - Updated existing `tests/unit/responsive_layout_selection_tests.blood`
+    (Tree footer now asserts `b filter`) and `tests/unit/help_content_tests.blood`
+    (central footer arrays assert `b filter`; short multi-browser search hint
+    tiers covered).
+  - New dedicated deterministic `tests/integration/tui_multi_browser_identity_pty_smoke.py`:
+    built `--multi` TUI with two fake bridge clients and colliding raw tab/
+    window IDs; verifies 150×30/110×24/100×24/80×24/60×20/44×12/20×5
+    plus 80×7 resize transitions, full/compact/tiny filter+roster fallbacks,
+    no roster/header clipping, `b` footer hints, marks/selection restore,
+    offline/reconnect/retire/reconnect and qualified Tree/Native/Resource/
+    move-picker/source context; uses wait loops (no arbitrary sleeps for sync).
+  - Existing deterministic multi-browser, move-picker, native-groups, domain-
+    tree, responsive-layout, navigation, help/search, window-sections,
+    short-terminal, browser-lifecycle and worker smoke suites rerun.
+- **Verification results:** `blood check` passed; `blood lint` 0 findings;
+  `blood build` succeeded; `blood test --skip-tag bench` 411 passed (348
+  executed +63 cached; 0 failed/skipped/refused); full `blood test` 443 passed
+  (380 executed +63 cached; 0 failed/skipped/refused); `release_tooling_smoke.py`
+  and `git diff --check` passed. All existing mock/bridge PTY suites (10 TUI
+  mock/bridge + `multi_browser_worker_smoke.py` + `browser_lifecycle_smoke.py`)
+  and the new Phase 5 PTY suite passed. `performance_baseline.py` post-Phase-5
+  runs: startup 11.3–12.6 ms, idle CPU 0.00%, idle RSS 5.05–5.10 MB,
+  input-to-render avg 2.62–2.94 ms/p95 3.03–3.70 ms (host load average
+  ~2.8–3.2; shared-host variance, no consistent regression conclusion drawn
+  from this window). Release benchmarks were rerun: multi-browser 5k snapshot
+  3.54–4.56 ms, filter 0.76–1.37 ms, search 1.15–2.08 ms, tree 2.72–5.23 ms
+  (host variance; interleaved pre/post range overlap), move-picker 5000-tab
+  open 0–18 µs / switch+render 250–428 µs, native-groups-view render ~208–295
+  µs, Domain Tree render ~168–388 µs, navigation keypress+render ~218–250 µs;
+  no path showed a consistent material regression beyond shared-host noise.
+- **Limitations:** button/badge one-cell padding constrains very narrow header
+  packing: at 20 columns with an active hidden-count filter the tiny filter
+  indicator is prioritized and the connection badge may be dropped (single-
+  browser `LINK` stays unchanged; status/header offline markers remain clear
+  when applicable). Tiny roster variants (`▸chr1● ffx2●`) have no inline
+  legend; full/compact variants spell `(filter)`/`●`/`○`. At unsupported widths
+  below 20 columns the roster may be omitted rather than clipped; wide/narrow
+  visual hierarchy/connectors remain Phase 6 (F09/PI-07), accessibility/
+  theme/legend/mouse/sort remain Phase 7 (F11/PI-05/06/10). Real-browser PTY
+  suites were not rerun (deterministic mock/bridge PTY only); no protocol/
+  adapter semantics changed.
+
 ---
 
 ## 11. Potential Issues Needing Investigation
@@ -1884,12 +2069,14 @@ added to BUGS or phases.
    Docs describe Esc; Backspace-empty remains a maintainer decision per
    ROADMAP. Do not change bindings implicitly in visual phases.
 9. **PI-09 — Multi-browser PTY coverage for badges/filter/window headers/move
-   picker.** Source inspection identifies F07; existing mock PTY fixture is
-   single-browser and multi-browser unit tests render 120×34/60×20 lint. A
-   deterministic multi-browser bridge PTY fixture should assert header badge,
-   filter status/summary at 80/100/110 columns, browser-qualified window headers
-   with colliding window IDs, and move picker source/target context across
-   browsers. Not a confirmed defect beyond source-confirmed presentation gaps.
+   picker.** Source inspection identified F07; the existing mock PTY fixture
+   was single-browser and multi-browser unit tests rendered 120×34/60×20 lint.
+   **Addressed and verified in M19 Phase 5 (§10.4):** dedicated deterministic
+   `tests/integration/tui_multi_browser_identity_pty_smoke.py` covers badges,
+   persistent filter/all indicators and hidden counts at 150/110/100/80/60/44/
+   20 columns plus 80×7, colliding window IDs, non-clipping roster, qualified
+   move-picker source/targets, Tree/Native/Resource views, marks/selection
+   restore, disconnect/offline/retire/reconnect.
 10. **PI-10 — Context-aware sort proposals (Domain Tree domain/count/activity;
     Native Groups group name/count/browser/activity).** Not implemented; current
     `n` cycles shared Flat sort modes for tabs inside groups; flat sorts remain
@@ -1916,7 +2103,7 @@ separate and unresolved.
 | **P2-1 (COMPLETE — Phase 3)** | **Help + footer/key consistency foundation.** Central mode key metadata feeding footer/help/docs; resource-specific help + `b`; tree `T`; native missing hints; fix Search `Enter` label; internal help close/scroll legend; scrollable/compact help; width/height content tests. Implemented and verified in M19 Phase 3; see §10.2. | F02, F03, F04, F10 | Restores in-TUI discoverability at common sizes and removes misleading commands/copy; static text/low risk. | Can follow F01; coordinated tests/docs. |
 | **P2-2 (COMPLETE — Phase 4 for F05/F06)** | **Responsive footer/layout contract.** Width-tiered hint prioritisation (drop whole low-priority hints instead of mid-word clip), explicit compact tiers preserving mode/filter/selection/status, status fallback for short terminals, documented minimum size; tests at 100/80/60/44/24/20 cols and 24/12/8/6/5/4 rows. Implemented and verified in M19 Phase 4; see §10.3. PI-01/PI-02/PI-03 remain open separately (not reproduced/resolved in Phase 4). | F05, F06 (PI-01/PI-02/PI-03 remain open) | Improves readability/usability in common 80-col/split panes and prevents hidden feedback; layout-only change needs visual/unit regression checks. | Coordinate with P2-1 metadata; benchmark render after. |
 | **P2-3 (COMPLETE — Phase 4 for F08)** | **Selection/mark visibility across views.** Compact `SEL`/header or status indicator at narrow widths/short heights; group/node marked counts including collapsed/filtered groups; hidden-filter cue; keep selection semantics/lifecycle unchanged. Implemented and verified in M19 Phase 4; see §10.3. | F08 (persistent multi-browser identity remains F07) | Makes bulk actions predictable and verifiable; avoids surprise actions on hidden marks. | Needs incremental/cached counts care (performance); coordinate with F06/F09. |
-| **P2-4** | **Multi-browser identity/filter discoverability.** Persistent compact browser/filter badge at all widths, `b` in all applicable footers/help, browser-qualified window headings, non-clipping browser list, move-picker browser context; dedicated multi-browser PTY coverage. | F07, PI-09 | Prevents “tabs missing” confusion and profile/window ambiguity; display-only semantics preserved. | Multi-browser test fixture/PTY; coordinate with P2-1/P2-2. |
+| **P2-4 (COMPLETE — Phase 5)** | **Multi-browser identity/filter discoverability.** Persistent compact browser/filter/all indicator at all widths (incl. Resource/short heights), hidden-other-browser tab count, `b` in applicable footers/help, browser-qualified window/move headings, non-clipping full/compact/badge browser roster, cached labels, dedicated multi-browser PTY coverage. Implemented and verified in M19 Phase 5; see §10.4. | F07, PI-09 | Prevents “tabs missing” confusion and profile/window ambiguity; display-only semantics preserved. | Multi-browser test fixture/PTY; coordinate with P2-1/P2-2. |
 | **P2-5** | **Domain Tree/Native Groups visual hierarchy polish.** Connectors/group-header treatment, fix double-arrow ambiguity, clearer counts/summary/legend, evaluate default collapse only after decision; preserve TUI-only folding/filtered semantics and viewport rendering; benchmark. | F09, PI-07 | Aligns with M19 visual objective/btop clarity without changing grouping concepts; moderate visual/layout risk. | Maintainer decisions on default collapse/visual direction; performance benchmark; coordinate F08/F11. |
 | **P3-1** | **Accessibility/terminal compatibility polish.** Distinct mark vs visual shape/highlight, `G/U/?` legend, documented Unicode/font/min-size assumptions; assess `NO_COLOR`/ASCII/theme options in M21; test wide/locale/limited-color scenarios. | F11, PI-05 | Low-risk accessibility improvements; avoids new dependency; theme/config follows M21. | M21 config foundation for persisted preferences; maintainer UX decisions. |
 | **P3-2** | **Optional mouse investigation (only if prioritized).** Evaluate terminal mouse capability/event routing, hit targets across modes/overlays, and non-mandatory keyboard-first behavior; otherwise document no mouse support. | PI-06 | Speculative optional enhancement; must not block core M19 phases or add dependency casually. | Maintainer priority decision; runtime/event layer investigation. |
@@ -1926,7 +2113,7 @@ separate and unresolved.
 
 ## 13. Proposed Phases
 
-Phases 1–4 are complete. Remaining phases 5–7 are proposed, **not
+Phases 1–5 are complete. Remaining phases 6–7 are proposed, **not
 started**. They are intentionally small, independently deliverable, and
 aligned with existing architecture (no new dependencies/protocol/keybindings
 unless explicitly decided). M19 overall remains incomplete.
@@ -1937,17 +2124,18 @@ unless explicitly decided). M19 overall remains incomplete.
 | **Phase 2 — Short-terminal modal safety (P1, BUG-082) — COMPLETE** | F01 | Implemented shared terminal-row/picker viewport guards, compact Move/AddPicker target visibility, Help compact visible close legend, close-confirm/form clipped rejection and input gating; added 9 deterministic unit tests + `tui_short_terminal_modal_pty_smoke.py`; BUG-082 fixed (see §10.1) | Low/medium as planned; verified normal overlay behavior/key isolation unchanged | Very low: constant-time checks, no new viewport state/allocations; performance baseline and move-picker bench within prior ranges | New deterministic unit + mock PTY tests at 2/4/5/6/12/14 rows and 100×24/80×5/80×2/80×4/90×6 PTY; existing move/native-group/app/Pty tests; `blood check/test/lint` | Yes — complete |
 | **Phase 3 — Help/footer/key consistency (P2) — COMPLETE** | F02, F03, F04, F10 | Implemented `ui/key_reference.blood` central mode help/footer/search metadata; scrollable mode-specific Help with fixed internal close/scroll legend and compact fallback; Resource-specific help/footer with `b`; Tree `T`; Native active-selection/sort/filter hints; Search Enter `open` copy; width-aware shared search field/syntax hints across empty states/help; README/Testing updates; 5 new unit tests + `tui_help_search_consistency_pty_smoke.py`; see §10.2 | Medium string/layout test churn handled intentionally; behavior keys/dispatch unchanged except corrected copy; existing mode-specific tests updated for scroll isolation | Low: static metadata arrays, Help draws only visible slice, no heap/full-list scans; 5-run baseline median avg ~2.20 ms matches pre-Phase-3 median; no consistent regression | Central key-reference coverage; Help scroll/clamp/resize and compact fallback at 100/80/60/44/20 cols; mode-specific renders; search hints/Enter copy+activation across Flat/Tree/Native; PTY 100×24/150×30/60×20/44×12/80×4/20×5; existing suite | Yes — complete |
 | **Phase 4 — Responsive layout & selection visibility (P2) — COMPLETE** | F05, F06, F08 | Implemented `ui/responsive.blood` width tiers/FooterCursor whole-hint packing/selection summaries; shared `list_layout`/`resource_layout` height tiers with status retained at every height; priority header/summary/columns/Search/Resource compact tiers and minimum contract (20×5; footer fallback); cached Tree/Native group/ancestor mark/visual counts (`●N`/`◉M`), `SEL N (H hidden)` summary/header/empty-state cues, browser-filter cursor restore memory; 8 deterministic unit tests + `tui_responsive_layout_selection_pty_smoke.py`; see §10.3. PI-01..PI-03 remain open separately. | Medium string/layout test churn handled intentionally; selection lifecycle/composite identity/flat-tree-native separation preserved; PageUp/PageDown body math shared with draw | Low/medium: bounded cached counts refreshed on selection/cache changes, no per-row scans, no-selection render/navigation skips flags/marker widgets; baseline/benchmarks rerun with overlapping loaded-host ranges; no consistent path-specific regression observed | Unit tests at 100/80/60/44/20/10 cols × 24/12/8/7/5/4/3/2 rows; core selection/lifecycle/marker tests; new mock PTY 150×30/100×24/80×24/60×20/44×12/20×24/20×5/80×7/5/4/3 resize; existing 9 PTY suites | Yes — complete (F05/F06/F08) |
-| **Phase 5 — Multi-browser identity/filter (P2)** | F07, PI-09 | Persistent compact browser/filter indicator at all widths; `b` in applicable footers/help; browser-qualified window headers/move context; non-clipping browser list; multi-browser render/PTY fixture | Medium: multi-browser presentation/label tests, window header strings/section layout; must not alter filter semantics or physical ordering | Low: derived labels; avoid scanning all browsers per row (small browser list); benchmark multi-browser filter/tree | Multi-browser unit render at 80/100/110/140 cols; new deterministic multi-browser mock PTY (header/filter/window collision/move); existing multi_browser tests | Yes |
+| **Phase 5 — Multi-browser identity/filter (P2) — COMPLETE** | F07, PI-09 | Implemented cached browser identity/filter/roster labels, persistent full/compact/tiny filter/all indicator with hidden other-browser counts at all supported widths incl. Resource/short heights, `b` filter hints in Flat/filtered/Visual/Tree plus existing Native/Resource, browser-qualified window headers/Native hierarchy/move targets/source/skip status, non-clipping full/compact/badge roster with shortened multi idle hints, cached row/group/label rendering; 5 new unit tests + updated footer/help assertions + dedicated deterministic multi-browser bridge PTY suite; see §10.4 | Medium multi-browser presentation/label tests handled; filter order/IDs/selection/physical ordering unchanged; single-browser labels preserved | Low: cached labels refreshed only on metadata/filter/tab changes, no per-frame browser/window formatting, no extra per-tab scans; benchmarks rerun within noisy shared-host ranges | Unit tests at 150/140/110/100/80/60/44/20 cols × 30/24/20/12/7/5 rows; new bridge PTY at 150/110/100/80/60/44/20 cols plus 80×7 resize; existing multi-browser/move-picker/native/domain/responsive/help/navigation/worker/lifecycle suites | Yes — complete (F07/PI-09) |
 | **Phase 6 — Hierarchy visual polish (P2, decision-gated)** | F09, PI-07 | Evaluated/approved connectors, group-header treatment, double-arrow fix, count/legend improvements; explicit default-collapse implementation only if maintainer/user decides (persist later M21); preserve TUI vs native folds and filtered/hidden semantics; width/layout lint and benchmarks | Medium/high visual: TUI layout primitives/width behavior; risk of regressions in narrow/wide/scroll/paging; requires visual golden-ish/text assertions and PTY checks | Medium if connectors/counts remain viewport-only/cached; run Domain Tree/Native Groups render/nav/fold benchmarks | Unit render tests wide/narrow/deep hierarchy; mock/bridge PTY visual/hierarchy checks; layout lint; performance benchmarks; filtered/collapsed semantics tests | Yes after decisions, split connectors vs default-collapse |
 | **Phase 7 — Accessibility/mouse/sort evaluation (P3, optional)** | F11, PI-05/06/10 | Accessibility pass (distinct glyphs/legend/documentation; evaluate theme/ASCII/NO_COLOR in M21 scope); wide/locale/limited-color test additions; optional mouse feasibility decision/prototype; context-aware sort evaluation doc/prototype if approved; no mandatory config/mouse | Low for legend/labels/docs; higher if mouse/theme/sorts pursued (separate decisions/design) | Low for labels/legend; mouse/theme/sorts require benchmarking/scope review | Render/legend tests; Unicode/locale PTY; mouse only if approved; sort semantics tests/bench if implemented | Yes/optional; not required for core M19 completion |
 
 Phase sequencing rationale: Phase 2 removed the only confirmed functional
 defect first with minimal change. Phase 3 fixed misleading/discoverable
 guidance before layout work so copy/tests are stable. Phase 4 completed
-responsive geometry/visibility and selection cues; Phase 5 is next and handles
-the remaining multi-browser-specific identity/filter/window presentation
-independently. Phase 6 visual hierarchy is decision-gated and can follow.
-Phase 7 is optional/low-risk polish to avoid scope creep into M21/M20.
+responsive geometry/visibility and selection cues; Phase 5 completed the
+multi-browser-specific identity/filter/roster/window/move presentation and PTY
+coverage independently. Phase 6 visual hierarchy remains decision-gated and can
+follow. Phase 7 remains optional/low-risk polish to avoid scope creep into
+M21/M20.
 
 ---
 
@@ -2080,8 +2268,10 @@ M19 Phase 1 and the proposed phases explicitly do **not**:
    both; whether help should be mode-specific always.
 6. **Footer priority/layout:** width-tier hint sets vs wrapping/2-line footer;
    which keys are primary at each width.
-7. **Multi-browser identity labels:** desired short names/badges/window
-   qualification style at narrow widths.
+7. **Multi-browser identity labels:** Phase 5 implemented family+index badges
+   (`chr1`, `ffx2`), full-name/compact-badge/tiny-`B:` filter tiers, hidden
+   counts and `WINDOW <badge>:<short>` qualification; future UX refinements
+   remain possible without reopening protocol/adapter scope.
 8. **Search Enter semantics/copy:** keep documented activate behavior and
    relabel copy (recommended) or introduce separate apply/filter-only action
    only by explicit decision.
@@ -2105,11 +2295,11 @@ M19 Phase 1 and the proposed phases explicitly do **not**:
   limited-color/TERM) were not measured. Unicode width/locale behavior for wide
   CJK/emoji/combining browser text was not tested in PTY (PI-05).
 - **Performance scope:** Phase 1 changed no production code and cited recorded
-  `docs/PERFORMANCE.md` baselines; Phases 2–4 ran `performance_baseline.py`
-  comparisons recorded in §10.1–§10.3; Phase 4 also reran the release
-  render/navigation/search/selection benchmarks under a loaded shared host
-  with interleaved baseline/current ranges. Remaining phases must benchmark
-  after layout/view changes.
+  `docs/PERFORMANCE.md` baselines; Phases 2–5 ran `performance_baseline.py`
+  comparisons recorded in §10.1–§10.4; Phases 4–5 also reran the release
+  render/navigation/search/selection/multi-browser/native/domain/move-picker
+  benchmarks under a loaded shared host with overlapping baseline/current
+  ranges. Remaining phases must benchmark after layout/view changes.
 - **Some potential issues are source-only (PI-01/02/03/04):** exact runtime
   reproduction in multi-browser/disconnected/long-error scenarios remains
   unverified; they are explicitly not counted as confirmed defects.
@@ -2125,13 +2315,14 @@ M19 Phase 1 and the proposed phases explicitly do **not**:
 
 ## 17. Final M19 Implementation Recommendation
 
-**Recommendation: Phases 1–4 are complete; proceed with the remaining M19
+**Recommendation: Phases 1–5 are complete; proceed with the remaining M19
 phases as a phased, evidence-driven UI polish milestone only after maintainer
 approval of scope/decisions; do not start a large visual rewrite or treat M19
 as complete yet.** Phase 1 provides the baseline; Phase 2 fixed the only
 confirmed functional defect; Phase 3 fixed the help/footer/key/search guidance
 and search copy consistency scope; Phase 4 fixed responsive layout/footer/
-status consistency and selection visibility. M18 release blockers remain
+status consistency and selection visibility; Phase 5 fixed multi-browser
+identity/filter/roster/window/move discoverability. M18 release blockers remain
 independent and must stay visible/resolved before any release.
 
 Recommended sequence:
@@ -2146,10 +2337,10 @@ Recommended sequence:
 3. **Phase 4 (P2, F05/F06/F08) — COMPLETE:** width/height tiers, whole-hint
    footer priorities, header/summary/status adaptation, minimum contract and
    cached selection/group markers are implemented and verified; see §10.3.
-4. **Proceed with Phase 5 (P2) next:** multi-browser identity/filter
-   discoverability, remaining `b` footer/help publicity, browser-qualified
-   window headers and non-clipping browser list; keep Phase 6 hierarchy polish
-   decision-gated/independent.
+4. **Phase 5 (P2) — COMPLETE:** multi-browser identity/filter discoverability,
+   `b` footer publicity, browser-qualified window/move identity and row/move
+   caching, non-clipping roster and dedicated PTY coverage are implemented and
+   verified; see §10.4. Keep Phase 6 hierarchy polish decision-gated/independent.
 5. **Keep Phase 7 accessibility/mouse/context-sort work optional** and scoped to
    M19/M20/M21 boundaries; avoid new dependencies and mandatory configuration.
 
@@ -2158,5 +2349,5 @@ covered by deterministic unit + mock PTY (and where practical real/bridge PTY)
 tests, layout lint passes at narrow/wide sizes, docs/help/key tables stay
 consistent, existing selection/operation/view/performance invariants remain
 intact, and no release action occurs without explicit approval. Until the
-remaining phases (5–7) are implemented and verified, **M19 overall remains
-INCOMPLETE** while Phases 1–4 are complete.
+remaining phases (6–7) are implemented and verified, **M19 overall remains
+INCOMPLETE** while Phases 1–5 are complete.

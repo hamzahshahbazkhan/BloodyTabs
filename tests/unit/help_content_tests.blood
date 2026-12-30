@@ -126,10 +126,15 @@ test "mode footer hints and search copy are centralized and consistent" {
     assert !hc_has_hint(search_footer_hints(), "Enter", "apply")
     assert hc_has_hint(search_footer_hints(), "type", "filter")
     assert hc_has_hint(flat_footer_hints(), "/", "search")
+    assert hc_has_hint(flat_footer_hints(), "b", "filter")
     assert hc_has_hint(filtered_footer_hints(), "Esc", "clear")
+    assert hc_has_hint(filtered_footer_hints(), "b", "filter")
     assert hc_has_hint(visual_footer_hints(), "x p s m", "act")
+    assert hc_has_hint(visual_footer_hints(), "b", "filter")
     assert hc_has_hint(tree_footer_hints_clear(), "T", "groups")
+    assert hc_has_hint(tree_footer_hints_clear(), "b", "filter")
     assert hc_has_hint(tree_footer_hints_filtered(), "Esc", "clear")
+    assert hc_has_hint(tree_footer_hints_filtered(), "b", "filter")
     assert hc_has_hint(native_primary_footer_hints(), "v", "visual")
     assert hc_has_hint(native_secondary_footer_hints(), "x p s m w", "act")
     assert hc_has_hint(native_secondary_footer_hints(), "n/b", "sort/filter")
@@ -153,6 +158,12 @@ test "mode footer hints and search copy are centralized and consistent" {
     assert search_idle_hint_text(80u16).contains("title/URL/domain/window")
     assert search_idle_hint_text(60u16).contains("is:domain:window:group:")
     assert search_idle_hint_text(44u16).contains("is:domain:window:group:")
+    assert search_idle_hint_text_multi(150u16) == "Search tabs · title/domain/browser/window"
+    assert search_idle_hint_text_multi(100u16) == "Search tabs · title/domain"
+    assert search_idle_hint_text_multi(80u16) == "Search tabs"
+    assert search_idle_hint_text_multi(60u16) == "Search tabs"
+    assert search_idle_hint_text_multi(44u16) == "Search"
+    assert search_idle_hint_text_multi(20u16) == ""
 }
 
 test "help overlay scrolls with internal legend and clamps across resizes" {

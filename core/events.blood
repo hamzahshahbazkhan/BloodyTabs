@@ -184,6 +184,7 @@ priv fn apply_disconnect_state(
                 set_status(mut state, .Info, "Browser disconnected")
             }
         }
+        refresh_browser_presentation(mut state)
         mark_native_groups_view_dirty(mut state)
         return
     }
@@ -241,6 +242,7 @@ priv fn apply_disconnect_state(
         }
     }
     sync_legacy_browser_mirror(mut state)
+    refresh_browser_presentation(mut state)
     mark_native_groups_view_dirty(mut state)
 }
 
@@ -285,6 +287,7 @@ pub fn mark_adapter_disconnected_for(mut state: AppState, browser_id: str) -> bo
                 set_status(mut state, .Info, "Browser disconnected")
             }
         }
+        refresh_browser_presentation(mut state)
         mark_native_groups_view_dirty(mut state)
         return true
     }
@@ -338,6 +341,7 @@ pub fn mark_adapter_disconnected_for(mut state: AppState, browser_id: str) -> bo
         }
     }
     sync_legacy_browser_mirror(mut state)
+    refresh_browser_presentation(mut state)
     mark_native_groups_view_dirty(mut state)
     true
 }
@@ -1362,6 +1366,7 @@ priv fn apply_envelope_inner(
             // Browser name/id are part of plain-text search scoring. Rebuild
             // filtered results when metadata changes while tabs remain present.
             sync_legacy_browser_mirror(mut state)
+            refresh_browser_presentation(mut state)
             if metadata_changed || had_session || instance_added || capabilities_changed {
                 if state.tabs.len() > 0u64 {
                     refresh_rows(mut state)

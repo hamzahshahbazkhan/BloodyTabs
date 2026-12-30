@@ -84,6 +84,9 @@ pub fn link_badge_text(state: AppState, tier: WidthTier) -> str {
         return text
     }
     if state.browsers.len() > 1u64 {
+        if tier is .Tiny {
+            text = "L:"
+        }
         std.text.push_u64(mut text, browser_connected_count(state))
         text.push("/")
         std.text.push_u64(mut text, state.browsers.len())
@@ -103,14 +106,12 @@ pub fn link_badge_text(state: AppState, tier: WidthTier) -> str {
     text
 }
 
-pub fn browser_filter_badge_text(state: AppState, compact: bool) -> str {
-    let text = "BROWSER "
-    if compact {
-        text.push(browser_badge_code(state, state.browser_filter_id))
-    } else {
-        text.push(browser_display_name(state, state.browser_filter_id))
+pub fn browser_filter_badge_text(state: AppState, tier: WidthTier) -> str {
+    match tier {
+        .Wide | .Standard => state.browser_filter_full.clone(),
+        .Compact => state.browser_filter_compact.clone(),
+        .Tiny => state.browser_filter_tiny.clone(),
     }
-    text
 }
 
 pub fn selection_summary_text(state: AppState, include_hidden: bool) -> str {

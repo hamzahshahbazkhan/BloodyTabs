@@ -178,7 +178,10 @@ themselves remain in deterministic domain-category/key order. See
 - Window titles are not exposed by the v1 protocol or Chromium's extension tab
   model; headers use the stable browser-supplied short window identifier
   fallback (`WINDOW 12`, etc.) and never invent a title or assume sequential
-  IDs. No extra browser window polling or snapshots are added.
+  IDs. With multiple browser instances the fallback is browser-qualified
+  (`WINDOW chr1:12`, `WINDOW ffx2:12`) so colliding raw window IDs stay
+  distinct; single-browser sessions keep the legacy `WINDOW 12` label. No
+  extra browser window polling or snapshots are added.
 - Counts show total tabs in the window when unfiltered (`3 tabs` / `1 tab`) and
   `visible of total tabs` when search/filtering hides tabs (`1 of 3 tabs`).
   Optional pinned count shows when that window has pinned tabs. A window with
@@ -208,8 +211,11 @@ themselves remain in deterministic domain-category/key order. See
   optional `ACTIVE` marker, cached tab count and pinned count. `New Window` has
   a distinct stable identity and is shown only when the connected adapter
   advertises `move_tab_to_new_window`; already-selected destinations (the
-  source window) are not offered. Narrow terminals drop secondary columns
-  while keeping labels, selection and `New Window` readable.
+  source window) are not offered. In multi-browser mode labels are
+  browser-qualified (`WINDOW chr1:12`, `FROM WINDOW chr1:12`) and only that
+  browser's destination windows are listed; single-browser labels remain
+  `WINDOW 12`. Narrow terminals drop secondary columns while keeping labels,
+  selection and `New Window` readable.
 - Header/source context names the source window and selected tab count, with
   `ACTIVE` when the source is the active window. Existing targets come from
   cached `window_order`/window metadata rather than scanning all tabs per

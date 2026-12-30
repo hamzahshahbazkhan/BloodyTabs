@@ -1,0 +1,648 @@
+namespace bloodytabs
+
+priv fn mbi_tab(
+    id: str,
+    browser_id: str,
+    window_id: str,
+    index: u64,
+    title: str,
+    domain: str,
+) -> Tab {
+    let tab = Tab {
+        id: id.clone()
+        browser_id: browser_id.clone()
+        window_id: window_id.clone()
+        index: .Some(index)
+        title: .Some(title.clone())
+        url: .Some("https://${domain}/${id}")
+        domain: .Some(domain.clone())
+        active: .Some(false)
+        pinned: .Some(false)
+        discarded: .Some(false)
+        audible: .Some(false)
+        loading: .Some(false)
+        last_accessed_ms: .Some(1_700_000_000_000u64 + index)
+    }
+    tab
+}
+
+priv fn mbi_connected(id: str, name: str, family: str) -> Envelope {
+    Envelope {
+        version: PROTOCOL_VERSION
+        payload: .BrowserConnected {
+            browser_id: id.clone()
+            browser_name: name.clone()
+            adapter_name: "mbi-test-adapter"
+            browser_family: .Some(family.clone())
+            capabilities: Capabilities.full()
+        }
+    }
+}
+
+priv fn mbi_snapshot(move tabs: Vec<Tab>, move groups: Option<Vec<NativeTabGroup>>) -> Envelope {
+    Envelope { version: PROTOCOL_VERSION, payload: .TabSnapshot { tabs, groups } }
+}
+
+priv fn mbi_connect_with_tabs(
+    mut state: AppState,
+    id: str,
+    name: str,
+    family: str,
+    move tabs: Vec<Tab>,
+) {
+    assert apply_envelope_from(mut state, id, mbi_connected(id, name, family))
+    assert apply_envelope_from(mut state, id, mbi_snapshot(move tabs, .None))
+}
+
+priv fn mbi_two_state() -> AppState {
+    let state = AppState.new()
+    let a_tabs: Vec<Tab> = Vec.with_capacity<Tab>(2u64)
+    a_tabs.push(mbi_tab("shared", "chr-a", "window-1", 0u64, "Alpha Shared", "shared.test"))
+    a_tabs.push(mbi_tab("a-2", "chr-a", "window-2", 1u64, "Alpha Two", "alpha.test"))
+    mbi_connect_with_tabs(mut state, "chr-a", "Chromium Profile A", "chromium", move a_tabs)
+    let b_tabs: Vec<Tab> = Vec.with_capacity<Tab>(2u64)
+    b_tabs.push(mbi_tab("shared", "ffx-b", "window-1", 0u64, "Bravo Shared", "shared.test"))
+    b_tabs.push(mbi_tab("b-2", "ffx-b", "window-2", 1u64, "Bravo Two", "bravo.test"))
+    mbi_connect_with_tabs(mut state, "ffx-b", "Firefox Profile B", "firefox", move b_tabs)
+    state
+}
+
+priv fn mbi_three_state() -> AppState {
+    let state = AppState.new()
+    let a_tabs: Vec<Tab> = Vec.with_capacity<Tab>(2u64)
+    a_tabs.push(mbi_tab("a-1", "chr-a", "window-1", 0u64, "Alpha One", "alpha.test"))
+    a_tabs.push(mbi_tab("a-2", "chr-a", "window-1", 1u64, "Alpha Two", "alpha.test"))
+    mbi_connect_with_tabs(mut state, "chr-a", "Chromium Profile A", "chromium", move a_tabs)
+    let b_tabs: Vec<Tab> = Vec.with_capacity<Tab>(1u64)
+    b_tabs.push(mbi_tab("b-1", "chr-b", "window-1", 0u64, "Bravo One", "bravo.test"))
+    mbi_connect_with_tabs(mut state, "chr-b", "Chromium Profile B", "chromium", move b_tabs)
+    let c_tabs: Vec<Tab> = Vec.with_capacity<Tab>(1u64)
+    c_tabs.push(mbi_tab("c-1", "ffx-c", "window-1", 0u64, "Charlie One", "charlie.test"))
+    mbi_connect_with_tabs(mut state, "ffx-c", "Firefox Profile C", "firefox", move c_tabs)
+    state
+}
+
+priv fn mbi_single_state() -> AppState {
+    let state = AppState.new()
+    let tabs: Vec<Tab> = Vec.with_capacity<Tab>(2u64)
+    tabs.push(mbi_tab("solo-1", "solo", "window-1", 0u64, "Solo One", "solo.test"))
+    tabs.push(mbi_tab("solo-2", "solo", "window-2", 1u64, "Solo Two", "solo.test"))
+    mbi_connect_with_tabs(mut state, "solo", "Solo Chromium", "chromium", move tabs)
+    state
+}
+
+priv fn mbi_press(mut state: AppState, code: u32) -> tui.Action {
+    handle_key(mut state, terminal.Event.Key { code, mods: 0u8, kind: terminal.KEY_PRESS })
+}
+
+priv fn mbi_type(mut state: AppState, text: str) {
+    let bytes: [u8] = text
+    for b in bytes {
+        let _ = mbi_press(mut state, b.to_u32())
+    }
+}
+
+test "multi browser identity labels cache window qualification and lifecycle refresh" {
+    let state = AppState.new()
+    let a_tabs: Vec<Tab> = Vec.with_capacity<Tab>(2u64)
+    a_tabs.push(mbi_tab("shared", "chr-a", "window-1", 0u64, "Alpha Shared", "shared.test"))
+    a_tabs.push(mbi_tab("a-2", "chr-a", "window-2", 1u64, "Alpha Two", "alpha.test"))
+    mbi_connect_with_tabs(mut state, "chr-a", "Chromium Profile A", "chromium", move a_tabs)
+    let b_tabs: Vec<Tab> = Vec.with_capacity<Tab>(2u64)
+    b_tabs.push(mbi_tab("shared", "chr-b", "window-1", 0u64, "Bravo Shared", "shared.test"))
+    b_tabs.push(mbi_tab("b-2", "chr-b", "window-2", 1u64, "Bravo Two", "bravo.test"))
+    mbi_connect_with_tabs(mut state, "chr-b", "Chromium Profile B", "chromium", move b_tabs)
+    let c_tabs: Vec<Tab> = Vec.with_capacity<Tab>(2u64)
+    c_tabs.push(mbi_tab("shared", "ffx-c", "window-1", 0u64, "Charlie Shared", "shared.test"))
+    c_tabs.push(mbi_tab("c-2", "ffx-c", "window-2", 1u64, "Charlie Two", "charlie.test"))
+    mbi_connect_with_tabs(mut state, "ffx-c", "Firefox Long \u{1b}[2J Profile", "firefox", move c_tabs)
+
+    assert state.browsers.len() == 3u64
+    assert state.tabs.len() == 6u64
+    assert state.browsers[0u64].badge_code == "chr1"
+    assert state.browsers[1u64].badge_code == "chr2"
+    assert state.browsers[2u64].badge_code == "ffx3"
+    assert state.browsers[0u64].badge_tag == "[chr1]"
+    assert state.browsers[2u64].badge_tag == "[ffx3]"
+    assert state.browsers[0u64].identity_label == "[chr1] Chromium Profile A"
+    assert state.browsers[1u64].identity_label == "[chr2] Chromium Profile B"
+    assert !state.browsers[2u64].safe_name.contains("\u{1b}")
+    assert state.browsers[2u64].identity_label.starts_with("[ffx3] ")
+    assert state.browsers[2u64].identity_label.contains("Firefox Long")
+    assert state.browsers[0u64].tab_count == 2u64
+    assert state.browsers[1u64].tab_count == 2u64
+    assert state.browsers[2u64].tab_count == 2u64
+
+    // Same raw tab IDs remain distinct, and row display labels are cached.
+    assert state.ambiguous_tab_ids.contains("shared")
+    assert tab_selection_ref(state, 0u64) == "chr-a|shared"
+    assert tab_selection_ref(state, 2u64) == "chr-b|shared"
+    assert tab_selection_ref(state, 4u64) == "ffx-c|shared"
+    assert state.rows[0u64].display_title == "[chr1] Alpha Shared"
+    assert state.rows[2u64].display_title == "[chr2] Bravo Shared"
+    assert state.rows[4u64].display_title == "[ffx3] Charlie Shared"
+    assert row_display_title(state, state.rows[2u64]) == "[chr2] Bravo Shared"
+
+    // Same raw window IDs are browser-qualified in cached window headers.
+    assert state.window_sections.len() == 6u64
+    assert state.window_sections[0u64].label == "WINDOW chr1:1"
+    assert state.window_sections[1u64].label == "WINDOW chr1:2"
+    assert state.window_sections[2u64].label == "WINDOW chr2:1"
+    assert state.window_sections[3u64].label == "WINDOW chr2:2"
+    assert state.window_sections[4u64].label == "WINDOW ffx3:1"
+    assert state.window_sections[5u64].label == "WINDOW ffx3:2"
+
+    // No per-frame cache refresh is required to render the cached identity.
+    let before = state.browsers[1u64].identity_label.clone()
+    let app = tui.TestApp.new<Msg>(100u16, 24u16)
+    let _ = app.draw { mut v => draw(mut v, state) }
+    assert app.contains("[chr1]")
+    assert app.contains("[chr2]")
+    assert app.contains("[ffx3]")
+    assert app.contains("WINDOW chr1:1")
+    assert app.contains("WINDOW chr2:1")
+    assert state.browsers[1u64].identity_label == before
+    assert tui.lint_layout(app.rt.view.decl, app.rt.laid).len() == 0u64
+
+    // Disconnect, retire and reconnect rebuild all cached badges/identities.
+    assert apply_envelope_from(mut state, "chr-a", Envelope {
+        version: PROTOCOL_VERSION
+        payload: .Disconnected { reason: .TransportClosed, detail: .None }
+    })
+    assert !state.browsers[0u64].connected
+    assert state.browser_list_full.contains("○")
+    assert retire_browser_instance(mut state, "chr-a")
+    assert state.browsers.len() == 2u64
+    assert state.browsers[0u64].id == "chr-b"
+    assert state.browsers[0u64].badge_code == "chr1"
+    assert state.browsers[0u64].badge_tag == "[chr1]"
+    assert state.browsers[1u64].id == "ffx-c"
+    assert state.browsers[1u64].badge_code == "ffx2"
+    assert state.browsers[1u64].badge_tag == "[ffx2]"
+    assert state.rows.len() == 4u64
+    assert row_display_title(state, state.rows[0u64]) == "[chr1] Bravo Shared"
+    assert row_display_title(state, state.rows[2u64]).starts_with("[ffx2] ")
+    assert state.window_sections[0u64].label == "WINDOW chr1:1"
+    assert state.window_sections[2u64].label == "WINDOW ffx2:1"
+
+    let reconnected: Vec<Tab> = Vec.with_capacity<Tab>(1u64)
+    reconnected.push(mbi_tab("shared", "chr-a", "window-1", 0u64, "Alpha Reconnected", "shared.test"))
+    mbi_connect_with_tabs(mut state, "chr-a", "Chromium Profile A", "chromium", move reconnected)
+    assert state.browsers.len() == 3u64
+    assert state.browsers[2u64].id == "chr-a"
+    assert state.browsers[2u64].badge_code == "chr3"
+    assert state.browsers[2u64].identity_label == "[chr3] Chromium Profile A"
+    assert state.window_sections[4u64].label == "WINDOW chr3:1"
+    assert row_display_title(state, state.rows[4u64]) == "[chr3] Alpha Reconnected"
+    assert state.tabs.len() == 5u64
+}
+
+test "single browser labels stay legacy and filter indicator is absent" {
+    let state = mbi_single_state()
+    assert state.browsers.len() == 1u64
+    assert state.window_sections[0u64].label == "WINDOW 1"
+    assert state.window_sections[1u64].label == "WINDOW 2"
+    assert state.rows[0u64].display_title == ""
+    assert row_display_title(state, state.rows[0u64]) == "Solo One"
+    assert state.browser_filter_full == ""
+    assert state.browser_filter_compact == ""
+    assert state.browser_filter_tiny == ""
+    assert state.browser_list_full == ""
+    assert state.browser_list_compact == ""
+    assert state.browser_list_badges == ""
+    assert state.browser_count_label == ""
+    let targets = build_move_targets_for(state, "solo", "window-1")
+    assert targets.len() == 2u64
+    assert targets[0u64].label == "WINDOW 2"
+    assert targets[1u64].label == "＋ New Window"
+    let _ = select_row(mut state, 0u64)
+    assert open_move_overlay(mut state)
+    assert state.move_source_context == "FROM WINDOW 1"
+    let app = tui.TestApp.new<Msg>(100u16, 24u16)
+    let _ = app.draw { mut v => draw(mut v, state) }
+    assert app.contains("FROM WINDOW 1")
+    assert app.contains("WINDOW 2")
+    assert !app.contains("BROWSER all")
+    assert !app.contains("B:all")
+    assert !app.contains("WINDOW chr")
+    assert tui.lint_layout(app.rt.view.decl, app.rt.laid).len() == 0u64
+}
+
+test "multi browser filter indicator hidden counts and width tiers persist" {
+    let state = mbi_three_state()
+    assert state.browsers.len() == 3u64
+    assert state.tabs.len() == 4u64
+    assert browser_filter_hidden_tab_count(state) == 0u64
+    assert state.browser_filter_full == "BROWSER all"
+    assert state.browser_filter_compact == "B:all"
+    assert state.browser_filter_tiny == "B:all"
+    assert state.browser_list_full.contains("Chromium Profile A [chr1] ●")
+    assert !state.browser_list_full.contains("(filter)")
+
+    // Cycle all -> A -> B -> C -> all through the existing key binding.
+    assert mbi_press(mut state, 'b') == .Redraw
+    assert state.browser_filter_id == "chr-a"
+    assert state.status_message == "Browser filter: Chromium Profile A"
+    assert state.visible.len() == 2u64
+    assert browser_filter_hidden_tab_count(state) == 2u64
+    assert state.browser_filter_full == "BROWSER Chromium Profile A (on) · 2 hidden"
+    assert state.browser_filter_compact == "B:chr1 2 hidden"
+    assert state.browser_filter_tiny == "B:chr1+2"
+    assert state.browser_list_full.contains("Chromium Profile A [chr1] ● (filter)")
+    assert state.browser_list_compact == "BROWSERS [chr1]● (filter) · [chr2]● · [ffx3]●"
+    assert state.browser_list_badges == "▸chr1● chr2● ffx3●"
+
+    let widths: Vec<(u16, u16)> = Vec.with_capacity<(u16, u16)>(10u64)
+    widths.push((150u16, 30u16))
+    widths.push((140u16, 30u16))
+    widths.push((110u16, 24u16))
+    widths.push((100u16, 24u16))
+    widths.push((80u16, 24u16))
+    widths.push((60u16, 20u16))
+    widths.push((44u16, 12u16))
+    widths.push((20u16, 24u16))
+    widths.push((20u16, 5u16))
+    widths.push((80u16, 7u16))
+    widths.push((60u16, 12u16))
+    for size in widths {
+        let app = tui.TestApp.new<Msg>(size.0, size.1)
+        let _ = app.draw { mut v => draw(mut v, state) }
+        assert tui.lint_layout(app.rt.view.decl, app.rt.laid).len() == 0u64
+        assert !app.row(0u64).contains("…")
+        assert !app.text().contains("\u{1b}")
+        if size.0 >= 80u16 && !(size.0 == 80u16 && size.1 < 11u16) {
+            assert app.contains("BROWSER Chromium Profile A (on) · 2 hidden")
+        } else if size.0 >= 40u16 {
+            assert app.contains("B:chr1 2 hidden")
+        } else {
+            assert app.contains("B:chr1+2")
+        }
+        if size.0 == 80u16 && size.1 == 7u16 {
+            assert app.contains("B:chr1 2 hidden")
+            assert app.contains("LINK 3/3 connected")
+        }
+    }
+
+    // With no filter active the all-state indicator is still persistent.
+    assert cycle_browser_filter(mut state)
+    assert state.browser_filter_id == "chr-b"
+    assert browser_filter_hidden_tab_count(state) == 3u64
+    assert state.browser_filter_compact == "B:chr2 3 hidden"
+    assert cycle_browser_filter(mut state)
+    assert state.browser_filter_id == "ffx-c"
+    assert state.browser_filter_full == "BROWSER Firefox Profile C (on) · 3 hidden"
+    assert cycle_browser_filter(mut state)
+    assert state.browser_filter_id == ""
+    assert browser_filter_hidden_tab_count(state) == 0u64
+    assert state.browser_filter_full == "BROWSER all"
+    let all100 = tui.TestApp.new<Msg>(100u16, 24u16)
+    let _ = all100.draw { mut v => draw(mut v, state) }
+    assert all100.contains("BROWSER all")
+    let all20 = tui.TestApp.new<Msg>(20u16, 5u16)
+    let _ = all20.draw { mut v => draw(mut v, state) }
+    assert all20.contains("B:all")
+    assert tui.lint_layout(all20.rt.view.decl, all20.rt.laid).len() == 0u64
+
+    // Offline/reconnect updates cached filter and roster status markers.
+    assert cycle_browser_filter(mut state)
+    assert cycle_browser_filter(mut state)
+    assert cycle_browser_filter(mut state)
+    assert state.browser_filter_id == "ffx-c"
+    assert apply_envelope_from(mut state, "ffx-c", Envelope {
+        version: PROTOCOL_VERSION
+        payload: .Disconnected { reason: .TransportClosed, detail: .None }
+    })
+    assert browser_filter_hidden_tab_count(state) == 3u64
+    assert state.browser_filter_full == "BROWSER Firefox Profile C (off) · 3 hidden"
+    assert state.browser_filter_compact == "B:ffx3 off 3 hidden"
+    assert state.browser_filter_tiny == "B:ffx3!+3"
+    assert state.browser_list_full.contains("○ (filter)")
+    assert state.browser_list_compact.contains("[ffx3]○ (filter)")
+    assert state.browser_list_badges.contains("▸ffx3○")
+    let off44 = tui.TestApp.new<Msg>(44u16, 12u16)
+    let _ = off44.draw { mut v => draw(mut v, state) }
+    assert off44.contains("B:ffx3 off 3 hidden")
+    assert tui.lint_layout(off44.rt.view.decl, off44.rt.laid).len() == 0u64
+    let reconnect_c: Vec<Tab> = Vec.with_capacity<Tab>(1u64)
+    reconnect_c.push(mbi_tab("c-1", "ffx-c", "window-1", 0u64, "Charlie One", "charlie.test"))
+    mbi_connect_with_tabs(mut state, "ffx-c", "Firefox Profile C", "firefox", move reconnect_c)
+    assert state.browser_filter_full == "BROWSER Firefox Profile C (on) · 3 hidden"
+    assert state.browser_list_full.contains("● (filter)")
+}
+
+test "multi browser roster variants avoid clipping with long names and markers" {
+    let state = AppState.new()
+    let a_tabs: Vec<Tab> = Vec.with_capacity<Tab>(1u64)
+    a_tabs.push(mbi_tab("a-1", "chr-a", "window-1", 0u64, "Alpha", "a.test"))
+    mbi_connect_with_tabs(mut state, "chr-a", "Chromium Profile With A Very Long Display Name Alpha", "chromium", move a_tabs)
+    let b_tabs: Vec<Tab> = Vec.with_capacity<Tab>(1u64)
+    b_tabs.push(mbi_tab("b-1", "ffx-b", "window-1", 0u64, "Bravo", "b.test"))
+    mbi_connect_with_tabs(mut state, "ffx-b", "Firefox Profile With Another Very Long Display Name Beta", "firefox", move b_tabs)
+    assert cycle_browser_filter(mut state)
+    assert state.browser_filter_id == "chr-a"
+    assert state.browser_filter_full == "BROWSER Chromium Profile With A Very Long Display Name Alpha (on) · 1 hidden"
+    assert state.browser_filter_compact == "B:chr1 1 hidden"
+    assert state.browser_filter_tiny == "B:chr1+1"
+    assert state.browser_list_full.contains("Chromium Profile With A Very Long Display Name Alpha")
+    assert state.browser_list_full.contains("[chr1] ● (filter)")
+    assert state.browser_list_compact == "BROWSERS [chr1]● (filter) · [ffx2]●"
+    assert state.browser_list_badges == "▸chr1● ffx2●"
+
+    let s150 = tui.TestApp.new<Msg>(150u16, 30u16)
+    let _ = s150.draw { mut v => draw(mut v, state) }
+    assert s150.contains(state.browser_list_compact)
+    assert s150.contains("Search tabs")
+    assert !s150.row(0u64).contains("…")
+    assert !s150.row(1u64).contains("…")
+    assert !s150.row(2u64).contains("…")
+    assert tui.lint_layout(s150.rt.view.decl, s150.rt.laid).len() == 0u64
+
+    let s100 = tui.TestApp.new<Msg>(100u16, 24u16)
+    let _ = s100.draw { mut v => draw(mut v, state) }
+    assert s100.contains(state.browser_list_compact)
+    assert s100.contains("Search tabs")
+    assert !s100.row(0u64).contains("…")
+    assert !s100.row(1u64).contains("…")
+    assert !s100.row(2u64).contains("…")
+    assert tui.lint_layout(s100.rt.view.decl, s100.rt.laid).len() == 0u64
+
+    for width in [80u16, 60u16, 44u16] {
+        let rows = if width == 44u16 { 12u16 } else { 24u16 }
+        let app = tui.TestApp.new<Msg>(width, rows)
+        let _ = app.draw { mut v => draw(mut v, state) }
+        assert app.contains(state.browser_list_compact)
+        assert !app.contains(state.browser_list_full)
+        assert !app.row(0u64).contains("…")
+        assert !app.row(1u64).contains("…")
+        assert !app.row(2u64).contains("…")
+        assert app.contains("B:chr1 1 hidden")
+        assert tui.lint_layout(app.rt.view.decl, app.rt.laid).len() == 0u64
+    }
+
+    let s20 = tui.TestApp.new<Msg>(20u16, 5u16)
+    let _ = s20.draw { mut v => draw(mut v, state) }
+    assert s20.contains(state.browser_list_badges)
+    assert !s20.row(0u64).contains("…")
+    assert !s20.row(1u64).contains("…")
+    assert s20.contains("B:chr1+1")
+    assert tui.lint_layout(s20.rt.view.decl, s20.rt.laid).len() == 0u64
+
+    // Three long browsers cannot fit tiny badge roster in 20 columns: omit the
+    // roster instead of clipping it; header filter indicator remains visible.
+    let three = mbi_three_state()
+    let c_tabs: Vec<Tab> = Vec.with_capacity<Tab>(1u64)
+    c_tabs.push(mbi_tab("d-1", "chr-d", "window-1", 0u64, "Delta", "delta.test"))
+    mbi_connect_with_tabs(mut three, "chr-d", "Chromium Profile D With Long Name", "chromium", move c_tabs)
+    assert three.browsers.len() == 4u64
+    let tiny_three = tui.TestApp.new<Msg>(20u16, 5u16)
+    let _ = tiny_three.draw { mut v => draw(mut v, three) }
+    assert !tiny_three.contains("BROWSERS")
+    assert tiny_three.contains("B:all")
+    assert tui.lint_layout(tiny_three.rt.view.decl, tiny_three.rt.laid).len() == 0u64
+}
+
+priv fn mbi_native_multi_state() -> AppState {
+    let state = AppState.new()
+    let a_tabs: Vec<Tab> = Vec.with_capacity<Tab>(2u64)
+    let a1 = mbi_tab("shared", "chr-a", "window-1", 0u64, "Alpha Shared", "shared.test")
+    a1.group_id = .Some("g1")
+    a_tabs.push(a1)
+    a_tabs.push(mbi_tab("a-2", "chr-a", "window-2", 1u64, "Alpha Two", "alpha.test"))
+    mbi_connect_with_tabs(mut state, "chr-a", "Chromium Profile A", "chromium", move a_tabs)
+    let b_tabs: Vec<Tab> = Vec.with_capacity<Tab>(2u64)
+    let b1 = mbi_tab("shared", "ffx-b", "window-1", 0u64, "Bravo Shared", "shared.test")
+    b1.group_id = .Some("g1")
+    b_tabs.push(b1)
+    b_tabs.push(mbi_tab("b-2", "ffx-b", "window-2", 1u64, "Bravo Two", "bravo.test"))
+    mbi_connect_with_tabs(mut state, "ffx-b", "Firefox Profile B", "firefox", move b_tabs)
+    state.native_groups.push(NativeTabGroup {
+        id: "g1"
+        browser_id: "chr-a"
+        window_id: "window-1"
+        title: .Some("Work")
+        color: .Some(.Blue)
+        collapsed: .Some(false)
+    })
+    state.native_groups.push(NativeTabGroup {
+        id: "g1"
+        browser_id: "ffx-b"
+        window_id: "window-1"
+        title: .Some("Work")
+        color: .Some(.Blue)
+        collapsed: .Some(false)
+    })
+    rebuild_native_group_indices(mut state)
+    refresh_rows(mut state)
+    rebuild_visible(mut state)
+    state
+}
+
+test "multi browser window qualification in tree native hierarchy and move picker" {
+    let state = mbi_native_multi_state()
+    // Window headers are qualified even for identical raw window IDs.
+    assert state.window_sections[0u64].label == "WINDOW chr1:1"
+    assert state.window_sections[1u64].label == "WINDOW chr1:2"
+    assert state.window_sections[2u64].label == "WINDOW ffx2:1"
+    assert state.window_sections[3u64].label == "WINDOW ffx2:2"
+    assert state.rows[0u64].display_title == "[chr1] Alpha Shared"
+    assert state.rows[2u64].display_title == "[ffx2] Bravo Shared"
+
+    // Domain Tree groups and leaves carry cached browser identity.
+    assert set_view_mode(mut state, .DomainTree)
+    let tree = tui.TestApp.new<Msg>(100u16, 24u16)
+    let _ = tree.draw { mut v => draw(mut v, state) }
+    assert tree.contains("[chr1] shared.test")
+    assert tree.contains("[ffx2] shared.test")
+    assert tree.contains("[chr1] Alpha Shared")
+    assert tree.contains("[ffx2] Bravo Shared")
+    assert tui.lint_layout(tree.rt.view.decl, tree.rt.laid).len() == 0u64
+
+    // Native Groups browser/window/group/tab hierarchy is qualified and cached.
+    assert set_view_mode(mut state, .NativeGroups)
+    assert state.native_groups_view.browsers.len() == 2u64
+    assert state.native_groups_view.browsers[0u64].label == "[chr1] Chromium Profile A"
+    assert state.native_groups_view.browsers[1u64].label == "[ffx2] Firefox Profile B"
+    assert state.native_groups_view.windows[0u64].label == "WINDOW chr1:1"
+    assert state.native_groups_view.windows[1u64].label == "WINDOW chr1:2"
+    assert state.native_groups_view.windows[2u64].label == "WINDOW ffx2:1"
+    assert state.native_groups_view.groups[0u64].label == "Work"
+    assert state.native_groups_view.groups[0u64].display_label == "[chr1] Work"
+    assert state.native_groups_view.groups[1u64].display_label == "[ffx2] Work"
+    let native = tui.TestApp.new<Msg>(100u16, 24u16)
+    let _ = native.draw { mut v => draw(mut v, state) }
+    assert native.contains("WINDOW chr1:1")
+    assert native.contains("WINDOW ffx2:1")
+    assert native.contains("[chr1] Work")
+    assert native.contains("[ffx2] Work")
+    assert native.contains("n/b sort/filter")
+    assert tui.lint_layout(native.rt.view.decl, native.rt.laid).len() == 0u64
+
+    // Move picker source and destinations are qualified for each browser and
+    // never mix targets across instances with colliding raw window IDs.
+    assert set_view_mode(mut state, .Flat)
+    let target_a = build_move_targets_for(state, "chr-a", "window-1")
+    assert target_a.len() == 2u64
+    assert target_a[0u64].label == "WINDOW chr1:2"
+    assert target_a[1u64].label == "＋ New Window"
+    let target_b = build_move_targets_for(state, "ffx-b", "window-1")
+    assert target_b.len() == 2u64
+    assert target_b[0u64].label == "WINDOW ffx2:2"
+    assert target_b[0u64].window_id == "window-2"
+
+    let b_index = find_tab_index_scoped(state, "ffx-b", "shared") ?? 99u64
+    assert select_row(mut state, b_index)
+    assert open_move_overlay(mut state)
+    assert state.move_source_browser == "ffx-b"
+    assert state.move_source_context == "FROM WINDOW ffx2:1"
+    assert state.move_targets[0u64].label == "WINDOW ffx2:2"
+    let move_app = tui.TestApp.new<Msg>(80u16, 20u16)
+    let _ = move_app.draw { mut v => draw(mut v, state) }
+    assert move_app.contains("FROM WINDOW ffx2:1")
+    assert move_app.contains("WINDOW ffx2:2")
+    assert !move_app.contains("WINDOW chr1:2")
+    assert tui.lint_layout(move_app.rt.view.decl, move_app.rt.laid).len() == 0u64
+    close_move_overlay(mut state)
+
+    // Same-window move skip status is browser-qualified.
+    let a_index = find_tab_index_scoped(state, "chr-a", "shared") ?? 99u64
+    let ids: Vec<str> = Vec.with_capacity<str>(1u64)
+    ids.push(tab_selection_ref(state, a_index))
+    assert dispatch_move_tabs_existing_for_browser(mut state, "chr-a", ids, "window-1")
+    assert state.status_message == "Move skipped: tab is already in WINDOW chr1:1"
+    assert state.outbound.len() == 0u64
+
+    // Switching back to a single browser removes qualification consistently.
+    assert apply_envelope_from(mut state, "ffx-b", Envelope {
+        version: PROTOCOL_VERSION
+        payload: .Disconnected { reason: .TransportClosed, detail: .None }
+    })
+    assert retire_browser_instance(mut state, "ffx-b")
+    assert state.browsers.len() == 1u64
+    assert state.window_sections[0u64].label == "WINDOW 1"
+    assert state.window_sections[1u64].label == "WINDOW 2"
+    assert row_display_title(state, state.rows[0u64]) == "Alpha Shared"
+    let single_targets = build_move_targets_for(state, "chr-a", "window-1")
+    assert single_targets[0u64].label == "WINDOW 2"
+    let after = tui.TestApp.new<Msg>(100u16, 24u16)
+    let _ = after.draw { mut v => draw(mut v, state) }
+    assert after.contains("WINDOW 1")
+    assert !after.contains("WINDOW chr")
+    assert tui.lint_layout(after.rt.view.decl, after.rt.laid).len() == 0u64
+}
+
+test "multi browser filter keeps marks selection visual views and footers intact" {
+    let state = mbi_two_state()
+    let b_index = find_tab_index_scoped(state, "ffx-b", "shared") ?? 99u64
+    assert select_row(mut state, b_index)
+    assert mbi_press(mut state, ' ') == .Redraw
+    assert state.marked == ["ffx-b|shared"]
+
+    // Filter changes keep stable selection/marks and surface both hidden
+    // selection and hidden other-browser counts at 80 columns.
+    assert mbi_press(mut state, 'b') == .Redraw
+    assert state.browser_filter_id == "chr-a"
+    assert state.selected_id == "chr-a|shared"
+    assert state.filter_return_id == "ffx-b|shared"
+    assert state.marked == ["ffx-b|shared"]
+    assert selection_hidden_count(state) == 1u64
+    assert browser_filter_hidden_tab_count(state) == 2u64
+    let app80 = tui.TestApp.new<Msg>(80u16, 24u16)
+    let _ = app80.draw { mut v => draw(mut v, state) }
+    assert app80.contains("BROWSER Chromium Profile A (on) · 2 hidden")
+    assert app80.contains("SEL 1 (1 hidden)")
+    assert app80.contains("b filter")
+    assert tui.lint_layout(app80.rt.view.decl, app80.rt.laid).len() == 0u64
+    assert mbi_press(mut state, 'b') == .Redraw
+    assert state.browser_filter_id == "ffx-b"
+    assert state.selected_id == "ffx-b|shared"
+    assert browser_filter_hidden_tab_count(state) == 2u64
+    assert mbi_press(mut state, 'b') == .Redraw
+    assert state.browser_filter_id == ""
+    assert state.selected_id == "ffx-b|shared"
+    assert state.marked == ["ffx-b|shared"]
+    assert browser_filter_hidden_tab_count(state) == 0u64
+
+    // Filtered footer and visual footer advertise b while keeping indicators.
+    assert mbi_press(mut state, '/') == .Redraw
+    mbi_type(mut state, "Alpha")
+    assert state.query == "Alpha"
+    state.searching = false
+    rebuild_visible(mut state)
+    let filtered = tui.TestApp.new<Msg>(100u16, 24u16)
+    let _ = filtered.draw { mut v => draw(mut v, state) }
+    assert filtered.contains("FILTER Alpha")
+    assert filtered.contains("b filter")
+    assert tui.lint_layout(filtered.rt.view.decl, filtered.rt.laid).len() == 0u64
+    let _ = mbi_press(mut state, terminal.KEY_ESCAPE)
+    assert state.query == ""
+    assert mbi_press(mut state, 'b') == .Redraw
+    assert state.browser_filter_id == "chr-a"
+    let a_index = find_tab_index_scoped(state, "chr-a", "shared") ?? 99u64
+    let _ = select_row(mut state, a_index)
+    assert state.selected == a_index
+    assert mbi_press(mut state, 'v') == .Redraw
+    assert state.visual_active
+    let visual = tui.TestApp.new<Msg>(100u16, 24u16)
+    let _ = visual.draw { mut v => draw(mut v, state) }
+    assert visual.contains("VISUAL")
+    assert visual.contains("b filter")
+    assert visual.contains("BROWSER Chromium Profile A (on) · 2 hidden")
+    assert tui.lint_layout(visual.rt.view.decl, visual.rt.laid).len() == 0u64
+    let _ = mbi_press(mut state, terminal.KEY_ESCAPE)
+    assert !state.visual_active
+
+    // Domain Tree and Native Groups keep the filter indicator and b footer.
+    assert set_view_mode(mut state, .DomainTree)
+    let tree = tui.TestApp.new<Msg>(100u16, 24u16)
+    let _ = tree.draw { mut v => draw(mut v, state) }
+    assert tree.contains("BROWSER Chromium Profile A (on) · 2 hidden")
+    assert tree.contains("b filter")
+    assert tree.contains("[chr1]")
+    assert !tree.contains("[ffx2] shared.test")
+    assert !tree.contains("Bravo Shared")
+    assert tui.lint_layout(tree.rt.view.decl, tree.rt.laid).len() == 0u64
+    let tree44 = tui.TestApp.new<Msg>(44u16, 12u16)
+    let _ = tree44.draw { mut v => draw(mut v, state) }
+    assert tree44.contains("B:chr1 2 hidden")
+    assert tui.lint_layout(tree44.rt.view.decl, tree44.rt.laid).len() == 0u64
+
+    assert set_view_mode(mut state, .NativeGroups)
+    let native = tui.TestApp.new<Msg>(100u16, 24u16)
+    let _ = native.draw { mut v => draw(mut v, state) }
+    assert native.contains("BROWSER Chromium Profile A (on) · 2 hidden")
+    assert native.contains("WIN")
+    assert native.contains("WINDOW chr1:1")
+    assert native.contains("n/b sort/filter")
+    assert tui.lint_layout(native.rt.view.decl, native.rt.laid).len() == 0u64
+
+    // Resource view retains the filter indicator and b footer at narrow widths.
+    assert set_view_mode(mut state, .Flat)
+    assert set_resource_view(mut state, true)
+    let res = tui.TestApp.new<Msg>(80u16, 24u16)
+    let _ = res.draw { mut v => draw(mut v, state) }
+    assert res.contains("BROWSER Chromium Profile A (on) · 2 hidden")
+    assert res.contains("b filter")
+    assert tui.lint_layout(res.rt.view.decl, res.rt.laid).len() == 0u64
+    let res44 = tui.TestApp.new<Msg>(44u16, 12u16)
+    let _ = res44.draw { mut v => draw(mut v, state) }
+    assert res44.contains("B:chr1 2 hidden")
+    assert res44.contains("b filter")
+    assert !res44.row(0u64).contains("…")
+    assert !res44.row(1u64).contains("…")
+    assert tui.lint_layout(res44.rt.view.decl, res44.rt.laid).len() == 0u64
+    let _ = set_resource_view(mut state, false)
+
+    // Move overlay over a filtered list keeps both qualification and the
+    // persistent filter indicator visible in the background. Clear the earlier
+    // independent mark so the picker resolves the visible filtered selection.
+    assert mbi_press(mut state, terminal.KEY_ESCAPE) == .Redraw
+    assert state.marked.len() == 0u64
+    assert mbi_press(mut state, 'm') == .Redraw
+    assert state.move_open
+    let move_app = tui.TestApp.new<Msg>(100u16, 24u16)
+    let _ = move_app.draw { mut v => draw(mut v, state) }
+    assert move_app.contains("FROM WINDOW chr1:1")
+    assert move_app.contains("WINDOW chr1:2")
+    assert move_app.contains("BROWSER Chromium Profile A (on) · 2 hidden")
+    assert tui.lint_layout(move_app.rt.view.decl, move_app.rt.laid).len() == 0u64
+}

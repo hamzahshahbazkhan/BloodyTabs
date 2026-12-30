@@ -74,6 +74,7 @@ pub struct NativeGroupView {
     pub color: Option<TabGroupColor>
     pub native_collapsed: Option<bool>
     pub label: str
+    pub display_label: str
     pub color_text: str
     pub counts_text: str
     pub meta_text: str
@@ -352,6 +353,7 @@ pub fn native_groups_refresh_group_texts(mut state: AppState, group_index: u64) 
     if pending_text.len() > 0u64 {
         ng_push_sep(mut meta, pending_text)
     }
+    state.native_groups_view.groups[group_index].display_label = browser_prefixed_label(state, browser_id, label)
     state.native_groups_view.groups[group_index].label = label
     state.native_groups_view.groups[group_index].color_text = color_text
     state.native_groups_view.groups[group_index].counts_text = counts_text
@@ -623,16 +625,7 @@ pub fn rebuild_native_groups_view(mut state: AppState) {
             .Some(value) => value.tab_group_metadata
             .None => false
         }
-        let name = browser_display_name(state, id)
-        let label = if state.browsers.len() > 1u64 {
-            let text = "["
-            text.push(browser_badge_code(state, id))
-            text.push("] ")
-            text.push(name)
-            text
-        } else {
-            name
-        }
+        let label = browser_identity_label(state, id)
         browsers.push(NativeGroupsBrowser {
             browser_id: id.clone()
             key: native_group_browser_key(id)
@@ -713,8 +706,7 @@ pub fn rebuild_native_groups_view(mut state: AppState) {
         let browser_windows = windows_by_browser[bi]
         for window_id in browser_windows {
             let wi = windows.len()
-            let label = "WINDOW "
-            label.push(short_window_id(window_id))
+            let label = window_display_label(state, browser_id, window_id)
             windows.push(NativeGroupsWindow {
                 browser_id: browser_id.clone()
                 window_id: window_id.clone()
@@ -773,6 +765,7 @@ pub fn rebuild_native_groups_view(mut state: AppState) {
                     color: meta.color
                     native_collapsed: meta.collapsed
                     label: ""
+                    display_label: ""
                     color_text: ""
                     counts_text: ""
                     meta_text: ""
@@ -830,6 +823,7 @@ pub fn rebuild_native_groups_view(mut state: AppState) {
                         color: .None
                         native_collapsed: .None
                         label: ""
+                        display_label: ""
                         color_text: ""
                         counts_text: ""
                         meta_text: ""

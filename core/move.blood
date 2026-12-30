@@ -769,8 +769,7 @@ pub fn dispatch_move_tabs_existing_for_browser(
         match find_tab_index(state, eligible[0u64]) {
             .Some(tab_index) => {
                 if state.tabs[tab_index].window_id == window_id {
-                    let window_label = "WINDOW "
-                    window_label.push(short_window_id(window_id))
+                    let window_label = window_display_label(state, first_browser, window_id)
                     set_status(mut state, .Warning, "Move skipped: tab is already in ${window_label}")
                     return true
                 }
@@ -979,8 +978,7 @@ pub fn build_move_targets_for(state: AppState, browser_id: str, source_window: s
         }
         let count = if rank < state.window_tab_counts.len() { state.window_tab_counts[rank] } else { 0u64 }
         let pinned = if rank < state.window_pinned_counts.len() { state.window_pinned_counts[rank] } else { 0u64 }
-        let label = "WINDOW "
-        label.push(short_window_id(window_id))
+        let label = window_display_label(state, browser_id, window_id)
         let pinned_text = if pinned > 0u64 { format_target_pinned(pinned) } else { "" }
         targets.push(MoveTarget {
             window_id: window_id.clone()
@@ -1110,6 +1108,8 @@ pub fn open_move_overlay_for_ids(mut state: AppState, raw_ids: Vec<str>) -> bool
     state.move_open = true
     state.move_source_id = source_id
     state.move_source_title = source_title
+    state.move_source_context = "FROM "
+    state.move_source_context.push(window_display_label(state, source_browser, source_window))
     state.move_source_window = source_window
     state.move_source_browser = source_browser.clone()
     state.move_selected_ids = ids
@@ -1132,6 +1132,7 @@ pub fn close_move_overlay(mut state: AppState) {
     state.move_source_title = ""
     state.move_source_window = ""
     state.move_source_browser = ""
+    state.move_source_context = ""
     state.move_selected_ids.clear()
     state.move_targets.clear()
     state.move_selected = 0u64
@@ -1251,6 +1252,8 @@ pub fn refresh_move_targets(mut state: AppState) {
     state.move_source_browser = source_browser.clone()
     let source_window = state.tabs[source_index].window_id.clone()
     state.move_source_window = source_window.clone()
+    state.move_source_context = "FROM "
+    state.move_source_context.push(window_display_label(state, source_browser, source_window))
     let had_selection = state.move_selected < state.move_targets.len()
     let previous_selected = state.move_selected
     let selected_window = if had_selection { state.move_targets[previous_selected].window_id.clone() } else { "" }

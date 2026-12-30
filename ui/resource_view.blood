@@ -165,7 +165,7 @@ priv fn draw_resource_dashboard(mut v: tui.View<Msg>, state: AppState, body_rows
                     v.text("RES", foreground: th.accent.foreground, bold: true)
                 }
                 if width >= 40u16 && state.browsers.len() > 0u64 {
-                    v.text_untrusted(browser_display_name(state, current_browser_id(state)), foreground: th.accent.foreground, bold: true)
+                    v.text_untrusted(browser_safe_name(state, current_browser_id(state)), foreground: th.accent.foreground, bold: true)
                 } else if width >= 28u16 && state.browsers.len() > 0u64 {
                     v.text_untrusted(browser_badge_code(state, current_browser_id(state)), foreground: th.accent.foreground, bold: true)
                 }

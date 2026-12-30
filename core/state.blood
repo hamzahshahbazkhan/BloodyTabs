@@ -73,6 +73,7 @@ pub struct TabRow {
     pub group_membership: TabGroupMembership
     pub group_search_text: str
     pub title: str
+    pub display_title: str
     pub title_lower: str
     pub title_key: u64,
     pub title_rank: u64,
@@ -155,6 +156,13 @@ pub struct AppState {
     pub browsers: Vec<BrowserInstance>,
     pub disconnect_grace_ms: u64,
     pub browser_filter_id: str,
+    pub browser_filter_full: str,
+    pub browser_filter_compact: str,
+    pub browser_filter_tiny: str,
+    pub browser_list_full: str,
+    pub browser_list_compact: str,
+    pub browser_list_badges: str,
+    pub browser_count_label: str,
     pub browser_active_windows: Map<str, str>,
     pub startup_trace_flags: u64,
     pub connected: bool,
@@ -184,6 +192,7 @@ pub struct AppState {
     pub move_source_title: str,
     pub move_source_window: str,
     pub move_source_browser: str,
+    pub move_source_context: str,
     pub move_targets: Vec<MoveTarget>,
     pub move_selected: u64,
     pub confirm_open: bool,
@@ -253,6 +262,13 @@ pub fn AppState.new() -> AppState {
         browsers: Vec.with_capacity<BrowserInstance>(4u64)
         disconnect_grace_ms: BROWSER_DISCONNECT_GRACE_MS
         browser_filter_id: ""
+        browser_filter_full: ""
+        browser_filter_compact: ""
+        browser_filter_tiny: ""
+        browser_list_full: ""
+        browser_list_compact: ""
+        browser_list_badges: ""
+        browser_count_label: ""
         browser_active_windows: Map.new<str, str>()
         startup_trace_flags: 0u64
         connected: false
@@ -282,6 +298,7 @@ pub fn AppState.new() -> AppState {
         move_source_title: ""
         move_source_window: ""
         move_source_browser: ""
+        move_source_context: ""
         move_targets: Vec.with_capacity<MoveTarget>(4u64)
         move_selected: 0u64
         move_selected_ids: Vec.with_capacity<str>(4u64)
@@ -480,6 +497,7 @@ priv fn build_row(
         group_membership: .Unknown
         group_search_text: ""
         title
+        display_title: ""
         title_lower
         title_key
         title_rank: 0u64
@@ -590,6 +608,10 @@ pub fn refresh_rows(mut state: AppState) {
     }
     state.active_tab_window_id = ""
     state.browser_active_windows.clear()
+    for browser in mut state.browsers {
+        browser.tab_count = 0u64
+    }
+    refresh_browser_identity(mut state)
     let browser_rank_map: Map<str, u64> = Map.new<str, u64>()
     let browser_text_map: Map<str, str> = Map.new<str, str>()
     for i in 0..state.browsers.len() {
@@ -646,6 +668,9 @@ pub fn refresh_rows(mut state: AppState) {
             .Some(value) => value,
             .None => next_browser_rank
         }
+        if browser_rank < state.browsers.len() && state.browsers[browser_rank].id == tab.browser_id {
+            state.browsers[browser_rank].tab_count += 1u64
+        }
         let browser_text_lower = if state.browsers.len() <= 1u64 {
             copy_lower(legacy_browser_text)
         } else {
@@ -667,6 +692,9 @@ pub fn refresh_rows(mut state: AppState) {
         let group_fields = tab_row_group_fields(state, tab)
         row.group_membership = group_fields.0
         row.group_search_text = group_fields.1
+        if multi_browser {
+            row.display_title = browser_prefixed_label(state, tab.browser_id, row.title)
+        }
         state.rows.push(row)
     }
     let count = state.window_order.len()
@@ -678,7 +706,16 @@ pub fn refresh_rows(mut state: AppState) {
         label.push(" windows")
         state.windows_label = label
     }
+    refresh_browser_filter_and_roster(mut state)
     normalize_selection_refs_for_ambiguity(mut state)
+}
+
+pub fn row_display_title(state: AppState, row: TabRow) -> str {
+    if state.browsers.len() > 1u64 && row.display_title.len() > 0u64 {
+        row.display_title.clone()
+    } else {
+        row.title.clone()
+    }
 }
 
 priv fn normalize_ambiguity_ref(state: AppState, value: str) -> str {
@@ -817,6 +854,9 @@ pub fn refresh_row_only(mut state: AppState, index: u64) {
     let group_fields = tab_row_group_fields(state, tab)
     row.group_membership = group_fields.0
     row.group_search_text = group_fields.1
+    if state.browsers.len() > 1u64 {
+        row.display_title = browser_prefixed_label(state, tab.browser_id, row.title)
+    }
     row.visible = was_visible
     state.rows[index] = row
 }
@@ -832,7 +872,18 @@ pub fn refresh_row_fields(mut state: AppState, index: u64, old_tab: Tab) {
         refresh_row_only(mut state, index)
         return
     }
+    let display_browser_changed = old_tab.browser_id != new_tab.browser_id || old_tab.title != new_tab.title
     if old_tab.browser_id != new_tab.browser_id {
+        match browser_find_index(state, old_tab.browser_id) {
+            .Some(old_bi) => if state.browsers[old_bi].tab_count > 0u64 {
+                state.browsers[old_bi].tab_count -= 1u64
+            }
+            .None => ()
+        }
+        match browser_find_index(state, new_tab.browser_id) {
+            .Some(new_bi) => state.browsers[new_bi].tab_count += 1u64
+            .None => ()
+        }
         state.rows[index].browser_id = new_tab.browser_id.clone()
         state.rows[index].browser_rank = match browser_find_index(state, new_tab.browser_id) {
             .Some(value) => value,
@@ -851,6 +902,16 @@ pub fn refresh_row_fields(mut state: AppState, index: u64, old_tab: Tab) {
         state.rows[index].title_lower = title_lower
         state.rows[index].title_key = title_key
         state.title_ranks_valid = false
+    }
+    if display_browser_changed {
+        if state.browsers.len() > 1u64 {
+            state.rows[index].display_title = browser_prefixed_label(state, state.rows[index].browser_id.clone(), state.rows[index].title.clone())
+        } else {
+            state.rows[index].display_title = ""
+        }
+        if old_tab.browser_id != new_tab.browser_id {
+            refresh_browser_presentation(mut state)
+        }
     }
     if old_tab.domain != new_tab.domain {
         let domain = match new_tab.domain {
@@ -1368,6 +1429,16 @@ pub fn window_scope_key(state: AppState, browser_id: str, window_id: str) -> str
     key
 }
 
+pub fn window_display_label(state: AppState, browser_id: str, window_id: str) -> str {
+    let label = "WINDOW "
+    if state.browsers.len() > 1u64 && browser_id.len() > 0u64 {
+        label.push(browser_badge_code(state, browser_id))
+        label.push(":")
+    }
+    label.push(short_window_id(window_id))
+    label
+}
+
 pub fn display_window_id(scoped_key: str) -> str {
     let bytes: [u8] = scoped_key
     for i in 0..bytes.len() {
@@ -1522,8 +1593,7 @@ pub fn rebuild_window_view(mut state: AppState) {
         if rank < seen_window.len() && !continued {
             seen_window[rank] = true
         }
-        let label = "WINDOW "
-        label.push(short_window_id(window_id))
+        let label = window_display_label(state, browser_id, window_id)
         let count_text = format_window_count_text(visible_count, total_count)
         let pinned_text = if pinned_count > 0u64 { format_pinned_text(pinned_count) } else { "" }
         let active = browser_active_window.len() > 0u64 && window_id == browser_active_window

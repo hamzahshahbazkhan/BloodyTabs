@@ -345,12 +345,13 @@ Original M18 proposal (kept for scope/reference):
 
 ## 6. M19 — TUI Usability and Visual Consistency
 
-**Status: PHASE 1 INVESTIGATION COMPLETE (documentation-only); PHASES 2–4
+**Status: PHASE 1 INVESTIGATION COMPLETE (documentation-only); PHASES 2–5
 IMPLEMENTED AND VERIFIED (BUG-082 SHORT-TERMINAL MODAL SAFETY; HELP/FOOTER/KEY
 CONSISTENCY AND SEARCH GUIDANCE/COPY; RESPONSIVE LAYOUT/FOOTER/STATUS AND
-SELECTION VISIBILITY); REMAINING IMPLEMENTATION PHASES (5–7) PROPOSED — NOT
-STARTED; M19 OVERALL INCOMPLETE; not release-blocking once M18 criteria pass.**
-Phases 1–4 are recorded in
+SELECTION VISIBILITY; MULTI-BROWSER IDENTITY/FILTER/ROSTER/WINDOW/NAVIGATION
+CLARITY); REMAINING IMPLEMENTATION PHASES (6–7) PROPOSED — NOT STARTED; M19
+OVERALL INCOMPLETE; not release-blocking once M18 criteria pass.**
+Phases 1–5 are recorded in
 [`docs/M19_TUI_USABILITY_INVESTIGATION.md`](docs/M19_TUI_USABILITY_INVESTIGATION.md).
 Phase 1 audited the actual Blood TUI architecture, all modes/overlays,
 keybinding consistency, visual/responsive behavior, discoverability,
@@ -383,12 +384,21 @@ minimum target; cached `●N`/`◉N` Tree/Native descendant mark counts (collaps
 and hidden), `SEL N (H hidden)` summary/header/filtered-empty cues, and
 browser-filter cursor-return memory with stable composite identity; 8 unit
 tests in `responsive_layout_selection_tests.blood` plus
-`tui_responsive_layout_selection_pty_smoke.py`. The remaining confirmed findings
-are intentionally untouched discoverability/visual gaps (persistent
-multi-browser filter/window identity and remaining `b` footer/help publicity;
-hierarchy connectors/group-header polish; accessibility/theme/mouse/legend
-gaps). PI-01..PI-11 remain separate open follow-ups unless individually
-resolved. They are not inflated into bug entries and are not marked complete.
+`tui_responsive_layout_selection_pty_smoke.py`. **Phase 5 fixed M19-F07/PI-09:**
+cached browser identity/filter/roster/row/window labels (no per-frame browser/
+window formatting), persistent full/compact/tiny filter/all indicator with
+hidden other-browser tab counts at every supported width (including Resource
+and short heights), `b filter` in Flat/filtered/Visual/Tree footers alongside
+existing Native `n/b` and Resource `b`, non-clipping full/compact/badge browser
+roster with shortened multi-browser idle hints, browser-qualified
+`WINDOW <badge>:<short>` headers/Native hierarchy/move targets/source/skip
+status (single-browser labels unchanged), plus 5 deterministic unit tests and
+the dedicated `tui_multi_browser_identity_pty_smoke.py` bridge PTY fixture.
+The remaining confirmed findings are intentionally untouched discoverability/
+visual gaps (hierarchy connectors/group-header polish; accessibility/theme/
+mouse/legend gaps). PI-01..PI-11 remain separate open follow-ups unless
+individually resolved; they are not inflated into bug entries or marked
+complete by unrelated work.
 
 ### Phase 1 — Investigation (COMPLETE)
 
@@ -406,7 +416,7 @@ resolved. They are not inflated into bug entries and are not marked complete.
 - Preserved all historical milestones, M1–M17 records, M18 blockers/status and
   pre-existing untracked user files. M19 overall is **not** complete.
 
-### M19 implementation phases (Phases 2–4 COMPLETE; Phases 5–7 NOT STARTED)
+### M19 implementation phases (Phases 2–5 COMPLETE; Phases 6–7 NOT STARTED)
 
 These phases are independently deliverable and preserve existing architecture,
 keybindings, view separation and performance guarantees unless a later explicit
@@ -492,14 +502,41 @@ maintainer decision changes behavior:
    benchmarks were rerun with interleaved baseline/current runs on the loaded
    host showing overlapping/noisy ranges and no consistent path-specific
    regression after skipping selection flags/marker widgets during
-   no-selection rendering. F07/F09/F11, PI follow-ups and Phases 5–7 remain
-   open; M19 overall remains incomplete. See §10.3.
-4. **Phase 5 — Multi-browser identity/filter (P2):** persistent compact
-   browser/filter indicator at all widths, remaining footer/help `b`
-   discoverability, browser-qualified window headers/move context,
-   non-clipping browser list;
-   dedicated multi-browser mock/bridge PTY fixture (header/filter/window-ID
-   collision/move). Display-only; preserve filter/identity semantics.
+   no-selection rendering. F09/F11, PI follow-ups and Phases 6–7 remain open
+   (F07/Phase 5 was subsequently completed in item 4 below); M19 overall
+   remains incomplete. See §10.3.
+4. **Phase 5 — Multi-browser identity/filter (P2) — COMPLETE:** added cached
+   `BrowserInstance` badge/identity/safe-name/tab-count presentation and cached
+   filter/roster/count labels refreshed on browser metadata/filter/lifecycle
+   changes; persistent tiered filter/all indicator (`BROWSER <name> (on/off) ·
+   <N> hidden` → `B:<badge> <N> hidden` → `B:<badge>[!][+<N>]`, all variants)
+   at all supported widths, short heights and Resource view; hidden
+   other-browser tab counts; non-clipping full/compact/tiny badge roster with
+   status `●`/`○` and `(filter)`/`▸` active marker, shortened multi-browser
+   idle-search hints, fixed-width roster rendering; `b filter` added to Flat,
+   filtered, Visual and Domain Tree clear/filtered footers (Native `n/b`
+   and Resource `b` already present; Help covered); cached row/group labels and
+   `WINDOW <badge>:<short>` qualification for window headers, Native Windows,
+   move-picker source/targets and same-window skip status; single-browser
+   legacy labels preserved exactly and filter cycling/order/IDs/selection/
+   physical ordering unchanged. Added 5 unit tests in
+   `tests/unit/multi_browser_identity_tests.blood` (identity/collisions/
+   families/sanitization/lifecycle, single-browser preservation, filter/hidden
+   counts/responsive widths+heights, long-name roster variants/markers/omission,
+   Tree/Native/move/skip qualification, marks/selection/visual/footers/Resource/
+   overlay persistence), updated responsive/help assertions, and added
+   `tests/integration/tui_multi_browser_identity_pty_smoke.py` (deterministic
+   bridge PTY with colliding raw tab/window IDs across 150×30/110×24/100×24/
+   80×24/60×20/44×12/20×5 + 80×7, marks/filter/selection restore, roster
+   fallbacks, Tree/Native/Resource/move picker, disconnect/offline/retire/
+   reconnect). Verified `blood check`, `blood lint` (0 findings), `blood build`,
+   fast `blood test --skip-tag bench` 411 passed (348 executed +63 cached),
+   full `blood test` 443 passed (380 executed +63 cached), all existing
+   mock/bridge PTY suites plus new PTY suite, `release_tooling_smoke.py`,
+   `git diff --check`, and rerun release performance benchmarks within noisy
+   shared-host ranges (no per-frame browser/window formatting; cached labels
+   refreshed only on metadata/filter/count changes). F09/F11 and Phases 6–7
+   remain open; M19 overall remains incomplete. See report §10.4.
 5. **Phase 6 — Domain Tree/Native Groups hierarchy polish (P2,
    decision-gated):** evaluate connectors/group-header treatment/double-arrow
    clarity/count summaries and explicit default-collapse policy only after
@@ -2878,11 +2915,13 @@ maintainer decisions below.
 Also completed since the M18 verification: **M19 Phase 1 TUI usability
 investigation** is complete as a documentation-only audit, **M19 Phase 2 fixed
 BUG-082** (short-terminal modal safety), **M19 Phase 3 fixed
-help/footer/key/search consistency** (M19-F02/F03/F04/F10), and **M19 Phase 4
+help/footer/key/search consistency** (M19-F02/F03/F04/F10), **M19 Phase 4
 fixed responsive layout/footer/status consistency and selection visibility**
-(M19-F05/F06/F08) with deterministic unit and mock PTY regression coverage; see
-`docs/M19_TUI_USABILITY_INVESTIGATION.md` §10.1–§10.3 and `BUGS.md` BUG-082
-(fixed — M19 Phase 2). Remaining M19 implementation phases 5–7 are proposed
+(M19-F05/F06/F08), and **M19 Phase 5 fixed multi-browser identity/filter/
+roster/window/move discoverability** (M19-F07/PI-09) with deterministic unit
+and bridge PTY regression coverage; see
+`docs/M19_TUI_USABILITY_INVESTIGATION.md` §10.1–§10.4 and `BUGS.md` BUG-082
+(fixed — M19 Phase 2). Remaining M19 implementation phases 6–7 are proposed
 and **not started**; M19 overall remains incomplete. This does not alter any
 M18 release blocker or approval requirement above.
 

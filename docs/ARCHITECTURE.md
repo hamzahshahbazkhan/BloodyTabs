@@ -345,15 +345,24 @@ specifics stay in adapters.
 
 ### UI
 
-- Header shows connected/total instance count when multiple browsers exist;
-  summary shows `LINK n/m connected`, a `BROWSER` filter indicator, and rows /
-  Domain Tree group labels include per-instance badges (`[chr1]`, `[ffx2]`,
-  etc.) when multiple instances are present so identical domains are
-  distinguishable.
+- Header shows connected/total instance count and a persistent tiered browser
+  filter/all indicator when multiple browsers exist (full name/hidden count at
+  wide/standard widths, compact badge at compact widths, `B:` tiny form,
+  including Resource and short-height headers); summary shows `LINK n/m
+  connected` and adaptive filter/windows/source fields, and rows / Domain Tree
+  group labels / Native hierarchy rows include cached per-instance badges
+  (`[chr1]`, `[ffx2]`, etc.) when multiple instances are present so identical
+  domains/windows are distinguishable.
 - `b` cycles browser filter (all instances → each instance), in flat, Domain
-  Tree, visual and resource views; filtering hides other instances and the
-  resource view follows the selected instance's metrics. Disconnected instances
-  remain visible as offline entries/last-known snapshots until replaced.
+  Tree, Native Groups, visual and resource views; filtering hides other
+  instances (hidden other-browser tab count shown in the filter indicator) and
+  the resource view follows the selected instance's metrics. Disconnected
+  instances remain visible as offline entries (`○`/`(off)`/`!`) and last-known
+  snapshots until replaced. Full/compact/badge browser rosters, filter labels,
+  row titles and `WINDOW <badge>:<short>` multi-browser window/move labels are
+  cached in state and refreshed only on browser metadata/filter/lifecycle
+  changes (never formatted per frame); the roster falls back to shorter badge
+  variants or omits rather than clipping.
 
 ### Adapters
 

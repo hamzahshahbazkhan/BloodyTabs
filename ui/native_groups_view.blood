@@ -208,14 +208,10 @@ pub fn draw_native_groups_body(mut v: tui.View<Msg>, state: AppState, body_rows:
                             if show_markers {
                                 v.text(marker, width: .fixed(marker_w.to_u16()), height: .fixed(1), cut: .Right, foreground: if group.visual_tabs > 0u64 { th.danger.foreground } else { th.warn.foreground }, bold: group.marked_tabs > 0u64 || group.visual_tabs > 0u64)
                             }
-                            let label = if state.browsers.len() > 1u64 {
-                                let text = "["
-                                text.push(browser_badge_code(state, group.browser_id))
-                                text.push("] ")
-                                text.push(group.label)
-                                text
+                            let label = if group.display_label.len() > 0u64 {
+                                group.display_label.clone()
                             } else {
-                                group.label.clone()
+                                browser_prefixed_label(state, group.browser_id, group.label)
                             }
                             v.text_untrusted(label, width: .Fill, height: .fixed(1), cut: .Right, foreground: th.text.foreground, bold: chosen)
                             if width >= 62u16 {
@@ -245,15 +241,7 @@ pub fn draw_native_groups_body(mut v: tui.View<Msg>, state: AppState, body_rows:
                             v.text(if marked || visual_marked { "●" } else { " " }, width: .fixed(1), height: .fixed(1), foreground: if visual_marked { th.danger.foreground } else { th.warn.foreground }, bold: true)
                             v.text(if row.pinned { "★" } else { " " }, width: .fixed(1), height: .fixed(1), foreground: th.warn.foreground, bold: true)
                             v.text(ng_membership_marker(row.group_membership), width: .fixed(1), height: .fixed(1), foreground: if row.group_membership is .Unknown { th.danger.foreground } else { th.quiet.foreground }, bold: row.group_membership is .Unknown)
-                            let title = if state.browsers.len() > 1u64 {
-                                let text = "["
-                                text.push(browser_badge_code(state, row.browser_id))
-                                text.push("] ")
-                                text.push(row.title)
-                                text
-                            } else {
-                                row.title.clone()
-                            }
+                            let title = row_display_title(state, row)
                             v.text_untrusted(title, width: .Fill, height: .fixed(1), cut: .Right, foreground: th.text.foreground, bold: chosen)
                             if width >= 92u16 {
                                 v.text_untrusted(row.domain, width: .fixed(22), height: .fixed(1), cut: .Right, foreground: th.quiet.foreground)

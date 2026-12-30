@@ -5,6 +5,7 @@ pub struct DomainGroup {
     pub browser_id: str
     pub key: str
     pub label: str
+    pub display_label: str
     pub kind: DomainGroupKind
     pub tab_indices: Vec<u64>
     pub visible_indices: Vec<u64>
@@ -371,6 +372,7 @@ pub fn rebuild_domain_tree(mut state: AppState) {
                     id: id.clone()
                     browser_id: browser_id.clone()
                     key: key.clone()
+                    display_label: browser_prefixed_label(state, browser_id, label)
                     label
                     kind
                     tab_indices: Vec.with_capacity<u64>(1u64)

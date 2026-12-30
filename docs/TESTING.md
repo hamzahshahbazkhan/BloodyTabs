@@ -40,6 +40,7 @@ python3 tests/integration/tui_move_picker_mock_pty_smoke.py
 python3 tests/integration/tui_short_terminal_modal_pty_smoke.py
 python3 tests/integration/tui_help_search_consistency_pty_smoke.py
 python3 tests/integration/tui_responsive_layout_selection_pty_smoke.py
+python3 tests/integration/tui_multi_browser_identity_pty_smoke.py
 python3 tests/integration/tui_domain_tree_mock_pty_smoke.py
 python3 tests/integration/tui_native_groups_mock_pty_smoke.py
 python3 tests/integration/tui_native_groups_bridge_pty_smoke.py
@@ -167,6 +168,7 @@ runs all tiers by default for full validation.
 | `tests/unit/metrics_tests.blood` | CPU deltas, metric freshness/units, `/proc` parsers, mock metrics, dashboard/sorting |
 | `tests/unit/app_tests.blood` | TUI rendering, key handling and layout |
 | `tests/unit/responsive_layout_selection_tests.blood` | M19 Phase 4 responsive width/height tiers, whole-hint footer packing/fallback, mode/capability footers, header/summary/status/Resource compact layout, selection identity across sort/filter/browser-filter/duplicate IDs, collapsed/visual/mark group markers, replacement/resize reconciliation |
+| `tests/unit/multi_browser_identity_tests.blood` | M19 Phase 5 cached browser identity/badges/filter/all indicators/hidden other-browser counts, non-clipping full/compact/badge roster with long names, browser-qualified window headers/Native/Tree/move targets/source/skip status, single-browser label preservation, disconnect/retire/reconnect refresh, marks/selection/visual/footers/overlays across Flat/Tree/Native/Resource at narrow/short sizes |
 | `tests/protocol/protocol_tests.blood` | Protocol round-trips, validation, request tracker |
 | `tests/protocol/framing_tests.blood` | Native Messaging framing/limits |
 | `tests/mock/mock_adapter_tests.blood` | Deterministic mock transport/events/commands/metrics |
@@ -320,7 +322,16 @@ experimental window-sync caveats are documented in `docs/ZEN.md` and BUGS.md
 (BUG-056). `multi_browser_worker_smoke.py` drives the real TUI in `--multi`
 mode with two concurrent fake native-host bridge connections and verifies
 simultaneous snapshots, browser filter cycling, targeted command routing and
-independent disconnect status. `multi_chromium_profiles_smoke.py` launches two
+independent disconnect status. `tui_multi_browser_identity_pty_smoke.py` is the
+dedicated deterministic M19 Phase 5 bridge PTY fixture: it uses two fake bridge
+clients with colliding raw tab/window IDs to verify persistent full/compact/
+tiny filter/all indicators and hidden-other-browser counts across 150×30,
+110×24, 100×24, 80×24, 60×20, 44×12, 20×5 and 80×7 short-height resize,
+non-clipping browser roster fallback/markers, `b` footer hints, marks/selection
+restoration, browser-qualified window headers/Native Groups/move-picker
+source+targets/skip context, Domain Tree/Resource views, and disconnect/offline/
+retirement/reconnect identity refresh (deterministic wait loops, no arbitrary
+sync sleeps). `multi_chromium_profiles_smoke.py` launches two
 real headless Chromium profiles/extensions/native hosts concurrently, verifies
 `2/2 connected`, distinct snapshots and `[chr1]`/`[chr2]` ownership badges, and
 browser filter cycling in the real TUI. Native Groups Phase 4 PTY tests cover

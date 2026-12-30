@@ -15,7 +15,14 @@ safe asynchronous operations and minimal runtime overhead.
   adapters (Gecko shared adapter) with multiple simultaneously connected
   browser instances/profiles, independent snapshots/events/connections/pending
   work/metrics, source-attributed concurrent bridge connections, browser-instance
-  filtering (`b`) and browser ownership badges (`[chr1]`, `[ffx2]`). Initial
+  filtering (`b`) and browser ownership badges (`[chr1]`, `[ffx2]`). A
+  persistent compact browser/filter indicator (with hidden other-browser tab
+  count and offline marker) remains visible at every supported width,
+  including Resource and short-height layouts; `b` is advertised in applicable
+  footers; the idle search row shows a non-clipping full/compact/badge browser
+  roster with connection (`●`/`○`) and active-filter markers. Window headers
+  and move-picker source/targets are browser-qualified (`WINDOW chr1:10`) when
+  multiple browsers exist, while single-browser labels stay unchanged. Initial
   snapshots, live lifecycle events, reconnects, and asynchronous commands are
   confirmed by browser events/snapshots. Disconnected instances keep cached
   state during a bounded configurable grace period (default 30 s), recover on
@@ -33,9 +40,10 @@ safe asynchronous operations and minimal runtime overhead.
   Oldest (oldest first), Pinned and Active with deterministic ties and missing
   values last.
 - **Window sections:** compact one-line per-window headers with stable fallback
-  window labels, visible/total tab counts, pinned count, `continued` markers
-  under global sorts and text `ACTIVE` markers, while preserving global sorting
-  and tab-only navigation.
+  window labels (`WINDOW <short>`; `WINDOW <badge>:<short>` in multi-browser
+  mode), visible/total tab counts, pinned count, `continued` markers under
+  global sorts and text `ACTIVE` markers, while preserving global sorting and
+  tab-only navigation.
 - **Move picker:** consistent aligned destination rows for existing windows and
   `New Window`, active/count/pinned metadata, full keyboard navigation,
   explicit unavailable-destination warnings, already-destination skip
@@ -181,7 +189,10 @@ Multi-browser bridge mode (`--chromium` remains a legacy alias):
 If the TUI starts before a browser, it shows offline/disconnected state and
 connects when an extension/native host connects. Multiple browser processes/
 profiles can connect concurrently; the header shows `n/m BROWSERS`, summary
-shows `LINK n/m connected`, and `b` cycles the browser-instance filter.
+shows `LINK n/m connected`, and `b` cycles the browser-instance filter. The
+active/all filter indicator (full name at wide widths, compact badge in narrow
+panes, `B:code+N` tiny form) and hidden other-browser tab count stay visible at
+all supported widths; `b` is listed in applicable footers and Help.
 
 ### Keybindings
 

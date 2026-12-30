@@ -349,7 +349,7 @@ test "mode footers expose only applicable keys at responsive widths" {
     assert tree_footer.contains("Esc/t tabs")
     assert tree_footer.contains("T groups")
     assert tree_footer.contains("? help")
-    assert !tree_footer.contains("b filter")
+    assert tree_footer.contains("b filter")
     assert !tree_footer.contains("…")
 
     let native = rls_native_state()

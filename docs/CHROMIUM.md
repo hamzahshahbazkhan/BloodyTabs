@@ -236,7 +236,8 @@ and awaits correlated responses plus authoritative events or snapshots:
   consistent without repeated full snapshots.
 - The move picker uses the same stable `WINDOW <short window id>` fallback
   labels as window section headers (Chromium exposes no window title through
-  the current tab APIs), shows active state and cached tab/pinned counts,
+  the current tab APIs; multi-browser sessions qualify them as
+  `WINDOW <badge>:<short id>`), shows active state and cached tab/pinned counts,
   supports `j`/`k`/arrows, `gg`/`G`, Home/End and picker-viewport
   PageUp/PageDown, and hides `New Window` when `move_tab_to_new_window` is not
   advertised. Existing-window and `New Window` moves remain sequential
@@ -370,9 +371,11 @@ stale profile cache cannot mask failures.
 ## Window sections with live Chromium tabs
 
 The flat tab list renders compact one-line headers per contiguous run of tabs
-from each Chromium window (`WINDOW <short window id>`, visible/total tab
-counts, pinned count, `continued` for repeated runs under global sorts and
-text `ACTIVE` for the focused/active window). Chromium's extension tab APIs do
+from each Chromium window (`WINDOW <short window id>`—browser-qualified as
+`WINDOW <badge>:<short id>` when multiple browser instances connect—with
+visible/total tab counts, pinned count, `continued` for repeated runs under
+global sorts and text `ACTIVE` for the focused/active window). Chromium's
+extension tab APIs do
 not expose a reliable window title in this adapter, so the stable browser
 window identifier is used as the fallback; no extra window-title queries or
 polling are added. `window_focused`, `tab_moved`, creation/closure and

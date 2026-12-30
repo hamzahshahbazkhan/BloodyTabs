@@ -105,10 +105,10 @@ pub fn draw_domain_tree_body(mut v: tui.View<Msg>, state: AppState, body_rows: u
                         if show_markers {
                             v.text(marker, width: .fixed(marker_w.to_u16()), height: .fixed(1), cut: .Right, foreground: th.warn.foreground, bold: group.marked_tabs > 0u64)
                         }
-                        let group_label = if state.browsers.len() > 1u64 {
-                            "[${browser_badge_code(state, group.browser_id)}] ${group.label}"
+                        let group_label = if group.display_label.len() > 0u64 {
+                            group.display_label.clone()
                         } else {
-                            group.label.clone()
+                            browser_prefixed_label(state, group.browser_id, group.label)
                         }
                         v.text_untrusted(group_label, width: .Fill, height: .fixed(1), cut: .Right, foreground: th.text.foreground, bold: true)
                         if width >= 44u16 {
@@ -132,11 +132,7 @@ pub fn draw_domain_tree_body(mut v: tui.View<Msg>, state: AppState, body_rows: u
                         v.text("  ", width: .fixed(2), height: .fixed(1))
                         v.text(if marked { "●" } else { " " }, width: .fixed(1), height: .fixed(1), foreground: th.warn.foreground, bold: marked)
                         v.text(if row.pinned { "★" } else { " " }, width: .fixed(1), height: .fixed(1), foreground: th.warn.foreground, bold: true)
-                        let leaf_title = if state.browsers.len() > 1u64 {
-                            "[${browser_badge_code(state, row.browser_id)}] ${row.title}"
-                        } else {
-                            row.title.clone()
-                        }
+                        let leaf_title = row_display_title(state, row)
                         v.text_untrusted(leaf_title, width: .Fill, height: .fixed(1), cut: .Right, foreground: th.text.foreground, bold: chosen)
                         if width >= 80u16 {
                             v.text_untrusted(row.domain, width: .fixed(24), height: .fixed(1), cut: .Right, foreground: th.quiet.foreground)

@@ -18,7 +18,13 @@ pub struct BrowserInstance {
     pub focused_window: Option<str>,
     pub last_error: Option<ProtocolError>,
     pub metrics: Option<ResourceMetrics>,
-    pub metrics_sampling_active: bool
+    pub metrics_sampling_active: bool,
+    /// Cached presentation metadata derived from identity/order/metadata.
+    pub badge_code: str
+    pub badge_tag: str
+    pub safe_name: str
+    pub identity_label: str
+    pub tab_count: u64,
 }
 
 pub struct BrowserDescriptor {
@@ -43,6 +49,11 @@ pub fn BrowserInstance.new(meta: BrowserDescriptor, capabilities: Option<Capabil
         last_error: .None
         metrics: .None
         metrics_sampling_active: false
+        badge_code: ""
+        badge_tag: ""
+        safe_name: ""
+        identity_label: ""
+        tab_count: 0u64
     }
 }
 
@@ -106,6 +117,7 @@ pub fn browser_ensure(
             if capabilities is .Some(_) {
                 state.browsers[index].capabilities = capabilities
             }
+            refresh_browser_presentation(mut state)
             index
         }
         .None => {
@@ -121,6 +133,7 @@ pub fn browser_ensure(
                 },
                 capabilities,
             ))
+            refresh_browser_presentation(mut state)
             index
         }
     }
@@ -185,8 +198,7 @@ pub fn browser_family_for(state: AppState, browser_id: str) -> str {
     }
 }
 
-pub fn browser_short_code(state: AppState, browser_id: str) -> str {
-    let family = browser_family_for(state, browser_id)
+priv fn family_short_code(family: str) -> str {
     if family == "chromium" {
         "chr"
     } else if family == "firefox" {
@@ -198,6 +210,10 @@ pub fn browser_short_code(state: AppState, browser_id: str) -> str {
     } else {
         "unk"
     }
+}
+
+pub fn browser_short_code(state: AppState, browser_id: str) -> str {
+    family_short_code(browser_family_for(state, browser_id))
 }
 
 pub fn browser_connected_count(state: AppState) -> u64 {
@@ -355,6 +371,7 @@ pub fn cycle_browser_filter(mut state: AppState) -> bool {
             rebuild_process_order(mut state)
         }
     }
+    refresh_browser_presentation(mut state)
     rebuild_visible(mut state)
     let label = "Browser filter: "
     if state.browser_filter_id.len() == 0u64 {
@@ -502,6 +519,15 @@ pub fn browser_metrics(state: AppState, browser_id: str) -> Option<ResourceMetri
 
 
 pub fn browser_badge_code(state: AppState, browser_id: str) -> str {
+    match browser_find_index(state, browser_id) {
+        .Some(index) => {
+            let cached = state.browsers[index].badge_code.clone()
+            if cached.len() > 0u64 {
+                return cached
+            }
+        }
+        .None => ()
+    }
     let code = browser_short_code(state, browser_id)
     if state.browsers.len() <= 1u64 {
         return code
@@ -514,4 +540,242 @@ pub fn browser_badge_code(state: AppState, browser_id: str) -> str {
         }
         .None => code
     }
+}
+
+pub fn browser_badge_tag(state: AppState, browser_id: str) -> str {
+    match browser_find_index(state, browser_id) {
+        .Some(index) => {
+            let cached = state.browsers[index].badge_tag.clone()
+            if cached.len() > 0u64 {
+                return cached
+            }
+        }
+        .None => ()
+    }
+    let badge = browser_badge_code(state, browser_id)
+    let tag = "["
+    tag.push(badge)
+    tag.push("]")
+    tag
+}
+
+pub fn browser_identity_label(state: AppState, browser_id: str) -> str {
+    match browser_find_index(state, browser_id) {
+        .Some(index) => {
+            let cached = state.browsers[index].identity_label.clone()
+            if cached.len() > 0u64 {
+                return cached
+            }
+        }
+        .None => ()
+    }
+    let safe = browser_safe_name(state, browser_id)
+    if state.browsers.len() <= 1u64 {
+        return safe
+    }
+    let text = browser_badge_tag(state, browser_id)
+    text.push(" ")
+    text.push(safe)
+    text
+}
+
+pub fn browser_prefixed_label(state: AppState, browser_id: str, label: str) -> str {
+    if state.browsers.len() <= 1u64 {
+        return label.clone()
+    }
+    let text = browser_badge_tag(state, browser_id)
+    text.push(" ")
+    text.push(label)
+    text
+}
+
+pub fn browser_safe_name(state: AppState, browser_id: str) -> str {
+    match browser_find_index(state, browser_id) {
+        .Some(index) => {
+            let cached = state.browsers[index].safe_name.clone()
+            if cached.len() > 0u64 {
+                return cached
+            }
+        }
+        .None => ()
+    }
+    let raw = browser_display_name(state, browser_id)
+    sanitize_browser_metadata(raw)
+}
+
+priv fn sanitize_browser_metadata(raw: str) -> str {
+    if !terminal.has_term_hazard(raw) {
+        return raw.clone()
+    }
+    terminal.sanitize(raw)
+}
+
+pub fn browser_filter_hidden_tab_count(state: AppState) -> u64 {
+    if state.browser_filter_id.len() == 0u64 || state.browsers.len() <= 1u64 {
+        return 0u64
+    }
+    match browser_find_index(state, state.browser_filter_id) {
+        .Some(index) => if state.tabs.len() > state.browsers[index].tab_count {
+            state.tabs.len() - state.browsers[index].tab_count
+        } else {
+            0u64
+        }
+        .None => 0u64
+    }
+}
+
+/// Recompute cached per-browser badges/identity labels (does not build roster
+/// or filter summary strings).
+pub fn refresh_browser_identity(mut state: AppState) {
+    let multi = state.browsers.len() > 1u64
+    for i in 0..state.browsers.len() {
+        let family = state.browsers[i].family.clone()
+        let code = family_short_code(family)
+        if multi {
+            std.text.push_u64(mut code, i + 1u64)
+        }
+        let raw_name = if state.browsers[i].name.len() > 0u64 {
+            state.browsers[i].name.clone()
+        } else {
+            state.browsers[i].id.clone()
+        }
+        let safe_name = sanitize_browser_metadata(raw_name)
+        let tag = "["
+        tag.push(code)
+        tag.push("]")
+        let display = if multi {
+            let text = tag.clone()
+            text.push(" ")
+            text.push(safe_name)
+            text
+        } else {
+            safe_name.clone()
+        }
+        state.browsers[i].badge_code = code.clone()
+        state.browsers[i].badge_tag = tag.clone()
+        state.browsers[i].safe_name = safe_name.clone()
+        state.browsers[i].identity_label = display
+    }
+}
+
+/// Recompute cached filter/status labels and browser roster lines from the
+/// current browser metadata and cached tab counts.
+pub fn refresh_browser_filter_and_roster(mut state: AppState) {
+    let multi = state.browsers.len() > 1u64
+    let connected = browser_connected_count(state)
+    let total = state.browsers.len()
+    let count_label = ""
+    if total > 1u64 {
+        std.text.push_u64(mut count_label, connected)
+        count_label.push("/")
+        std.text.push_u64(mut count_label, total)
+        count_label.push(" BROWSERS")
+    }
+    state.browser_count_label = count_label.clone()
+
+    let filter_found = state.browser_filter_id.len() > 0u64
+        && browser_find_index(state, state.browser_filter_id) is .Some(_)
+    let list_full = ""
+    let list_compact = ""
+    let list_badges = ""
+    if multi {
+        list_full.push("BROWSERS ")
+        list_compact.push("BROWSERS ")
+        for i in 0..state.browsers.len() {
+            if i > 0u64 {
+                list_full.push(" · ")
+                list_compact.push(" · ")
+                list_badges.push(" ")
+            }
+            let badge = state.browsers[i].badge_code.clone()
+            let tag = state.browsers[i].badge_tag.clone()
+            let name = state.browsers[i].safe_name.clone()
+            let status = if state.browsers[i].connected { "●" } else { "○" }
+            let active = filter_found && state.browsers[i].id == state.browser_filter_id
+            list_full.push(name)
+            list_full.push(" ")
+            list_full.push(tag)
+            list_full.push(" ")
+            list_full.push(status)
+            if active {
+                list_full.push(" (filter)")
+            }
+            list_compact.push(tag)
+            list_compact.push(status)
+            if active {
+                list_compact.push(" (filter)")
+            }
+            if active {
+                list_badges.push("▸")
+            }
+            list_badges.push(badge)
+            list_badges.push(status)
+        }
+    }
+    state.browser_list_full = list_full
+    state.browser_list_compact = list_compact
+    state.browser_list_badges = list_badges
+
+    let full = ""
+    let compact = ""
+    let tiny = ""
+    if multi {
+        if !filter_found {
+            full.push("BROWSER all")
+            compact.push("B:all")
+            tiny.push("B:all")
+        } else {
+            let index = match browser_find_index(state, state.browser_filter_id) {
+                .Some(value) => value,
+                .None => 0u64
+            }
+            let badge = state.browsers[index].badge_code.clone()
+            let name = state.browsers[index].safe_name.clone()
+            let on = state.browsers[index].connected
+            let hidden = browser_filter_hidden_tab_count(state)
+            full.push("BROWSER ")
+            full.push(name)
+            if on {
+                full.push(" (on)")
+            } else {
+                full.push(" (off)")
+            }
+            if hidden > 0u64 {
+                full.push(" · ")
+                std.text.push_u64(mut full, hidden)
+                full.push(" hidden")
+            }
+            compact.push("B:")
+            compact.push(badge)
+            if !on {
+                compact.push(" off")
+            }
+            if hidden > 0u64 {
+                compact.push(" ")
+                std.text.push_u64(mut compact, hidden)
+                compact.push(" hidden")
+            }
+            tiny.push("B:")
+            tiny.push(badge)
+            if !on {
+                tiny.push("!")
+            }
+            if hidden > 0u64 {
+                tiny.push("+")
+                std.text.push_u64(mut tiny, hidden)
+            }
+        }
+    }
+    state.browser_filter_full = full
+    state.browser_filter_compact = compact
+    state.browser_filter_tiny = tiny
+}
+
+
+/// Recompute cached per-instance badges/identity, filter/status labels and
+/// browser roster lines. Called on browser/tab metadata/filter/disconnect
+/// changes, never from the per-frame draw path.
+pub fn refresh_browser_presentation(mut state: AppState) {
+    refresh_browser_identity(mut state)
+    refresh_browser_filter_and_roster(mut state)
 }

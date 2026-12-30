@@ -54,11 +54,20 @@ socket errors, stale extensions, upgrades, and safe uninstall.
 Start each browser with the same `BLOODYTABS_SOCKET` when overriding the
 default socket. Each browser profile/process connects independently; browser
 identity is never inferred from raw tab/window IDs alone. The TUI header shows
-the connected-instance count, the summary line shows `LINK n/m connected`, rows
-and Domain Tree groups show browser badges when multiple instances are present,
-and `b` cycles the browser-instance filter (all → each instance). Mixed
-capability-aware operations execute supported tabs and report skipped
-unsupported/disconnected tabs explicitly.
+the connected-instance count and a persistent browser filter/all indicator
+(full name + hidden other-browser tab count at wide/standard widths, compact
+`B:code` at compact widths, `B:code[!][+N]` tiny form), the summary line shows
+`LINK n/m connected`, rows and Domain Tree/Native Groups rows show cached
+browser badges when multiple instances are present, and `b` cycles the
+browser-instance filter (all → each instance). The idle search row shows a
+non-clipping full/compact/badge browser roster with `●`/`○` connection and
+filter markers; `b` is listed in applicable footers (Flat, filtered, Visual,
+Domain Tree, Native Groups, Resource) and Help. Window headers, Native Groups
+windows, move-picker source/targets and same-window skip status use
+`WINDOW <badge>:<short>` qualification when multiple instances exist (single-
+browser labels remain `WINDOW <short>`). Mixed capability-aware operations
+execute supported tabs and report skipped unsupported/disconnected tabs
+explicitly.
 
 Disconnected browser instances retain cached state during a bounded grace period
 (default 30 s; `BLOODYTABS_DISCONNECT_GRACE_MS`, clamped 100–3,600,000 ms) and
