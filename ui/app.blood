@@ -425,7 +425,7 @@ priv fn draw_body(mut v: tui.View<Msg>, state: AppState, body_rows: u64, cols: C
             let entry = state.display_rows[line_pos]
             if (entry & DISPLAY_ROW_HEADER_FLAG) == 0u64 {
                 let tab_index = state.visible[entry]
-                visible_ids.insert(state.tabs[tab_index].id.clone())
+                visible_ids.insert(tab_selection_ref(state, tab_index))
             }
         }
         if use_visual_set {
@@ -453,7 +453,7 @@ priv fn draw_body(mut v: tui.View<Msg>, state: AppState, body_rows: u64, cols: C
                 let slot = entry
                 let tab_index = state.visible[slot]
                 let selected = tab_index == state.selected
-                let tab_id = state.tabs[tab_index].id
+                let tab_id = tab_selection_ref(state, tab_index)
                 let visual = if state.visual_active {
                     if use_visual_set {
                         visual_ids.contains(tab_id)

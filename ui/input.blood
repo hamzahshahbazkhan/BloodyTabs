@@ -101,6 +101,14 @@ priv fn trigger_pin(mut state: AppState) {
     }
 }
 
+priv fn native_groups_action_selection_ids(state: AppState) -> Vec<str> {
+    let selected = effective_selection_ids(state)
+    if selected.len() > 0u64 {
+        return selected
+    }
+    native_groups_action_ids(state)
+}
+
 priv fn trigger_close_ids(mut state: AppState, ids: Vec<str>) {
     if ids.len() > 1u64 {
         let _ = open_close_confirmation(mut state, ids)
@@ -130,7 +138,7 @@ priv fn tree_activate_selected(mut state: AppState) -> bool {
         return true
     }
     if node.tab_index < state.tabs.len() {
-        let tab_id = state.tabs[node.tab_index].id.clone()
+        let tab_id = tab_selection_ref(state, node.tab_index)
         let _ = dispatch_activate_tab(mut state, tab_id, false)
         return true
     }
@@ -609,19 +617,19 @@ priv fn handle_key_inner(mut state: AppState, ev: terminal.Event) -> tui.Action 
             }
             .Redraw
         } else if key_is(ev, 'x') {
-            let ids = native_groups_preferred_action_ids(state)
+            let ids = native_groups_action_selection_ids(state)
             trigger_close_ids(mut state, ids)
             .Redraw
         } else if key_is(ev, 'p') {
-            let ids = native_groups_preferred_action_ids(state)
+            let ids = native_groups_action_selection_ids(state)
             trigger_pin_ids(mut state, ids)
             .Redraw
         } else if key_is(ev, 's') {
-            let ids = native_groups_preferred_action_ids(state)
+            let ids = native_groups_action_selection_ids(state)
             let _ = dispatch_discard_tabs(mut state, ids)
             .Redraw
         } else if key_is(ev, 'm') {
-            let ids = native_groups_preferred_action_ids(state)
+            let ids = native_groups_action_selection_ids(state)
             let _ = open_move_overlay_for_ids(mut state, ids)
             .Redraw
         } else if key_is(ev, 'n') {

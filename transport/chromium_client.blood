@@ -1,5 +1,7 @@
 namespace bloodytabs
 
+priv const WORKER_IDLE_WAIT_NS: u64 = 200_000_000u64
+
 priv fn client_hello_frame() -> Result<std.bytes.Bytes, FrameError> {
     let envelope = Envelope {
         version: PROTOCOL_VERSION
@@ -95,6 +97,7 @@ priv struct ClientConnection {
     outgoing: std.bytes.Bytes
     out_offset: u64
     dead: bool
+    disconnect_notified: bool
 }
 
 priv fn ClientConnection.new(fd_raw: i32, token_id: u64) -> ClientConnection {
@@ -106,6 +109,7 @@ priv fn ClientConnection.new(fd_raw: i32, token_id: u64) -> ClientConnection {
         outgoing: std.bytes.Bytes.with_capacity(4096u64)
         out_offset: 0u64
         dead: false
+        disconnect_notified: false
     }
 }
 
@@ -120,23 +124,7 @@ priv fn close_connection(mut poller: std.sys.Poller, connection: ClientConnectio
     std.os.close_quiet(move fd)
 }
 
-priv fn notify_disconnected(
-    connection: ClientConnection,
-    sink: std.sync.Sink<Msg>,
-    waker: terminal.Waker,
-) -> bool needs { terminal.TermWakeSys } {
-    if connection.browser_id.len() > 0u64 {
-        emit_worker_message(sink, waker, .AdapterDisconnectedFor(connection.browser_id.clone()))
-    } else {
-        emit_worker_message(sink, waker, .AdapterDisconnected)
-    }
-}
-
-priv fn flush_connection(
-    mut connection: ClientConnection,
-    sink: std.sync.Sink<Msg>,
-    waker: terminal.Waker,
-) -> bool needs { std.sys.Net, terminal.TermWakeSys } {
+priv fn flush_connection(mut connection: ClientConnection) -> bool needs { std.sys.Net } {
     if connection.dead {
         return true
     }
@@ -168,7 +156,6 @@ priv fn flush_connection(
         connection.fd_raw = std.os.into_raw(move fd)
         if failed {
             connection.dead = true
-            let _ = notify_disconnected(connection, sink, waker)
             return false
         }
     }
@@ -281,7 +268,7 @@ pub fn chromium_worker(
         // Drain one readiness round. Multiple bridge connections are watched
         // concurrently by the same poller; each has independent buffers.
         let ready = try {
-            std.sys.Poll.wait(mut poller, mut events, .Some(50_000_000u64))?
+            std.sys.Poll.wait(mut poller, mut events, .Some(WORKER_IDLE_WAIT_NS))?
         } catch {
             std.sys.IoError { .. } => 0u64
         }
@@ -378,7 +365,6 @@ pub fn chromium_worker(
                 match recv_res {
                     .Ok(got) => if got == 0u64 {
                         connections[ci].dead = true
-                        let _ = notify_disconnected(connections[ci], sink, waker)
                     } else {
                         // Pop all complete frames from this connection.
                         while !connections[ci].dead {
@@ -391,6 +377,14 @@ pub fn chromium_worker(
                                         if trace_enabled {
                                             let event = "browser_connected_worker ${detected}"
                                             record_worker_trace(sink, waker, true, event)
+                                        }
+                                        for j in 0..connections.len() {
+                                            if j != ci && !connections[j].dead && connections[j].browser_id == detected {
+                                                // A newer connection for the same browser instance
+                                                // supersedes the older one without reporting a
+                                                // spurious disconnect.
+                                                connections[j].dead = true
+                                            }
                                         }
                                         connections[ci].browser_id = detected
                                     }
@@ -435,6 +429,8 @@ pub fn chromium_worker(
                                         keep_going = false
                                         break
                                     }
+                                    connections[ci].dead = true
+                                    break
                                 }
                             }
                         }
@@ -443,13 +439,11 @@ pub fn chromium_worker(
                         .WouldBlock => ()
                         _ => {
                             connections[ci].dead = true
-                            let _ = notify_disconnected(connections[ci], sink, waker)
                         }
                     }
                 }
             } else if event.error {
                 connections[ci].dead = true
-                let _ = notify_disconnected(connections[ci], sink, waker)
             }
         }
         if !keep_going {
@@ -474,7 +468,44 @@ pub fn chromium_worker(
         }
         // Flush every connection independently; partial writes stay queued.
         for connection in mut connections {
-            let _ = flush_connection(mut connection, sink, waker)
+            let _ = flush_connection(mut connection)
+        }
+        // Report at most one disconnect per browser instance, and never let an
+        // unnamed probe connection disconnect a live browser. Duplicate/stale
+        // connections for the same instance are retired without a false
+        // disconnect while a newer connection remains live.
+        for index in 0..connections.len() {
+            if !connections[index].dead || connections[index].disconnect_notified {
+                continue
+            }
+            let browser_id = connections[index].browser_id.clone()
+            if browser_id.len() == 0u64 {
+                connections[index].disconnect_notified = true
+                continue
+            }
+            let has_live_peer = for j in 0..connections.len() {
+                if j != index && !connections[j].dead && connections[j].browser_id == browser_id {
+                    break true
+                }
+            } else {
+                false
+            }
+            if has_live_peer {
+                continue
+            }
+            let already_notified = for j in 0..connections.len() {
+                if j != index && connections[j].dead && connections[j].disconnect_notified
+                    && connections[j].browser_id == browser_id
+                {
+                    break true
+                }
+            } else {
+                false
+            }
+            if !already_notified {
+                let _ = emit_worker_message(sink, waker, .AdapterDisconnectedFor(browser_id))
+            }
+            connections[index].disconnect_notified = true
         }
         // Remove dead connections and close their descriptors exactly once.
         let ri = 0u64

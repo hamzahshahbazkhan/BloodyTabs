@@ -1203,8 +1203,179 @@ test "native groups disconnect cancels open overlay and visual actions use selec
     // Tab replacement remaps Native Groups selection keys (plain and scoped).
     state.native_groups_view.selected_key = "t:tab-1"
     state.native_groups_view.return_key = "t:b1|dup"
-    native_groups_remap_tab_reference(mut state, "tab-1", "tab-new")
+    native_groups_remap_tab_reference_for(mut state, "b1", "tab-1", "tab-new", false)
     assert state.native_groups_view.selected_key == "t:tab-new"
-    native_groups_remap_tab_reference(mut state, "dup", "dup-new")
+    native_groups_remap_tab_reference_for(mut state, "b1", "dup", "dup-new", true)
     assert state.native_groups_view.return_key == "t:b1|dup-new"
+}
+
+priv fn ngv_overlay_state() -> AppState {
+    let state = ngv_base_state()
+    ngv_add_browser(mut state, "b1", "Browser One", "chromium", Capabilities.full())
+    let tabs: Vec<Tab> = Vec.with_capacity<Tab>(2u64)
+    tabs.push(ngv_tab("loose", "b1", "w1", 0u64, "Loose Tab", .None))
+    tabs.push(ngv_tab("member", "b1", "w1", 1u64, "Member Tab", .Some("g1")))
+    state.tabs = tabs
+    let groups: Vec<NativeTabGroup> = Vec.with_capacity<NativeTabGroup>(1u64)
+    groups.push(ngv_group("g1", "b1", "w1", .Some("Work"), .Some(.Blue), .Some(false)))
+    state.native_groups = groups
+    rebuild_native_group_indices(mut state)
+    ngv_finalize(mut state)
+    let state = state
+    assert ngv_press(mut state, 'T') == .Redraw
+    state
+}
+
+test "native groups stale add picker closes on removal and rejects changed target" {
+    // External removal closes an open AddPicker and keeps the target picker
+    // from dispatching against a removed/ambiguous group.
+    let state = ngv_overlay_state()
+    let _ = ngv_select_tab(mut state, "loose")
+    assert ngv_press(mut state, 'a') == .Redraw
+    assert state.group_overlay.kind is .AddPicker
+    let removed = Envelope { version: PROTOCOL_VERSION, payload: .TabGroupRemoved { group_id: "g1" } }
+    assert apply_envelope_from(mut state, "b1", move removed)
+    assert !native_group_overlay_active(state)
+    assert state.status_kind is .Warning
+    assert state.status_message.contains("removed")
+    assert state.pending.len() == 0u64 && state.outbound.len() == 0u64
+
+    // A duplicate group id appearing after the picker opened makes the stale
+    // target ambiguous; Enter must not dispatch and must close the picker.
+    let ambiguous = ngv_overlay_state()
+    let _ = ngv_select_tab(mut ambiguous, "loose")
+    assert ngv_press(mut ambiguous, 'a') == .Redraw
+    let duplicate = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabGroupCreated {
+            group: ngv_group("g1", "b1", "w2", .Some("Mirror"), .Some(.Blue), .Some(false))
+        }
+    }
+    assert apply_envelope_from(mut ambiguous, "b1", move duplicate)
+    assert ngv_press(mut ambiguous, terminal.KEY_ENTER) == .Redraw
+    assert !native_group_overlay_active(ambiguous)
+    assert ambiguous.status_kind is .Error
+    assert ambiguous.status_message.contains("ambiguous")
+    assert ambiguous.pending.len() == 0u64 && ambiguous.outbound.len() == 0u64
+
+    // A group operation becoming pending while the picker is open also blocks
+    // a second dispatch.
+    let pending_state = ngv_overlay_state()
+    let _ = ngv_select_tab(mut pending_state, "loose")
+    assert ngv_press(mut pending_state, 'a') == .Redraw
+    assert dispatch_update_tab_group_for_browser(mut pending_state, "b1", "g1", .Some("Renamed"), .None, .None)
+    assert pending_state.pending.len() == 1u64
+    assert pending_state.pending[0u64].kind is .UpdateGroup
+    assert ngv_press(mut pending_state, terminal.KEY_ENTER) == .Redraw
+    assert !native_group_overlay_active(pending_state)
+    assert pending_state.status_kind is .Error
+    assert pending_state.status_message.contains("pending")
+    assert pending_state.pending.len() == 1u64
+    assert pending_state.outbound.len() == 1u64
+    assert pending_state.pending[0u64].kind is .UpdateGroup
+
+    // Snapshot removing metadata while picker is open makes the target
+    // metadata-unavailable (metadata-capable browser); confirm rejects.
+    let metadata_lost = ngv_overlay_state()
+    let _ = ngv_select_tab(mut metadata_lost, "loose")
+    assert ngv_press(mut metadata_lost, 'a') == .Redraw
+    let kept_tabs: Vec<Tab> = Vec.with_capacity<Tab>(2u64)
+    for tab in metadata_lost.tabs {
+        kept_tabs.push(tab.clone())
+    }
+    let no_groups: Vec<NativeTabGroup> = Vec.with_capacity<NativeTabGroup>(0u64)
+    assert apply_envelope_from(mut metadata_lost, "b1", Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabSnapshot { tabs: kept_tabs, groups: .Some(no_groups) }
+    })
+    assert !native_group_overlay_active(metadata_lost)
+    assert metadata_lost.status_kind is .Warning
+    assert metadata_lost.status_message.contains("removed")
+    assert metadata_lost.pending.len() == 0u64 && metadata_lost.outbound.len() == 0u64
+}
+
+test "native groups remove confirmation revalidates ambiguity before dispatch" {
+    let state = ngv_overlay_state()
+    let gkey = state.native_groups_view.groups[0u64].key.clone()
+    assert ngv_select_node(mut state, gkey)
+    assert ngv_press(mut state, 'X') == .Redraw
+    assert state.group_overlay.kind is .RemoveConfirm
+    let duplicate = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabGroupCreated {
+            group: ngv_group("g1", "b1", "w2", .Some("Mirror"), .Some(.Blue), .Some(false))
+        }
+    }
+    assert apply_envelope_from(mut state, "b1", move duplicate)
+    assert ngv_press(mut state, terminal.KEY_ENTER) == .Redraw
+    assert !native_group_overlay_active(state)
+    assert state.status_kind is .Error
+    assert state.status_message.contains("ambiguous")
+    assert state.pending.len() == 0u64 && state.outbound.len() == 0u64
+    assert state.native_groups.len() == 2u64
+}
+
+test "native groups node actions fall back to selected node tabs" {
+    // Group row: pin acts on group members.
+    let pin_state = ngv_overlay_state()
+    let gkey = pin_state.native_groups_view.groups[0u64].key.clone()
+    assert ngv_select_node(mut pin_state, gkey)
+    assert ngv_press(mut pin_state, 'p') == .Redraw
+    assert pin_state.pending.len() == 1u64
+    assert pin_state.pending[0u64].browser_id == "b1"
+    assert pin_state.pending[0u64].tab_id == "member"
+
+    // Browser row: close opens multi-tab confirmation for all browser tabs.
+    let close_state = ngv_overlay_state()
+    let bkey = "b:b1"
+    assert ngv_select_node(mut close_state, bkey)
+    assert ngv_press(mut close_state, 'x') == .Redraw
+    assert close_state.confirm_open
+    assert close_state.confirm_ids.len() == 2u64
+    assert close_state.pending.len() == 0u64
+
+    // Window row: discard acts on eligible member tabs and skips active loose tab.
+    let discard_state = ngv_overlay_state()
+    discard_state.tabs[0u64].active = .Some(true)
+    let wkey = "w:b1|w1"
+    assert ngv_select_node(mut discard_state, wkey)
+    assert ngv_press(mut discard_state, 's') == .Redraw
+    assert discard_state.pending.len() == 1u64
+    assert discard_state.pending[0u64].kind is .Discard
+    assert discard_state.pending[0u64].tab_id == "member"
+
+    // Window row: move opens picker for node tabs when another window exists.
+    let move_state = ngv_overlay_state()
+    let extra: Vec<Tab> = Vec.with_capacity<Tab>(1u64)
+    extra.push(ngv_tab("other-window", "b1", "w2", 0u64, "Other Window", .None))
+    for tab in extra {
+        move_state.tabs.push(tab.clone())
+    }
+    ngv_finalize(mut move_state)
+    let move_state = move_state
+    assert ngv_select_node(mut move_state, wkey)
+    assert ngv_press(mut move_state, 'm') == .Redraw
+    assert move_state.move_open
+    assert move_state.move_selected_ids.len() == 2u64
+    assert move_state.move_source_browser == "b1"
+}
+
+test "native groups cache prunes TUI collapsed keys for removed groups" {
+    let state = ngv_overlay_state()
+    assert ngv_select_node(mut state, state.native_groups_view.groups[0u64].key)
+    assert ngv_press(mut state, 'h') == .Redraw
+    let gkey = state.native_groups_view.groups[0u64].key.clone()
+    assert state.native_groups_view.collapsed.contains(gkey)
+    let removed = Envelope { version: PROTOCOL_VERSION, payload: .TabGroupRemoved { group_id: "g1" } }
+    assert apply_envelope_from(mut state, "b1", move removed)
+    // Membership still references the orphan group, so the derived group node
+    // remains until the authoritative tab update ungroups it.
+    assert state.native_groups_view.collapsed.contains(gkey)
+    let member = state.tabs[find_tab_index(state, "member") ?? 0u64].clone()
+    member.group_id = .None
+    assert apply_envelope_from(mut state, "b1", Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabUpdated { tab: member }
+    })
+    assert !state.native_groups_view.collapsed.contains(gkey)
 }

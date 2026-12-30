@@ -146,6 +146,18 @@ const invalid = [
   {version: 1, payload: {type: 'error', error: {code: 'command_failed', message: 'x', extra: 1}}},
   {version: 1, payload: {type: 'error', error: {code: 'stale_group_id', message: 'x', group_id: ''}}},
   {version: 1, payload: {type: 'error', error: {code: 'stale_group_id', message: 'x', group_id: 4}}},
+  {version: 1, payload: {type: 'error', error: {code: 'stale_tab_id', message: 'x', tab_id: ''}}},
+  {version: 1, payload: {type: 'error', error: {code: 'stale_tab_id', message: 'x', tab_id: 4}}},
+  {version: 1, payload: {type: 'client_hello', client_name: '', client_version: '0.1'}},
+  {version: 1, payload: {type: 'client_hello', client_name: 'tui', client_version: ''}},
+  {version: 1, payload: {type: 'client_hello', client_name: 4, client_version: '0.1'}},
+  {version: '1', request_id: 1, payload: {type: 'request_snapshot'}},
+  {version: 1, request_id: 1, payload: []},
+  {version: 1, request_id: 1, payload: {type: 5}},
+  {version: 1, request_id: '1', payload: {type: 'request_snapshot'}},
+  {version: 1, request_id: 1, payload: {type: 'activate_tab', tab_id: 123}},
+  {version: 1, request_id: 1, payload: {type: 'set_pinned', tab_id: 't', pinned: 'yes'}},
+  {version: 1, request_id: 1, payload: {type: 'move_tab', tab_id: 't', window_id: 'w', index: 'x'}},
   {version: 1, request_id: 1, sequence: -1, payload: {type: 'request_snapshot'}},
   {version: 1, request_id: 1, error: {code: 'made_up', message: 'x'}, payload: {type: 'request_snapshot'}},
   {version: 1, request_id: 2, payload: {type: 'create_tab_group'}},
@@ -186,6 +198,26 @@ for (const message of valid) {
 for (const message of invalid) {
   const result = validateIncoming(message);
   if (result.ok) throw new Error(path + ' accepted invalid ' + JSON.stringify(message));
+}
+const codeCases = [
+  [{version: '1', request_id: 1, payload: {type: 'request_snapshot'}}, 'invalid_message'],
+  [{version: 99, request_id: 1, payload: {type: 'request_snapshot'}}, 'unsupported_protocol_version'],
+  [{version: 1, request_id: 1, payload: []}, 'invalid_message'],
+  [{version: 1, request_id: 1, payload: {type: 5}}, 'invalid_message'],
+  [{version: 1, request_id: '1', payload: {type: 'request_snapshot'}}, 'invalid_message'],
+  [{version: 1, request_id: 1, payload: {type: 'activate_tab', tab_id: 123}}, 'invalid_message'],
+  [{version: 1, request_id: 1, payload: {type: 'set_pinned', tab_id: 't', pinned: 'yes'}}, 'invalid_message'],
+  [{version: 1, request_id: 1, payload: {type: 'move_tab', tab_id: 't', window_id: 'w', index: 'x'}}, 'invalid_message'],
+  [{version: 1, payload: {type: 'client_hello', client_name: '', client_version: '0.1'}}, 'invalid_message'],
+  [{version: 1, payload: {type: 'client_hello', client_name: 'tui'}}, 'missing_field'],
+  [{version: 1, payload: {type: 'error', error: {code: 'stale_tab_id', message: 'x', tab_id: ''}}}, 'invalid_message'],
+  [{version: 1, request_id: 2, payload: {type: 'create_tab_group', tab_ids: ['t1'], collapsed: 'no'}}, 'invalid_message'],
+];
+for (const [message, expectedCode] of codeCases) {
+  const result = validateIncoming(message);
+  if (result.ok || result.code !== expectedCode) {
+    throw new Error(path + ' wrong validation code for ' + JSON.stringify(message) + ': ' + JSON.stringify(result));
+  }
 }
 """
     for label, path, source in (

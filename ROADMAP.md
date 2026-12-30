@@ -41,7 +41,7 @@ The application must manage real browser tabs, not just display information.
 | 9         | Performance engineering                          | COMPLETE |
 | 10        | Domain tree and group operations                 | COMPLETE |
 | 11        | Multi-browser architecture                       | COMPLETE |
-| 12        | Native browser tab groups                        | NEXT     |
+| 12        | Native browser tab groups                        | COMPLETE |
 | 13        | Action history and undo                          | PLANNED  |
 | 14        | Platform support and distribution                | PLANNED  |
 
@@ -946,7 +946,7 @@ without fabricating per-tab or per-window attribution.
 
 # Milestone 8 — Reliability, Navigation and UX Refinement
 
-**Status: IN PROGRESS**
+**Status: COMPLETE (sub-milestones 8.1–8.8 delivered; 8.8 baseline recorded and follow-on performance audits completed in Milestone 9)**
 
 ### Objective
 
@@ -978,7 +978,7 @@ records an honest performance baseline for Milestone 9.
 
 #### Milestone 8.2 — Project Foundations, Modularization and Open-Source Readiness
 
-**Status: IN PROGRESS (implementation complete; MIT `LICENSE` added with copyright-holder placeholder awaiting maintainer confirmation)**
+**Status: COMPLETE (MIT `LICENSE` added with copyright-holder placeholder tracked in Current Next Action)**
 
 - **8.2.1 Architecture audit:** document current structure, boundaries, problems,
   proposed target structure, migration plan and risks in
@@ -1238,7 +1238,7 @@ records an honest performance baseline for Milestone 9.
 - [x] Move window picker consistent and covered (8.7).
 - [x] Initial performance baseline recorded with repeatable commands/results
       (old 8.7; now 8.8 remaining redraw/broader scenarios).
-- [ ] Existing tab/multi-tab/visual/search/sort/metrics behavior preserved
+- [x] Existing tab/multi-tab/visual/search/sort/metrics behavior preserved
       through remaining Milestone 8 changes.
 - [x] `blood check`, `blood test`, `blood lint`, builds and integration tests
       pass for completed 8.1/8.2/8.3/8.4/8.5/8.6/8.7 work.
@@ -2165,6 +2165,14 @@ and BUG-055 with regression tests; BUG-056 (Zen window-sync) and BUG-057
 (cross-instance move/reorder skips) remain documented limitations. **Milestone
 12 — Native Browser Tab Groups** is now complete across Phases 1–4 (protocol,
 core/mock, real Chromium/Firefox/Zen adapters and the separate Native Groups
-TUI view; see `docs/NATIVE_GROUPS.md` and `docs/PERFORMANCE.md`). Preserve all
-completed Milestone 1–12 behavior. Milestone 13 (Action History popup) remains
-planned and was not started in this milestone.
+TUI view; see `docs/NATIVE_GROUPS.md` and `docs/PERFORMANCE.md`). A post-M12
+reliability and product audit then closed confirmed issues BUG-058–BUG-062
+(browser-scoped identity/reconciliation, stale view/filter/overlay state,
+native-group ambiguity/overlay safety, protocol validator alignment and
+transport/native-host lifecycle resilience) with regression tests and refreshed
+performance/memory measurements; BUG-056 (Zen workspace mirroring) and BUG-057
+(cross-instance move/reorder skip limitation) remain documented, and newly
+recorded open resource-lifecycle limitations are BUG-063 (retired disconnected
+instances retained) and BUG-064 (bridge connection/outgoing queue hard caps).
+Preserve all completed Milestone 1–12 behavior. Milestone 13 (Action History
+popup) remains planned and was not started in this milestone.

@@ -629,15 +629,39 @@ pub fn MockTransport.send_from_app(mut t: MockTransport, move envelope: Envelope
                 }
                 .None => ()
             }
-            let events: Vec<MessagePayload> = Vec.with_capacity<MessagePayload>(2u64)
+            let events: Vec<MessagePayload> = Vec.with_capacity<MessagePayload>(3u64)
             events.push(.TabClosed { tab_id: tab_id.clone() })
+            match removed.group_id {
+                .Some(closing_group) => if t.member_indices(closing_group).len() == 0u64 {
+                    match t.find_group_index(closing_group) {
+                        .Some(group_index) => {
+                            let _ = t.groups.remove(group_index) ?? NativeTabGroup {
+                                id: ""
+                                browser_id: ""
+                                window_id: ""
+                            }
+                            if t.capabilities.tab_group_metadata {
+                                events.push(.TabGroupRemoved { group_id: closing_group.clone() })
+                            }
+                        }
+                        .None => ()
+                    }
+                }
+                .None => ()
+            }
             if was_active {
                 let promote = 0u64
+                let best_index = std.u64.MAX
                 let found_candidate = false
                 for i in 0..t.tabs.len() {
                     if t.tabs[i].window_id == old_window {
-                        if !found_candidate {
+                        let physical = match t.tabs[i].index {
+                            .Some(value) => value
+                            .None => std.u64.MAX
+                        }
+                        if !found_candidate || physical < best_index {
                             promote = i
+                            best_index = physical
                             found_candidate = true
                         }
                     }
@@ -792,11 +816,17 @@ pub fn MockTransport.send_from_app(mut t: MockTransport, move envelope: Envelope
             let events: Vec<MessagePayload> = Vec.with_capacity<MessagePayload>(3u64)
             if was_active {
                 let promote = 0u64
+                let best_index = std.u64.MAX
                 let found_candidate = false
                 for i in 0..t.tabs.len() {
                     if i != found && t.tabs[i].window_id == old_window {
-                        if !found_candidate {
+                        let physical = match t.tabs[i].index {
+                            .Some(value) => value
+                            .None => std.u64.MAX
+                        }
+                        if !found_candidate || physical < best_index {
                             promote = i
+                            best_index = physical
                             found_candidate = true
                         }
                     }
@@ -841,6 +871,12 @@ pub fn MockTransport.send_from_app(mut t: MockTransport, move envelope: Envelope
             let last = t.closed_tabs.len() - 1u64
             let restored = t.closed_tabs.remove(last) ?? Tab { id: "", browser_id: "", window_id: "" }
             let restored_tab = restored.clone()
+            match restored_tab.group_id {
+                .Some(group_id) => if t.find_group_index(group_id).is_none() {
+                    restored_tab.group_id = .None
+                }
+                .None => ()
+            }
             match restored_tab.index {
                 .Some(idx) => {
                     for i in 0..t.tabs.len() {
@@ -1187,20 +1223,23 @@ pub fn MockTransport.send_from_app(mut t: MockTransport, move envelope: Envelope
                 t.groups[group_index] = current
             } else {
                 let current = t.groups[group_index].clone()
+                let updated = current.clone()
                 match title {
-                    .Some(value) => current.title = .Some(value.clone())
+                    .Some(value) => updated.title = .Some(value.clone())
                     .None => ()
                 }
                 match color {
-                    .Some(value) => current.color = .Some(value)
+                    .Some(value) => updated.color = .Some(value)
                     .None => ()
                 }
                 match collapsed {
-                    .Some(value) => current.collapsed = .Some(value)
+                    .Some(value) => updated.collapsed = .Some(value)
                     .None => ()
                 }
-                t.groups[group_index] = current.clone()
-                events.push(.TabGroupUpdated { group: current })
+                if updated != current {
+                    t.groups[group_index] = updated.clone()
+                    events.push(.TabGroupUpdated { group: updated })
+                }
             }
             command_succeeds_full(mut t, move events, request_id, .None, .None)
             .Ok(())
@@ -1531,6 +1570,25 @@ priv fn MockTransport.emit_tab_closed(mut t: MockTransport, tab_id: str) -> bool
         .None => ()
     }
     queue_event(mut t, .TabClosed { tab_id: tab_id.clone() })
+    let closing_group = match removed.group_id {
+        .Some(group_id) => group_id.clone()
+        .None => ""
+    }
+    if closing_group.len() > 0u64 && t.member_indices(closing_group).len() == 0u64 {
+        match t.find_group_index(closing_group) {
+            .Some(group_index) => {
+                let _ = t.groups.remove(group_index) ?? NativeTabGroup {
+                    id: ""
+                    browser_id: ""
+                    window_id: ""
+                }
+                if t.capabilities.tab_group_metadata {
+                    queue_event(mut t, .TabGroupRemoved { group_id: closing_group })
+                }
+            }
+            .None => ()
+        }
+    }
     true
 }
 

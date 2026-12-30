@@ -609,7 +609,43 @@ hierarchy:
 - Zen default window-sync can still mirror the same raw group ID across windows;
   the TUI marks and blocks unsafe operations but cannot distinguish mirrored
   groups because protocol v1 group identity is browser-instance-scoped
-  (BUG-056). Cross-browser move/reorder remains rejected/skipped as before
-  (BUG-057); group create/add also reject cross-browser/cross-window selections.
+  (BUG-056). Cross-instance move/reorder skip semantics remain BUG-057;
+  group create/add separately reject cross-browser or cross-window selections
+  as part of the same-window group-operation contract.
 - No drag-and-drop, mouse group editing, configurable keybindings or generic
   command palette.
+
+
+## Post-M12 audit hardening
+
+The reliability audit preserved the Phase 1–4 protocol and UI behavior while
+closing duplicate/ambiguity and reconciliation gaps:
+
+- Group metadata lookup/upsert/update/remove is exact-window scoped
+  (`browser_id`, `window_id`, `group_id`). Duplicate metadata records across
+  windows are preserved; a created duplicate appends rather than overwriting;
+  a unique-record update records window moves; removal removes matching
+  duplicate records.
+- Same raw group ID appearing in multiple windows or duplicate metadata records
+  is ambiguous. Core update/remove/add dispatch and Native Groups overlay
+  actions reject ambiguous targets explicitly (`native_group_is_ambiguous`);
+  add-picker targets are disabled with their reason.
+- AddPicker, RemoveConfirm, Rename and Color confirmations revalidate target
+  existence, metadata availability, ambiguity and pending work before
+  dispatch. External group removal, snapshot group omission and disconnect
+  close affected overlays with an explicit status/warning.
+- Membership-only pending `AddGroupTabs` cannot be confirmed by a snapshot
+  when metadata is unavailable; ambiguity blocks update/add confirmation and
+  reconciliation. Snapshot group removals tombstone removed keys with a
+  1024-entry bound; TUI collapsed-key sets prune keys for removed groups.
+- Native Groups `x/p/s/m` fall back from a selected group/window/browser node
+  to that node's authoritative member tabs when no leaf tab is selected.
+- Mock group close/remove-tab paths clean empty group metadata and emit
+  `tab_group_removed` when metadata is enabled; restore clears orphan group
+  IDs; active promotion uses physical tab index; default-style same-value
+  `UpdateTabGroup` suppresses no-op metadata events.
+
+The Zen workspace-sync duplicate-ID limitation remains open (BUG-056); the
+above checks make ambiguity safe but do not fabricate logical tab/group IDs.
+New open resource-lifecycle limits are BUG-063/BUG-064; cross-instance
+move/reorder skip semantics remain BUG-057.

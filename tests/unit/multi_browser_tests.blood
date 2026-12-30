@@ -404,3 +404,365 @@ test "mock transports drive two independent browser instances through protocol" 
     assert state.tabs.len() == before_a
     assert state.status_kind == .Success
 }
+
+test "raw duplicate ids reject wrong-source tab events and accept scoped creation" {
+    let state = mb_two_browsers()
+    let a_idx = find_tab_index_scoped(state, "chr-a", "a-2") ?? 99u64
+    assert a_idx < state.tabs.len()
+    // Wrong-source events must never resolve A's raw id from B's connection.
+    let _ = apply_envelope_from(mut state, "chr-b", Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabPinned { tab_id: "a-2", pinned: true }
+    })
+    assert state.tabs[a_idx].pinned == .Some(false)
+    let _ = apply_envelope_from(mut state, "chr-b", Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabActivated { tab_id: "a-2", window_id: "window-1" }
+    })
+    assert state.tabs[a_idx].active == .Some(false)
+    let _ = apply_envelope_from(mut state, "chr-b", Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabMoved { tab_id: "a-2", window_id: "window-2", index: 0u64 }
+    })
+    assert state.tabs[a_idx].window_id == "window-1"
+    let _ = apply_envelope_from(mut state, "chr-b", Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabDiscarded { tab_id: "a-2", discarded: true }
+    })
+    assert state.tabs[a_idx].discarded == .Some(false)
+    let _ = apply_envelope_from(mut state, "chr-b", Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabClosed { tab_id: "a-2" }
+    })
+    assert find_tab_index_scoped(state, "chr-a", "a-2") is .Some(_)
+    // Creating a duplicate raw id in another browser must succeed, not be
+    // rejected as a global duplicate.
+    let fresh = AppState.new()
+    assert apply_envelope_from(mut fresh, "chr-a", mb_connected("chr-a", "A", "chromium", Capabilities.full()))
+    assert apply_envelope_from(mut fresh, "chr-b", mb_connected("chr-b", "B", "chromium", Capabilities.full()))
+    let a_tabs: Vec<Tab> = Vec.with_capacity<Tab>(1u64)
+    a_tabs.push(mb_tab("dup", "chr-a", "window-1", 0u64, "Alpha Dup", "a.test", true))
+    assert apply_envelope_from(mut fresh, "chr-a", mb_snapshot(move a_tabs))
+    let empty_b: Vec<Tab> = Vec.with_capacity<Tab>(0u64)
+    assert apply_envelope_from(mut fresh, "chr-b", Envelope { version: PROTOCOL_VERSION, payload: .TabSnapshot { tabs: empty_b } })
+    let created = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabCreated { tab: mb_tab("dup", "chr-b", "window-1", 0u64, "Bravo Dup", "b.test", true) }
+    }
+    assert apply_envelope_from(mut fresh, "chr-b", move created)
+    assert find_tab_index_scoped(fresh, "chr-a", "dup") is .Some(_)
+    assert find_tab_index_scoped(fresh, "chr-b", "dup") is .Some(_)
+}
+
+test "unchanged targeted snapshot preserves alignment and invalid ownership is rejected" {
+    let state = mb_two_browsers()
+    let original_ids: Vec<str> = Vec.with_capacity<str>(state.tabs.len())
+    for tab in state.tabs {
+        original_ids.push(tab.id.clone())
+    }
+    let a_snapshot: Vec<Tab> = Vec.with_capacity<Tab>(2u64)
+    for tab in state.tabs {
+        if tab.browser_id == "chr-a" {
+            a_snapshot.push(tab.clone())
+        }
+    }
+    assert apply_envelope_from(mut state, "chr-a", Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabSnapshot { tabs: a_snapshot }
+    })
+    assert state.tabs.len() == original_ids.len()
+    for i in 0..original_ids.len() {
+        assert state.tabs[i].id == original_ids[i]
+        assert state.rows[i].browser_id == state.tabs[i].browser_id
+        assert state.tabs[i].title == .Some(state.rows[i].title.clone())
+    }
+    assert find_tab_index_for_browser(state, "chr-a", "a-2") is .Some(_)
+    assert find_tab_index_for_browser(state, "chr-b", "shared-tab") is .Some(_)
+    assert state.visible.len() == 4u64
+    // Wrong ownership and unknown source snapshots are rejected without
+    // replacing the existing multi-browser state.
+    let before = state.tabs.len()
+    let wrong_owner = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabSnapshot { tabs: [mb_tab("evil", "chr-a", "window-1", 0u64, "Wrong Owner", "x.test", true)] }
+    }
+    assert !apply_envelope_from(mut state, "chr-b", move wrong_owner)
+    assert state.tabs.len() == before
+    assert find_tab_index_scoped(state, "chr-a", "evil") is .None
+    let unknown_source = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabSnapshot { tabs: [mb_tab("ghost", "chr-unknown", "window-1", 0u64, "Ghost", "x.test", true)] }
+    }
+    assert !apply_envelope_from(mut state, "chr-unknown", move unknown_source)
+    assert state.tabs.len() == before
+    assert find_tab_index_scoped(state, "chr-unknown", "ghost") is .None
+}
+
+test "pending operations stay browser-scoped after duplicate raw id disappears" {
+    let state = mb_two_browsers()
+    let b_idx = find_tab_index_scoped(state, "chr-b", "shared-tab") ?? 99u64
+    assert select_row(mut state, b_idx)
+    assert state.selected_id == "chr-b|shared-tab"
+    assert dispatch_pin_tabs(mut state, [state.selected_id.clone()], .Some(true))
+    assert state.pending.len() == 1u64
+    assert state.pending[0u64].browser_id == "chr-b"
+    // Remove B's tab while A still has the same raw ID. The set of ambiguous
+    // IDs shrinks, but B's pending operation must not start observing A's tab.
+    let empty_b: Vec<Tab> = Vec.with_capacity<Tab>(0u64)
+    assert apply_envelope_from(mut state, "chr-b", Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabSnapshot { tabs: empty_b }
+    })
+    assert state.pending.len() == 0u64
+    assert state.status_kind == .Error
+    assert state.status_message.contains("tab no longer exists")
+    let a_idx = find_tab_index_scoped(state, "chr-a", "shared-tab") ?? 0u64
+    assert state.tabs[a_idx].pinned == .Some(false)
+
+    // Restore confirmation must not accept an ID that exists only in another browser.
+    let restore_state = mb_two_browsers()
+    assert cycle_browser_filter(mut restore_state)
+    assert cycle_browser_filter(mut restore_state)
+    assert restore_state.browser_filter_id == "chr-b"
+    assert dispatch_restore_closed(mut restore_state)
+    assert restore_state.pending.len() == 1u64
+    let rid = restore_state.pending[0u64].request_id
+    let ids: Vec<str> = Vec.with_capacity<str>(1u64)
+    ids.push("a-2")
+    let response = Envelope {
+        version: PROTOCOL_VERSION
+        request_id: .Some(rid)
+        payload: .CommandResponse {
+            ok: true
+            message: .None
+            restored: .Some(RestoreResult { kind: .Tab, tab_ids: ids, window_id: .None })
+        }
+    }
+    assert apply_envelope_from(mut restore_state, "chr-b", move response)
+    assert restore_state.pending.len() == 1u64
+    assert restore_state.pending[0u64].event_confirmed == false
+}
+
+test "replacement aliases marks and deferred events stay isolated by browser" {
+    let state = mb_two_browsers()
+    let b_idx = find_tab_index_scoped(state, "chr-b", "shared-tab") ?? 99u64
+    assert select_row(mut state, b_idx)
+    assert state.selected_id == "chr-b|shared-tab"
+    assert toggle_mark_selected(mut state)
+    assert state.marked == ["chr-b|shared-tab"]
+    assert dispatch_pin_tabs(mut state, [state.selected_id.clone()], .Some(true))
+    assert state.pending[0u64].selection_id == "chr-b|shared-tab"
+    // Replace A's duplicate raw id; B's selection/mark/pending must remain intact.
+    let replace_a = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabReplaced { old_tab_id: "shared-tab", new_tab_id: "a-new" }
+    }
+    assert apply_envelope_from(mut state, "chr-a", move replace_a)
+    assert find_tab_index_scoped(state, "chr-a", "a-new") is .Some(_)
+    assert find_tab_index_scoped(state, "chr-b", "shared-tab") is .Some(_)
+    assert state.selected_id == "chr-b|shared-tab"
+    assert state.marked == ["chr-b|shared-tab"]
+    assert state.pending[0u64].tab_id == "shared-tab"
+    assert state.pending[0u64].selection_id == "chr-b|shared-tab"
+    // Replace B's copy; composite selection refs and pending target follow it.
+    let replace_b = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabReplaced { old_tab_id: "shared-tab", new_tab_id: "b-new" }
+    }
+    assert apply_envelope_from(mut state, "chr-b", move replace_b)
+    assert find_tab_index_scoped(state, "chr-b", "b-new") is .Some(_)
+    assert state.selected_id == "chr-b|b-new"
+    assert state.marked == ["chr-b|b-new"]
+    assert state.pending[0u64].tab_id == "b-new"
+    assert state.pending[0u64].selection_id == "chr-b|b-new"
+
+    // Deferred closures/discards are browser-scoped and targeted snapshots
+    // clear only the snapshot owner's deferred events.
+    let deferred = mb_two_browsers()
+    let _ = apply_envelope_from(mut deferred, "chr-b", Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabClosed { tab_id: "future-a" }
+    })
+    let _ = apply_envelope_from(mut deferred, "chr-a", Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabDiscarded { tab_id: "a-future", discarded: true }
+    })
+    let b_snapshot: Vec<Tab> = Vec.with_capacity<Tab>(2u64)
+    for tab in deferred.tabs {
+        if tab.browser_id == "chr-b" {
+            b_snapshot.push(tab.clone())
+        }
+    }
+    assert apply_envelope_from(mut deferred, "chr-b", Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabSnapshot { tabs: b_snapshot }
+    })
+    // A's deferred discard survived B's targeted snapshot, and B's deferred
+    // closure for "future-a" cannot close A's replacement.
+    let replace_a2 = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabReplaced { old_tab_id: "a-2", new_tab_id: "a-future" }
+    }
+    assert apply_envelope_from(mut deferred, "chr-a", move replace_a2)
+    assert find_tab_index_scoped(deferred, "chr-a", "a-future") is .Some(_)
+    let a_future = find_tab_index_scoped(deferred, "chr-a", "a-future") ?? 0u64
+    assert deferred.tabs[a_future].discarded == .Some(true)
+}
+
+test "wrong-source protocol error cannot fail another browser pending operation" {
+    let state = mb_two_browsers()
+    let a_idx = find_tab_index_scoped(state, "chr-a", "a-2") ?? 0u64
+    assert select_row(mut state, a_idx)
+    assert dispatch_pin_tabs(mut state, [state.selected_id.clone()], .Some(true))
+    assert state.pending.len() == 1u64
+    let rid = state.pending[0u64].request_id
+    let err = Envelope {
+        version: PROTOCOL_VERSION
+        request_id: .Some(rid)
+        payload: .Error { error: ProtocolError { code: .CommandFailed, message: "wrong browser error" } }
+    }
+    assert apply_envelope_from(mut state, "chr-b", move err)
+    assert state.pending.len() == 1u64
+    assert state.pending[0u64].request_id == rid
+    // The owning browser can still complete the operation normally.
+    let ok = Envelope {
+        version: PROTOCOL_VERSION
+        request_id: .Some(rid)
+        payload: .CommandResponse { ok: true, message: .None }
+    }
+    assert apply_envelope_from(mut state, "chr-a", move ok)
+    assert apply_envelope_from(mut state, "chr-a", Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabPinned { tab_id: "a-2", pinned: true }
+    })
+    assert state.pending.len() == 0u64
+}
+
+test "duplicate raw ids use scoped marks and actions in Domain Tree and Flat views" {
+    let state = mb_two_browsers()
+    assert set_view_mode(mut state, .DomainTree)
+    let b_idx = find_tab_index_scoped(state, "chr-b", "shared-tab") ?? 99u64
+    let selected_node = 0u64
+    let found = for i in 0..state.domain_tree.nodes.len() {
+        let node = state.domain_tree.nodes[i]
+        if node.kind is .Tab && node.tab_index == b_idx {
+            selected_node = i
+            break true
+        }
+    } else {
+        false
+    }
+    assert found
+    state.domain_tree.selected_node = selected_node
+    assert domain_tree_toggle_mark(mut state)
+    assert state.marked == ["chr-b|shared-tab"]
+    let action_ids = domain_tree_action_ids(state)
+    assert action_ids.len() == 1u64
+    assert action_ids[0u64] == "chr-b|shared-tab"
+    let app = tui.TestApp.new<Msg>(120u16, 34u16)
+    let _ = app.draw { mut v => draw(mut v, state) }
+    assert app.contains("●")
+    assert tui.lint_layout(app.rt.view.decl, app.rt.laid).len() == 0u64
+    // Enter activates the selected tree leaf's owning browser tab.
+    let enter = terminal.Event.Key { code: terminal.KEY_ENTER, mods: 0u8, kind: terminal.KEY_PRESS }
+    let _ = handle_key(mut state, enter)
+    assert state.pending.len() == 1u64
+    assert state.pending[0u64].browser_id == "chr-b"
+    assert state.outbound_targets[0u64] == "chr-b"
+    // Flat view renders the scoped mark on the matching row.
+    state.pending.clear()
+    state.outbound.clear()
+    state.outbound_targets.clear()
+    let _ = set_view_mode(mut state, .Flat)
+    let flat = tui.TestApp.new<Msg>(120u16, 34u16)
+    let _ = flat.draw { mut v => draw(mut v, state) }
+    assert flat.contains("●")
+    assert tui.lint_layout(flat.rt.view.decl, flat.rt.laid).len() == 0u64
+}
+
+test "move picker preserves captured source browser for mixed-browser selection" {
+    let state = mb_two_browsers()
+    state.tabs.push(mb_tab("b-window-2-tab", "chr-b", "bw2", 0u64, "Bravo Target", "b.test", false))
+    refresh_rows(mut state)
+    rebuild_visible(mut state)
+    let b_shared = find_tab_index_scoped(state, "chr-b", "shared-tab") ?? 99u64
+    assert select_row(mut state, b_shared)
+    assert state.selected_id == "chr-b|shared-tab"
+    state.marked.push("chr-a|shared-tab")
+    state.marked.push("chr-b|shared-tab")
+    let ids = state.marked.clone()
+    assert open_move_overlay_for_ids(mut state, ids)
+    assert state.move_open
+    assert state.move_source_browser == "chr-b"
+    let target_slot = 0u64
+    let found_target = for i in 0..state.move_targets.len() {
+        if state.move_targets[i].window_id == "bw2" && !state.move_targets[i].is_new_window {
+            target_slot = i
+            break true
+        }
+    } else {
+        false
+    }
+    assert found_target
+    let _ = move_overlay_to(mut state, target_slot)
+    assert state.move_targets[state.move_selected].window_id == "bw2"
+    assert confirm_move_overlay(mut state)
+    assert state.move_sequences.len() == 1u64
+    assert state.pending.len() == 1u64
+    assert state.pending[0u64].browser_id == "chr-b"
+    assert state.outbound_targets[0u64] == "chr-b"
+    let request_id = match state.outbound[0u64].request_id { .Some(id) => id, .None => 0u64 }
+    match state.outbound[0u64].payload {
+        .MoveTab { tab_id, window_id, index } => {
+            assert tab_id == "shared-tab"
+            assert window_id == "bw2"
+            assert index == 1u64
+        }
+        _ => assert false
+    }
+    let moved = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabMoved { tab_id: "shared-tab", window_id: "bw2", index: 1u64 }
+    }
+    assert apply_envelope_from(mut state, "chr-b", move moved)
+    let response = Envelope {
+        version: PROTOCOL_VERSION
+        request_id: .Some(request_id)
+        payload: .CommandResponse { ok: true, message: .None }
+    }
+    assert apply_envelope_from(mut state, "chr-b", move response)
+    assert state.pending.len() == 0u64
+    assert state.move_sequences.len() == 0u64
+    assert state.status_kind is .Warning
+    assert state.status_message == "Moved 1 of 2 tabs · 1 skipped"
+    assert state.marked == ["chr-a|shared-tab"]
+    let b_after = find_tab_index_scoped(state, "chr-b", "shared-tab") ?? 0u64
+    let a_after = find_tab_index_scoped(state, "chr-a", "shared-tab") ?? 99u64
+    assert state.tabs[b_after].window_id == "bw2"
+    assert state.tabs[a_after].window_id == "window-1"
+}
+
+test "single browser restart clears stale browser filter and shows new tabs" {
+    let state = AppState.new()
+    assert apply_envelope_from(mut state, "old-instance", mb_connected("old-instance", "Old", "chromium", Capabilities.full()))
+    let old_tabs: Vec<Tab> = Vec.with_capacity<Tab>(1u64)
+    old_tabs.push(mb_tab("old-1", "old-instance", "window-1", 0u64, "Old Tab", "old.test", true))
+    assert apply_envelope_from(mut state, "old-instance", mb_snapshot(move old_tabs))
+    assert state.visible.len() == 1u64
+    assert cycle_browser_filter(mut state)
+    assert state.browser_filter_id == "old-instance"
+    assert state.visible.len() == 1u64
+    assert mark_adapter_disconnected_for(mut state, "old-instance")
+    // A restarted single instance receives a new browser ID and replaces the
+    // disconnected old single instance.
+    assert apply_envelope_from(mut state, "new-instance", mb_connected("new-instance", "New", "chromium", Capabilities.full()))
+    assert state.browser_filter_id == ""
+    let new_tabs: Vec<Tab> = Vec.with_capacity<Tab>(1u64)
+    new_tabs.push(mb_tab("new-1", "new-instance", "window-1", 0u64, "New Tab", "new.test", true))
+    assert apply_envelope_from(mut state, "new-instance", mb_snapshot(move new_tabs))
+    assert state.browsers.len() == 1u64
+    assert state.browsers[0u64].id == "new-instance"
+    assert state.visible.len() == 1u64
+    assert state.tabs[state.visible[0u64]].id == "new-1"
+    assert state.rows[0u64].browser_id == "new-instance"
+}

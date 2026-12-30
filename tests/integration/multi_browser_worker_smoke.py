@@ -234,6 +234,14 @@ def main():
         wait_for("3 tabs")
         assert "[chr1]" in screen.text() and "[ffx2]" in screen.text(), screen.text()
 
+        # An unnamed local probe connection closing must not disconnect a live browser.
+        probe = BridgeClient(sock_path)
+        assert probe.hello["payload"]["type"] == "client_hello"
+        probe.close()
+        drain(0.3)
+        assert "2/2 connected" in screen.text(), screen.text()
+        assert "LINK disconnected" not in screen.text(), screen.text()
+
         # Browser cycle: all -> A -> B -> all.
         send_key(b"b")
         wait_for("Alpha Simultaneous Tab")
@@ -278,7 +286,24 @@ def main():
         wait_for("1/2 connected")
         wait_for("Alpha Simultaneous Tab")
         wait_for("Bravo Simultaneous Tab")  # last-known snapshot remains visible
+
+        # A newer connection for the same browser instance supersedes the old
+        # connection; closing the stale socket must not disconnect the live one.
+        a2 = BridgeClient(sock_path)
+        clients.append(a2)
+        a2.send(connected("chr-a", "Chromium Profile A", "chromium"))
+        a2.send({"version": 1, "payload": {
+            "type": "tab_snapshot",
+            "tabs": [
+                tab("chr-a", "1", "10", 0, "Alpha Duplicate Connection Tab", "shared.test", True),
+            ],
+        }})
+        wait_for("Alpha Duplicate Connection Tab")
         a.close()
+        drain(0.4)
+        assert "1/2 connected" in screen.text(), screen.text()
+        assert "LINK disconnected" not in screen.text(), screen.text()
+        a2.close()
         wait_for("disconnected")
 
         send_key(b"q")

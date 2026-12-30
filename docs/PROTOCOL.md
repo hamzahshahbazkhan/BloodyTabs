@@ -652,3 +652,16 @@ for Firefox and Zen.
 | Native groups | `tabGroups` permission; runtime-detected 10 flags; membership updates before create event; group remove via `tabs.ungroup` | Same shared manifest permission/runtime detection; create event before membership; intermediate metadata updates; group remove via `tabs.ungroup` |
 | Group caveats | cross-window create/add rejected before browser APIs; create thread uses validated `windowId` | Same cross-window rejection; Zen default window-sync can mirror groups/tabs into new windows with same raw group ID (unsupported/experimental, BUG-056) |
 | Known family caveat | discard can replace local tab ID | Zen default window-sync mirrors windows/tabs; documented experimental gap |
+
+
+## Post-M12 validation hardening
+
+The v1 wire schema is unchanged. Both Blood `validate_envelope`/decode paths
+and the Chromium/Firefox/Zen JavaScript validators now require non-empty
+string IDs for all required identity fields (events, commands, responses,
+errors, `Tab`, `ClientHello`, `BrowserConnected`, native groups) and map
+wrong-type required fields consistently to `invalid_message` rather than
+`missing_field` (missing fields remain `missing_field`). The fast
+`tab_snapshot` decoder falls back to generic validation when IDs are invalid.
+See `tests/protocol/protocol_tests.blood` and
+`tests/integration/protocol_compat_smoke.py`.

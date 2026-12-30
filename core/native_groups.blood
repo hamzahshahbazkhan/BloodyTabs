@@ -93,6 +93,66 @@ pub fn find_native_group(state: AppState, browser_id: str, group_id: str) -> Opt
     }
 }
 
+pub fn find_native_group_index_in_window(
+    state: AppState,
+    browser_id: str,
+    window_id: str,
+    group_id: str,
+) -> Option<u64> {
+    for i in 0..state.native_groups.len() {
+        let group = state.native_groups[i]
+        if group.browser_id == browser_id && group.window_id == window_id && group.id == group_id {
+            return .Some(i)
+        }
+    }
+    .None
+}
+
+pub fn find_native_group_in_window(
+    state: AppState,
+    browser_id: str,
+    window_id: str,
+    group_id: str,
+) -> Option<NativeTabGroup> {
+    match find_native_group_index_in_window(state, browser_id, window_id, group_id) {
+        .Some(index) => .Some(state.native_groups[index].clone())
+        .None => .None
+    }
+}
+
+pub fn native_group_match_count(state: AppState, browser_id: str, group_id: str) -> u64 {
+    if browser_id.len() == 0u64 || group_id.len() == 0u64 {
+        return 0u64
+    }
+    let count = 0u64
+    for group in state.native_groups {
+        if group.browser_id == browser_id && group.id == group_id {
+            count += 1u64
+        }
+    }
+    count
+}
+
+pub fn native_group_is_ambiguous(state: AppState, browser_id: str, group_id: str) -> bool {
+    if native_group_match_count(state, browser_id, group_id) > 1u64 {
+        return true
+    }
+    if browser_id.len() == 0u64 || group_id.len() == 0u64 {
+        return false
+    }
+    let first_window = ""
+    for tab in state.tabs {
+        if tab.browser_id == browser_id && tab.group_id == .Some(group_id.clone()) {
+            if first_window.len() == 0u64 {
+                first_window = tab.window_id.clone()
+            } else if tab.window_id != first_window {
+                return true
+            }
+        }
+    }
+    false
+}
+
 pub fn tab_row_group_fields(state: AppState, tab: Tab) -> (TabGroupMembership, str) {
     let membership = tab_group_membership(state, tab)
     if !(membership is .Grouped) {
@@ -102,7 +162,7 @@ pub fn tab_row_group_fields(state: AppState, tab: Tab) -> (TabGroupMembership, s
         .Some(value) => value
         .None => return (membership, "")
     }
-    match find_native_group(state, tab.browser_id, group_id) {
+    match find_native_group_in_window(state, tab.browser_id, tab.window_id, group_id) {
         .Some(group) => (membership, native_group_search_text(group))
         .None => (membership, "")
     }
@@ -156,14 +216,15 @@ pub fn rebuild_native_group_indices(mut state: AppState) {
     }
 }
 
-pub fn upsert_native_group(mut state: AppState, group: NativeTabGroup) -> bool {
+pub fn upsert_native_group_created(mut state: AppState, group: NativeTabGroup) -> bool {
     let key = native_group_key(group.browser_id, group.id)
-    match find_native_group_index(state, group.browser_id, group.id) {
+    match find_native_group_index_in_window(state, group.browser_id, group.window_id, group.id) {
         .Some(index) => {
             if state.native_groups[index] == group {
                 return false
             }
             state.native_groups[index] = group.clone()
+            state.native_group_indices.insert(key, index)
             true
         }
         .None => {
@@ -175,18 +236,61 @@ pub fn upsert_native_group(mut state: AppState, group: NativeTabGroup) -> bool {
     }
 }
 
-pub fn remove_native_group_record(mut state: AppState, browser_id: str, group_id: str) -> bool {
-    let index = match find_native_group_index(state, browser_id, group_id) {
-        .Some(value) => value
-        .None => return false
+pub fn upsert_native_group(mut state: AppState, group: NativeTabGroup) -> bool {
+    let key = native_group_key(group.browser_id, group.id)
+    match find_native_group_index_in_window(state, group.browser_id, group.window_id, group.id) {
+        .Some(index) => {
+            if state.native_groups[index] == group {
+                return false
+            }
+            state.native_groups[index] = group.clone()
+            state.native_group_indices.insert(key, index)
+            return true
+        }
+        .None => ()
     }
-    let _ = state.native_groups.remove(index) ?? NativeTabGroup {
-        id: ""
-        browser_id: ""
-        window_id: ""
+    // A unique record for this browser-scoped id may report a window move; keep
+    // that legacy behavior. When multiple records already exist (for example
+    // Zen mirrored groups across windows), preserve all existing records and
+    // append a new window record rather than overwriting another window.
+    if native_group_match_count(state, group.browser_id, group.id) == 1u64 {
+        match find_native_group_index(state, group.browser_id, group.id) {
+            .Some(index) => {
+                if state.native_groups[index] == group {
+                    return false
+                }
+                state.native_groups[index] = group.clone()
+                state.native_group_indices.insert(key, index)
+                return true
+            }
+            .None => ()
+        }
     }
-    rebuild_native_group_indices(mut state)
+    let index = state.native_groups.len()
+    state.native_groups.push(group.clone())
+    state.native_group_indices.insert(key, index)
     true
+}
+
+pub fn remove_native_group_record(mut state: AppState, browser_id: str, group_id: str) -> bool {
+    let removed = false
+    let i = 0u64
+    while i < state.native_groups.len() {
+        if state.native_groups[i].browser_id == browser_id && state.native_groups[i].id == group_id {
+            let _ = state.native_groups.remove(i) ?? NativeTabGroup {
+                id: ""
+                browser_id: ""
+                window_id: ""
+            }
+            removed = true
+        } else {
+            i += 1u64
+        }
+    }
+    if removed {
+        rebuild_native_group_indices(mut state)
+    }
+    removed
 }
 
 pub fn clear_native_groups_for_browser(mut state: AppState, browser_id: str) -> bool {
@@ -253,6 +357,9 @@ pub fn mark_native_group_removed_key(mut state: AppState, browser_id: str, group
         let key = native_group_key(browser_id, group_id)
         if !state.removed_native_group_keys.contains(key) {
             state.removed_native_group_keys.push(key)
+            if state.removed_native_group_keys.len() > 1024u64 {
+                let _ = state.removed_native_group_keys.remove(0u64) ?? ""
+            }
         }
     }
 }

@@ -293,14 +293,65 @@ priv fn validate_native_group(group: NativeTabGroup) -> Result<(), DecodeError> 
 }
 
 priv fn validate_tab_group_ref(tab: Tab) -> Result<(), DecodeError> {
+    match validate_non_empty_id(tab.id, "tab.id") {
+        .Ok(()) => ()
+        .Err(issue) => return .Err(issue)
+    }
+    match validate_non_empty_id(tab.browser_id, "tab.browser_id") {
+        .Ok(()) => ()
+        .Err(issue) => return .Err(issue)
+    }
+    match validate_non_empty_id(tab.window_id, "tab.window_id") {
+        .Ok(()) => ()
+        .Err(issue) => return .Err(issue)
+    }
     match tab.group_id {
         .Some(group_id) => validate_non_empty_id(group_id, "tab.group_id")
         .None => .Ok(())
     }
 }
 
+priv fn validate_protocol_error_ids(error: ProtocolError) -> Result<(), DecodeError> {
+    match error.tab_id {
+        .Some(tab_id) => match validate_non_empty_id(tab_id, "error.tab_id") {
+            .Ok(()) => ()
+            .Err(issue) => return .Err(issue)
+        }
+        .None => ()
+    }
+    match error.group_id {
+        .Some(group_id) => validate_non_empty_id(group_id, "error.group_id")
+        .None => .Ok(())
+    }
+}
+
+priv fn validate_restore_result(result: RestoreResult) -> Result<(), DecodeError> {
+    match result.window_id {
+        .Some(window_id) => match validate_non_empty_id(window_id, "restored.window_id") {
+            .Ok(()) => ()
+            .Err(issue) => return .Err(issue)
+        }
+        .None => ()
+    }
+    for tab_id in result.tab_ids {
+        match validate_non_empty_id(tab_id, "restored.tab_ids") {
+            .Ok(()) => ()
+            .Err(issue) => return .Err(issue)
+        }
+    }
+    .Ok(())
+}
+
 priv fn validate_payload_structure(payload: MessagePayload) -> Result<(), DecodeError> {
     match payload {
+        .ClientHello { client_name, client_version } => {
+            match validate_non_empty_id(client_name, "client_name") {
+                .Ok(()) => ()
+                .Err(issue) => return .Err(issue)
+            }
+            validate_non_empty_id(client_version, "client_version")
+        }
+        .BrowserConnected { browser_id, .. } => validate_non_empty_id(browser_id, "browser_id"),
         .TabSnapshot { tabs, groups } => {
             for tab in tabs {
                 match validate_tab_group_ref(tab) {
@@ -319,12 +370,51 @@ priv fn validate_payload_structure(payload: MessagePayload) -> Result<(), Decode
             }
             .Ok(())
         }
-        .TabCreated { tab } => validate_tab_group_ref(tab)
-        .TabUpdated { tab } => validate_tab_group_ref(tab)
-        .TabGroupCreated { group } => validate_native_group(group)
-        .TabGroupUpdated { group } => validate_native_group(group)
-        .TabGroupRemoved { group_id } => validate_non_empty_id(group_id, "group_id")
-        .CreateTabGroup { tab_ids, .. } => validate_tab_id_list(tab_ids, "tab_ids")
+        .TabCreated { tab } => validate_tab_group_ref(tab),
+        .TabUpdated { tab } => validate_tab_group_ref(tab),
+        .TabGroupCreated { group } => validate_native_group(group),
+        .TabGroupUpdated { group } => validate_native_group(group),
+        .TabGroupRemoved { group_id } => validate_non_empty_id(group_id, "group_id"),
+        .TabActivated { tab_id, window_id } => {
+            match validate_non_empty_id(tab_id, "tab_id") {
+                .Ok(()) => ()
+                .Err(issue) => return .Err(issue)
+            }
+            validate_non_empty_id(window_id, "window_id")
+        }
+        .TabClosed { tab_id } => validate_non_empty_id(tab_id, "tab_id"),
+        .TabReplaced { old_tab_id, new_tab_id } => {
+            match validate_non_empty_id(old_tab_id, "old_tab_id") {
+                .Ok(()) => ()
+                .Err(issue) => return .Err(issue)
+            }
+            validate_non_empty_id(new_tab_id, "new_tab_id")
+        }
+        .TabMoved { tab_id, window_id, .. } => {
+            match validate_non_empty_id(tab_id, "tab_id") {
+                .Ok(()) => ()
+                .Err(issue) => return .Err(issue)
+            }
+            validate_non_empty_id(window_id, "window_id")
+        }
+        .TabPinned { tab_id, .. } => validate_non_empty_id(tab_id, "tab_id"),
+        .TabDiscarded { tab_id, .. } => validate_non_empty_id(tab_id, "tab_id"),
+        .WindowFocused { window_id } => validate_non_empty_id(window_id, "window_id"),
+        .MetricsUpdated { tab_id, .. } => validate_non_empty_id(tab_id, "tab_id"),
+        .ActivateTab { tab_id } => validate_non_empty_id(tab_id, "tab_id"),
+        .CloseTab { tab_id } => validate_non_empty_id(tab_id, "tab_id"),
+        .MoveTab { tab_id, window_id, .. } => {
+            match validate_non_empty_id(tab_id, "tab_id") {
+                .Ok(()) => ()
+                .Err(issue) => return .Err(issue)
+            }
+            validate_non_empty_id(window_id, "window_id")
+        }
+        .MoveTabToNewWindow { tab_id } => validate_non_empty_id(tab_id, "tab_id"),
+        .SetPinned { tab_id, .. } => validate_non_empty_id(tab_id, "tab_id"),
+        .SetDiscarded { tab_id, .. } => validate_non_empty_id(tab_id, "tab_id"),
+        .FocusWindow { window_id } => validate_non_empty_id(window_id, "window_id"),
+        .CreateTabGroup { tab_ids, .. } => validate_tab_id_list(tab_ids, "tab_ids"),
         .UpdateTabGroup { group_id, title, color, collapsed } => {
             match validate_non_empty_id(group_id, "group_id") {
                 .Ok(()) => ()
@@ -335,7 +425,7 @@ priv fn validate_payload_structure(payload: MessagePayload) -> Result<(), Decode
             }
             .Ok(())
         }
-        .RemoveTabGroup { group_id } => validate_non_empty_id(group_id, "group_id")
+        .RemoveTabGroup { group_id } => validate_non_empty_id(group_id, "group_id"),
         .AddTabsToGroup { group_id, tab_ids } => {
             match validate_non_empty_id(group_id, "group_id") {
                 .Ok(()) => ()
@@ -344,12 +434,21 @@ priv fn validate_payload_structure(payload: MessagePayload) -> Result<(), Decode
             validate_tab_id_list(tab_ids, "tab_ids")
         }
         .RemoveTabsFromGroup { tab_ids } => validate_tab_id_list(tab_ids, "tab_ids"),
-        .CommandResponse { tab_group_id: .Some(group_id), .. } => validate_non_empty_id(group_id, "tab_group_id"),
-        .Error { error } => match error.group_id {
-            .Some(group_id) => validate_non_empty_id(group_id, "error.group_id")
-            .None => .Ok(())
-        },
-        _ => .Ok(()),
+        .CommandResponse { restored, tab_group_id, .. } => {
+            match restored {
+                .Some(result) => match validate_restore_result(result) {
+                    .Ok(()) => ()
+                    .Err(issue) => return .Err(issue)
+                }
+                .None => ()
+            }
+            match tab_group_id {
+                .Some(group_id) => validate_non_empty_id(group_id, "tab_group_id")
+                .None => .Ok(())
+            }
+        }
+        .Error { error } => validate_protocol_error_ids(error),
+        _ => .Ok(())
     }
 }
 
@@ -750,6 +849,11 @@ priv fn fast_snapshot_envelope(text: str) -> Option<Envelope> {
         let tabs = match payload {
             .Some(value) => value
             .None => fail SnapshotFastMiss.Miss
+        }
+        for tab in tabs {
+            if tab.id.len() == 0u64 || tab.browser_id.len() == 0u64 || tab.window_id.len() == 0u64 {
+                fail SnapshotFastMiss.Miss
+            }
         }
         .Ok(Envelope {
             version: PROTOCOL_VERSION

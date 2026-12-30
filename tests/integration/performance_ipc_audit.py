@@ -305,7 +305,10 @@ def main():
 
         # Snapshot ingestion across scales, each from an empty browser session.
         for n in (100, 1000, 5000, 10000):
-            browser_id = f"fake-snapshot-{n}"
+            # Keep one bridge browser identity so each snapshot reflects the
+            # current authoritative tab count rather than accumulating tabs
+            # from separate browser instances.
+            browser_id = "fake-ipc"
             tabs = make_tabs(n, title_prefix="IPC Snapshot", browser_id=browser_id)
             connected_raw = frame_bytes(connected_envelope(browser_id))
             snapshot_raw = frame_bytes(snapshot_envelope(tabs))
@@ -325,8 +328,8 @@ def main():
 
         # Event delivery at 5000 tabs.
         n = 5000
-        s.send_raw(frame_bytes(connected_envelope("fake-events")))
-        tabs = make_tabs(n, title_prefix="IPC Event", browser_id="fake-events")
+        s.send_raw(frame_bytes(connected_envelope("fake-ipc")))
+        tabs = make_tabs(n, title_prefix="IPC Event", browser_id="fake-ipc")
         s.send_raw(frame_bytes(snapshot_envelope(tabs)))
         s.wait_until(
             lambda t: "5000 tabs" in t and "IPC Event 0" in s.selected_line(),

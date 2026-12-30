@@ -6,8 +6,8 @@ profile and unpacked extension; never use a personal profile.
 ## CI-safe (Blood build + host binary + mock PTY)
 
 - `protocol_compat_smoke.py` — protocol/capability and strict extension-validator compatibility
-- `native_host_pipe_smoke.py` — native host framing/bridge + metrics control
-- `transport_resilience_smoke.py` — socket path safety and worker reconnect after malformed frame
+- `native_host_pipe_smoke.py` — native host framing/bridge + metrics control, malformed TUI frame and TUI write-failure reconnect without host exit
+- `transport_resilience_smoke.py` — socket path safety, replaced-socket shutdown preservation, invalid-UTF-8 close/reaccept and worker reconnect after malformed frame
 - `tui_mock_pty_smoke.py` — mock TUI operations through a real PTY
 - `tui_domain_tree_mock_pty_smoke.py` — Domain Tree mode navigation/collapse/filter/group ops PTY
 - `tui_native_groups_mock_pty_smoke.py` — Native Groups mode view switching/navigation/folds/search/overlays/group actions/narrow PTY
@@ -22,6 +22,9 @@ profile and unpacked extension; never use a personal profile.
 python3 tests/integration/multi_browser_worker_smoke.py
 python3 tests/integration/startup_reconnect_smoke.py
 ```
+
+`multi_browser_worker_smoke.py` also covers unnamed probe-socket closes and
+duplicate same-browser reconnect retirement without a false disconnect.
 
 ## Startup latency audit
 

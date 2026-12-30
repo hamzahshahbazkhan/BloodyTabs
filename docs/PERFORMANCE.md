@@ -2143,3 +2143,151 @@ bound. Earlier recorded Phase 2 ranges (1.80 ms / 9.80 ms initial snapshot,
 13/35 µs metadata, 38/180 µs group search) differ within shared-host variance
 from the fresh runs above; no performance threshold claim is made from any
 single sample.
+
+## Post-M12 reliability audit measurements
+
+Measured on 2026-12-30 on the same Arch Linux x86-64 test host (Blood 0.0.23,
+Chromium 159.0.8154.112, Firefox 162.0.2, Zen 1.28b) after the reliability
+audit fixes. Commands were run from `/home/friday/Projects/BloodyTabs` with
+freshly built `bloodytabs` and `bloodytabs-host` binaries. This was a
+correctness/stabilization pass, not a targeted performance optimization; runs
+on this shared host vary with scheduler/background load and no performance
+threshold or improvement is claimed from single runs.
+
+```sh
+blood build
+blood build bloodytabs.host.main -o bloodytabs-host
+python3 tests/integration/performance_baseline.py
+python3 tests/integration/performance_memory_audit.py
+python3 tests/integration/performance_host_audit.py ./bloodytabs-host
+python3 tests/integration/performance_ipc_audit.py
+python3 tests/integration/native_group_performance_smoke.py
+blood test --release -k "search and sorting latency" --show-output
+blood test --release -k "snapshot and event" --show-output
+blood test --release -k "navigation latency" --show-output
+blood test --release -k "chronological sorting latency" --show-output
+blood test --release -k "window sections rendering" --show-output
+blood test --release -k "move picker opening" --show-output
+blood test --release -k "multi browser snapshot event filter and tree latency" --show-output
+blood test --release -k "native group snapshot update membership and search latency" --show-output
+blood test --release -k "native groups view construction navigation search updates and rendering" --show-output
+blood test --release -k "domain tree construction updates" --show-output
+```
+
+### Interactive mock TUI, host and memory audits
+
+| Audit | Current result | Comparison / note |
+| --- | ---: | --- |
+| Mock startup to rendered 12 tabs | 12.0 ms | Within earlier 11.3–13.8 ms observed range |
+| Idle CPU (3 s sample) | 0.00% (0 ticks) | Linux tick-resolution bounded |
+| Idle average RSS | 4.97 MB | Current host/binary; earlier runs 4.16–4.25 MB |
+| Input-to-render (22 moves) | avg 2.00 ms, p95 2.16 ms, max 2.28 ms | Earlier observed avgs 1.99–2.89 ms |
+| Host bridge forward 100/1000/5000/10000 tabs | 0.53/2.48/12.34/21.87 ms | Browser→TUI; TUI→browser 100/1000: 0.41/2.72 ms |
+| Host shutdown | 3.27 ms | |
+| IPC snapshot ingest 100/1000/5000/10000 tabs | 1.85/3.16/12.07/24.66 ms; RSS 5.18/6.45/12.49/23.42 MB | Fake-bridge Chromium-mode audit |
+| IPC 5000-tab event avg/p95/max | 0.49/0.52/0.56 ms | 12 samples |
+| IPC 5000-tab burst (101 events) | 1.06 ms total (0.010 ms avg) | Final marker confirmed |
+| IPC activation outbound/total | 0.21/0.73 ms avg | 3 rounds, 5000 tabs |
+| IPC delayed response (200 ms) | pending nav 0.69 ms, confirm after response 2.41 ms, total 202.65 ms | Responsive while pending |
+| IPC reconnect 1000 tabs | avg 5.41 ms (min 2.57, max 13.77) | 5 cycles |
+| IPC idle soak 5.01 s | 0.00% CPU, RSS 10.79 MB, 0 idle output bytes | Fake bridge connected |
+| IPC shutdown | 1.75 ms | Terminal restored |
+| Memory fresh snapshot 100/1000/5000/10000 tabs | RSS 5.18/6.42/12.27/19.84 MB; ingest 4.19/13.98/13.09/24.71 ms | Frame bytes 27,766/282,911/1,431,439/2,888,349 |
+| Memory transition 10000→100→0 | snapshot 100 apply 29.84 ms; RSS 12.55 MB, HWM 20.58 MB | RSS plateaued 12.55–12.61 MB across small cycles |
+| Memory reconnect 5 cycles (1000 tabs) | RSS 12.26/15.88/16.75/17.04/17.04 MB; recover 11.71–14.42 ms | Plateaued at cycle 3–4; residual above initial not claimed as a leak, see BUG-063/BUG-064 |
+
+`performance_ipc_audit.py` previously reused one fake bridge socket while
+announcing a new synthetic `browser_id` for every snapshot, which now correctly
+retains each browser instance under multi-browser reconciliation and no longer
+matched its expected tab count. The harness now uses one consistent synthetic
+browser identity per bridge session (and relies on single-browser replacement
+when reconnecting), without changing production semantics.
+
+### Release core benchmarks
+
+`search and sorting latency` (synthetic collection):
+
+| Tabs | Fuzzy search | Filter | Avg sort |
+| ---: | ---: | ---: | ---: |
+| 100 | 13 µs | 2 µs | 31 µs |
+| 500 | 66 µs | 6 µs | 165 µs |
+| 1000 | 133 µs | 12 µs | 359 µs |
+| 5000 | 736 µs | 78 µs | 2196 µs |
+
+`snapshot and event reconciliation latency`: 1000-tab snapshot 212 µs, single
+tab event 1 µs (recent recorded ranges ~203–227 µs / 1 µs).
+
+`navigation latency`:
+
+| Tabs | Line move | Page | Filtered | Visual range | Search | Keypress+render |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 100 | 12 ns | 22 ns | 12 ns | 595 ns | 18 µs | 206 µs |
+| 500 | 11 ns | 21 ns | 11 ns | 1029 ns | 94 µs | 193 µs |
+| 1000 | 10 ns | 19 ns | 10 ns | 999 ns | 197 µs | 197 µs |
+| 5000 | 11 ns | 22 ns | 12 ns | 1108 ns | 1468 µs | 225 µs |
+
+`window sections rendering` at 100/1000/5000 tabs: render 197/195/202 µs,
+nav+render 194/185/216 µs, filter 12/112/814 µs, sort Name 25/243/1391 µs,
+sort Recent 18/187/1088 µs, sort Oldest 19/197/1229 µs.
+
+`chronological sorting latency` at 100/500/1000/5000 tabs: Recent
+28/146/322/1983 µs, Oldest 26/154/277/1534 µs, repeated switch
+26/144/281/1676 µs, search Recent 18/99/175/1021 µs, search Oldest
+17/89/172/1008 µs, visual Recent 26/146/276/1834 µs, visual Oldest
+25/141/258/1660 µs.
+
+`move picker opening` at 5000 tabs: 1/5/20/100 windows open 0/1/3/14 µs,
+bulk open 1/1/4/15 µs, switch+render 219/245/292/326 µs, bulk confirm existing
+1219/55505/43884/38256 ns, bulk new window 1155/1397/1497/1929 ns. At 20
+windows with 100/1000/5000 tabs: open 3/3/3 µs, bulk open 3/4/4 µs,
+switch+render 271/286/309 µs, bulk confirm existing 2528/9535/47445 ns, bulk
+new window 1440/1393/1402 ns.
+
+`multi browser snapshot event filter and tree latency` at 100/1000/5000 tabs:
+snapshot 53/449/2600 µs, event 4/17/79 µs, filter 8/94/523 µs, search
+18/159/842 µs, tree 48/414/2271 µs (Phase 3 recorded 60/512/3358 µs snapshots
+and 3/17/76 µs events; same order of magnitude within shared-host variance).
+
+`native group snapshot update membership and search latency`:
+
+| Shape | Initial snapshot | Unchanged | Metadata update | Membership update | Group search | Flat search |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1,000 tabs / 50 groups | 1565 µs | 272 µs | 13 µs | 1 µs | 21 µs | 223 µs |
+| 5,000 tabs / 500 groups | 15548 µs | 2555 µs | 31 µs | 7 µs | 127 µs | 1139 µs |
+
+`native groups view construction navigation search updates and rendering`
+(1 browser 1000/5000 tabs; 2 browsers 5000 tabs): cold build
+523/2012/2392 µs, rebuild 399/1767/2225 µs, metadata update 9/36/36 µs,
+membership update 374/1917/2218 µs, search 336/1772/2016 µs, browser filter
+409/2109/2327 µs, navigation 10/10/9 ns, fold 3.5/21.0/21.1 µs, render
+164/196/204 µs. These match the recorded Phase 4 run (~522–2459 µs cold/rebuild,
+~164–222 µs render) within normal run variance.
+
+`domain tree construction updates filtering navigation and rendering` at
+100/1000/5000/10000 tabs (25/250/1250/2500 domains): cold build
+125/1006/5647/11149 µs, rebuild 48/503/2610/6328 µs, pin event 3/17/74/188 µs,
+filter 52/523/3028/6685 µs, navigation 45/40/42/41 ns, toggle
+358/2666/13962/28316 ns, render 140/144/141/143 µs.
+
+### Real Chromium native-group audit
+
+`native_group_performance_smoke.py` on Chromium 159:
+
+| Measurement | Current result | Comparison with Phase 3 |
+| --- | ---: | --- |
+| Startup with/without `tabGroups` (median connect; snapshot) | 351.4/352.3 ms; 384.8/385.7 ms | Phase 3 350.5/351.8 ms; 335.4/336.2 ms |
+| Empty 0-tab snapshot median/p95/max | 1.497/2.163/2.282 ms | Phase 3 median 1.50 ms |
+| 100-tab/10-group snapshot median/p95/max | 7.826/9.302/9.581 ms | Phase 3 median 7.74 ms |
+| Create group response median/p95 | 25.413/39.089 ms | Phase 3 median 24.22 ms |
+| Update group response / metadata event median | 2.454 / 2.533 ms | Phase 3 2.53 / 2.64 ms |
+| Add tabs response / membership event median | 12.572 / 12.697 ms | Phase 3 12.38 / 12.42 ms |
+| Remove tabs response / membership event median | 3.484 / 3.537 ms | Phase 3 3.35 / 3.47 ms |
+| Remove group response / removal event | 32.836 / 33.532 ms | Phase 3 26.09 / 26.75 ms |
+| Idle empty browser (3 s sample) | 0 protocol messages, host 0.00% CPU, browser tree 0.00% | Phase 3 0 messages, 0.00% host |
+| Idle 100-tab/10-group workload | 0 protocol messages, host 0.00% CPU, browser tree 28.00% | Browser tree includes headless page renderers; host 0.00% |
+| Reconnect connect / fresh snapshot | 0.3 ms / 8.7 ms | Phase 3 0.4–0.5 ms / 8.5–9.8 ms |
+
+The startup with/without permission medians and remove-group latency vary
+within normal fresh-profile/browser IPC scheduling on this host; no meaningful
+regression is asserted from the single run. Native group idle behavior remains
+event-driven with zero protocol messages and zero host ticks.

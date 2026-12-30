@@ -223,17 +223,35 @@ pub fn reset_domain_tree_cache(mut state: AppState) {
     state.domain_tree.domains_label = "0 domains"
 }
 
+pub fn domain_tree_remap_tab_reference_for(
+    mut state: AppState,
+    browser_id: str,
+    old_tab_id: str,
+    new_tab_id: str,
+    ambiguous_old: bool,
+) {
+    if state.domain_tree.selected_key.len() >= 2u64
+        && state.domain_tree.selected_key[0u64..2u64] == "t:"
+    {
+        let ref = state.domain_tree.selected_key[2u64..state.domain_tree.selected_key.len()].clone()
+        let mapped = remap_selection_ref_for_browser(ref, ambiguous_old, browser_id, old_tab_id, new_tab_id)
+        let key = "t:"
+        key.push(mapped)
+        state.domain_tree.selected_key = key
+    }
+    if state.domain_tree.return_key.len() >= 2u64
+        && state.domain_tree.return_key[0u64..2u64] == "t:"
+    {
+        let ref = state.domain_tree.return_key[2u64..state.domain_tree.return_key.len()].clone()
+        let mapped = remap_selection_ref_for_browser(ref, ambiguous_old, browser_id, old_tab_id, new_tab_id)
+        let key = "t:"
+        key.push(mapped)
+        state.domain_tree.return_key = key
+    }
+}
+
 pub fn domain_tree_remap_tab_reference(mut state: AppState, old_tab_id: str, new_tab_id: str) {
-    let old_key = "t:"
-    old_key.push(old_tab_id)
-    let new_key = "t:"
-    new_key.push(new_tab_id)
-    if state.domain_tree.selected_key == old_key {
-        state.domain_tree.selected_key = new_key.clone()
-    }
-    if state.domain_tree.return_key == old_key {
-        state.domain_tree.return_key = new_key
-    }
+    domain_tree_remap_tab_reference_for(mut state, "", old_tab_id, new_tab_id, false)
 }
 
 priv fn ensure_row_domain_identities(mut state: AppState) {
@@ -358,6 +376,17 @@ pub fn rebuild_domain_tree(mut state: AppState) {
         }
     }
     groups.sort_by(compare_domain_groups)
+    let valid_collapsed: Set<str> = Set.new<str>()
+    for group in groups {
+        valid_collapsed.insert(group.id.clone())
+    }
+    let kept_collapsed: Set<str> = Set.new<str>()
+    for key in state.domain_tree.collapsed.items_view() {
+        if valid_collapsed.contains(key) {
+            kept_collapsed.insert(key.clone())
+        }
+    }
+    state.domain_tree.collapsed = kept_collapsed
     let sorted_lookup: Map<str, u64> = Map.new<str, u64>()
     for i in 0..groups.len() {
         sorted_lookup.insert(groups[i].id.clone(), i)
@@ -621,6 +650,9 @@ pub fn domain_tree_move_to_node(mut state: AppState, node_index: u64) -> bool {
     }
     let target = std.num.min<u64>(node_index, n - 1u64)
     if target == state.domain_tree.selected_node {
+        if state.query.len() > 0u64 {
+            state.domain_tree.return_key = ""
+        }
         return false
     }
     set_tree_selection(mut state, target, true)
@@ -642,6 +674,9 @@ pub fn domain_tree_move(mut state: AppState, delta: i64) -> bool {
         wanted.to_u64()
     }
     if target == pos {
+        if state.query.len() > 0u64 {
+            state.domain_tree.return_key = ""
+        }
         return false
     }
     set_tree_selection(mut state, target, true)
@@ -836,7 +871,7 @@ pub fn domain_tree_toggle_mark(mut state: AppState) -> bool {
     let node = state.domain_tree.nodes[state.domain_tree.selected_node]
     if node.kind is .Tab {
         if node.tab_index < state.tabs.len() {
-            let tab_id = state.tabs[node.tab_index].id.clone()
+            let tab_id = tab_selection_ref(state, node.tab_index)
             return toggle_mark_tab(mut state, tab_id)
         }
         return false
@@ -944,7 +979,7 @@ pub fn domain_tree_action_ids(state: AppState) -> Vec<str> {
         return domain_tree_selected_group_tab_ids(state)
     }
     if node.tab_index < state.tabs.len() {
-        ids.push(state.tabs[node.tab_index].id.clone())
+        ids.push(tab_selection_ref(state, node.tab_index))
     }
     ids
 }

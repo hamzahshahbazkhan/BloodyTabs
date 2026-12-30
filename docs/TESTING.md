@@ -66,6 +66,26 @@ Chromium tests remain local/manual checks as described later in this guide.
 | `tests/mock/mock_adapter_tests.blood` | Deterministic mock transport/events/commands/metrics |
 | `tests/mock/native_group_mock_tests.blood` | Mock group lifecycle, event ordering/intermediate Gecko updates, capability failures, cross-window/stale IDs, external emitters and reconnect snapshots |
 
+Post-M12 reliability audit coverage is included in these suites and harnesses:
+`multi_browser_tests.blood` (raw duplicate event isolation, targeted snapshot
+validation/unchanged alignment, source-scoped pending/restore/error handling,
+browser-scoped aliases/deferred events/marks, Domain Tree/Flat marks,
+mixed-browser move source browser, single-browser restart filter reset);
+`native_groups_tests.blood` and `native_groups_view_tests.blood` (membership-only
+pending confirmation, duplicate window records/ambiguity dispatch rejection,
+capability cache refresh, stale AddPicker/RemoveConfirm/Rename/Color target
+revalidation, snapshot group-removal overlay close/warning, node-action
+fallback, tombstone/collapse-key bounds); `domain_tree_tests.blood` (clamped
+filtered navigation return key); `protocol_tests.blood` (empty required IDs
+including `ClientHello`, Fast-path fallback); `native_group_mock_tests.blood`
+(close/restore group cleanup, physical-index active promotion, no-op update
+deduplication). `protocol_compat_smoke.py` checks aligned Blood/JS validation
+including Node error-code cases when Node is available;
+`native_host_pipe_smoke.py` covers TUI frame/write failure reconnect without
+host exit; `transport_resilience_smoke.py` covers invalid UTF-8 close/reaccept
+and replaced-socket shutdown preservation; `multi_browser_worker_smoke.py`
+covers unnamed-probe close and duplicate same-browser reconnect semantics.
+
 Benchmarks live in `tests/bench/`:
 
 ```sh

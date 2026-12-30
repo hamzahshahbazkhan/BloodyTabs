@@ -110,7 +110,7 @@ pub fn draw_domain_tree_body(mut v: tui.View<Msg>, state: AppState, body_rows: u
                     continue
                 }
                 let row = state.rows[tab_index]
-                let marked = state.marked.contains(state.tabs[tab_index].id)
+                let marked = state.marked.contains(tab_selection_ref(state, tab_index))
                 v.indexed(pos) { mut v =>
                     v.row_keyed("tree_tab", width: .Fill, height: .fixed(1), gap: 1, padding: .x(1), selected: chosen, hover_background: if chosen { tui.Color.default() } else { th.overlay }) { mut v =>
                         v.text(if chosen { "▸" } else { " " }, width: .fixed(1), height: .fixed(1), foreground: th.accent.foreground, bold: true)

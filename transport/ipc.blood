@@ -53,6 +53,25 @@ priv fn removable_stale_socket(path: str) -> bool needs { std.os.Libc } {
     }
 }
 
+/// Removes our own socket path only if it is still a socket owned by the
+/// current user and no listener is actively accepting on it. If another process
+/// replaced the path with a live socket, leave it untouched.
+pub fn cleanup_listener_path(path: str) needs { std.sys.Unix, std.os.Libc } {
+    if !removable_stale_socket(path) {
+        return
+    }
+    let active = try {
+        let probe = std.sys.Unix.connect(path)?
+        std.os.close_quiet(move probe)
+        true
+    } catch {
+        std.sys.IoError { .. } => false
+    }
+    if !active {
+        std.os.unlink_quiet(path)
+    }
+}
+
 /// Creates the parent directory if needed, removes a stale socket owned by the
 /// current user, and listens with owner-only permissions. An actively listening
 /// socket or any non-socket path is never unlinked.

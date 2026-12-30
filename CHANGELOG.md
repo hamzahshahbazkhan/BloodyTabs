@@ -9,6 +9,31 @@ No tagged releases have been published yet. The application package is currently
 
 ## [Unreleased]
 
+### Fixed
+
+- Post-Milestone 12 reliability and product audit (BUG-058–BUG-062):
+  owner-scoped browser identity/reconciliation and pending/error/selection
+  handling across duplicate raw tab/window/group IDs; targeted snapshot
+  validation, unchanged-snapshot alignment, browser-scoped replacement
+  aliases/deferred events/cache cleanup and capability refresh; stale
+  single-browser filter reset, snapshot group-removal overlay warning, Domain
+  Tree clamped-filter return key and Native Groups node-action fallback;
+  exact-window native-group duplicate/ambiguity handling, stale overlay target
+  revalidation, tombstone/collapse-key bounds and mock close/restore/promotion/
+  no-op-update fidelity; strict non-empty required IDs and Blood/JS validator
+  error alignment; and transport/native-host resilience for unnamed probe
+  closes, duplicate same-browser reconnects, invalid UTF-8/frame lengths, TUI
+  write/frame failure reconnects and replaced-socket shutdown cleanup. Added
+  regression coverage in unit/protocol/mock suites and
+  `protocol_compat_smoke.py`, `native_host_pipe_smoke.py`,
+  `transport_resilience_smoke.py` and `multi_browser_worker_smoke.py`; refreshed
+  real-browser/PTY/performance measurements in `docs/PERFORMANCE.md` and
+  backlog status in `BUGS.md`/`ROADMAP.md`. Existing BUG-056 Zen workspace
+  limitation remains open and BUG-057 cross-instance move/reorder skip
+  semantics are preserved; newly recorded open limitations are BUG-063
+  (retired disconnected instances retained) and BUG-064 (bridge connection/
+  outgoing-queue hard caps).
+
 ### Added
 
 - Milestone 12 Phase 4 Native Groups TUI: separate Native Groups view (`T`)

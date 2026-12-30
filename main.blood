@@ -340,7 +340,7 @@ fn run_app() -> u8 needs {
             std.sync.Sink.release(move out_sink_msg)
             std.sync.Sink.release(move out_sink_ev)
             std.os.close_quiet(move listener)
-            std.os.unlink_quiet(socket_path)
+            cleanup_listener_path(socket_path)
             status_holder
         }
     }

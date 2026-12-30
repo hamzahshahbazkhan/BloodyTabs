@@ -317,3 +317,100 @@ test "restore result metadata round-trips and legacy command responses omit it" 
     assert tab_encoded.contains("\"tab\"")
     assert !tab_encoded.contains("window_id")
 }
+
+priv fn proto_rejects_envelope(envelope: Envelope) -> bool {
+    match validate_envelope(envelope) {
+        .Err(_) => true
+        .Ok(()) => false
+    }
+}
+
+test "protocol rejects empty required identifiers in events commands and responses" {
+    let tab_ok = Tab { id: "t1", browser_id: "b1", window_id: "w1" }
+    let tab_empty_id = Tab { id: "", browser_id: "b1", window_id: "w1" }
+    let tab_empty_browser = Tab { id: "t1", browser_id: "", window_id: "w1" }
+    let tab_empty_window = Tab { id: "t1", browser_id: "b1", window_id: "" }
+    let tab_empty_group = Tab { id: "t1", browser_id: "b1", window_id: "w1", group_id: .Some("") }
+    assert !proto_rejects_envelope(Envelope { version: PROTOCOL_VERSION, payload: .TabCreated { tab: tab_ok.clone() } })
+    assert proto_rejects_envelope(Envelope { version: PROTOCOL_VERSION, payload: .TabCreated { tab: tab_empty_id } })
+    assert proto_rejects_envelope(Envelope { version: PROTOCOL_VERSION, payload: .TabCreated { tab: tab_empty_browser } })
+    assert proto_rejects_envelope(Envelope { version: PROTOCOL_VERSION, payload: .TabCreated { tab: tab_empty_window } })
+    assert proto_rejects_envelope(Envelope { version: PROTOCOL_VERSION, payload: .TabUpdated { tab: tab_empty_group } })
+    assert !proto_rejects_envelope(Envelope { version: PROTOCOL_VERSION, payload: .TabSnapshot { tabs: [tab_ok.clone()] } })
+    assert !proto_rejects_envelope(Envelope { version: PROTOCOL_VERSION, payload: .TabSnapshot { tabs: [tab_ok.clone()], groups: .Some([NativeTabGroup { id: "g1", browser_id: "b1", window_id: "w1" }]) } })
+    assert !proto_rejects_envelope(Envelope { version: PROTOCOL_VERSION, payload: .TabSnapshot { tabs: [tab_ok.clone()], groups: .None } })
+    assert proto_rejects_envelope(Envelope {
+        version: PROTOCOL_VERSION
+        payload: .BrowserConnected {
+            browser_id: ""
+            browser_name: "Browser"
+            adapter_name: "adapter"
+            capabilities: Capabilities.full()
+        }
+    })
+    assert proto_rejects_envelope(Envelope { version: PROTOCOL_VERSION, payload: .ClientHello { client_name: "", client_version: "1" } })
+    assert proto_rejects_envelope(Envelope { version: PROTOCOL_VERSION, payload: .ClientHello { client_name: "tui", client_version: "" } })
+    assert !proto_rejects_envelope(Envelope { version: PROTOCOL_VERSION, payload: .ClientHello { client_name: "tui", client_version: "1" } })
+    assert proto_rejects_envelope(Envelope { version: PROTOCOL_VERSION, payload: .TabActivated { tab_id: "", window_id: "w1" } })
+    assert proto_rejects_envelope(Envelope { version: PROTOCOL_VERSION, payload: .TabActivated { tab_id: "t1", window_id: "" } })
+    assert proto_rejects_envelope(Envelope { version: PROTOCOL_VERSION, payload: .TabClosed { tab_id: "" } })
+    assert proto_rejects_envelope(Envelope { version: PROTOCOL_VERSION, payload: .TabReplaced { old_tab_id: "", new_tab_id: "n" } })
+    assert proto_rejects_envelope(Envelope { version: PROTOCOL_VERSION, payload: .TabReplaced { old_tab_id: "o", new_tab_id: "" } })
+    assert proto_rejects_envelope(Envelope { version: PROTOCOL_VERSION, payload: .TabMoved { tab_id: "t1", window_id: "", index: 0u64 } })
+    assert proto_rejects_envelope(Envelope { version: PROTOCOL_VERSION, payload: .TabPinned { tab_id: "", pinned: true } })
+    assert proto_rejects_envelope(Envelope { version: PROTOCOL_VERSION, payload: .TabDiscarded { tab_id: "", discarded: true } })
+    assert proto_rejects_envelope(Envelope { version: PROTOCOL_VERSION, payload: .WindowFocused { window_id: "" } })
+    assert proto_rejects_envelope(Envelope { version: PROTOCOL_VERSION, payload: .MetricsUpdated { tab_id: "", metrics: TabMetrics { memory: .None, cpu: .None } } })
+    assert proto_rejects_envelope(Envelope { version: PROTOCOL_VERSION, payload: .ActivateTab { tab_id: "" }, request_id: .Some(1u64) })
+    assert proto_rejects_envelope(Envelope { version: PROTOCOL_VERSION, payload: .CloseTab { tab_id: "" }, request_id: .Some(1u64) })
+    assert proto_rejects_envelope(Envelope { version: PROTOCOL_VERSION, payload: .MoveTab { tab_id: "", window_id: "w1", index: 0u64 }, request_id: .Some(1u64) })
+    assert proto_rejects_envelope(Envelope { version: PROTOCOL_VERSION, payload: .MoveTab { tab_id: "t1", window_id: "", index: 0u64 }, request_id: .Some(1u64) })
+    assert proto_rejects_envelope(Envelope { version: PROTOCOL_VERSION, payload: .MoveTabToNewWindow { tab_id: "" }, request_id: .Some(1u64) })
+    assert proto_rejects_envelope(Envelope { version: PROTOCOL_VERSION, payload: .SetPinned { tab_id: "", pinned: true }, request_id: .Some(1u64) })
+    assert proto_rejects_envelope(Envelope { version: PROTOCOL_VERSION, payload: .SetDiscarded { tab_id: "", discarded: true }, request_id: .Some(1u64) })
+    assert proto_rejects_envelope(Envelope { version: PROTOCOL_VERSION, payload: .FocusWindow { window_id: "" }, request_id: .Some(1u64) })
+    let ids: Vec<str> = Vec.with_capacity<str>(1u64)
+    ids.push("")
+    assert proto_rejects_envelope(Envelope {
+        version: PROTOCOL_VERSION
+        payload: .CommandResponse {
+            ok: true
+            message: .None
+            restored: .Some(RestoreResult { kind: .Tab, tab_ids: ids, window_id: .None })
+        }
+        request_id: .Some(2u64)
+    })
+    assert proto_rejects_envelope(Envelope {
+        version: PROTOCOL_VERSION
+        payload: .CommandResponse {
+            ok: true
+            message: .None
+            restored: .Some(RestoreResult { kind: .Window, tab_ids: Vec.with_capacity<str>(0u64), window_id: .Some("") })
+        }
+        request_id: .Some(2u64)
+    })
+    assert proto_rejects_envelope(Envelope {
+        version: PROTOCOL_VERSION
+        payload: .Error { error: ProtocolError { code: .StaleTabId, message: "gone", tab_id: .Some(""), group_id: .None } }
+    })
+    assert proto_rejects_envelope(Envelope {
+        version: PROTOCOL_VERSION
+        payload: .Error { error: ProtocolError { code: .StaleGroupId, message: "gone", tab_id: .None, group_id: .Some("") } }
+    })
+    // Fast snapshot decoder must not bypass validation for empty IDs.
+    let invalid_fast = "{\"version\":1,\"payload\":{\"type\":\"tab_snapshot\",\"tabs\":[{\"id\":\"\",\"browser_id\":\"b\",\"window_id\":\"w\"}]}}"
+    match decode_message(invalid_fast) {
+        .Err(_) => ()
+        .Ok(_) => assert false
+    }
+    let invalid_fast_browser = "{\"version\":1,\"payload\":{\"type\":\"tab_snapshot\",\"tabs\":[{\"id\":\"t\",\"browser_id\":\"\",\"window_id\":\"w\"}]}}"
+    match decode_message(invalid_fast_browser) {
+        .Err(_) => ()
+        .Ok(_) => assert false
+    }
+    let valid_fast = "{\"version\":1,\"payload\":{\"type\":\"tab_snapshot\",\"tabs\":[{\"id\":\"t\",\"browser_id\":\"b\",\"window_id\":\"w\"}]}}"
+    match decode_message(valid_fast) {
+        .Ok(_) => ()
+        .Err(_) => assert false
+    }
+}

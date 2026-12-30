@@ -258,16 +258,77 @@ def test_invalid_frame_length():
         server.close()
         shutil.rmtree(root, ignore_errors=True)
 
-    # Invalid TUI-side frame length must also terminate with an error.
+    # Invalid TUI-side frame length must close only the TUI bridge; the host
+    # stays attached to the browser and accepts a replacement TUI connection.
     root, path, server = make_socket_dir()
     proc = None
     conn = None
     try:
         proc, conn = spawn_host(path, server)
         conn.sendall(struct.pack("<I", 0))
+        time.sleep(0.15)
+        assert proc.poll() is None, "host exited after invalid TUI frame length"
+        conn.close()
+        conn = None
+        server.settimeout(3)
+        conn, _ = server.accept()
+        conn.settimeout(2)
+        hello = {"version": 1, "payload": {"type": "client_hello", "client_name": "test", "client_version": "1"}}
+        conn.sendall(frame(hello))
+        assert recv_stdout_frame(proc.stdout) == hello
+        proc.stdin.close()
         rc = proc.wait(timeout=5)
-        assert rc != 0, "host accepted zero TUI frame length"
+        assert rc == 0, f"host exited {rc}: {proc.stderr.read().decode()}"
         print("native host invalid TUI frame length test: ok")
+    finally:
+        if proc and proc.poll() is None:
+            proc.kill()
+            proc.wait()
+        if conn:
+            conn.close()
+        server.close()
+        shutil.rmtree(root, ignore_errors=True)
+
+
+def test_tui_write_failure_reconnects():
+    root, path, server = make_socket_dir()
+    proc = None
+    conn = None
+    try:
+        proc, conn = spawn_host(path, server)
+        for attempt in range(3):
+            enable = {
+                "version": 1,
+                "request_id": 100 + attempt,
+                "payload": {"type": "set_metrics_sampling", "enabled": True},
+            }
+            # Send a request whose acknowledgement must be written back, then
+            # close the TUI socket immediately so the write cannot be delivered.
+            try:
+                conn.sendall(frame(enable))
+            except OSError:
+                pass
+            try:
+                conn.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+            try:
+                conn.close()
+            except OSError:
+                pass
+            conn = None
+            time.sleep(0.12)
+            assert proc.poll() is None, "host exited on TUI write failure"
+            server.settimeout(3)
+            conn, _ = server.accept()
+            conn.settimeout(2)
+            hello = {"version": 1, "payload": {"type": "client_hello", "client_name": "test", "client_version": "1"}}
+            conn.sendall(frame(hello))
+            assert recv_stdout_frame(proc.stdout) == hello
+        proc.stdin.close()
+        rc = proc.wait(timeout=5)
+        assert rc == 0, f"host exited {rc}: {proc.stderr.read().decode()}"
+        print("native host TUI write failure reconnect test: ok")
     finally:
         if proc and proc.poll() is None:
             proc.kill()
@@ -400,6 +461,7 @@ def main():
     test_bridge()
     test_host_metrics_interception()
     test_invalid_frame_length()
+    test_tui_write_failure_reconnects()
     test_host_waits_for_tui_and_reconnects()
     print("all native host integration tests passed")
     return 0

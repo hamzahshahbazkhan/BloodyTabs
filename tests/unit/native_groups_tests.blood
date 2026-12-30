@@ -423,3 +423,144 @@ test "mixed membership availability search never interprets unknown as ungrouped
     state.query = ""
     rebuild_visible(mut state)
 }
+
+test "membership-only pending add survives authoritative snapshot confirmation" {
+    let caps = Capabilities.full()
+    caps.tab_group_metadata = false
+    caps.tab_group_remove = false
+    caps.tab_group_update_title = false
+    caps.tab_group_update_color = false
+    caps.tab_group_collapse = false
+    caps.tab_group_expand = false
+    let state = ngt_state_single(caps)
+    let tabs: Vec<Tab> = Vec.with_capacity<Tab>(2u64)
+    tabs.push(ngt_tab("t1", "b1", "w1", 0u64, "One", .Some("g1")))
+    tabs.push(ngt_tab("t2", "b1", "w1", 1u64, "Two", .None))
+    assert ngt_snapshot_from(mut state, "b1", tabs, .None)
+    let add_ids: Vec<str> = Vec.with_capacity<str>(1u64)
+    add_ids.push("t2")
+    assert dispatch_add_tabs_to_group_for_browser(mut state, "b1", "g1", add_ids)
+    assert state.pending.len() == 1u64
+    assert state.pending[0u64].browser_id == "b1"
+    let request_id = match state.outbound[0u64].request_id { .Some(id) => id, .None => 0u64 }
+    let updated_tabs: Vec<Tab> = Vec.with_capacity<Tab>(2u64)
+    updated_tabs.push(ngt_tab("t1", "b1", "w1", 0u64, "One", .Some("g1")))
+    updated_tabs.push(ngt_tab("t2", "b1", "w1", 1u64, "Two", .Some("g1")))
+    assert ngt_snapshot_from(mut state, "b1", updated_tabs, .None)
+    // Snapshot must not fail a membership-only add; authoritative membership
+    // marks the event side confirmed while awaiting the correlated response.
+    assert state.pending.len() == 1u64
+    assert state.pending[0u64].response_received == false
+    assert state.pending[0u64].event_confirmed
+    let response = Envelope {
+        version: PROTOCOL_VERSION
+        request_id: .Some(request_id)
+        payload: .CommandResponse { ok: true, message: .None }
+    }
+    assert apply_envelope_from(mut state, "b1", move response)
+    assert state.pending.len() == 0u64
+    assert state.status_kind == .Success
+    let t2 = match find_tab_index(state, "t2") { .Some(i) => i, .None => 0u64 }
+    assert state.tabs[t2].id == "t2"
+    assert state.tabs[t2].group_id == .Some("g1")
+}
+
+test "duplicate raw group ids across windows preserve records and block unsafe dispatch" {
+    let state = ngt_state_single(Capabilities.full())
+    let tabs: Vec<Tab> = Vec.with_capacity<Tab>(3u64)
+    tabs.push(ngt_tab("t1", "b1", "w1", 0u64, "One", .Some("g1")))
+    tabs.push(ngt_tab("t2", "b1", "w2", 0u64, "Two", .Some("g1")))
+    tabs.push(ngt_tab("t3", "b1", "w1", 1u64, "Loose", .None))
+    let groups: Vec<NativeTabGroup> = Vec.with_capacity<NativeTabGroup>(2u64)
+    groups.push(ngt_group("g1", "b1", "w1", "Work One", .Blue, false))
+    groups.push(ngt_group("g1", "b1", "w2", "Work Two", .Purple, false))
+    assert ngt_snapshot_from(mut state, "b1", tabs, .Some(groups))
+    assert state.native_groups.len() == 2u64
+    assert native_group_is_ambiguous(state, "b1", "g1")
+    let t1 = match find_tab_index(state, "t1") { .Some(i) => i, .None => 0u64 }
+    let t2 = match find_tab_index(state, "t2") { .Some(i) => i, .None => 0u64 }
+    assert state.rows[t1].group_search_text.contains("work one")
+    assert state.rows[t2].group_search_text.contains("work two")
+    // Public dispatch rejects ambiguous group operations before any command.
+    assert dispatch_update_tab_group_for_browser(mut state, "b1", "g1", .Some("New"), .None, .None)
+    assert state.status_kind == .Error && state.status_message.contains("ambiguous")
+    assert state.pending.len() == 0u64 && state.outbound.len() == 0u64
+    assert dispatch_remove_tab_group_for_browser(mut state, "b1", "g1")
+    assert state.status_kind == .Error && state.status_message.contains("ambiguous")
+    assert state.pending.len() == 0u64 && state.outbound.len() == 0u64
+    let add_ids: Vec<str> = Vec.with_capacity<str>(1u64)
+    add_ids.push("t3")
+    assert dispatch_add_tabs_to_group_for_browser(mut state, "b1", "g1", add_ids)
+    assert state.status_kind == .Error && state.status_message.contains("ambiguous")
+    assert state.pending.len() == 0u64 && state.outbound.len() == 0u64
+    // Update event for one window updates only that window record.
+    let updated_w1 = ngt_group("g1", "b1", "w1", "Updated One", .Green, true)
+    assert ngt_apply_group_updated(mut state, "b1", updated_w1)
+    assert state.native_groups.len() == 2u64
+    match find_native_group_in_window(state, "b1", "w1", "g1") {
+        .Some(group) => {
+            assert group.title == .Some("Updated One")
+            assert group.color == .Some(.Green)
+            assert group.collapsed == .Some(true)
+        }
+        .None => assert false
+    }
+    match find_native_group_in_window(state, "b1", "w2", "g1") {
+        .Some(group) => assert group.title == .Some("Work Two")
+        .None => assert false
+    }
+    // Creation event for a raw id already present in another window keeps both.
+    let created_state = ngt_state_single(Capabilities.full())
+    let one_group: Vec<NativeTabGroup> = Vec.with_capacity<NativeTabGroup>(1u64)
+    one_group.push(ngt_group("g1", "b1", "w1", "Work", .Blue, false))
+    let one_tab: Vec<Tab> = Vec.with_capacity<Tab>(1u64)
+    one_tab.push(ngt_tab("t1", "b1", "w1", 0u64, "One", .Some("g1")))
+    assert ngt_snapshot_from(mut created_state, "b1", one_tab, .Some(one_group))
+    assert ngt_apply_group_created(mut created_state, "b1", ngt_group("g1", "b1", "w2", "Mirror", .Purple, false))
+    assert created_state.native_groups.len() == 2u64
+    assert native_group_is_ambiguous(created_state, "b1", "g1")
+    // Removal event without window scope clears all ambiguous records rather
+    // than leaving a stale partial record with a global tombstone.
+    assert ngt_apply_group_removed(mut state, "b1", "g1")
+    assert state.native_groups.len() == 0u64
+    assert state.tabs[t1].group_id == .Some("g1")
+    assert state.rows[t1].group_membership is .Grouped
+    assert state.rows[t1].group_search_text.len() == 0u64
+}
+
+test "capability report refreshes cached membership and grouped search results" {
+    let initial_caps = Capabilities.full()
+    initial_caps.tab_group_membership = false
+    initial_caps.tab_group_metadata = false
+    let state = ngt_state_single(initial_caps)
+    let tabs: Vec<Tab> = Vec.with_capacity<Tab>(2u64)
+    tabs.push(ngt_tab("t1", "b1", "w1", 0u64, "Grouped", .Some("g1")))
+    tabs.push(ngt_tab("t2", "b1", "w1", 1u64, "Loose", .None))
+    assert ngt_snapshot_from(mut state, "b1", tabs, .None)
+    assert state.rows[0u64].group_membership is .Unknown
+    state.query = "is:grouped"
+    rebuild_visible(mut state)
+    assert state.visible.len() == 0u64
+    let updated_caps = Capabilities.full()
+    updated_caps.tab_group_metadata = false
+    assert apply_envelope_from(mut state, "b1", Envelope {
+        version: PROTOCOL_VERSION
+        payload: .CapabilitiesReport { capabilities: updated_caps }
+    })
+    assert state.rows[0u64].group_membership is .Grouped
+    assert state.rows[1u64].group_membership is .Ungrouped
+    assert state.visible.len() == 1u64
+    assert state.visible[0u64] == 0u64
+}
+
+test "removed native group tombstones stay bounded" {
+    let state = ngt_state_single(Capabilities.full())
+    for i in 0..1100u64 {
+        let gid = "g"
+        std.text.push_u64(mut gid, i)
+        mark_native_group_removed_key(mut state, "b1", gid)
+    }
+    assert state.removed_native_group_keys.len() == 1024u64
+    assert !is_native_group_removed_key(state, "b1", "g0")
+    assert is_native_group_removed_key(state, "b1", "g1099")
+}

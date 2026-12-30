@@ -964,3 +964,77 @@ test "domain tree leaf activation and leaf actions reuse operations" {
     assert state.pending[0u64].kind is .Close
     assert state.pending[0u64].tab_id == leaf_id
 }
+
+test "domain tree clamped navigation while filtered commits filtered selection" {
+    let tabs: Vec<Tab> = Vec.with_capacity<Tab>(2u64)
+    tabs.push(dt_tab("g1", "b1", "w1", 0u64, "GitHub One", .Some("https://github.com/one"), .Some("github.com")))
+    tabs.push(dt_tab("g2", "b1", "w1", 1u64, "GitHub Two", .Some("https://github.com/two"), .Some("github.com")))
+    tabs.push(dt_tab("e1", "b1", "w1", 2u64, "Example One", .Some("https://example.com/one"), .Some("example.com")))
+    let state = dt_state_with_tabs(move tabs, "b1")
+    assert set_view_mode(mut state, .DomainTree)
+    // Select example.com group before filtering, then filter to github.com.
+    let example_group = dt_group_index(state, domain_group_id("b1", .Registrable, "example.com"))
+    let example_node = 0u64
+    for i in 0..state.domain_tree.nodes.len() {
+        if state.domain_tree.nodes[i].kind is .Group && state.domain_tree.nodes[i].group_index == example_group {
+            example_node = i
+            break
+        }
+    }
+    let _ = domain_tree_move_to_node(mut state, example_node)
+    state.query = "github"
+    rebuild_visible(mut state)
+    assert state.domain_tree.return_key.len() > 0u64
+    // Move to the last filtered node, then verify clamped End and line
+    // movement at that boundary clear the remembered pre-filter selection.
+    let _ = domain_tree_move_last(mut state)
+    let last_node = state.domain_tree.nodes[state.domain_tree.selected_node]
+    assert last_node.kind is .Tab
+    assert state.tabs[last_node.tab_index].id == "g2"
+    state.domain_tree.return_key = "t:old"
+    let _ = domain_tree_move_last(mut state)
+    assert state.domain_tree.return_key == ""
+    state.domain_tree.return_key = "t:old"
+    let _ = domain_tree_move(mut state, 1i64)
+    assert state.domain_tree.return_key == ""
+    // Clamped first-node movement also clears it.
+    let _ = domain_tree_move_first(mut state)
+    state.domain_tree.return_key = "t:old"
+    let _ = domain_tree_move(mut state, -1i64)
+    assert state.domain_tree.return_key == ""
+    let _ = domain_tree_move_last(mut state)
+    clear_search(mut state)
+    let restored = state.domain_tree.nodes[state.domain_tree.selected_node]
+    assert restored.kind is .Tab
+    assert state.tabs[restored.tab_index].id == "g2"
+}
+
+test "domain tree cache prunes collapse state for removed domains" {
+    let tabs: Vec<Tab> = Vec.with_capacity<Tab>(2u64)
+    tabs.push(dt_tab("e1", "b1", "w1", 0u64, "Example", .Some("https://example.com/a"), .Some("example.com")))
+    let state = dt_state_with_tabs(move tabs, "b1")
+    assert set_view_mode(mut state, .DomainTree)
+    let group_id = state.domain_tree.groups[0u64].id.clone()
+    let group_node = 0u64
+    for i in 0..state.domain_tree.nodes.len() {
+        if state.domain_tree.nodes[i].kind is .Group {
+            group_node = i
+            break
+        }
+    }
+    let _ = domain_tree_toggle_selected_group(mut state)
+    // Collapse selected group if it was not already selected.
+    if !state.domain_tree.collapsed.contains(group_id) {
+        let _ = domain_tree_move_to_node(mut state, group_node)
+        let _ = domain_tree_toggle_selected_group(mut state)
+    }
+    assert state.domain_tree.collapsed.contains(group_id)
+    // Remove the only tab via a snapshot; rebuilding prunes the stale collapse key.
+    let empty: Vec<Tab> = Vec.with_capacity<Tab>(0u64)
+    assert apply_envelope(mut state, Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabSnapshot { tabs: empty }
+    })
+    assert state.domain_tree.groups.len() == 0u64
+    assert !state.domain_tree.collapsed.contains(group_id)
+}

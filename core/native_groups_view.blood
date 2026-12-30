@@ -433,44 +433,33 @@ pub fn reset_native_groups_view_cache(mut state: AppState) {
     state.native_groups_view.node_rebuilds = node_rebuilds
 }
 
-priv fn ng_remap_tab_key(key: str, old_tab_id: str, new_tab_id: str) -> str {
-    if key.len() < 2u64 || key[0u64..2u64] != "t:" {
-        return key.clone()
+pub fn native_groups_remap_tab_reference_for(
+    mut state: AppState,
+    browser_id: str,
+    old_tab_id: str,
+    new_tab_id: str,
+    ambiguous_old: bool,
+) {
+    if state.native_groups_view.selected_key.len() >= 2u64
+        && state.native_groups_view.selected_key[0u64..2u64] == "t:"
+    {
+        let ref = state.native_groups_view.selected_key[2u64..state.native_groups_view.selected_key.len()].clone()
+        let mapped = remap_selection_ref_for_browser(ref, ambiguous_old, browser_id, old_tab_id, new_tab_id)
+        let key = "t:"
+        key.push(mapped)
+        state.native_groups_view.selected_key = key
     }
-    let plain = "t:"
-    plain.push(old_tab_id)
-    if key == plain {
-        let replacement = "t:"
-        replacement.push(new_tab_id)
-        return replacement
+    if state.native_groups_view.return_key.len() >= 2u64
+        && state.native_groups_view.return_key[0u64..2u64] == "t:"
+    {
+        let ref = state.native_groups_view.return_key[2u64..state.native_groups_view.return_key.len()].clone()
+        let mapped = remap_selection_ref_for_browser(ref, ambiguous_old, browser_id, old_tab_id, new_tab_id)
+        let key = "t:"
+        key.push(mapped)
+        state.native_groups_view.return_key = key
     }
-    // Duplicate raw IDs across browser instances use `t:browser|tab` keys.
-    let suffix = "|"
-    suffix.push(old_tab_id)
-    if key.len() > 2u64 + suffix.len() {
-        let at = key.len() - suffix.len()
-        if key[at..key.len()] == suffix {
-            let replacement = key[0u64..at].clone()
-            replacement.push("|")
-            replacement.push(new_tab_id)
-            return replacement
-        }
-    }
-    key.clone()
 }
 
-pub fn native_groups_remap_tab_reference(mut state: AppState, old_tab_id: str, new_tab_id: str) {
-    state.native_groups_view.selected_key = ng_remap_tab_key(
-        state.native_groups_view.selected_key,
-        old_tab_id,
-        new_tab_id,
-    )
-    state.native_groups_view.return_key = ng_remap_tab_key(
-        state.native_groups_view.return_key,
-        old_tab_id,
-        new_tab_id,
-    )
-}
 
 pub fn sync_native_groups_view_after_state_change(mut state: AppState) {
     if state.view_mode is .NativeGroups && state.native_groups_view.dirty {
@@ -914,6 +903,23 @@ pub fn rebuild_native_groups_view(mut state: AppState) {
     }
 
     let old_nodes_capacity = state.native_groups_view.nodes.cap();
+    let valid_collapsed: Set<str> = Set.new<str>()
+    for browser in mut_browsers {
+        valid_collapsed.insert(browser.key.clone())
+    }
+    for window in windows {
+        valid_collapsed.insert(window.key.clone())
+    }
+    for group in groups {
+        valid_collapsed.insert(group.key.clone())
+    }
+    let kept_collapsed: Set<str> = Set.new<str>()
+    for key in collapsed.items_view() {
+        if valid_collapsed.contains(key) {
+            kept_collapsed.insert(key.clone())
+        }
+    }
+    collapsed = kept_collapsed
     state.native_groups_view.browsers = mut_browsers
     state.native_groups_view.windows = windows
     state.native_groups_view.groups = groups

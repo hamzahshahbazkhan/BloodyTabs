@@ -140,12 +140,23 @@ priv fn apply_snapshot_groups_all(
 
 priv fn event_tab_index(state: AppState, source_browser_id: str, tab_id: str) -> Option<u64> {
     if source_browser_id.len() > 0u64 {
-        match find_tab_index_scoped(state, source_browser_id, tab_id) {
-            .Some(index) => return .Some(index)
-            .None => ()
-        }
+        return find_tab_index_for_browser(state, source_browser_id, tab_id)
     }
     find_tab_index(state, tab_id)
+}
+
+priv fn event_owner_browser(state: AppState, source_browser_id: str) -> str {
+    if source_browser_id.len() > 0u64 {
+        return source_browser_id.clone()
+    }
+    current_browser_id(state)
+}
+
+priv fn deferred_owner_matches(entry_browser_id: str, browser_id: str) -> bool {
+    if browser_id.len() == 0u64 || entry_browser_id.len() == 0u64 {
+        return true
+    }
+    entry_browser_id == browser_id
 }
 
 priv fn apply_disconnect_state(
@@ -173,6 +184,7 @@ priv fn apply_disconnect_state(
                 set_status(mut state, .Info, "Browser disconnected")
             }
         }
+        mark_native_groups_view_dirty(mut state)
         return
     }
     let target = if source_browser_id.len() > 0u64 {
@@ -207,6 +219,7 @@ priv fn apply_disconnect_state(
             clear_resource_metrics(mut state)
         }
         close_overlays_for_browser_if_needed(mut state, target)
+        clear_reconciliation_caches_for_browser(mut state, target)
     }
     sync_legacy_browser_mirror(mut state)
     if had_pending {
@@ -305,6 +318,7 @@ pub fn mark_adapter_disconnected_for(mut state: AppState, browser_id: str) -> bo
             state.metrics_sampling_active = false
         }
         close_overlays_for_browser_if_needed(mut state, target)
+        clear_reconciliation_caches_for_browser(mut state, target)
     }
     sync_legacy_browser_mirror(mut state)
     if had_pending {
@@ -436,35 +450,88 @@ priv fn clear_reconciliation_caches(mut state: AppState) {
     state.replaced_aliases.clear()
 }
 
+priv fn clear_reconciliation_caches_for_browser(mut state: AppState, browser_id: str) {
+    let di = 0u64
+    while di < state.deferred_discards.len() {
+        if state.deferred_discards[di].browser_id == browser_id {
+            let _ = state.deferred_discards.remove(di) ?? DeferredDiscard { browser_id: "", tab_id: "", discarded: false }
+        } else {
+            di += 1u64
+        }
+    }
+    let ci = 0u64
+    while ci < state.deferred_closures.len() {
+        if state.deferred_closures[ci].browser_id == browser_id {
+            let _ = state.deferred_closures.remove(ci) ?? DeferredClosure { browser_id: "", tab_id: "" }
+        } else {
+            ci += 1u64
+        }
+    }
+    let ai = 0u64
+    while ai < state.replaced_aliases.len() {
+        if state.replaced_aliases[ai].browser_id == browser_id {
+            let _ = state.replaced_aliases.remove(ai) ?? ReplacedTabAlias { browser_id: "", old_tab_id: "", new_tab_id: "" }
+        } else {
+            ai += 1u64
+        }
+    }
+}
+
 priv fn clear_deferred_events(mut state: AppState) {
     state.deferred_discards.clear()
     state.deferred_closures.clear()
 }
 
-priv fn remember_replacement_alias(mut state: AppState, old_tab_id: str, new_tab_id: str) {
+priv fn clear_deferred_events_for_browser(mut state: AppState, browser_id: str) {
+    if browser_id.len() == 0u64 {
+        clear_deferred_events(mut state)
+        return
+    }
+    let di = 0u64
+    while di < state.deferred_discards.len() {
+        if state.deferred_discards[di].browser_id == browser_id {
+            let _ = state.deferred_discards.remove(di) ?? DeferredDiscard { browser_id: "", tab_id: "", discarded: false }
+        } else {
+            di += 1u64
+        }
+    }
+    let ci = 0u64
+    while ci < state.deferred_closures.len() {
+        if state.deferred_closures[ci].browser_id == browser_id {
+            let _ = state.deferred_closures.remove(ci) ?? DeferredClosure { browser_id: "", tab_id: "" }
+        } else {
+            ci += 1u64
+        }
+    }
+}
+
+priv fn remember_replacement_alias(mut state: AppState, browser_id: str, old_tab_id: str, new_tab_id: str) {
     let exists = false
     for alias in state.replaced_aliases {
-        if alias.old_tab_id == old_tab_id && alias.new_tab_id == new_tab_id {
+        if alias.browser_id == browser_id && alias.old_tab_id == old_tab_id && alias.new_tab_id == new_tab_id {
             exists = true
         }
     }
     if !exists {
         state.replaced_aliases.push(ReplacedTabAlias {
+            browser_id: browser_id.clone()
             old_tab_id: old_tab_id.clone()
             new_tab_id: new_tab_id.clone()
         })
         if state.replaced_aliases.len() > 64u64 {
-            let _ = state.replaced_aliases.remove(0u64) ?? ReplacedTabAlias { old_tab_id: "", new_tab_id: "" }
+            let _ = state.replaced_aliases.remove(0u64) ?? ReplacedTabAlias { browser_id: "", old_tab_id: "", new_tab_id: "" }
         }
     }
 }
 
-pub fn resolve_tab_alias(state: AppState, tab_id: str) -> str {
+pub fn resolve_tab_alias_for(state: AppState, browser_id: str, tab_id: str) -> str {
     let current = tab_id.clone()
     for _ in 0..state.replaced_aliases.len() {
         let changed = false
         for alias in state.replaced_aliases {
-            if alias.old_tab_id == current {
+            if alias.old_tab_id == current
+                && (browser_id.len() == 0u64 || alias.browser_id.len() == 0u64 || alias.browser_id == browser_id)
+            {
                 current = alias.new_tab_id.clone()
                 changed = true
             }
@@ -476,174 +543,191 @@ pub fn resolve_tab_alias(state: AppState, tab_id: str) -> str {
     current
 }
 
-priv fn remap_tab_references(mut state: AppState, old_tab_id: str, new_tab_id: str) {
-    if state.selected_id == old_tab_id {
-        state.selected_id = new_tab_id.clone()
+pub fn resolve_tab_alias(state: AppState, tab_id: str) -> str {
+    resolve_tab_alias_for(state, "", tab_id)
+}
+
+priv fn remap_tab_references(
+    mut state: AppState,
+    browser_id: str,
+    old_tab_id: str,
+    new_tab_id: str,
+) {
+    let ambiguous_old = state.ambiguous_tab_ids.contains(old_tab_id)
+    state.selected_id = remap_selection_ref_for_browser(state.selected_id, ambiguous_old, browser_id, old_tab_id, new_tab_id)
+    state.filter_return_id = remap_selection_ref_for_browser(state.filter_return_id, ambiguous_old, browser_id, old_tab_id, new_tab_id)
+    domain_tree_remap_tab_reference_for(mut state, browser_id, old_tab_id, new_tab_id, ambiguous_old)
+    native_groups_remap_tab_reference_for(mut state, browser_id, old_tab_id, new_tab_id, ambiguous_old)
+    for item in mut state.marked {
+        item = remap_selection_ref_for_browser(item, ambiguous_old, browser_id, old_tab_id, new_tab_id)
     }
-    if state.filter_return_id == old_tab_id {
-        state.filter_return_id = new_tab_id.clone()
-    }
-    domain_tree_remap_tab_reference(mut state, old_tab_id, new_tab_id)
-    native_groups_remap_tab_reference(mut state, old_tab_id, new_tab_id)
-    for i in 0..state.marked.len() {
-        if state.marked[i] == old_tab_id {
-            state.marked[i] = new_tab_id.clone()
+    for op in mut state.pending {
+        let owner_matches = browser_id.len() == 0u64 || op.browser_id.len() == 0u64
+            || op.browser_id == browser_id
+        if owner_matches && op.tab_id == old_tab_id {
+            op.tab_id = new_tab_id.clone()
         }
-    }
-    for i in 0..state.pending.len() {
-        if state.pending[i].tab_id == old_tab_id {
-            state.pending[i].tab_id = new_tab_id.clone()
-        }
-        if state.pending[i].selection_id == old_tab_id {
-            state.pending[i].selection_id = new_tab_id.clone()
-        }
-        for j in 0..state.pending[i].restore_expected_ids.len() {
-            if state.pending[i].restore_expected_ids[j] == old_tab_id {
-                state.pending[i].restore_expected_ids[j] = new_tab_id.clone()
+        op.selection_id = remap_selection_ref_for_browser(op.selection_id, ambiguous_old, browser_id, old_tab_id, new_tab_id)
+        if owner_matches {
+            for j in 0..op.restore_expected_ids.len() {
+                if op.restore_expected_ids[j] == old_tab_id {
+                    op.restore_expected_ids[j] = new_tab_id.clone()
+                }
+            }
+            for j in 0..op.restore_observed_ids.len() {
+                if op.restore_observed_ids[j] == old_tab_id {
+                    op.restore_observed_ids[j] = new_tab_id.clone()
+                }
+            }
+            for j in 0..op.group_tab_ids.len() {
+                if op.group_tab_ids[j] == old_tab_id {
+                    op.group_tab_ids[j] = new_tab_id.clone()
+                }
             }
         }
-        for j in 0..state.pending[i].restore_observed_ids.len() {
-            if state.pending[i].restore_observed_ids[j] == old_tab_id {
-                state.pending[i].restore_observed_ids[j] = new_tab_id.clone()
-            }
-        }
-        for j in 0..state.pending[i].group_tab_ids.len() {
-            if state.pending[i].group_tab_ids[j] == old_tab_id {
-                state.pending[i].group_tab_ids[j] = new_tab_id.clone()
-            }
-        }
-        for j in 0..state.pending[i].selection_ids.len() {
-            if state.pending[i].selection_ids[j] == old_tab_id {
-                state.pending[i].selection_ids[j] = new_tab_id.clone()
-            }
+        for item in mut op.selection_ids {
+            item = remap_selection_ref_for_browser(item, ambiguous_old, browser_id, old_tab_id, new_tab_id)
         }
     }
-    for i in 0..state.batches.len() {
-        for j in 0..state.batches[i].succeeded_ids.len() {
-            if state.batches[i].succeeded_ids[j] == old_tab_id {
-                state.batches[i].succeeded_ids[j] = new_tab_id.clone()
-            }
+    for batch in mut state.batches {
+        for item in mut batch.succeeded_ids {
+            item = remap_selection_ref_for_browser(item, ambiguous_old, browser_id, old_tab_id, new_tab_id)
         }
     }
-    if state.move_source_id == old_tab_id {
-        state.move_source_id = new_tab_id.clone()
+    state.move_source_id = remap_selection_ref_for_browser(state.move_source_id, ambiguous_old, browser_id, old_tab_id, new_tab_id)
+    for item in mut state.confirm_ids {
+        item = remap_selection_ref_for_browser(item, ambiguous_old, browser_id, old_tab_id, new_tab_id)
     }
-    for i in 0..state.confirm_ids.len() {
-        if state.confirm_ids[i] == old_tab_id {
-            state.confirm_ids[i] = new_tab_id.clone()
-        }
-    }
-    if state.visual_anchor_id == old_tab_id {
-        state.visual_anchor_id = new_tab_id.clone()
-    }
-    for i in 0..state.visual_selected.len() {
-        if state.visual_selected[i] == old_tab_id {
-            state.visual_selected[i] = new_tab_id.clone()
-        }
+    state.visual_anchor_id = remap_selection_ref_for_browser(state.visual_anchor_id, ambiguous_old, browser_id, old_tab_id, new_tab_id)
+    for item in mut state.visual_selected {
+        item = remap_selection_ref_for_browser(item, ambiguous_old, browser_id, old_tab_id, new_tab_id)
     }
     for i in 0..state.deferred_discards.len() {
-        if state.deferred_discards[i].tab_id == old_tab_id {
+        if deferred_owner_matches(state.deferred_discards[i].browser_id, browser_id)
+            && state.deferred_discards[i].tab_id == old_tab_id
+        {
             state.deferred_discards[i].tab_id = new_tab_id.clone()
         }
     }
     for i in 0..state.deferred_closures.len() {
-        if state.deferred_closures[i] == old_tab_id {
-            state.deferred_closures[i] = new_tab_id.clone()
+        if deferred_owner_matches(state.deferred_closures[i].browser_id, browser_id)
+            && state.deferred_closures[i].tab_id == old_tab_id
+        {
+            state.deferred_closures[i].tab_id = new_tab_id.clone()
         }
     }
     for i in 0..state.replaced_aliases.len() {
-        if state.replaced_aliases[i].new_tab_id == old_tab_id {
+        if state.replaced_aliases[i].new_tab_id == old_tab_id
+            && deferred_owner_matches(state.replaced_aliases[i].browser_id, browser_id)
+        {
             state.replaced_aliases[i].new_tab_id = new_tab_id.clone()
         }
     }
-    for i in 0..state.move_selected_ids.len() {
-        if state.move_selected_ids[i] == old_tab_id {
-            state.move_selected_ids[i] = new_tab_id.clone()
-        }
+    for item in mut state.move_selected_ids {
+        item = remap_selection_ref_for_browser(item, ambiguous_old, browser_id, old_tab_id, new_tab_id)
     }
-    for i in 0..state.move_sequences.len() {
-        for j in 0..state.move_sequences[i].remaining_ids.len() {
-            if state.move_sequences[i].remaining_ids[j] == old_tab_id {
-                state.move_sequences[i].remaining_ids[j] = new_tab_id.clone()
-            }
+    for seq in mut state.move_sequences {
+        for item in mut seq.remaining_ids {
+            item = remap_selection_ref_for_browser(item, ambiguous_old, browser_id, old_tab_id, new_tab_id)
         }
-        for j in 0..state.move_sequences[i].member_ids.len() {
-            if state.move_sequences[i].member_ids[j] == old_tab_id {
-                state.move_sequences[i].member_ids[j] = new_tab_id.clone()
-            }
+        for item in mut seq.member_ids {
+            item = remap_selection_ref_for_browser(item, ambiguous_old, browser_id, old_tab_id, new_tab_id)
         }
-        for j in 0..state.move_sequences[i].succeeded_ids.len() {
-            if state.move_sequences[i].succeeded_ids[j] == old_tab_id {
-                state.move_sequences[i].succeeded_ids[j] = new_tab_id.clone()
-            }
+        for item in mut seq.succeeded_ids {
+            item = remap_selection_ref_for_browser(item, ambiguous_old, browser_id, old_tab_id, new_tab_id)
         }
-        if state.move_sequences[i].current_tab_id == old_tab_id {
-            state.move_sequences[i].current_tab_id = new_tab_id.clone()
-        }
+        seq.current_tab_id = remap_selection_ref_for_browser(seq.current_tab_id, ambiguous_old, browser_id, old_tab_id, new_tab_id)
     }
 }
 
-priv fn store_deferred_discard(mut state: AppState, tab_id: str, discarded: bool) {
+priv fn store_deferred_discard(mut state: AppState, browser_id: str, tab_id: str, discarded: bool) {
     for i in 0..state.deferred_discards.len() {
-        if state.deferred_discards[i].tab_id == tab_id {
+        if state.deferred_discards[i].browser_id == browser_id && state.deferred_discards[i].tab_id == tab_id {
             state.deferred_discards[i].discarded = discarded
             return
         }
     }
-    state.deferred_discards.push(DeferredDiscard { tab_id: tab_id.clone(), discarded })
+    state.deferred_discards.push(DeferredDiscard {
+        browser_id: browser_id.clone()
+        tab_id: tab_id.clone()
+        discarded
+    })
     if state.deferred_discards.len() > 64u64 {
-        let _ = state.deferred_discards.remove(0u64) ?? DeferredDiscard { tab_id: "", discarded: false }
+        let _ = state.deferred_discards.remove(0u64) ?? DeferredDiscard { browser_id: "", tab_id: "", discarded: false }
     }
 }
 
-priv fn apply_deferred_discard(mut state: AppState, tab_index: u64, tab_id: str) -> bool {
-    let i = 0u64
-    while i < state.deferred_discards.len() {
-        if state.deferred_discards[i].tab_id == tab_id {
-            let discarded = state.deferred_discards[i].discarded
-            let _ = state.deferred_discards.remove(i) ?? DeferredDiscard { tab_id: "", discarded: false }
-            if tab_index < state.tabs.len() && state.tabs[tab_index].id == tab_id {
-                state.tabs[tab_index].discarded = .Some(discarded)
-                return true
-            }
-            return false
+priv fn apply_deferred_discard(mut state: AppState, browser_id: str, tab_index: u64, tab_id: str) -> bool {
+    let target = std.u64.MAX
+    let legacy = std.u64.MAX
+    for i in 0..state.deferred_discards.len() {
+        if state.deferred_discards[i].tab_id != tab_id {
+            continue
         }
-        i += 1u64
+        if state.deferred_discards[i].browser_id == browser_id {
+            target = i
+            break
+        }
+        if state.deferred_discards[i].browser_id.len() == 0u64 && legacy == std.u64.MAX {
+            legacy = i
+        }
+    }
+    let chosen = if target != std.u64.MAX { target } else { legacy }
+    if chosen == std.u64.MAX {
+        return false
+    }
+    let discarded = state.deferred_discards[chosen].discarded
+    let _ = state.deferred_discards.remove(chosen) ?? DeferredDiscard { browser_id: "", tab_id: "", discarded: false }
+    if tab_index < state.tabs.len() && state.tabs[tab_index].id == tab_id {
+        state.tabs[tab_index].discarded = .Some(discarded)
+        return true
     }
     false
 }
 
-priv fn remove_deferred_discard(mut state: AppState, tab_id: str) {
+priv fn remove_deferred_discard(mut state: AppState, browser_id: str, tab_id: str) {
     let i = 0u64
     while i < state.deferred_discards.len() {
-        if state.deferred_discards[i].tab_id == tab_id {
-            let _ = state.deferred_discards.remove(i) ?? DeferredDiscard { tab_id: "", discarded: false }
+        if state.deferred_discards[i].tab_id == tab_id
+            && deferred_owner_matches(state.deferred_discards[i].browser_id, browser_id)
+        {
+            let _ = state.deferred_discards.remove(i) ?? DeferredDiscard { browser_id: "", tab_id: "", discarded: false }
         } else {
             i += 1u64
         }
     }
 }
 
-priv fn has_deferred_closure(state: AppState, tab_id: str) -> bool {
-    state.deferred_closures.contains(tab_id)
+priv fn has_deferred_closure(state: AppState, browser_id: str, tab_id: str) -> bool {
+    for entry in state.deferred_closures {
+        if entry.tab_id == tab_id && deferred_owner_matches(entry.browser_id, browser_id) {
+            return true
+        }
+    }
+    false
 }
 
-priv fn remove_deferred_closure(mut state: AppState, tab_id: str) {
+priv fn remove_deferred_closure(mut state: AppState, browser_id: str, tab_id: str) {
     let i = 0u64
     while i < state.deferred_closures.len() {
-        if state.deferred_closures[i] == tab_id {
-            let _ = state.deferred_closures.remove(i) ?? ""
+        if state.deferred_closures[i].tab_id == tab_id
+            && deferred_owner_matches(state.deferred_closures[i].browser_id, browser_id)
+        {
+            let _ = state.deferred_closures.remove(i) ?? DeferredClosure { browser_id: "", tab_id: "" }
         } else {
             i += 1u64
         }
     }
 }
 
-priv fn store_deferred_closure(mut state: AppState, tab_id: str) {
-    if !state.deferred_closures.contains(tab_id) {
-        state.deferred_closures.push(tab_id.clone())
+priv fn store_deferred_closure(mut state: AppState, browser_id: str, tab_id: str) {
+    if !has_deferred_closure(state, browser_id, tab_id) {
+        state.deferred_closures.push(DeferredClosure {
+            browser_id: browser_id.clone()
+            tab_id: tab_id.clone()
+        })
         if state.deferred_closures.len() > 64u64 {
-            let _ = state.deferred_closures.remove(0u64) ?? ""
+            let _ = state.deferred_closures.remove(0u64) ?? DeferredClosure { browser_id: "", tab_id: "" }
         }
     }
 }
@@ -651,15 +735,18 @@ priv fn store_deferred_closure(mut state: AppState, tab_id: str) {
 priv fn apply_tab_closed_at(mut state: AppState, index: u64, event_tab_id: str) {
     let removed = state.tabs.remove(index) ?? Tab { id: "", browser_id: "", window_id: "" }
     let removed_id = removed.id.clone()
-    if state.filter_return_id == removed_id || state.filter_return_id == event_tab_id {
-        state.filter_return_id = ""
-    }
-    remove_deferred_discard(mut state, removed_id)
-    remove_deferred_discard(mut state, event_tab_id)
-    remove_deferred_closure(mut state, removed_id)
-    remove_deferred_closure(mut state, event_tab_id)
     let closed_window = removed.window_id.clone()
     let closed_browser = removed.browser_id.clone()
+    if state.filter_return_id == removed_id || state.filter_return_id == event_tab_id
+        || state.filter_return_id == scoped_tab_key(closed_browser, removed_id)
+        || state.filter_return_id == scoped_tab_key(closed_browser, event_tab_id)
+    {
+        state.filter_return_id = ""
+    }
+    remove_deferred_discard(mut state, closed_browser, removed_id)
+    remove_deferred_discard(mut state, closed_browser, event_tab_id)
+    remove_deferred_closure(mut state, closed_browser, removed_id)
+    remove_deferred_closure(mut state, closed_browser, event_tab_id)
     match removed.index {
         .Some(closed_index) => {
             for i in 0..state.tabs.len() {
@@ -691,6 +778,7 @@ struct SnapshotReplacementCandidate {
 }
 
 struct SnapshotReplacementPair {
+    browser_id: str,
     old_id: str,
     new_id: str,
 }
@@ -758,14 +846,14 @@ priv fn infer_snapshot_replacements(mut state: AppState, new_tabs: [Tab]) {
     let old_ids: Set<str> = Set.new<str>()
     let new_ids: Set<str> = Set.new<str>()
     for tab in state.tabs {
-        old_ids.insert(tab.id.clone())
+        old_ids.insert(scoped_tab_key(tab.browser_id, tab.id))
     }
     for tab in new_tabs {
-        new_ids.insert(tab.id.clone())
+        new_ids.insert(scoped_tab_key(tab.browser_id, tab.id))
     }
     let candidates: Map<str, SnapshotReplacementCandidate> = Map.new<str, SnapshotReplacementCandidate>()
     for new_tab in new_tabs {
-        if old_ids.contains(new_tab.id) {
+        if old_ids.contains(scoped_tab_key(new_tab.browser_id, new_tab.id)) {
             continue
         }
         if new_tab.discarded != .Some(true) {
@@ -789,7 +877,7 @@ priv fn infer_snapshot_replacements(mut state: AppState, new_tabs: [Tab]) {
     }
     let replacements: Vec<SnapshotReplacementPair> = Vec.with_capacity<SnapshotReplacementPair>(8u64)
     for old_tab in state.tabs {
-        if new_ids.contains(old_tab.id) {
+        if new_ids.contains(scoped_tab_key(old_tab.browser_id, old_tab.id)) {
             continue
         }
         if old_tab.discarded == .Some(true) {
@@ -799,6 +887,7 @@ priv fn infer_snapshot_replacements(mut state: AppState, new_tabs: [Tab]) {
         match candidates.lookup(key) {
             .Some(candidate) => if candidate.count == 1u64 {
                 replacements.push(SnapshotReplacementPair {
+                    browser_id: old_tab.browser_id.clone()
                     old_id: old_tab.id.clone()
                     new_id: candidate.matched_id.clone()
                 })
@@ -807,8 +896,8 @@ priv fn infer_snapshot_replacements(mut state: AppState, new_tabs: [Tab]) {
         }
     }
     for replacement in replacements {
-        remap_tab_references(mut state, replacement.old_id, replacement.new_id)
-        remember_replacement_alias(mut state, replacement.old_id, replacement.new_id)
+        remap_tab_references(mut state, replacement.browser_id, replacement.old_id, replacement.new_id)
+        remember_replacement_alias(mut state, replacement.browser_id, replacement.old_id, replacement.new_id)
     }
 }
 
@@ -960,6 +1049,10 @@ priv fn apply_envelope_inner(
         .BrowserConnected { browser_id, browser_name, adapter_name, browser_family, capabilities } => {
             let family = infer_browser_family(browser_family, browser_id, browser_name, adapter_name)
             let existing = browser_find_index(state, browser_id)
+            let old_capabilities: Option<Capabilities> = match existing {
+                .Some(index) => state.browsers[index].capabilities
+                .None => .None
+            }
             let instance_added = existing is .None
             let replace_old_single = false
             let old_single_id = ""
@@ -978,6 +1071,9 @@ priv fn apply_envelope_inner(
                 if pending_count_for_browser(state, old_single_id) > 0u64 {
                     fail_pending_for_browser(mut state, old_single_id, "browser restarted before operation completed")
                 }
+                if state.browser_filter_id == old_single_id {
+                    state.browser_filter_id = ""
+                }
                 clear_tabs(mut state)
                 if state.browsers.len() > 0u64 {
                     let _ = state.browsers.remove(0u64) ?? BrowserInstance.new(BrowserDescriptor { id: "", family: "unknown", name: "", adapter_name: "" }, .None)
@@ -993,6 +1089,7 @@ priv fn apply_envelope_inner(
                     || state.browsers[index].adapter_name != adapter_name,
                 .None => state.browser_id != browser_id || state.browser_label != browser_name
             }
+            let capabilities_changed = old_capabilities != .Some(capabilities)
             let index = browser_ensure(
                 mut state,
                 BrowserDescriptor {
@@ -1020,7 +1117,7 @@ priv fn apply_envelope_inner(
             // Browser name/id are part of plain-text search scoring. Rebuild
             // filtered results when metadata changes while tabs remain present.
             sync_legacy_browser_mirror(mut state)
-            if metadata_changed || had_session || instance_added {
+            if metadata_changed || had_session || instance_added || capabilities_changed {
                 if state.tabs.len() > 0u64 {
                     refresh_rows(mut state)
                     rebuild_visible(mut state)
@@ -1037,6 +1134,10 @@ priv fn apply_envelope_inner(
             } else {
                 current_browser_id(state)
             }
+            let old_capabilities: Option<Capabilities> = match browser_find_index(state, target) {
+                .Some(index) => state.browsers[index].capabilities
+                .None => .None
+            }
             if target.len() > 0u64 {
                 match browser_find_index(state, target) {
                     .Some(index) => state.browsers[index].capabilities = .Some(capabilities),
@@ -1047,6 +1148,15 @@ priv fn apply_envelope_inner(
             } else if state.browsers.len() == 0u64 {
                 state.capabilities = .Some(capabilities)
             }
+            let group_caps_changed = match old_capabilities {
+                .Some(old) => old.tab_group_membership != capabilities.tab_group_membership
+                    || old.tab_group_metadata != capabilities.tab_group_metadata,
+                .None => capabilities.tab_group_membership || capabilities.tab_group_metadata
+            }
+            if group_caps_changed && state.tabs.len() > 0u64 {
+                refresh_all_row_group_fields(mut state)
+                rebuild_visible(mut state)
+            }
             let _ = sync_metrics_subscription(mut state)
             mark_native_groups_view_dirty(mut state)
             true
@@ -1054,6 +1164,15 @@ priv fn apply_envelope_inner(
         .TabSnapshot { tabs, groups } => {
             // Determine snapshot owner. Source-attributed snapshots replace only
             // that instance; untargeted legacy snapshots keep full replacement.
+            if source_browser_id.len() > 0u64 && state.browsers.len() > 0u64
+                && browser_find_index(state, source_browser_id).is_none()
+            {
+                record_browser_error(mut state, source_browser_id, ProtocolError {
+                    code: .InvalidMessage
+                    message: "tab snapshot source browser is not connected"
+                })
+                return false
+            }
             let snapshot_browser = if source_browser_id.len() > 0u64 {
                 source_browser_id.clone()
             } else {
@@ -1066,6 +1185,32 @@ priv fn apply_envelope_inner(
                 }
             }
             let targeted = snapshot_browser.len() > 0u64 && browser_find_index(state, snapshot_browser).is_some() && state.browsers.len() > 1u64
+            if targeted {
+                let owner_ok = for tab in tabs {
+                    if tab.browser_id != snapshot_browser {
+                        break false
+                    }
+                } else {
+                    true
+                }
+                let groups_ok = match groups {
+                    .Some(group_list) => for group in group_list {
+                        if group.browser_id != snapshot_browser {
+                            break false
+                        }
+                    } else {
+                        true
+                    }
+                    .None => true
+                }
+                if !owner_ok || !groups_ok {
+                    record_browser_error(mut state, snapshot_browser, ProtocolError {
+                        code: .InvalidMessage
+                        message: "tab snapshot contains records owned by another browser instance"
+                    })
+                    return false
+                }
+            }
             let new_view: [Tab] = tabs.view_of()
             let unchanged = if targeted {
                 let old_view: Vec<Tab> = Vec.with_capacity<Tab>(state.tabs.len())
@@ -1078,10 +1223,34 @@ priv fn apply_envelope_inner(
             } else {
                 snapshot_tabs_equal(state.tabs.view_of(), new_view)
             }
+            let old_groups_before_snapshot = state.native_groups.clone()
             let groups_changed = if targeted {
                 apply_snapshot_groups_for_browser(mut state, snapshot_browser, groups)
             } else {
                 apply_snapshot_groups_all(mut state, groups)
+            }
+            if groups_changed && native_group_overlay_active(state) {
+                let overlay_removed = for old_group in old_groups_before_snapshot {
+                    if native_group_overlay_targets_group_window(
+                        state,
+                        old_group.browser_id,
+                        old_group.window_id,
+                        old_group.id,
+                    ) && find_native_group_in_window(
+                        state,
+                        old_group.browser_id,
+                        old_group.window_id,
+                        old_group.id,
+                    ) is .None {
+                        break true
+                    }
+                } else {
+                    false
+                }
+                if overlay_removed {
+                    clear_native_group_overlay(mut state)
+                    set_status(mut state, .Warning, "Group removed externally")
+                }
             }
             if !unchanged {
                 infer_snapshot_replacements(mut state, new_view)
@@ -1091,21 +1260,27 @@ priv fn apply_envelope_inner(
             } else {
                 confirm_new_window_snapshot(mut state, new_view)
             }
-            if targeted {
-                let next_tabs: Vec<Tab> = Vec.with_capacity<Tab>(state.tabs.len() + tabs.len())
-                for tab in state.tabs {
-                    if tab.browser_id != snapshot_browser {
-                        next_tabs.push(tab.clone())
+            if !unchanged {
+                if targeted {
+                    let next_tabs: Vec<Tab> = Vec.with_capacity<Tab>(state.tabs.len() + tabs.len())
+                    for tab in state.tabs {
+                        if tab.browser_id != snapshot_browser {
+                            next_tabs.push(tab.clone())
+                        }
                     }
+                    for i in 0..tabs.len() {
+                        next_tabs.push(tabs[i].clone())
+                    }
+                    state.tabs = compact_tab_vector(move next_tabs)
+                } else {
+                    state.tabs = compact_tab_vector(move tabs)
                 }
-                for i in 0..tabs.len() {
-                    next_tabs.push(tabs[i].clone())
-                }
-                state.tabs = compact_tab_vector(move next_tabs)
-            } else {
-                state.tabs = compact_tab_vector(move tabs)
             }
-            clear_deferred_events(mut state)
+            if targeted {
+                clear_deferred_events_for_browser(mut state, snapshot_browser)
+            } else {
+                clear_deferred_events(mut state)
+            }
             if !unchanged {
                 refresh_rows(mut state)
                 rebuild_visible(mut state)
@@ -1130,7 +1305,12 @@ priv fn apply_envelope_inner(
             if !tab_event_allowed(state, source_browser_id, tab.browser_id) {
                 return false
             }
-            if find_tab_index(state, tab.id).is_some() {
+            let lookup_browser = if tab.browser_id.len() > 0u64 {
+                tab.browser_id.clone()
+            } else {
+                source_browser_id.clone()
+            }
+            if find_tab_index_for_browser(state, lookup_browser, tab.id).is_some() {
                 return false
             }
             let new_window = tab.window_id.clone()
@@ -1278,16 +1458,19 @@ priv fn apply_envelope_inner(
             true
         }
         .TabActivated { tab_id, window_id } => {
-            let active_id = resolve_tab_alias(state, tab_id)
+            let active_id = resolve_tab_alias_for(state, event_owner_browser(state, source_browser_id), tab_id)
             let active_index = event_tab_index(state, source_browser_id, active_id)
             let owner_browser = match active_index {
                 .Some(index) => state.tabs[index].browser_id.clone(),
-                .None => if source_browser_id.len() > 0u64 { source_browser_id.clone() } else { current_browser_id(state) }
+                .None => event_owner_browser(state, source_browser_id)
             }
             let active_changed = false
             for i in 0..state.tabs.len() {
                 if state.tabs[i].browser_id == owner_browser && state.tabs[i].window_id == window_id {
-                    let new_active: Option<bool> = .Some(state.tabs[i].id == active_id)
+                    let new_active: Option<bool> = .Some(match active_index {
+                        .Some(index) => i == index
+                        .None => false
+                    })
                     if state.tabs[i].active != new_active {
                         let was_active = state.tabs[i].active == .Some(true)
                         let now_active = new_active == .Some(true)
@@ -1333,14 +1516,15 @@ priv fn apply_envelope_inner(
             true
         }
         .TabClosed { tab_id } => {
-            let actual_id = resolve_tab_alias(state, tab_id)
+            let owner = event_owner_browser(state, source_browser_id)
+            let actual_id = resolve_tab_alias_for(state, owner, tab_id)
             let index = match event_tab_index(state, source_browser_id, actual_id) {
                 .Some(index) => index
                 .None => {
-                    if actual_id != tab_id || has_deferred_closure(state, actual_id) {
+                    if actual_id != tab_id || has_deferred_closure(state, owner, actual_id) {
                         return false
                     }
-                    store_deferred_closure(mut state, actual_id)
+                    store_deferred_closure(mut state, owner, actual_id)
                     return true
                 }
             }
@@ -1352,33 +1536,42 @@ priv fn apply_envelope_inner(
                 .Some(found) => found
                 .None => return false
             }
-            let exists_new = if state.browsers.len() > 1u64 && source_browser_id.len() > 0u64 {
-                find_tab_index_scoped(state, source_browser_id, new_tab_id).is_some()
-            } else {
-                find_tab_index(state, new_tab_id).is_some()
-            }
+            let replacement_browser = state.tabs[found].browser_id.clone()
+            let exists_new = find_tab_index_for_browser(state, replacement_browser, new_tab_id).is_some()
             if old_tab_id == new_tab_id || exists_new {
                 return false
             }
-            if has_deferred_closure(state, new_tab_id) || has_deferred_closure(state, old_tab_id) {
-                remove_deferred_closure(mut state, new_tab_id.clone())
-                remove_deferred_closure(mut state, old_tab_id.clone())
-                remember_replacement_alias(mut state, old_tab_id.clone(), new_tab_id.clone())
+            if has_deferred_closure(state, replacement_browser, new_tab_id)
+                || has_deferred_closure(state, replacement_browser, old_tab_id)
+            {
+                remove_deferred_closure(mut state, replacement_browser.clone(), new_tab_id.clone())
+                remove_deferred_closure(mut state, replacement_browser.clone(), old_tab_id.clone())
+                remember_replacement_alias(mut state, replacement_browser, old_tab_id.clone(), new_tab_id.clone())
                 apply_tab_closed_at(mut state, found, old_tab_id)
                 return true
             }
             state.tabs[found].id = new_tab_id.clone()
-            remap_tab_references(mut state, old_tab_id.clone(), new_tab_id.clone())
-            remember_replacement_alias(mut state, old_tab_id, new_tab_id.clone())
-            remove_deferred_closure(mut state, new_tab_id.clone())
-            let _ = apply_deferred_discard(mut state, found, new_tab_id)
+            remap_tab_references(
+                mut state,
+                replacement_browser.clone(),
+                old_tab_id.clone(),
+                new_tab_id.clone(),
+            )
+            remember_replacement_alias(
+                mut state,
+                replacement_browser.clone(),
+                old_tab_id,
+                new_tab_id.clone(),
+            )
+            remove_deferred_closure(mut state, replacement_browser.clone(), new_tab_id.clone())
+            let _ = apply_deferred_discard(mut state, replacement_browser, found, new_tab_id)
             refresh_rows(mut state)
             rebuild_visible(mut state)
             confirm_events(mut state)
             true
         }
         .TabMoved { tab_id, window_id, index } => {
-            let moved_id = resolve_tab_alias(state, tab_id)
+            let moved_id = resolve_tab_alias_for(state, event_owner_browser(state, source_browser_id), tab_id)
             let found = match event_tab_index(state, source_browser_id, moved_id) {
                 .Some(found) => found
                 .None => return false
@@ -1404,7 +1597,7 @@ priv fn apply_envelope_inner(
             true
         }
         .TabPinned { tab_id, pinned } => {
-            let pinned_id = resolve_tab_alias(state, tab_id)
+            let pinned_id = resolve_tab_alias_for(state, event_owner_browser(state, source_browser_id), tab_id)
             let found = match event_tab_index(state, source_browser_id, pinned_id) {
                 .Some(found) => found
                 .None => return false
@@ -1446,11 +1639,12 @@ priv fn apply_envelope_inner(
             true
         }
         .TabDiscarded { tab_id, discarded } => {
-            let discarded_id = resolve_tab_alias(state, tab_id)
+            let owner = event_owner_browser(state, source_browser_id)
+            let discarded_id = resolve_tab_alias_for(state, owner, tab_id)
             let found = match event_tab_index(state, source_browser_id, discarded_id) {
                 .Some(found) => found
                 .None => {
-                    store_deferred_discard(mut state, discarded_id, discarded)
+                    store_deferred_discard(mut state, owner, discarded_id, discarded)
                     return true
                 }
             }
@@ -1478,7 +1672,7 @@ priv fn apply_envelope_inner(
                     rebuild_visible(mut state)
                 }
             }
-            remove_deferred_discard(mut state, discarded_id)
+            remove_deferred_discard(mut state, state.tabs[found].browser_id.clone(), discarded_id)
             confirm_events(mut state)
             true
         }
@@ -1519,7 +1713,7 @@ priv fn apply_envelope_inner(
             true
         }
         .Error { error } => {
-            apply_protocol_error(mut state, request_id, error)
+            apply_protocol_error_for(mut state, source_browser_id, request_id, error)
             true
         }
         .CommandResponse { ok, message, restored, tab_group_id } => {
@@ -1534,7 +1728,7 @@ priv fn apply_envelope_inner(
                 return false
             }
             clear_native_group_removed_key(mut state, group.browser_id, group.id)
-            let changed = upsert_native_group(mut state, group.clone())
+            let changed = upsert_native_group_created(mut state, group.clone())
             if changed {
                 let _ = refresh_rows_for_group(mut state, group.browser_id, group.id)
                 mark_native_groups_view_dirty(mut state)
@@ -1590,9 +1784,7 @@ priv fn apply_envelope_inner(
             mark_native_group_removed_key(mut state, owner, group_id)
             let _ = refresh_rows_for_group(mut state, owner, group_id)
             mark_native_groups_view_dirty(mut state)
-            let overlay_targeted = native_group_overlay_active(state)
-                && state.group_overlay.browser_id == owner
-                && state.group_overlay.group_id == group_id
+            let overlay_targeted = native_group_overlay_targets_group(state, owner, group_id)
             native_groups_clear_overlay_for_group(mut state, owner.clone(), group_id.clone())
             if overlay_targeted {
                 set_status(mut state, .Warning, "Group removed externally")

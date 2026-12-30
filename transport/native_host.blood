@@ -404,15 +404,22 @@ priv fn process_browser_frames(
     true
 }
 
+@derive(Copy, Eq)
+priv enum TuiProcessStatus {
+    Ok,
+    BridgeLost,
+    BrowserLost,
+}
+
 priv fn process_tui_frames(
     mut buffer: std.bytes.Bytes,
     socket: std.os.Fd,
     mut metrics: HostMetricsState,
     trace_path: str,
-) -> bool needs { std.sys.Stdio, std.sys.Net, std.sys.Fs, std.sys.Clock } {
+) -> TuiProcessStatus needs { std.sys.Stdio, std.sys.Net, std.sys.Fs, std.sys.Clock } {
     while true {
         match pop_frame(mut buffer, NATIVE_INCOMING_LIMIT) {
-            .NeedMore => return true
+            .NeedMore => return .Ok
             .Message { body } => {
                 match decode_message(body) {
                     .Ok(envelope) => {
@@ -436,7 +443,7 @@ priv fn process_tui_frames(
                                     request_id
                                 }
                                 if !send_envelope_to_tui(socket, move ack) {
-                                    return false
+                                    return .BridgeLost
                                 }
                             }
                             _ => {
@@ -453,9 +460,13 @@ priv fn process_tui_frames(
                                                     code: .CommandFailed
                                                     message: "response exceeds native messaging host limit"
                                                 }
-                                                return send_error_to_tui(socket, issue_error)
+                                                return if send_error_to_tui(socket, issue_error) {
+                                                    .Ok
+                                                } else {
+                                                    .BridgeLost
+                                                }
                                             }
-                                            .Empty => return true
+                                            .Empty => return .Ok
                                         }
                                     }
                                 }
@@ -466,14 +477,14 @@ priv fn process_tui_frames(
                                     std.sys.IoError { .. } => false
                                 }
                                 if !sent {
-                                    return false
+                                    return .BrowserLost
                                 }
                             }
                         }
                     }
                     .Err(issue) => {
                         if !send_issue_to_tui(socket, move issue) {
-                            return false
+                            return .BridgeLost
                         }
                     }
                 }
@@ -481,17 +492,17 @@ priv fn process_tui_frames(
             .InvalidLength { length } => {
                 let msg = "bloodytabs-host: invalid TUI frame length ${length}"
                 host_log(msg)
-                return false
+                return .BridgeLost
             }
             .InvalidUtf8 => {
                 let issue = DecodeError.InvalidJson { detail: "frame payload is not valid UTF-8" }
                 if !send_issue_to_tui(socket, move issue) {
-                    return false
+                    return .BridgeLost
                 }
             }
         }
     }
-    true
+    .Ok
 }
 
 /// Native Messaging host entry. It reads framed v1 protocol JSON from browser
@@ -711,12 +722,44 @@ pub fn run_native_host() -> u8 needs {
                             continue
                         }
                         let fd_use = std.os.from_raw(socket_raw)
-                        let ok = process_tui_frames(mut tui_in, fd_use, mut metrics, trace_path)
+                        let process_status = process_tui_frames(mut tui_in, fd_use, mut metrics, trace_path)
                         socket_raw = std.os.into_raw(move fd_use)
-                        if !ok {
+                        if process_status is .BrowserLost {
                             status = 1u8
                             running = false
                             break
+                        }
+                        if process_status is .BridgeLost {
+                            // A failed TUI write closes only the TUI bridge; keep
+                            // the browser port alive and wait for the next TUI.
+                            let _ = unregister_socket_fd(mut poller, socket_raw)
+                            close_raw_fd(socket_raw)
+                            socket_raw = -1i32
+                            tui_in.clear()
+                            metrics.enabled = false
+                            metrics.collector.set_enabled(false)
+                            metrics.next_due_ms = 0u64
+                            startup_trace_to(trace_path, "tui_bridge_disconnected")
+                            let candidate = connect_now(mut poller, socket_path, socket_token, readable, mut watch)
+                            if candidate >= 0i32 {
+                                socket_raw = candidate
+                                bridge_connects += 1u64
+                                if bridge_connects == 1u64 {
+                                    startup_trace_to(trace_path, "native_host_socket_connected")
+                                } else {
+                                    startup_trace_to(trace_path, "native_host_socket_reconnected")
+                                }
+                                if cached_tui_state.len() > 0u64 {
+                                    if !send_all_socket_raw(socket_raw, cached_tui_state) {
+                                        let _ = unregister_socket_fd(mut poller, socket_raw)
+                                        close_raw_fd(socket_raw)
+                                        socket_raw = -1i32
+                                        let _ = arm_watch(mut poller, watch_token, readable, socket_path, mut watch)
+                                    }
+                                }
+                            } else {
+                                let _ = arm_watch(mut poller, watch_token, readable, socket_path, mut watch)
+                            }
                         }
                     } else if event.error {
                         let _ = unregister_socket_fd(mut poller, socket_raw)

@@ -669,11 +669,29 @@ priv fn start_move_sequence(
 }
 
 pub fn dispatch_move_tabs_existing(mut state: AppState, ids: Vec<str>, window_id: str) -> bool {
+    let source_browser = if ids.len() > 0u64 {
+        browser_id_for_tab(state, ids[0u64])
+    } else {
+        current_browser_id(state)
+    }
+    dispatch_move_tabs_existing_for_browser(mut state, source_browser, ids, window_id)
+}
+
+pub fn dispatch_move_tabs_existing_for_browser(
+    mut state: AppState,
+    source_browser: str,
+    ids: Vec<str>,
+    window_id: str,
+) -> bool {
     if ids.len() == 0u64 {
         set_status(mut state, .Error, "No tab selected")
         return true
     }
-    let first_browser = browser_id_for_tab(state, ids[0u64])
+    let first_browser = if source_browser.len() > 0u64 {
+        source_browser
+    } else {
+        browser_id_for_tab(state, ids[0u64])
+    }
     if !require_ready_for_browser(mut state, first_browser, .Move) {
         return true
     }
@@ -691,21 +709,6 @@ pub fn dispatch_move_tabs_existing(mut state: AppState, ids: Vec<str>, window_id
         set_status(mut state, .Error, "Move failed: destination window no longer exists")
         return true
     }
-    if ids.len() == 1u64 {
-        match find_tab_index(state, ids[0u64]) {
-            .Some(tab_index) => {
-                if state.tabs[tab_index].window_id == window_id {
-                    let window_label = "WINDOW "
-                    window_label.push(short_window_id(window_id))
-                    set_status(mut state, .Warning, "Move skipped: tab is already in ${window_label}")
-                    return true
-                }
-            }
-            .None => ()
-        }
-        let dest_count = count_tabs_in_window_for(state, first_browser, window_id)
-        return dispatch_move(mut state, ids[0u64].clone(), window_id, dest_count)
-    }
     let eligible: Vec<str> = Vec.with_capacity<str>(ids.len())
     for id in ids {
         let ok = match find_tab_index(state, id) {
@@ -720,15 +723,47 @@ pub fn dispatch_move_tabs_existing(mut state: AppState, ids: Vec<str>, window_id
         }
     }
     let skipped = ids.len() - eligible.len()
+    if ids.len() == 1u64 && eligible.len() == 1u64 {
+        match find_tab_index(state, eligible[0u64]) {
+            .Some(tab_index) => {
+                if state.tabs[tab_index].window_id == window_id {
+                    let window_label = "WINDOW "
+                    window_label.push(short_window_id(window_id))
+                    set_status(mut state, .Warning, "Move skipped: tab is already in ${window_label}")
+                    return true
+                }
+            }
+            .None => ()
+        }
+        let dest_count = count_tabs_in_window_for(state, first_browser, window_id)
+        return dispatch_move(mut state, eligible[0u64].clone(), window_id, dest_count)
+    }
     start_move_sequence(mut state, .ExistingWindow, eligible, window_id, 0i64, skipped)
 }
 
 pub fn dispatch_move_tabs_new_window(mut state: AppState, ids: Vec<str>) -> bool {
+    let source_browser = if ids.len() > 0u64 {
+        browser_id_for_tab(state, ids[0u64])
+    } else {
+        current_browser_id(state)
+    }
+    dispatch_move_tabs_new_window_for_browser(mut state, source_browser, ids)
+}
+
+pub fn dispatch_move_tabs_new_window_for_browser(
+    mut state: AppState,
+    source_browser: str,
+    ids: Vec<str>,
+) -> bool {
     if ids.len() == 0u64 {
         set_status(mut state, .Error, "No tab selected")
         return true
     }
-    let first_browser = browser_id_for_tab(state, ids[0u64])
+    let first_browser = if source_browser.len() > 0u64 {
+        source_browser
+    } else {
+        browser_id_for_tab(state, ids[0u64])
+    }
     if !require_ready_for_browser(mut state, first_browser, .NewWindow) {
         return true
     }
@@ -746,9 +781,6 @@ pub fn dispatch_move_tabs_new_window(mut state: AppState, ids: Vec<str>) -> bool
         set_status(mut state, .Error, "This browser does not support moving tabs to new windows")
         return true
     }
-    if ids.len() == 1u64 {
-        return dispatch_move_to_new_window(mut state, ids[0u64].clone())
-    }
     let eligible: Vec<str> = Vec.with_capacity<str>(ids.len())
     for id in ids {
         let ok = match find_tab_index(state, id) {
@@ -761,6 +793,9 @@ pub fn dispatch_move_tabs_new_window(mut state: AppState, ids: Vec<str>) -> bool
         if ok {
             eligible.push(id.clone())
         }
+    }
+    if ids.len() == 1u64 && eligible.len() == 1u64 {
+        return dispatch_move_to_new_window(mut state, eligible[0u64].clone())
     }
     let skipped = ids.len() - eligible.len()
     start_move_sequence(mut state, .NewWindow, eligible, "", 0i64, skipped)
@@ -1012,6 +1047,7 @@ pub fn open_move_overlay_for_ids(mut state: AppState, raw_ids: Vec<str>) -> bool
     state.move_source_id = source_id
     state.move_source_title = source_title
     state.move_source_window = source_window
+    state.move_source_browser = source_browser.clone()
     state.move_selected_ids = ids
     state.move_targets = move targets
     state.move_selected = 0u64
@@ -1031,6 +1067,7 @@ pub fn close_move_overlay(mut state: AppState) {
     state.move_source_id = ""
     state.move_source_title = ""
     state.move_source_window = ""
+    state.move_source_browser = ""
     state.move_selected_ids.clear()
     state.move_targets.clear()
     state.move_selected = 0u64
@@ -1103,8 +1140,30 @@ pub fn refresh_move_targets(mut state: AppState) {
         set_status(mut state, .Error, "Move cancelled: selected tabs closed")
         return
     }
-    if find_tab_index(state, state.move_source_id).is_none() {
-        state.move_source_id = state.move_selected_ids[0u64].clone()
+    let preferred_browser = state.move_source_browser.clone()
+    let source_still_preferred = match find_tab_index(state, state.move_source_id) {
+        .Some(index) => preferred_browser.len() == 0u64 || state.tabs[index].browser_id == preferred_browser,
+        .None => false
+    }
+    if !source_still_preferred {
+        let chosen = ""
+        let found = for id in state.move_selected_ids {
+            match find_tab_index(state, id) {
+                .Some(index) => if preferred_browser.len() == 0u64 || state.tabs[index].browser_id == preferred_browser {
+                    chosen = id.clone()
+                    break true
+                }
+                .None => ()
+            }
+        } else {
+            false
+        }
+        if !found {
+            close_move_overlay(mut state)
+            set_status(mut state, .Error, "Move cancelled: selected tabs closed")
+            return
+        }
+        state.move_source_id = chosen
     }
     state.move_source_title = tab_title(state, state.move_source_id)
     let source_id = state.move_source_id.clone()
@@ -1117,6 +1176,7 @@ pub fn refresh_move_targets(mut state: AppState) {
         }
     }
     let source_browser = browser_id_for_tab_index(state, source_index)
+    state.move_source_browser = source_browser.clone()
     let source_window = state.tabs[source_index].window_id.clone()
     state.move_source_window = source_window.clone()
     let had_selection = state.move_selected < state.move_targets.len()
@@ -1203,6 +1263,7 @@ pub fn confirm_move_overlay(mut state: AppState) -> bool {
     }
     let ids = state.move_selected_ids.clone()
     let fallback_id = state.move_source_id.clone()
+    let source_browser = state.move_source_browser.clone()
     let target = state.move_targets[state.move_selected]
     let window_id = target.window_id.clone()
     let is_new_window = target.is_new_window
@@ -1225,9 +1286,13 @@ pub fn confirm_move_overlay(mut state: AppState) -> bool {
         return true
     }
     if is_new_window {
-        dispatch_move_tabs_new_window(mut state, ids)
+        dispatch_move_tabs_new_window_for_browser(mut state, source_browser, ids)
         return true
     }
-    dispatch_move_tabs_existing(mut state, ids, window_id)
+    if source_browser.len() == 0u64 {
+        dispatch_move_tabs_existing(mut state, ids, window_id)
+    } else {
+        dispatch_move_tabs_existing_for_browser(mut state, source_browser, ids, window_id)
+    }
     true
 }

@@ -103,12 +103,20 @@ pub struct SearchHit {
 
 @derive(Eq, Show)
 pub struct DeferredDiscard {
+    pub browser_id: str
     pub tab_id: str
     pub discarded: bool
 }
 
 @derive(Eq, Show)
+pub struct DeferredClosure {
+    pub browser_id: str
+    pub tab_id: str
+}
+
+@derive(Eq, Show)
 pub struct ReplacedTabAlias {
+    pub browser_id: str
     pub old_tab_id: str
     pub new_tab_id: str
 }
@@ -172,6 +180,7 @@ pub struct AppState {
     pub move_source_id: str,
     pub move_source_title: str,
     pub move_source_window: str,
+    pub move_source_browser: str,
     pub move_targets: Vec<MoveTarget>,
     pub move_selected: u64,
     pub confirm_open: bool,
@@ -193,7 +202,7 @@ pub struct AppState {
     pub window_sections: Vec<WindowSection>,
     pub display_rows: Vec<u64>,
     pub deferred_discards: Vec<DeferredDiscard>,
-    pub deferred_closures: Vec<str>,
+    pub deferred_closures: Vec<DeferredClosure>,
     pub replaced_aliases: Vec<ReplacedTabAlias>,
     pub move_selected_ids: Vec<str>,
     pub move_sequences: Vec<MoveSequence>,
@@ -267,6 +276,7 @@ pub fn AppState.new() -> AppState {
         move_source_id: ""
         move_source_title: ""
         move_source_window: ""
+        move_source_browser: ""
         move_targets: Vec.with_capacity<MoveTarget>(4u64)
         move_selected: 0u64
         move_selected_ids: Vec.with_capacity<str>(4u64)
@@ -289,7 +299,7 @@ pub fn AppState.new() -> AppState {
         window_sections: Vec.with_capacity<WindowSection>(4u64)
         display_rows: Vec.with_capacity<u64>(16u64)
         deferred_discards: Vec.with_capacity<DeferredDiscard>(4u64)
-        deferred_closures: Vec.with_capacity<str>(4u64)
+        deferred_closures: Vec.with_capacity<DeferredClosure>(4u64)
         replaced_aliases: Vec.with_capacity<ReplacedTabAlias>(8u64)
         move_sequences: Vec.with_capacity<MoveSequence>(2u64)
         next_move_sequence_id: 1u64
@@ -1200,6 +1210,45 @@ pub fn find_tab_index_scoped(state: AppState, browser_id: str, tab_id: str) -> O
         }
         .None => .None
     }
+}
+
+/// Resolve a tab reference only within a browser instance (raw or composite
+/// `browser|tab` selection ref). Never falls back to another browser's tab.
+pub fn find_tab_index_for_browser(state: AppState, browser_id: str, tab_ref: str) -> Option<u64> {
+    if browser_id.len() == 0u64 {
+        return find_tab_index(state, tab_ref)
+    }
+    match find_tab_index_scoped(state, browser_id, tab_ref) {
+        .Some(index) => return .Some(index)
+        .None => ()
+    }
+    match find_tab_index(state, tab_ref) {
+        .Some(index) => if state.tabs[index].browser_id == browser_id {
+            .Some(index)
+        } else {
+            .None
+        }
+        .None => .None
+    }
+}
+
+/// Remap a stored selection reference for one browser replacement. Raw refs
+/// are remapped only when the raw ID is not shared across instances; composite
+/// `browser|tab` refs remap only for the owning browser.
+pub fn remap_selection_ref_for_browser(
+    value: str,
+    ambiguous_old: bool,
+    browser_id: str,
+    old_tab_id: str,
+    new_tab_id: str,
+) -> str {
+    if browser_id.len() > 0u64 && value == scoped_tab_key(browser_id, old_tab_id) {
+        return scoped_tab_key(browser_id, new_tab_id)
+    }
+    if value == old_tab_id && !ambiguous_old {
+        return new_tab_id.clone()
+    }
+    value.clone()
 }
 
 pub fn window_scope_key(state: AppState, browser_id: str, window_id: str) -> str {

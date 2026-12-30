@@ -740,7 +740,8 @@ function validateProtocolError(error, prefix) {
   if (typeof error.message !== 'string') {
     return invalid('invalid_message', 'invalid error payload', `${prefix}.message`);
   }
-  if (error.tab_id !== undefined && error.tab_id !== null && typeof error.tab_id !== 'string') {
+  if (error.tab_id !== undefined && error.tab_id !== null
+      && (typeof error.tab_id !== 'string' || error.tab_id.length === 0)) {
     return invalid('invalid_message', 'invalid error tab_id', `${prefix}.tab_id`);
   }
   if (error.group_id !== undefined && error.group_id !== null
@@ -759,6 +760,26 @@ function validateRequiredId(value, field) {
   }
   if (typeof value !== 'string' || value.length === 0) {
     return { error: invalid('invalid_message', `${field} must be a non-empty string`, field) };
+  }
+  return null;
+}
+
+function validateRequiredBool(value, field) {
+  if (value === undefined) {
+    return { error: invalid('missing_field', 'required field is missing', field) };
+  }
+  if (typeof value !== 'boolean') {
+    return { error: invalid('invalid_message', `${field} must be a boolean`, field) };
+  }
+  return null;
+}
+
+function validateRequiredIndex(value, field) {
+  if (value === undefined) {
+    return { error: invalid('missing_field', 'required field is missing', field) };
+  }
+  if (!isNonNegativeInt(value)) {
+    return { error: invalid('invalid_message', `${field} must be a non-negative integer`, field) };
   }
   return null;
 }
@@ -806,6 +827,9 @@ function validateIncoming(message) {
   if (message.version === undefined) {
     return invalid('missing_field', 'required field is missing', 'version');
   }
+  if (!isNonNegativeInt(message.version)) {
+    return invalid('invalid_message', 'version must be a non-negative integer', 'version');
+  }
   if (message.version !== PROTOCOL_VERSION) {
     return invalid('unsupported_protocol_version', 'unsupported protocol version', 'version');
   }
@@ -819,12 +843,18 @@ function validateIncoming(message) {
     const errorIssue = validateProtocolError(message.error, 'error');
     if (errorIssue) return errorIssue;
   }
-  if (!isPlainObject(message.payload)) {
+  if (message.payload === undefined) {
     return invalid('missing_field', 'required field is missing', 'payload');
   }
+  if (!isPlainObject(message.payload)) {
+    return invalid('invalid_message', 'payload must be a JSON object', 'payload');
+  }
   const payload = message.payload;
-  if (typeof payload.type !== 'string') {
+  if (payload.type === undefined) {
     return invalid('missing_field', 'required field is missing', 'payload.type');
+  }
+  if (typeof payload.type !== 'string') {
+    return invalid('invalid_message', 'payload.type must be a string', 'payload.type');
   }
   const type = payload.type;
   if (!APP_MESSAGE_TYPES.has(type)) {
@@ -839,77 +869,69 @@ function validateIncoming(message) {
     return { ok: true, type };
   }
   if (type === 'client_hello') {
-    if (typeof payload.client_name !== 'string' || payload.client_name.length === 0) {
-      return invalid('missing_field', 'required field is missing', 'client_name');
-    }
-    if (typeof payload.client_version !== 'string' || payload.client_version.length === 0) {
-      return invalid('missing_field', 'required field is missing', 'client_version');
-    }
+    const nameIssue = validateRequiredId(payload.client_name, 'client_name');
+    if (nameIssue) return nameIssue.error;
+    const versionIssue = validateRequiredId(payload.client_version, 'client_version');
+    if (versionIssue) return versionIssue.error;
     return { ok: true, type };
   }
 
   const requiresRequest = type !== 'client_hello';
-  if (requiresRequest && !isNonNegativeInt(message.request_id)) {
-    return invalid('missing_field', 'required field is missing', 'request_id');
+  if (requiresRequest) {
+    if (message.request_id === undefined || message.request_id === null) {
+      return invalid('missing_field', 'required field is missing', 'request_id');
+    }
+    if (!isNonNegativeInt(message.request_id)) {
+      return invalid('invalid_message', 'request_id must be a non-negative integer', 'request_id');
+    }
   }
   if (type === 'request_capabilities' || type === 'request_snapshot') {
     return { ok: true, type };
   }
   if (type === 'set_metrics_sampling') {
-    if (typeof payload.enabled !== 'boolean') {
-      return invalid('missing_field', 'required field is missing', 'enabled');
-    }
+    const boolIssue = validateRequiredBool(payload.enabled, 'enabled');
+    if (boolIssue) return boolIssue.error;
     return { ok: true, type };
   }
   if (type === 'activate_tab' || type === 'close_tab') {
-    if (typeof payload.tab_id !== 'string' || payload.tab_id.length === 0) {
-      return invalid('missing_field', 'required field is missing', 'tab_id');
-    }
+    const idIssue = validateRequiredId(payload.tab_id, 'tab_id');
+    if (idIssue) return idIssue.error;
     return { ok: true, type };
   }
   if (type === 'move_tab') {
-    if (typeof payload.tab_id !== 'string' || payload.tab_id.length === 0) {
-      return invalid('missing_field', 'required field is missing', 'tab_id');
-    }
-    if (typeof payload.window_id !== 'string' || payload.window_id.length === 0) {
-      return invalid('missing_field', 'required field is missing', 'window_id');
-    }
-    if (!isNonNegativeInt(payload.index)) {
-      return invalid('missing_field', 'required field is missing', 'index');
-    }
+    const tabIssue = validateRequiredId(payload.tab_id, 'tab_id');
+    if (tabIssue) return tabIssue.error;
+    const windowIssue = validateRequiredId(payload.window_id, 'window_id');
+    if (windowIssue) return windowIssue.error;
+    const indexIssue = validateRequiredIndex(payload.index, 'index');
+    if (indexIssue) return indexIssue.error;
     return { ok: true, type };
   }
   if (type === 'move_tab_to_new_window') {
-    if (typeof payload.tab_id !== 'string' || payload.tab_id.length === 0) {
-      return invalid('missing_field', 'required field is missing', 'tab_id');
-    }
+    const idIssue = validateRequiredId(payload.tab_id, 'tab_id');
+    if (idIssue) return idIssue.error;
     return { ok: true, type };
   }
   if (type === 'restore_closed_tab') {
     return { ok: true, type };
   }
   if (type === 'set_pinned') {
-    if (typeof payload.tab_id !== 'string' || payload.tab_id.length === 0) {
-      return invalid('missing_field', 'required field is missing', 'tab_id');
-    }
-    if (typeof payload.pinned !== 'boolean') {
-      return invalid('missing_field', 'required field is missing', 'pinned');
-    }
+    const idIssue = validateRequiredId(payload.tab_id, 'tab_id');
+    if (idIssue) return idIssue.error;
+    const boolIssue = validateRequiredBool(payload.pinned, 'pinned');
+    if (boolIssue) return boolIssue.error;
     return { ok: true, type };
   }
   if (type === 'set_discarded') {
-    if (typeof payload.tab_id !== 'string' || payload.tab_id.length === 0) {
-      return invalid('missing_field', 'required field is missing', 'tab_id');
-    }
-    if (typeof payload.discarded !== 'boolean') {
-      return invalid('missing_field', 'required field is missing', 'discarded');
-    }
+    const idIssue = validateRequiredId(payload.tab_id, 'tab_id');
+    if (idIssue) return idIssue.error;
+    const boolIssue = validateRequiredBool(payload.discarded, 'discarded');
+    if (boolIssue) return boolIssue.error;
     return { ok: true, type };
   }
   if (type === 'focus_window') {
-    if (typeof payload.window_id !== 'string' || payload.window_id.length === 0) {
-      return invalid('missing_field', 'required field is missing', 'window_id');
-    }
+    const idIssue = validateRequiredId(payload.window_id, 'window_id');
+    if (idIssue) return idIssue.error;
     return { ok: true, type };
   }
   if (type === 'create_tab_group') {

@@ -448,3 +448,35 @@ Domain Tree behavior:
 
 See `docs/NATIVE_GROUPS.md`, `docs/SEARCH.md`, `docs/PROTOCOL.md`,
 `docs/TESTING.md`, and `docs/PERFORMANCE.md`.
+
+
+## Post-M12 reliability audit (stabilization boundary)
+
+The post-Milestone 12 audit tightened existing boundaries without adding a new
+feature layer or protocol version:
+
+- `core/events.blood` reconciles targeted snapshots only for their owning
+  browser, rejects unknown-source or wrong-owner records, preserves
+  unchanged-snapshot tab/row/index alignment, and scopes replacement aliases,
+  deferred discard/closure caches and reconciliation cleanup to the owning
+  browser. `core/state.blood`/`core/operations.blood`/`core/move.blood` route
+  tab/group/pending/error/selection/move operations through owner-aware lookups
+  even when raw IDs collide across instances.
+- `core/native_groups.blood` treats exact `(browser_id, window_id, group_id)`
+  records as identity, preserves duplicate-window metadata, and marks duplicate
+  metadata or cross-window membership ambiguous so dispatch and overlays reject
+  unsafe targets instead of guessing. `core/native_groups_overlay.blood` and
+  `core/native_groups_view.blood` revalidate overlay targets and prune stale
+  tombstone/collapse caches; Domain Tree collapse keys are likewise bounded.
+- `protocol/protocol.blood` and both JavaScript adapters validate non-empty
+  required IDs and aligned error categories; `transport/chromium_client.blood`,
+  `transport/native_host.blood` and `transport/ipc.blood` isolate bridge
+  connections by browser identity, retire superseded/invalid peers safely,
+  keep the native host alive across TUI bridge failures and avoid unlinking a
+  replaced socket path on shutdown. Worker poll idle timeout is 200 ms; dead
+  connections are reaped each poll.
+- Remaining resource-lifecycle boundaries are documented rather than silently
+  changed: retired disconnected browser instances/cached tabs are retained
+  (BUG-063), and bridge live-connection/outgoing-byte buffers have no hard cap
+  yet (BUG-064). Zen workspace mirroring (BUG-056) and cross-instance
+  move/reorder skips (BUG-057) remain documented limitations.

@@ -1,6 +1,7 @@
 # BloodyTabs Bug Backlog
 
-Status values: `open`, `investigating`, `fixed`, `deferred`.
+Status values: `open`, `investigating`, `fixed`, `deferred`, `limitation`
+(documented by-design or accepted current boundary).
 
 Severity values:
 
@@ -1493,8 +1494,14 @@ general bug-fixing pass.
   reason. It does not guess a target window or fabricate distinct IDs. Real
   Firefox/Zen PTY tests cover single-window full and permission-less flows;
   Zen default workspace mirroring remains experimental.
+- **Revalidated (post-M12 reliability audit):** still an open browser
+  compatibility limitation; exact-window group storage and ambiguity checks now
+  prevent duplicate-window metadata from being overwritten or dispatched
+  unsafely (BUG-060), but mirrored Zen workspace state itself is not deduplicated
+  or represented as a distinct logical-tab model. `zen.window-sync.enabled=false`
+  remains the deterministic-workflow recommendation.
 - **Status:** open — documented compatibility limitation (Milestone 11,
-  revalidated Milestone 12 Phases 3–4)
+  revalidated Milestone 12 Phases 3–4 and post-M12 audit)
 
 ### BUG-057 — Cross-instance move/reorder targets skip tabs in other browsers
 
@@ -1508,14 +1515,156 @@ general bug-fixing pass.
   tab migration is not a v1 protocol capability.
 - **Revalidated (post-M11 stabilization):** still the intended limitation; no
   cross-browser tab migration added.
-- **Revalidated (Milestone 12 Phase 3):** native group commands remain
-  browser-instance and same-window scoped; mixed browser/window selections are
-  rejected in core and adapters without migrating tabs across instances/windows.
-- **Revalidated (Milestone 12 Phase 4):** Native Groups TUI validates selection
-  before create/add/remove and rejects mixed-browser or cross-window create/add
-  selections locally; skipped leading tabs stay marked/retryable and no
-  cross-browser migration is attempted.
-- **Status:** by design / documented limitation (Milestone 11)
+- **Revalidated (post-M12 reliability audit):** mixed-browser move source
+  ownership is preserved through the move overlay/confirmation path (BUG-058);
+  historical move/reorder skip semantics are unchanged. Native group
+  same-window/browser validation is a separate group-operation contract, not a
+  restatement of this bug.
+- **Status:** limitation — by design (Milestone 11)
+
+### BUG-058 — Browser-scoped identity and pending reconciliation could mutate wrong state
+
+- **Severity:** P0 — Critical (wrong-tab/group mutation and cross-instance state corruption risk)
+- **Affected component:** `core/state.blood`, `core/events.blood`, `core/operations.blood`, `core/move.blood`, `core/domain_tree.blood`, `core/native_groups_view.blood`, `ui/input.blood`
+- **Description:** After multi-browser and native-group work, several paths
+  still used unscoped raw tab IDs or globally shared reconciliation caches when
+  browser identity was known: raw duplicate tab events could fall back to the
+  first matching tab, targeted snapshots could accept an unknown source or
+  records owned by another browser, unchanged targeted snapshots could rewrite
+  `tabs` and misalign rows/indices, pending/selection/mark/visual/move/batch
+  refs and view keys remapped globally, protocol errors could fail another
+  browser's pending operation, replacement aliases/deferred events crossed
+  instances, membership-only `AddGroupTabs` could confirm from an unrelated
+  snapshot, stale capability reports left group row/search caches stale, and
+  the move overlay re-derived a single source browser from mixed selection.
+- **Fix:** Owner-scoped tab lookup whenever browser context exists (even after
+  ambiguity sets shrink); wrong-source raw events rejected; targeted snapshots
+  validate source/ownership and preserve unchanged tab/cache alignment;
+  browser-scoped replacement aliases/deferred events and per-browser disconnect
+  cache cleanup; composite/style-aware selection remaps across state and
+  Domain Tree/Native Groups keys; source-aware protocol errors; captured move
+  source browser in overlay confirmation; capability-change cache refresh;
+  membership-only pending confirmation guarded against metadata/ambiguity.
+- **Regression tests:** `tests/unit/multi_browser_tests.blood`,
+  `tests/unit/native_groups_tests.blood`,
+  `tests/unit/native_groups_view_tests.blood`,
+  `tests/unit/domain_tree_tests.blood`.
+- **Status:** fixed — post-M12 reliability audit
+
+### BUG-059 — Stale view/filter/overlay state after restart, removal, or clamped navigation
+
+- **Severity:** P1 — Functional
+- **Affected component:** `core/events.blood`, `core/domain_tree.blood`, `core/native_groups_view.blood`, `ui/input.blood`, `core/native_groups_overlay.blood`
+- **Description:** Single-browser restart replacement cleared old tabs but kept
+  a stale `browser_filter_id`, hiding the replacement browser's tabs; snapshot
+  group removal did not close a Native Groups overlay or warn like the event
+  path; Domain Tree clamped filtered navigation could drop `return_key`;
+  native-group `x/p/s/m` only fell back to a selected leaf tab instead of the
+  selected group/window/browser node's tabs; TUI collapse sets retained keys for
+  removed groups/domains; capability changes did not refresh derived group
+  membership/search.
+- **Fix:** Clear stale single-browser filter on replacement; close/warn on
+  snapshot group removal; clear filtered return key on clamped tree moves;
+  node-action fallback uses selected node tabs; prune invalid collapse keys on
+  rebuild; refresh group caches on capability changes.
+- **Regression tests:** `tests/unit/multi_browser_tests.blood`,
+  `tests/unit/native_groups_view_tests.blood`,
+  `tests/unit/domain_tree_tests.blood`, `tests/unit/native_groups_tests.blood`.
+- **Status:** fixed — post-M12 reliability audit
+
+### BUG-060 — Native-group duplicate/ambiguity and stale-target overlay hazards
+
+- **Severity:** P1 — Functional (wrong-group modification risk)
+- **Affected component:** `core/native_groups.blood`, `core/native_groups_overlay.blood`, `core/native_groups_view.blood`, `adapters/mock/adapter.blood`
+- **Description:** Duplicate group metadata records across windows could be
+  overwritten/removed ambiguously, same raw group ID spanning windows was not
+  uniformly treated as ambiguous across every dispatch path, AddPicker/
+  RemoveConfirm/Rename/Color could act on stale/removed/metadata-missing/pending
+  targets, removed-group tombstones were unbounded, and the mock did not clean
+  empty group metadata, promote active tabs by physical index, clear orphan
+  group IDs on restore, or suppress default-style no-op metadata updates.
+- **Fix:** Exact-window lookup/upsert/removal preserving duplicate records;
+  duplicate metadata and cross-window membership ambiguity block update/remove/
+  add dispatch; created duplicate appends; update on unique record records
+  window moves; row group metadata lookup window-specific; overlay targets
+  revalidate metadata/ambiguity/pending and close on external/snapshot removal
+  with warning; tombstone cap 1024; collapse-key pruning; mock fidelity fixes.
+- **Regression tests:** `tests/unit/native_groups_tests.blood`,
+  `tests/unit/native_groups_view_tests.blood`,
+  `tests/mock/native_group_mock_tests.blood`.
+- **Status:** fixed — post-M12 reliability audit
+
+### BUG-061 — Protocol validators accepted empty IDs and disagreed across adapters
+
+- **Severity:** P1 — Functional contract safety
+- **Affected component:** `protocol/protocol.blood`, `adapters/chromium/background.js`, `adapters/firefox/background.js`
+- **Description:** Empty required IDs were accepted in several events,
+  commands, responses/errors and `Tab`/`ClientHello`/`BrowserConnected` fields;
+  the fast snapshot decoder could bypass validation; JavaScript validators
+  accepted empty `error.tab_id` and mapped several wrong-type required fields
+  to `missing_field` instead of `invalid_message`, differing from Blood.
+- **Fix:** Blood validates non-empty required IDs across all payloads and
+  falls back to generic rejection when fast-path snapshot IDs are empty;
+  Chromium/Firefox/Zen validators enforce non-empty `error.tab_id` and aligned
+  required-id/boolean/non-negative-index/string-field error codes and
+  `client_name`/`client_version`.
+- **Regression tests:** `tests/protocol/protocol_tests.blood`,
+  `tests/integration/protocol_compat_smoke.py` (including Node validator cases
+  when Node is available).
+- **Status:** fixed — post-M12 reliability audit (extends BUG-055)
+
+### BUG-062 — Transport/host failure paths could drop sessions, retain invalid peers, or unlink a replaced socket
+
+- **Severity:** P1 — Reliability
+- **Affected component:** `transport/chromium_client.blood`, `transport/native_host.blood`, `transport/ipc.blood`, `main.blood`
+- **Description:** An unnamed probe-socket close could be reported as a browser
+  disconnect or affect a live peer; a newer connection for the same browser
+  could trigger a false disconnect; invalid-UTF-8 frames left connections alive;
+  malformed TUI frame length or TUI write failure could terminate the native
+  host instead of reconnecting the TUI bridge; TUI shutdown unlinked the socket
+  path even if another process had replaced it; worker idle polling used a
+  50 ms timeout and flush notified disconnects inline.
+- **Fix:** Ignore unnamed probe disconnects, retire superseded same-browser
+  connections without false disconnect, close/remove invalid-UTF-8 and invalid
+  length connections, reconnect/wait on TUI bridge loss, drop malformed TUI
+  frames without exiting the host, verify socket ownership/liveness before
+  shutdown cleanup, notify disconnect after flush in the worker loop, and use a
+  200 ms idle poll timeout.
+- **Regression tests:** `tests/integration/transport_resilience_smoke.py`,
+  `tests/integration/multi_browser_worker_smoke.py`,
+  `tests/integration/native_host_pipe_smoke.py`.
+- **Status:** fixed — post-M12 reliability audit
+
+### BUG-063 — Retired disconnected browser instances and cached tabs are retained
+
+- **Severity:** P2 — Resource/resource-lifecycle limitation
+- **Affected component:** `core/events.blood` multi-browser connection lifecycle
+- **Description:** Preserving a disconnected instance and its tabs is useful
+  for status/cached viewing, but when a browser restarts with a new
+  `browser_id` while another instance remains present, the old disconnected
+  instance and its cached tabs remain in state/browser filters until process
+  exit. Only the single-browser restart replacement path retires the old
+  instance. Owner-scoped checks prevent wrong-target operations, but repeated
+  restarts can accumulate stale entries/memory.
+- **Recommended fix:** define an explicit retire/prune policy (for example
+  user dismissal or bounded disconnect retirement) with cached-state and
+  selection tests; do not silently discard disconnected tabs without a UX
+  decision.
+- **Status:** open — recorded by post-M12 audit, no behavior change made
+
+### BUG-064 — Bridge worker has no hard cap on live connections or queued outgoing bytes
+
+- **Severity:** P2 — Resource/availability limitation
+- **Affected component:** `transport/chromium_client.blood`
+- **Description:** Accepted Unix peers are restricted to the current UID and
+  dead connections are removed each poll, but the worker's live connection
+  vector and each connection's `outgoing` byte buffer have no hard upper bound.
+  A local same-UID process that connects repeatedly or stops reading could
+  cause descriptor/memory growth. Normal native-host traffic is small and
+  bounded per frame.
+- **Recommended fix:** add conservative live-connection and per-connection
+  queued-byte caps with explicit close/error handling and resilience tests.
+- **Status:** open — recorded by post-M12 audit, no behavior change made
 
 ## Known limitations observed in code and tests
 
@@ -1546,6 +1695,10 @@ for follow-up planning.
 - Zen Browser 1.28b basic adapter path is verified, but default window-sync/
   workspace behavior is experimental (BUG-056); Firefox/Zen permanent unsigned
   installation is not supported in release Firefox.
+- Multi-browser disconnected instances/tabs are intentionally retained with
+  cached state, but retired instances are not automatically pruned after
+  repeated restart (BUG-063); bridge live connections/outgoing byte queues are
+  likewise not hard-capped yet (BUG-064).
 - Resource metrics are collected per browser instance (native host parent
   process tree) and the dashboard displays the selected/current instance rather
   than a combined all-browser total. No cross-browser aggregate is inferred.

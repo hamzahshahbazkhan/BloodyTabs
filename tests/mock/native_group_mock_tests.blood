@@ -454,3 +454,117 @@ test "mock external group emitters and disconnect reconnect preserve determinist
         _ => assert false
     }
 }
+
+test "mock last-member close cleans native group metadata and default no-op update dedupes" {
+    let t = MockTransport.new_default()
+    let _ = t.connect()
+    let _ = ngm_take(mut t) // connected
+    let _ = ngm_take(mut t) // snapshot
+    let ids: Vec<str> = Vec.with_capacity<str>(1u64)
+    ids.push("tab-3")
+    assert t.send_from_app(ngm_create_command(ids, .Some("Work"), .Some(.Blue), 70u64)) is .Ok(())
+    let created = ngm_drain_raw(mut t)
+    assert created.len() == 3u64
+    assert mock_group_count(t) == 1u64
+    // Default-style same-value update emits only the correlated response.
+    let same = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .UpdateTabGroup {
+            group_id: "group-1"
+            title: .Some("Work")
+            color: .Some(.Blue)
+            collapsed: .Some(false)
+        }
+        request_id: .Some(71u64)
+    }
+    assert t.send_from_app(move same) is .Ok(())
+    let same_events = ngm_drain_raw(mut t)
+    assert same_events.len() == 1u64
+    assert same_events[0u64].payload is .CommandResponse { ok: true, .. }
+    // Closing the last member removes metadata and emits tab_group_removed.
+    let close = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .CloseTab { tab_id: "tab-3" }
+        request_id: .Some(72u64)
+    }
+    assert t.send_from_app(move close) is .Ok(())
+    let close_events = ngm_drain_raw(mut t)
+    let saw_closed = false
+    let saw_removed = false
+    let saw_response = false
+    for event in close_events {
+        match event.payload {
+            .TabClosed { tab_id } => if tab_id == "tab-3" { saw_closed = true }
+            .TabGroupRemoved { group_id } => if group_id == "group-1" { saw_removed = true }
+            .CommandResponse { ok: true, .. } => saw_response = true
+            _ => ()
+        }
+    }
+    assert saw_closed && saw_removed && saw_response
+    assert mock_group_count(t) == 0u64
+    let snap_req = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .RequestSnapshot
+        request_id: .Some(73u64)
+    }
+    assert t.send_from_app(move snap_req) is .Ok(())
+    let snap_events = ngm_drain_raw(mut t)
+    let saw_snapshot = false
+    for event in snap_events {
+        match event.payload {
+            .TabSnapshot { groups, .. } => {
+                saw_snapshot = true
+                match groups {
+                    .Some(list) => assert list.len() == 0u64
+                    .None => assert false
+                }
+            }
+            _ => ()
+        }
+    }
+    assert saw_snapshot
+}
+
+test "mock active promotion after close uses physical index not vector order" {
+    let t = MockTransport.new_default()
+    let _ = t.connect()
+    let _ = ngm_take(mut t)
+    let _ = ngm_take(mut t)
+    let move_req = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .MoveTab { tab_id: "tab-1", window_id: MOCK_WINDOW_PRIMARY, index: 2u64 }
+        request_id: .Some(80u64)
+    }
+    assert t.send_from_app(move move_req) is .Ok(())
+    let _ = ngm_drain_raw(mut t)
+    // Activate tab-2 (now index 0) then close it; the remaining window tab
+    // with the lowest physical index is tab-3, even if tab-1 appears earlier
+    // in vector/insertion order.
+    let activate = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .ActivateTab { tab_id: "tab-2" }
+        request_id: .Some(81u64)
+    }
+    assert t.send_from_app(move activate) is .Ok(())
+    let _ = ngm_drain_raw(mut t)
+    let close = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .CloseTab { tab_id: "tab-2" }
+        request_id: .Some(82u64)
+    }
+    assert t.send_from_app(move close) is .Ok(())
+    let events = ngm_drain_raw(mut t)
+    let promoted_id = ""
+    let promoted_window = ""
+    for event in events {
+        match event.payload {
+            .TabActivated { tab_id, window_id } => {
+                promoted_id = tab_id.clone()
+                promoted_window = window_id.clone()
+            }
+            _ => ()
+        }
+    }
+    assert promoted_id == "tab-3"
+    assert promoted_window == MOCK_WINDOW_PRIMARY
+}
