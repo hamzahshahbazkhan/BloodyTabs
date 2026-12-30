@@ -190,7 +190,7 @@ shows `LINK n/m connected`, and `b` cycles the browser-instance filter.
 | `j`/`k` or arrows | Move selection down/up; in visual mode extend/shrink range |
 | `gg` / `G` | Jump to first/last visible result (Home/End also work) |
 | `PageUp` / `PageDown` | Move one list viewport with overlap; extends visual range |
-| `/` | Search/filter; Enter applies/activates, Esc clears and restores cursor |
+| `/` | Search/filter with live syntax hints; Enter opens/activates the highlighted result and keeps the filter; Esc clears and restores cursor |
 | `Enter` | Activate selected tab and focus its browser window |
 | `x` | Close selected tab(s); confirms multi-selection close |
 | `p` | Pin/unpin selected tab(s) |
@@ -203,10 +203,10 @@ shows `LINK n/m connected`, and `b` cycles the browser-instance filter.
 | `n` | Cycle sort mode (manual/name/domain/recent ↓/oldest ↑/pinned/active) |
 | `b` | Cycle browser-instance filter (all / each connected/known instance; also in Tree/Resource views) |
 | `u` | Undo last closed tab/window (Chromium `sessions.restore`) |
-| `r` | Toggle resource monitor dashboard (`m`/`c`/`t` sort processes) |
+| `r` | Toggle resource monitor dashboard (`m`/`c`/`t` sort processes; `b` cycles browser-instance filter) |
 | `t` | Toggle Domain Tree Mode (tree: `j/k` move, `h/l` collapse/expand or parent/child, `Enter` toggle/open, `gg/G` first/last, `x/p/s/m` group actions, `Space` mark group/leaf, `w` wake leaf, `n` sort, `Esc` clear search or return to flat) |
-| `T` | Toggle Native Groups Mode (native: `j/k` move, `h/l` TUI-only fold, `Enter`, `c` create, `a` add selected tabs, `d` ungroup selected tabs, `R` rename, `C` color, `z` native browser collapse/expand, `X` remove group/ungroup all keeping tabs open, `Space` mark, `v` visual; capability-gated) |
-| `?` | Toggle help overlay (tree-specific help inside Tree Mode) |
+| `T` | Toggle Native Groups Mode (native: `j/k` move, `h/l` TUI-only fold, `Enter`, `c` create, `a` add selected tabs, `d` ungroup selected tabs, `R` rename, `C` color, `z` native browser collapse/expand, `X` remove group/ungroup all keeping tabs open, `Space` mark, `v` visual, `x/p/s/m/w` active-selection actions, `n/b` sort/browser filter, `Esc/T` back; capability-gated) |
+| `?` | Toggle mode-specific help overlay (`j/k`/`PgUp`/`PgDn`/Home/End scroll, `?`/`Esc` close) |
 | `Esc` | Cancel overlay/visual/search or clear selection; quit when nothing to cancel |
 | `q` / `Ctrl-C` | Quit cleanly and restore terminal |
 

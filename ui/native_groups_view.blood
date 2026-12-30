@@ -73,10 +73,11 @@ priv fn draw_native_groups_empty(mut v: tui.View<Msg>, state: AppState) {
                     v.span(safe_text(state.search_error), tui.Style { foreground: th.warn.foreground, bold: true })
                 }
             }
-            v.text("Supported: is:pinned/active/discarded/audible/loading/grouped/ungrouped, domain:, window:, group:", width: .Fill, height: .fixed(1), cut: .Right, foreground: th.faint.foreground, dim: true)
+            v.text(search_syntax_hint(), width: .Fill, height: .fixed(1), cut: .Right, foreground: th.faint.foreground, dim: true)
         } else if state.query.len() > 0u64 {
             v.text("No native groups or tabs match the current search", foreground: th.text.foreground, bold: true)
-            v.text("Try group:title, group:untitled, group:purple, is:grouped, or Esc to clear.", width: .Fill, height: .fixed(1), cut: .Right, foreground: th.faint.foreground, dim: true)
+            v.text("Try group:title · is:grouped; Esc clears.", width: .Fill, height: .fixed(1), cut: .Right, foreground: th.faint.foreground, dim: true)
+            v.text(search_syntax_hint(), width: .Fill, height: .fixed(1), cut: .Right, foreground: th.faint.foreground, dim: true)
         } else if state.tabs.len() == 0u64 {
             if !any_browser_connected(state) {
                 v.text("Browser disconnected", foreground: th.text.foreground, bold: true)

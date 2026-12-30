@@ -256,15 +256,28 @@ test "help overlay toggles and Escape closes it before exiting" {
 
     assert press_key(mut state, '?') == .Redraw
     assert state.help_visible
+    assert state.help_scroll == 0u64
     let _ = app.draw { mut v => draw(mut v, state) }
     assert app.contains("Keyboard shortcuts")
     assert app.contains("Move selection down")
     assert app.contains("Search title, domain, or status")
-    assert app.contains("Toggle this help")
+    assert app.contains("j/k scroll")
+    assert app.contains("?/Esc close")
     assert tui.lint_layout(app.rt.view.decl, app.rt.laid).len() == 0u64
+    // Lower shortcut sections are reachable by scrolling inside the overlay.
+    assert press_key(mut state, terminal.KEY_END) == .Redraw
+    assert state.help_scroll > 0u64
+    let _ = app.draw { mut v => draw(mut v, state) }
+    assert app.contains("Toggle this help")
+    assert app.contains("Quit BloodyTabs")
+    assert app.contains("Search filters")
+    assert tui.lint_layout(app.rt.view.decl, app.rt.laid).len() == 0u64
+    assert press_key(mut state, terminal.KEY_HOME) == .Redraw
+    assert state.help_scroll == 0u64
 
     assert press_key(mut state, terminal.KEY_ESCAPE) == .Redraw
     assert !state.help_visible
+    assert state.help_scroll == 0u64
     let _ = app.draw { mut v => draw(mut v, state) }
     assert !app.contains("Keyboard shortcuts")
 

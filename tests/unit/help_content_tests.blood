@@ -1,0 +1,394 @@
+namespace bloodytabs
+
+priv fn hc_state() -> AppState {
+    let transport = MockTransport.new_default()
+    let _ = transport.connect()
+    let state = AppState.new()
+    while true {
+        match transport.poll_to_app() {
+            .Some(envelope) => { let _ = apply_envelope(mut state, move envelope) }
+            .None => break
+        }
+    }
+    state
+}
+
+priv fn hc_press(mut state: AppState, code: u32) -> tui.Action {
+    handle_key(mut state, terminal.Event.Key { code, mods: 0u8, kind: terminal.KEY_PRESS })
+}
+
+priv fn hc_press_shift(mut state: AppState, code: u32) -> tui.Action {
+    handle_key(mut state, terminal.Event.Key { code, mods: terminal.MOD_SHIFT, kind: terminal.KEY_PRESS })
+}
+
+priv fn hc_type(mut state: AppState, text: str) {
+    let bytes: [u8] = text
+    for b in bytes {
+        let _ = hc_press(mut state, b.to_u32())
+    }
+}
+
+priv fn hc_resize(mut state: AppState, width: u32, rows: u32) -> tui.Action {
+    handle_key(mut state, terminal.Event.Resize {
+        cols: width
+        rows
+        width: width * 8u32
+        height: rows * 16u32
+        inband: false
+    })
+}
+
+priv fn hc_has_key(rows: [HelpEntry], key: str) -> bool {
+    for row in rows {
+        if row.key == key { return true }
+    }
+    false
+}
+
+priv fn hc_has_desc(rows: [HelpEntry], needle: str) -> bool {
+    for row in rows {
+        if row.description.contains(needle) { return true }
+    }
+    false
+}
+
+priv fn hc_has_hint(hints: [KeyHint], key: str, label: str) -> bool {
+    for hint in hints {
+        if hint.key == key && hint.label == label { return true }
+    }
+    false
+}
+
+test "key reference help rows cover documented mode keys without wrong-mode commands" {
+    let flat = flat_help_rows()
+    assert hc_has_key(flat, "j / ↓")
+    assert hc_has_key(flat, "Enter")
+    assert hc_has_key(flat, "/")
+    assert hc_has_key(flat, "b")
+    assert hc_has_key(flat, "n")
+    assert hc_has_key(flat, "v")
+    assert hc_has_key(flat, "x p s m w") == false
+    assert hc_has_key(flat, "r view")
+    assert hc_has_key(flat, "?")
+    assert hc_has_desc(flat, "Move selection down")
+    assert hc_has_desc(flat, "Search title, domain, or status")
+    assert hc_has_desc(flat, "Toggle this help")
+    assert hc_has_desc(flat, "title/URL/domain/browser/window/status")
+
+    let tree = tree_help_rows()
+    assert hc_has_key(tree, "T")
+    assert hc_has_key(tree, "t")
+    assert hc_has_key(tree, "b")
+    assert hc_has_key(tree, "Enter")
+    assert hc_has_key(tree, "x")
+    assert hc_has_key(tree, "/")
+    assert hc_has_desc(tree, "Return to the flat tab list")
+    assert hc_has_desc(tree, "Switch to Native Groups view")
+
+    let native = native_help_rows()
+    assert hc_has_key(native, "c")
+    assert hc_has_key(native, "a")
+    assert hc_has_key(native, "d")
+    assert hc_has_key(native, "R / C")
+    assert hc_has_key(native, "z")
+    assert hc_has_key(native, "X")
+    assert hc_has_key(native, "x p s m w")
+    assert hc_has_key(native, "v")
+    assert hc_has_key(native, "n / b")
+    assert hc_has_key(native, "t / T")
+    assert hc_has_desc(native, "capability-gated")
+    assert hc_has_desc(native, "group:title · untitled · color")
+
+    let resource = resource_help_rows()
+    assert hc_has_key(resource, "r / Esc")
+    assert hc_has_key(resource, "?")
+    assert hc_has_key(resource, "j / ↓")
+    assert hc_has_key(resource, "k / ↑")
+    assert hc_has_key(resource, "m")
+    assert hc_has_key(resource, "c")
+    assert hc_has_key(resource, "t")
+    assert hc_has_key(resource, "b")
+    assert hc_has_key(resource, "q / ^C")
+    assert !hc_has_key(resource, "Enter")
+    assert !hc_has_key(resource, "x")
+    assert !hc_has_key(resource, "p")
+    assert !hc_has_key(resource, "v")
+    assert !hc_has_key(resource, "/")
+    assert !hc_has_key(resource, "Space")
+    assert !hc_has_desc(resource, "Activate selected tab")
+    assert !hc_has_desc(resource, "Close selected tab")
+    assert !hc_has_desc(resource, "Toggle Domain Tree")
+    assert hc_has_desc(resource, "Cycle browser-instance filter")
+}
+
+test "mode footer hints and search copy are centralized and consistent" {
+    assert hc_has_hint(search_footer_hints(), "Enter", "open")
+    assert !hc_has_hint(search_footer_hints(), "Enter", "apply")
+    assert hc_has_hint(search_footer_hints(), "type", "filter")
+    assert hc_has_hint(flat_footer_hints(), "/", "search")
+    assert hc_has_hint(filtered_footer_hints(), "Esc", "clear")
+    assert hc_has_hint(visual_footer_hints(), "x p s m", "act")
+    assert hc_has_hint(tree_footer_hints_clear(), "T", "groups")
+    assert hc_has_hint(tree_footer_hints_filtered(), "Esc", "clear")
+    assert hc_has_hint(native_nav_footer_hints(), "v", "visual")
+    assert hc_has_hint(native_nav_footer_hints(), "x p s m w", "act")
+    assert hc_has_hint(native_nav_footer_hints(), "n/b", "sort/filter")
+    assert hc_has_hint(native_exit_footer_hints(), "Esc/T", "tabs")
+    assert hc_has_hint(resource_footer_hints(), "b", "filter")
+    assert hc_has_hint(resource_footer_hints(), "m", "memory")
+    assert hc_has_hint(resource_footer_hints(), "c", "cpu")
+    assert hc_has_hint(resource_footer_hints(), "t", "pid")
+    assert hc_has_hint(resource_footer_hints(), "r/Esc", "tabs")
+
+    assert search_syntax_hint() == "Syntax: is: domain: window: group:"
+    assert search_fields_hint() == "title/URL/domain/browser/window/status"
+    assert search_active_hint_text(100u16).contains("Type to filter by title, domain, or status")
+    assert search_active_hint_text(100u16).contains("is: domain: window: group:")
+    assert search_active_hint_text(80u16).contains("title/domain")
+    assert search_active_hint_text(80u16).contains("is:domain:window:group:")
+    assert search_active_hint_text(60u16).contains("is:domain:window:group:")
+    assert search_active_hint_text(44u16).contains("is:domain:window:group:")
+    assert search_idle_hint_text(100u16).contains("Search tabs by title")
+    assert search_idle_hint_text(100u16).contains("title/URL/domain/browser/window/status")
+    assert search_idle_hint_text(80u16).contains("title/URL/domain/window")
+    assert search_idle_hint_text(60u16).contains("is:domain:window:group:")
+    assert search_idle_hint_text(44u16).contains("is:domain:window:group:")
+}
+
+test "help overlay scrolls with internal legend and clamps across resizes" {
+    let state = hc_state()
+    set_terminal_rows(mut state, 24u16)
+    assert hc_press(mut state, '?') == .Redraw
+    assert state.help_visible
+    assert state.help_scroll == 0u64
+    let app = tui.TestApp.new<Msg>(100u16, 24u16)
+    let _ = app.draw { mut v => draw(mut v, state) }
+    assert app.contains("Keyboard shortcuts")
+    assert app.contains("j/k scroll")
+    assert app.contains("?/Esc close")
+    assert app.contains("j / ↓")
+    assert !app.contains("Search filters")
+    assert tui.lint_layout(app.rt.view.decl, app.rt.laid).len() == 0u64
+
+    // Page down moves by one viewport with one-line overlap.
+    assert hc_press(mut state, terminal.KEY_PAGE_DOWN) == .Redraw
+    assert state.help_scroll == 18u64
+    let bottom = tui.TestApp.new<Msg>(100u16, 24u16)
+    let _ = bottom.draw { mut v => draw(mut v, state) }
+    assert bottom.contains("Search filters")
+    assert bottom.contains("fields")
+    assert bottom.contains("domain:")
+    assert bottom.contains("group:")
+    assert bottom.contains("Toggle this help")
+    assert !bottom.contains("Quit BloodyTabs")
+    assert tui.lint_layout(bottom.rt.view.decl, bottom.rt.laid).len() == 0u64
+    assert hc_press(mut state, terminal.KEY_PAGE_DOWN) == .Redraw
+    assert state.help_scroll == 19u64
+    let last = tui.TestApp.new<Msg>(100u16, 24u16)
+    let _ = last.draw { mut v => draw(mut v, state) }
+    assert last.contains("Quit BloodyTabs")
+    assert hc_press(mut state, terminal.KEY_PAGE_DOWN) == .None
+    assert hc_press(mut state, 'j') == .None
+    assert hc_press(mut state, 'k') == .Redraw
+    assert state.help_scroll == 18u64
+    assert hc_press(mut state, terminal.KEY_END) == .Redraw
+    assert state.help_scroll == 19u64
+    assert hc_press_shift(mut state, 'G') == .None
+    assert hc_press(mut state, terminal.KEY_HOME) == .Redraw
+    assert state.help_scroll == 0u64
+
+    // Resize while Help is open clamps scroll to the new viewport and preserves
+    // a visible compact fallback; scrolling again returns to the top.
+    assert hc_press(mut state, terminal.KEY_END) == .Redraw
+    assert state.help_scroll == 19u64
+    assert hc_resize(mut state, 80u32, 4u32) == .Redraw
+    assert state.help_scroll == 0u64
+    let tiny = tui.TestApp.new<Msg>(80u16, 4u16)
+    let _ = tiny.draw { mut v => draw(mut v, state) }
+    assert tiny.contains("Shortcuts clipped")
+    assert tiny.contains("Esc / ? close")
+    assert hc_press(mut state, 'j') == .None
+    assert tui.lint_layout(tiny.rt.view.decl, tiny.rt.laid).len() == 0u64
+    assert hc_resize(mut state, 100u32, 24u32) == .Redraw
+    assert state.help_scroll == 0u64
+    assert hc_press(mut state, 'j') == .Redraw
+    assert state.help_scroll == 1u64
+    assert hc_press(mut state, '?') == .Redraw
+    assert !state.help_visible
+    assert state.help_scroll == 0u64
+    assert hc_press(mut state, '?') == .Redraw
+    assert state.help_scroll == 0u64
+    assert hc_press(mut state, terminal.KEY_ESCAPE) == .Redraw
+}
+
+test "help renders mode-specific content and responsive compact fallbacks" {
+    // Resource view help must describe only Resource keys and metrics.
+    let state = hc_state()
+    state.resource_view = true
+    assert hc_press(mut state, '?') == .Redraw
+    let resource = tui.TestApp.new<Msg>(110u16, 24u16)
+    let _ = resource.draw { mut v => draw(mut v, state) }
+    assert resource.contains("Resource monitor shortcuts")
+    assert resource.contains("Sort by memory")
+    assert resource.contains("Cycle browser-instance filter")
+    assert resource.contains("j/k scroll")
+    assert !resource.contains("Activate selected tab")
+    assert !resource.contains("Toggle Domain Tree view")
+    assert !resource.contains("Close selected tab")
+    assert tui.lint_layout(resource.rt.view.decl, resource.rt.laid).len() == 0u64
+    assert hc_press(mut state, terminal.KEY_ESCAPE) == .Redraw
+    assert !state.help_visible && state.resource_view
+
+    // Domain Tree view help includes T Native Groups switch and notes.
+    let tree = hc_state()
+    assert set_view_mode(mut tree, .DomainTree)
+    assert hc_press(mut tree, '?') == .Redraw
+    let tree_app = tui.TestApp.new<Msg>(100u16, 24u16)
+    let _ = tree_app.draw { mut v => draw(mut v, tree) }
+    assert tree_app.contains("Domain Tree shortcuts")
+    assert tree_app.contains("Tree navigation")
+    assert hc_press(mut tree, terminal.KEY_END) == .Redraw
+    let tree_end = tui.TestApp.new<Msg>(100u16, 24u16)
+    let _ = tree_end.draw { mut v => draw(mut v, tree) }
+    assert tree_end.contains("Switch to Native Groups view")
+    assert tree_end.contains("Return to the flat tab list")
+    assert tui.lint_layout(tree_end.rt.view.decl, tree_end.rt.laid).len() == 0u64
+    assert hc_press(mut tree, terminal.KEY_ESCAPE) == .Redraw
+
+    // Native Groups help includes all action keys at the bottom after scrolling.
+    let native = hc_state()
+    assert set_view_mode(mut native, .NativeGroups)
+    assert hc_press(mut native, '?') == .Redraw
+    assert hc_press(mut native, terminal.KEY_END) == .Redraw
+    let native_app = tui.TestApp.new<Msg>(100u16, 24u16)
+    let _ = native_app.draw { mut v => draw(mut v, native) }
+    assert native_app.contains("Native Groups shortcuts")
+    assert native_app.contains("Close/pin/discard/move/wake tabs")
+    assert native_app.contains("Cycle sort / browser-instance filter")
+    assert native_app.contains("group:title · untitled · color")
+    assert tui.lint_layout(native_app.rt.view.decl, native_app.rt.laid).len() == 0u64
+    assert hc_press(mut native, terminal.KEY_ESCAPE) == .Redraw
+
+    // Responsive compact/help layouts stay valid at narrow sizes.
+    let narrow = hc_state()
+    set_terminal_rows(mut narrow, 12u16)
+    assert hc_press(mut narrow, '?') == .Redraw
+    let at_44 = tui.TestApp.new<Msg>(44u16, 12u16)
+    let _ = at_44.draw { mut v => draw(mut v, narrow) }
+    assert at_44.contains("Keyboard shortcuts")
+    assert at_44.contains("j/k scroll")
+    assert tui.lint_layout(at_44.rt.view.decl, at_44.rt.laid).len() == 0u64
+    let at_20 = tui.TestApp.new<Msg>(20u16, 5u16)
+    let _ = at_20.draw { mut v => draw(mut v, narrow) }
+    assert at_20.contains("Help")
+    assert at_20.contains("Esc/?")
+    assert tui.lint_layout(at_20.rt.view.decl, at_20.rt.laid).len() == 0u64
+}
+
+test "search hints render consistently across modes and search Enter copy matches activation" {
+    let state = hc_state()
+    // Idle and active placeholders expose syntax hints at standard/narrow widths.
+    let idle100 = tui.TestApp.new<Msg>(100u16, 24u16)
+    let _ = idle100.draw { mut v => draw(mut v, state) }
+    assert idle100.contains("Search tabs by title/URL/domain/browser/window/status")
+    assert idle100.contains("is:domain:window:group:")
+    let idle60 = tui.TestApp.new<Msg>(60u16, 20u16)
+    let _ = idle60.draw { mut v => draw(mut v, state) }
+    assert idle60.contains("Search tabs · is:domain:window:group:")
+
+    assert hc_press(mut state, '/') == .Redraw
+    let active100 = tui.TestApp.new<Msg>(100u16, 24u16)
+    let _ = active100.draw { mut v => draw(mut v, state) }
+    assert active100.contains("Type to filter by title, domain, or status")
+    assert active100.contains("is: domain: window: group:")
+    assert active100.contains("Enter open")
+    assert !active100.contains("Enter apply")
+    let active60 = tui.TestApp.new<Msg>(60u16, 20u16)
+    let _ = active60.draw { mut v => draw(mut v, state) }
+    assert active60.contains("Filter · is:domain:window:group:")
+    let active44 = tui.TestApp.new<Msg>(44u16, 12u16)
+    let _ = active44.draw { mut v => draw(mut v, state) }
+    assert active44.contains("is:domain:window:group:")
+    assert tui.lint_layout(active44.rt.view.decl, active44.rt.laid).len() == 0u64
+
+    // No-match and invalid-filter states share the syntax hint across modes.
+    hc_type(mut state, "zzzz")
+    let flat_empty = tui.TestApp.new<Msg>(60u16, 20u16)
+    let _ = flat_empty.draw { mut v => draw(mut v, state) }
+    assert flat_empty.contains("No tabs match")
+    assert flat_empty.contains(search_syntax_hint())
+    assert tui.lint_layout(flat_empty.rt.view.decl, flat_empty.rt.laid).len() == 0u64
+    assert hc_press(mut state, terminal.KEY_ESCAPE) == .Redraw
+    assert hc_press(mut state, '/') == .Redraw
+    hc_type(mut state, "is:zzz")
+    let flat_invalid = tui.TestApp.new<Msg>(60u16, 20u16)
+    let _ = flat_invalid.draw { mut v => draw(mut v, state) }
+    assert flat_invalid.contains("Invalid filter")
+    assert flat_invalid.contains(search_syntax_hint())
+    assert hc_press(mut state, terminal.KEY_ESCAPE) == .Redraw
+
+    let tree = hc_state()
+    assert set_view_mode(mut tree, .DomainTree)
+    assert hc_press(mut tree, '/') == .Redraw
+    hc_type(mut tree, "zzzz")
+    let tree_empty = tui.TestApp.new<Msg>(60u16, 20u16)
+    let _ = tree_empty.draw { mut v => draw(mut v, tree) }
+    assert tree_empty.contains("No domains or tabs match")
+    assert tree_empty.contains(search_syntax_hint())
+    assert tui.lint_layout(tree_empty.rt.view.decl, tree_empty.rt.laid).len() == 0u64
+
+    let native = hc_state()
+    assert set_view_mode(mut native, .NativeGroups)
+    assert hc_press(mut native, '/') == .Redraw
+    hc_type(mut native, "zzzz")
+    let native_empty = tui.TestApp.new<Msg>(60u16, 20u16)
+    let _ = native_empty.draw { mut v => draw(mut v, native) }
+    assert native_empty.contains("No native groups or tabs match")
+    assert native_empty.contains(search_syntax_hint())
+    assert tui.lint_layout(native_empty.rt.view.decl, native_empty.rt.laid).len() == 0u64
+
+    // Enter opens/activates the selected result (not a filter-only "apply")
+    // and keeps the filter active in Flat, Domain Tree and Native Groups.
+    let flat = hc_state()
+    assert hc_press(mut flat, '/') == .Redraw
+    hc_type(mut flat, "github")
+    let flat_search = tui.TestApp.new<Msg>(100u16, 24u16)
+    let _ = flat_search.draw { mut v => draw(mut v, flat) }
+    assert flat_search.contains("Enter open")
+    assert hc_press(mut flat, terminal.KEY_ENTER) == .Redraw
+    assert !flat.searching
+    assert flat.query == "github"
+    assert flat.pending.len() == 1u64
+    assert flat.status_kind is .Pending
+    assert flat.status_message.contains("Activating")
+
+    let flat_tree = hc_state()
+    assert set_view_mode(mut flat_tree, .DomainTree)
+    assert hc_press(mut flat_tree, '/') == .Redraw
+    hc_type(mut flat_tree, "github")
+    assert hc_press(mut flat_tree, terminal.KEY_END) == .Redraw
+    let tree_search = tui.TestApp.new<Msg>(100u16, 24u16)
+    let _ = tree_search.draw { mut v => draw(mut v, flat_tree) }
+    assert tree_search.contains("Enter open")
+    assert hc_press(mut flat_tree, terminal.KEY_ENTER) == .Redraw
+    assert !flat_tree.searching
+    assert flat_tree.query == "github"
+    assert flat_tree.pending.len() == 1u64
+    assert flat_tree.status_kind is .Pending
+    assert flat_tree.status_message.contains("Activating")
+
+    let flat_native = hc_state()
+    assert set_view_mode(mut flat_native, .NativeGroups)
+    assert hc_press(mut flat_native, '/') == .Redraw
+    hc_type(mut flat_native, "github")
+    assert hc_press(mut flat_native, terminal.KEY_END) == .Redraw
+    let native_search = tui.TestApp.new<Msg>(100u16, 24u16)
+    let _ = native_search.draw { mut v => draw(mut v, flat_native) }
+    assert native_search.contains("Enter open")
+    assert hc_press(mut flat_native, terminal.KEY_ENTER) == .Redraw
+    assert !flat_native.searching
+    assert flat_native.query == "github"
+    assert flat_native.pending.len() == 1u64
+    assert flat_native.status_kind is .Pending
+    assert flat_native.status_message.contains("Activating")
+}

@@ -486,17 +486,28 @@ test "overlays isolate navigation keys and move picker supports page jumps" {
     let state = nav_mock_state()
     assert select_row(mut state, 4u64) // tab-5
     state.marked.push("tab-5")
-    // Help overlay blocks all navigation keys.
+    // Help overlay owns navigation keys for scrolling and never leaks them to
+    // background list selection.
     assert nav_press(mut state, '?') == .Redraw
     assert state.help_visible
-    assert nav_press(mut state, 'j') == .None
-    assert nav_press(mut state, 'G') == .None
+    assert state.help_scroll == 0u64
+    assert nav_press(mut state, 'j') == .Redraw
+    assert state.help_scroll == 1u64
+    assert nav_press(mut state, 'k') == .Redraw
+    assert state.help_scroll == 0u64
+    assert nav_press(mut state, 'k') == .None
     assert nav_press(mut state, 'g') == .None
-    assert nav_press(mut state, terminal.KEY_PAGE_DOWN) == .None
-    assert nav_press(mut state, terminal.KEY_HOME) == .None
+    assert !state.g_prefix
+    assert nav_press(mut state, 'G') == .Redraw
+    assert state.help_scroll > 0u64
+    assert nav_press(mut state, terminal.KEY_HOME) == .Redraw
+    assert state.help_scroll == 0u64
+    assert nav_press(mut state, terminal.KEY_PAGE_DOWN) == .Redraw
+    assert state.help_scroll > 0u64
     assert state.selected_id == "tab-5"
     assert nav_press(mut state, terminal.KEY_ESCAPE) == .Redraw
     assert !state.help_visible
+    assert state.help_scroll == 0u64
 
     // Confirmation overlay blocks navigation.
     assert nav_press(mut state, terminal.KEY_ESCAPE) == .Redraw // clear mark

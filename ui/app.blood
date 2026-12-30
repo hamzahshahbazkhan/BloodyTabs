@@ -119,7 +119,7 @@ priv fn draw_search(mut v: tui.View<Msg>, state: AppState) {
             v.rich(width: .Fill) { mut v =>
                 if state.query.len() == 0 {
                     v.span("▌ ", tui.Style { foreground: th.accent.foreground, bold: true })
-                    v.span("Type to filter by title, domain, or status", tui.Style { foreground: th.faint.foreground, dim: true })
+                    v.span(search_active_hint_text(width), tui.Style { foreground: th.faint.foreground, dim: true })
                 } else {
                     let caret = std.num.min<u64>(state.input.caret(), state.query.len())
                     let at = std.text.floor_char_boundary(state.query, caret)
@@ -154,7 +154,7 @@ priv fn draw_search(mut v: tui.View<Msg>, state: AppState) {
     }
     v.row_keyed("search_idle", width: .Fill, height: .fixed(1), background: th.sunken, padding: .x(1), gap: 1) { mut v =>
         v.text("/", foreground: th.accent.foreground, bold: true)
-        v.text("Search tabs by title, domain, or status", foreground: th.faint.foreground, dim: true)
+        v.text(search_idle_hint_text(width), foreground: th.faint.foreground, dim: true)
         v.spacer(.Fill, .fixed(1))
         if state.browsers.len() > 1u64 {
             let browser_line = "BROWSERS "
@@ -166,8 +166,6 @@ priv fn draw_search(mut v: tui.View<Msg>, state: AppState) {
                 browser_line.push(if state.browsers[i].connected { " ●" } else { " ○" })
             }
             v.text_untrusted(browser_line, width: .Fill, height: .fixed(1), cut: .Right, foreground: th.accent.foreground)
-        } else if width >= 66u16 {
-            v.text("Press / to filter", foreground: th.faint.foreground, dim: true)
         }
     }
 }
@@ -362,7 +360,7 @@ priv fn draw_empty_state(mut v: tui.View<Msg>, state: AppState) {
                     v.span(safe_text(state.search_error), tui.Style { foreground: th.warn.foreground, bold: true })
                 }
             }
-            v.text("Supported: is:pinned/active/discarded/audible/loading, domain:, window:", width: .Fill, height: .fixed(1), cut: .Right, foreground: th.faint.foreground, dim: true)
+            v.text(search_syntax_hint(), width: .Fill, height: .fixed(1), cut: .Right, foreground: th.faint.foreground, dim: true)
         } else if state.query.len() == 0u64 && state.tabs.len() == 0u64 {
             if any_browser_connected(state) {
                 v.text("No open tabs", foreground: th.text.foreground, bold: true)
@@ -384,7 +382,7 @@ priv fn draw_empty_state(mut v: tui.View<Msg>, state: AppState) {
             }
             v.text("Try another title, domain, or status.", foreground: th.faint.foreground, dim: true)
             if state.query.len() > 0u64 {
-                v.text("Filters: is:pinned/active/discarded · domain:github.com · window:2", width: .Fill, height: .fixed(1), cut: .Right, foreground: th.faint.foreground, dim: true)
+                v.text(search_syntax_hint(), width: .Fill, height: .fixed(1), cut: .Right, foreground: th.faint.foreground, dim: true)
             }
         }
         if state.search_error.len() == 0u64 && state.query.len() == 0u64 && state.tabs.len() == 0u64 {
@@ -480,15 +478,17 @@ priv fn key_hint(mut v: tui.View<Msg>, key: str, label: str, th: tui.Theme) {
     }
 }
 
+priv fn draw_footer_hints(mut v: tui.View<Msg>, hints: [KeyHint], th: tui.Theme) {
+    for hint in hints {
+        key_hint(mut v, hint.key, hint.label, th)
+    }
+}
+
 priv fn draw_footer(mut v: tui.View<Msg>, state: AppState) {
     let th = v.theme()
     v.row_keyed("shortcuts", width: .Fill, height: .fixed(1), background: th.sunken, padding: .x(1), gap: 1, clip: true) { mut v =>
         if state.searching {
-            key_hint(mut v, "type", "filter", th)
-            key_hint(mut v, "↑/↓", "move", th)
-            key_hint(mut v, "Enter", "apply", th)
-            key_hint(mut v, "Esc", "clear", th)
-            key_hint(mut v, "^C", "quit", th)
+            draw_footer_hints(mut v, search_footer_hints(), th)
         } else if state.help_visible {
             key_hint(mut v, "?", "close help", th)
             key_hint(mut v, "Esc", "close help", th)
@@ -532,31 +532,15 @@ priv fn draw_footer(mut v: tui.View<Msg>, state: AppState) {
                 .None => ()
             }
         } else if state.resource_view {
-            key_hint(mut v, "r/Esc", "tabs", th)
-            key_hint(mut v, "j/k", "select", th)
-            key_hint(mut v, "m", "memory", th)
-            key_hint(mut v, "c", "cpu", th)
-            key_hint(mut v, "t", "pid", th)
-            key_hint(mut v, "?", "help", th)
-            key_hint(mut v, "q", "quit", th)
+            draw_footer_hints(mut v, resource_footer_hints(), th)
         } else if state.view_mode is .DomainTree {
-            key_hint(mut v, "j/k", "move", th)
-            key_hint(mut v, "h/l", "fold", th)
-            key_hint(mut v, "Enter", "open", th)
-            key_hint(mut v, "x p s m", "domain act", th)
-            key_hint(mut v, "Space", "select", th)
             if state.query.len() > 0u64 {
-                key_hint(mut v, "Esc", "clear", th)
+                draw_footer_hints(mut v, tree_footer_hints_filtered(), th)
             } else {
-                key_hint(mut v, "Esc/t", "tabs", th)
+                draw_footer_hints(mut v, tree_footer_hints_clear(), th)
             }
-            key_hint(mut v, "T", "groups", th)
-            key_hint(mut v, "?", "help", th)
-            key_hint(mut v, "q", "quit", th)
         } else if state.view_mode is .NativeGroups {
-            key_hint(mut v, "j/k", "move", th)
-            key_hint(mut v, "h/l", "fold", th)
-            key_hint(mut v, "Space", "select", th)
+            draw_footer_hints(mut v, native_nav_footer_hints(), th)
             let browser_id = native_groups_selected_browser_id(state)
             let caps = browser_capabilities(state, browser_id)
             let membership = match caps { .Some(value) => value.tab_group_membership, .None => false }
@@ -583,47 +567,17 @@ priv fn draw_footer(mut v: tui.View<Msg>, state: AppState) {
                     .None => ()
                 }
             }
-            if state.query.len() > 0u64 {
-                key_hint(mut v, "Esc", "clear", th)
-            } else {
-                key_hint(mut v, "Esc/T", "tabs", th)
-            }
-            key_hint(mut v, "?", "help", th)
-            key_hint(mut v, "q", "quit", th)
+            draw_footer_hints(mut v, native_exit_footer_hints(), th)
         } else if state.visual_active {
             v.rich { mut v =>
                 v.span("VISUAL", tui.Style { foreground: th.danger.foreground, bold: true })
                 v.span(" selection", tui.Style { foreground: th.quiet.foreground })
             }
-            key_hint(mut v, "j/k ↑↓", "extend", th)
-            key_hint(mut v, "x p s m", "act", th)
-            key_hint(mut v, "J/K", "reorder", th)
-            key_hint(mut v, "u", "undo", th)
-            key_hint(mut v, "v", "keep", th)
-            key_hint(mut v, "Esc", "cancel", th)
-            key_hint(mut v, "n", "sort", th)
-            key_hint(mut v, "q", "quit", th)
+            draw_footer_hints(mut v, visual_footer_hints(), th)
         } else if state.query.len() > 0 {
-            key_hint(mut v, "j/k ↑↓", "move", th)
-            key_hint(mut v, "/", "edit", th)
-            key_hint(mut v, "Esc", "clear", th)
-            key_hint(mut v, "n", "sort", th)
-            key_hint(mut v, "?", "help", th)
-            key_hint(mut v, "q", "quit", th)
+            draw_footer_hints(mut v, filtered_footer_hints(), th)
         } else {
-            key_hint(mut v, "j/k", "move", th)
-            key_hint(mut v, "/", "search", th)
-            key_hint(mut v, "Enter", "open", th)
-            key_hint(mut v, "x", "close", th)
-            key_hint(mut v, "p", "pin", th)
-            key_hint(mut v, "m", "move", th)
-            key_hint(mut v, "s", "sleep", th)
-            key_hint(mut v, "w", "wake", th)
-            key_hint(mut v, "Space", "mark", th)
-            key_hint(mut v, "n", "sort", th)
-            key_hint(mut v, "r/t/T", "views", th)
-            key_hint(mut v, "?", "help", th)
-            key_hint(mut v, "q", "quit", th)
+            draw_footer_hints(mut v, flat_footer_hints(), th)
         }
     }
 }
@@ -648,10 +602,69 @@ priv fn draw_status(mut v: tui.View<Msg>, state: AppState) {
     }
 }
 
-priv fn draw_help_line(mut v: tui.View<Msg>, key: str, description: str, th: tui.Theme) {
+priv fn draw_help_line(mut v: tui.View<Msg>, key: str, description: str, key_w: u64, th: tui.Theme) {
     v.row(width: .Fill, height: .fixed(1), gap: 1) { mut v =>
-        v.text(key, width: .fixed(10), height: .fixed(1), foreground: th.accent.foreground, bold: true)
+        v.text(key, width: .fixed(key_w.to_u16()), height: .fixed(1), foreground: th.accent.foreground, bold: true)
         v.text(description, width: .Fill, height: .fixed(1), cut: .Right, foreground: th.text.foreground)
+    }
+}
+
+priv fn draw_help_entry(mut v: tui.View<Msg>, entry: HelpEntry, key_w: u64, th: tui.Theme) {
+    if entry.key.len() == 0u64 {
+        v.text(entry.description, foreground: th.accent.foreground, bold: true)
+    } else {
+        draw_help_line(mut v, entry.key, entry.description, key_w, th)
+    }
+}
+
+priv fn draw_help_content(
+    mut v: tui.View<Msg>,
+    state: AppState,
+    title: str,
+    rows: [HelpEntry],
+    layout: HelpLayout,
+    th: tui.Theme,
+) {
+    if layout.compact {
+        if layout.content_rows >= 1u64 {
+            let display_title = if layout.content_w >= title.len() { title } else { "Help" }
+            v.text(display_title, foreground: th.accent.foreground, bold: true)
+        }
+        if layout.content_rows >= 2u64 {
+            let close_text = if layout.content_w >= 34u64 {
+                "Shortcuts clipped · Esc / ? close · q quit"
+            } else if layout.content_w >= 12u64 {
+                "Esc/? close"
+            } else {
+                "Esc/?"
+            }
+            v.text(close_text, width: .Fill, height: .fixed(1), cut: .Right, foreground: th.text.foreground)
+        }
+    } else {
+        let total = rows.len()
+        let max_scroll = if total > layout.viewport_rows { total - layout.viewport_rows } else { 0u64 }
+        let start = std.num.min<u64>(state.help_scroll, max_scroll)
+        let end = std.num.min<u64>(start + layout.viewport_rows, total)
+        v.text(title, foreground: th.accent.foreground, bold: true)
+        v.divider(foreground: th.border)
+        for idx in start..end {
+            draw_help_entry(mut v, rows[idx], layout.key_w, th)
+        }
+        let drawn = end - start
+        if drawn < layout.viewport_rows {
+            let blank_rows = layout.viewport_rows - drawn
+            for _ in 0..blank_rows {
+                v.text(" ", width: .Fill, height: .fixed(1))
+            }
+        }
+        let legend = if layout.content_w >= 50u64 {
+            "j/k scroll · PgUp/PgDn page · ?/Esc close · q quit"
+        } else if layout.content_w >= 24u64 {
+            "j/k scroll · ?/Esc close"
+        } else {
+            "Esc close"
+        }
+        v.text(legend, width: .Fill, height: .fixed(1), cut: .Right, foreground: th.quiet.foreground)
     }
 }
 
@@ -659,36 +672,11 @@ priv fn draw_help(mut v: tui.View<Msg>, state: AppState) {
     let th = v.theme()
     let width = v.width()
     let total_rows = v.height()
-    let panel_h = std.num.min<u16>(36u16, total_rows)
-    let content_rows = if panel_h > 2u16 { (panel_h - 2u16).to_u64() } else { 0u64 }
-    let panel_w = if width >= 78u16 {
-        74u16
-    } else if width >= 20u16 {
-        width - 4u16
-    } else {
-        width
-    }
-    if state.view_mode is .DomainTree && !state.resource_view {
-        panel_h = std.num.min<u16>(30u16, total_rows)
-        content_rows = if panel_h > 2u16 { (panel_h - 2u16).to_u64() } else { 0u64 }
-    } else if state.view_mode is .NativeGroups && !state.resource_view {
-        panel_h = std.num.min<u16>(38u16, total_rows)
-        content_rows = if panel_h > 2u16 { (panel_h - 2u16).to_u64() } else { 0u64 }
-    } else {
-        panel_h = std.num.min<u16>(40u16, total_rows)
-        content_rows = if panel_h > 2u16 { (panel_h - 2u16).to_u64() } else { 0u64 }
-    }
-    let compact_help = content_rows < 6u64
-    let help_title = if state.view_mode is .DomainTree && !state.resource_view {
-        "Domain Tree shortcuts"
-    } else if state.view_mode is .NativeGroups && !state.resource_view {
-        "Native Groups shortcuts"
-    } else {
-        "Keyboard shortcuts"
-    }
+    let layout = help_layout(state, width, total_rows)
+    let title = help_title(state)
     v.overlay("help", tui.Overlay {
-        width: .fixed(panel_w)
-        height: .fixed(panel_h)
+        width: .fixed(layout.panel_w)
+        height: .fixed(layout.panel_h)
         background: th.overlay
         border: .Rounded
         border_color: th.border_focus
@@ -696,185 +684,14 @@ priv fn draw_help(mut v: tui.View<Msg>, state: AppState) {
         anchor: .Center
         backdrop_alpha: 120u8
     }) { mut v =>
-        if compact_help {
-            if content_rows >= 1u64 {
-                v.text(help_title, foreground: th.accent.foreground, bold: true)
-            }
-            if content_rows >= 2u64 {
-                let close_text = if width >= 40u16 {
-                    "Shortcuts clipped · Esc / ? close · q quit"
-                } else {
-                    "Esc/? close"
-                }
-                v.text(close_text, width: .Fill, height: .fixed(1), cut: .Right, foreground: th.text.foreground)
-            }
-        } else if state.view_mode is .NativeGroups && !state.resource_view {
-            if content_rows >= 1u64 { v.text("Native Groups shortcuts", foreground: th.accent.foreground, bold: true) }
-            if content_rows >= 2u64 { v.divider(foreground: th.border) }
-            if content_rows >= 3u64 { draw_help_line(mut v, "j / ↓", "Move down one hierarchy node", th) }
-            if content_rows >= 4u64 { draw_help_line(mut v, "k / ↑", "Move up one hierarchy node", th) }
-            if content_rows >= 5u64 { draw_help_line(mut v, "h / ←", "Collapse TUI branch or move member to parent", th) }
-            if content_rows >= 6u64 { draw_help_line(mut v, "l / →", "Expand TUI branch or move to first child", th) }
-            if content_rows >= 7u64 { draw_help_line(mut v, "Enter", "Toggle TUI branch or activate member tab", th) }
-            if content_rows >= 8u64 { draw_help_line(mut v, "gg / G", "First / last visible native group node", th) }
-            if content_rows >= 9u64 { draw_help_line(mut v, "PgUp/PgDn", "Move one viewport with overlap", th) }
-            if content_rows >= 10u64 { draw_help_line(mut v, "c", "Create group from selected/marked tabs", th) }
-            if content_rows >= 11u64 { draw_help_line(mut v, "a", "Add selected/marked tabs to existing group", th) }
-            if content_rows >= 12u64 { draw_help_line(mut v, "d", "Remove selected tabs from group (tabs stay open)", th) }
-            if content_rows >= 13u64 { draw_help_line(mut v, "R / C", "Rename group / change group color", th) }
-            if content_rows >= 14u64 { draw_help_line(mut v, "z", "Toggle NATIVE browser collapsed state (capability gated)", th) }
-            if content_rows >= 15u64 { draw_help_line(mut v, "X", "Remove group / ungroup all tabs (never closes tabs)", th) }
-            if content_rows >= 16u64 { draw_help_line(mut v, "Space", "Mark node tabs / toggle member mark", th) }
-            if content_rows >= 17u64 { draw_help_line(mut v, "v", "Visual selection over visible member tabs", th) }
-            if content_rows >= 18u64 { draw_help_line(mut v, "x p s m w", "Close/pin/discard/move/wake selected node tabs", th) }
-            if content_rows >= 19u64 { draw_help_line(mut v, "n / b", "Cycle sort / cycle browser-instance filter", th) }
-            if content_rows >= 20u64 { draw_help_line(mut v, "t / T", "Switch to Domain Tree / return to flat tabs", th) }
-            if content_rows >= 21u64 { draw_help_line(mut v, "/", "Search tabs/groups (is:grouped, group:title etc.)", th) }
-            if content_rows >= 22u64 { draw_help_line(mut v, "Esc", "Cancel overlay / clear filter / return to flat", th) }
-            if content_rows >= 23u64 { draw_help_line(mut v, "?", "Close this help", th) }
-            if content_rows >= 24u64 { draw_help_line(mut v, "q", "Quit BloodyTabs", th) }
-            if content_rows >= 26u64 { v.text("Expansion vs native state", foreground: th.accent.foreground, bold: true) }
-            if content_rows >= 27u64 { draw_help_line(mut v, "h/l/Enter", "Only BloodyTabs TUI expansion; browser unchanged", th) }
-            if content_rows >= 28u64 { draw_help_line(mut v, "z", "Uses update_tab_group for native browser collapsed state", th) }
-            if content_rows >= 30u64 { v.text("Group search filters", foreground: th.accent.foreground, bold: true) }
-            if content_rows >= 31u64 { draw_help_line(mut v, "group:", "group:title · group:untitled · group:purple", th) }
-            if content_rows >= 32u64 { draw_help_line(mut v, "is:", "is:grouped · is:ungrouped (AND with other filters)", th) }
-        } else if state.view_mode is .DomainTree && !state.resource_view {
-            if content_rows >= 1u64 {
-                v.text("Domain Tree shortcuts", foreground: th.accent.foreground, bold: true)
-            }
-            if content_rows >= 2u64 {
-                v.divider(foreground: th.border)
-            }
-            if content_rows >= 3u64 { draw_help_line(mut v, "j / ↓", "Move down one visible tree node", th) }
-            if content_rows >= 4u64 { draw_help_line(mut v, "k / ↑", "Move up one visible tree node", th) }
-            if content_rows >= 5u64 { draw_help_line(mut v, "h / ←", "Collapse group or move to parent domain", th) }
-            if content_rows >= 6u64 { draw_help_line(mut v, "l / →", "Expand group or move to first tab", th) }
-            if content_rows >= 7u64 { draw_help_line(mut v, "Enter", "Toggle domain group or activate tab", th) }
-            if content_rows >= 8u64 { draw_help_line(mut v, "gg / G", "First / last visible tree node (Home/End)", th) }
-            if content_rows >= 9u64 { draw_help_line(mut v, "PgUp/PgDn", "Move one tree viewport with overlap", th) }
-            if content_rows >= 10u64 { draw_help_line(mut v, "x", "Close all tabs in the selected domain", th) }
-            if content_rows >= 11u64 { draw_help_line(mut v, "p", "Pin/unpin all tabs in the selected domain", th) }
-            if content_rows >= 12u64 { draw_help_line(mut v, "s", "Discard eligible tabs in selected domain", th) }
-            if content_rows >= 13u64 { draw_help_line(mut v, "m", "Move all tabs in selected domain", th) }
-            if content_rows >= 14u64 { draw_help_line(mut v, "Space", "Mark all domain tabs / toggle leaf tab", th) }
-            if content_rows >= 15u64 { draw_help_line(mut v, "w", "Wake discarded selected leaf tab", th) }
-            if content_rows >= 16u64 { draw_help_line(mut v, "n", "Cycle sort order for tabs inside domains · b browser filter", th) }
-            if content_rows >= 17u64 { draw_help_line(mut v, "t", "Return to the flat tab list", th) }
-            if content_rows >= 18u64 { draw_help_line(mut v, "Esc", "Clear search or return to flat tab list", th) }
-            if content_rows >= 19u64 { draw_help_line(mut v, "/", "Search domains and tabs (existing syntax)", th) }
-            if content_rows >= 20u64 { draw_help_line(mut v, "?", "Close this help", th) }
-            if content_rows >= 21u64 { draw_help_line(mut v, "q", "Quit BloodyTabs", th) }
-            if content_rows >= 23u64 { v.text("Domain Tree", foreground: th.accent.foreground, bold: true) }
-            if content_rows >= 24u64 { draw_help_line(mut v, "grouping", "Registrable domain (curated public suffix heuristic)", th) }
-            if content_rows >= 25u64 { draw_help_line(mut v, "scope", "Group actions cover all tabs in the domain, even filtered", th) }
-            if content_rows >= 26u64 { draw_help_line(mut v, "leaves", "Full host/domain and tab status stay visible on tab rows", th) }
+        if state.resource_view {
+            draw_help_content(mut v, state, title, resource_help_rows(), layout, th)
+        } else if state.view_mode is .DomainTree {
+            draw_help_content(mut v, state, title, tree_help_rows(), layout, th)
+        } else if state.view_mode is .NativeGroups {
+            draw_help_content(mut v, state, title, native_help_rows(), layout, th)
         } else {
-        if content_rows >= 1u64 {
-            v.text("Keyboard shortcuts", foreground: th.accent.foreground, bold: true)
-        }
-        if content_rows >= 2u64 {
-            v.divider(foreground: th.border)
-        }
-        if content_rows >= 3u64 {
-            draw_help_line(mut v, "j / ↓", "Move selection down / extend visual range", th)
-        }
-        if content_rows >= 4u64 {
-            draw_help_line(mut v, "k / ↑", "Move selection up / shrink visual range", th)
-        }
-        if content_rows >= 5u64 {
-            draw_help_line(mut v, "gg / G", "First / last visible tab or tree node (Home/End)", th)
-        }
-        if content_rows >= 6u64 {
-            draw_help_line(mut v, "PgUp/PgDn", "Page up / page down (extend visual)", th)
-        }
-        if content_rows >= 7u64 {
-            draw_help_line(mut v, "Enter", "Activate selected tab or toggle domain group", th)
-        }
-        if content_rows >= 8u64 {
-            draw_help_line(mut v, "x", "Close selected tab or marked tabs / visual", th)
-        }
-        if content_rows >= 9u64 {
-            draw_help_line(mut v, "p", "Pin or unpin selected tab / marked", th)
-        }
-        if content_rows >= 10u64 {
-            draw_help_line(mut v, "m", "Move tab to another window (or selected tabs)", th)
-        }
-        if content_rows >= 11u64 {
-            draw_help_line(mut v, "J / K", "Move tab/selection down/up in browser order", th)
-        }
-        if content_rows >= 12u64 {
-            draw_help_line(mut v, "s", "Discard eligible selected tab", th)
-        }
-        if content_rows >= 13u64 {
-            draw_help_line(mut v, "w", "Wake discarded selected tab", th)
-        }
-        if content_rows >= 14u64 {
-            draw_help_line(mut v, "Space", "Toggle multi-selection mark", th)
-        }
-        if content_rows >= 15u64 {
-            draw_help_line(mut v, "v", "Visual selection mode (red dots); x p s m u J/K", th)
-        }
-        if content_rows >= 16u64 {
-            draw_help_line(mut v, "Esc", "Cancel interaction or clear selection; tree returns to tabs", th)
-        }
-        if content_rows >= 17u64 {
-            draw_help_line(mut v, "/", "Search title, domain, or status", th)
-        }
-        if content_rows >= 18u64 {
-            draw_help_line(mut v, "n", "Sort: manual/name/domain/recent↓/oldest↑/pinned/active · b browser filter", th)
-        }
-        if content_rows >= 19u64 {
-            draw_help_line(mut v, "u", "Undo last closed tab/window", th)
-        }
-        if content_rows >= 20u64 {
-            draw_help_line(mut v, "?", "Toggle this help", th)
-        }
-        if content_rows >= 21u64 {
-            draw_help_line(mut v, "q", "Quit BloodyTabs", th)
-        }
-        if content_rows >= 22u64 {
-            v.text("Search filters", foreground: th.accent.foreground, bold: true)
-        }
-        if content_rows >= 23u64 {
-            draw_help_line(mut v, "text", "Fuzzy title, URL, domain, browser, window, status", th)
-        }
-        if content_rows >= 24u64 {
-            draw_help_line(mut v, "is:", "is:pinned · active · discarded · audible · loading", th)
-        }
-        if content_rows >= 25u64 {
-            draw_help_line(mut v, "domain:", "domain:github.com matches domain text", th)
-        }
-        if content_rows >= 26u64 {
-            draw_help_line(mut v, "window:", "window:2 matches short or full window id", th)
-        }
-        if content_rows >= 27u64 {
-            draw_help_line(mut v, "r", "Resource monitor: browser and process metrics", th)
-        }
-        if content_rows >= 28u64 {
-            draw_help_line(mut v, "m / c / t", "Resource view: sort processes by memory/CPU/pid", th)
-        }
-        if content_rows >= 29u64 {
-            draw_help_line(mut v, "t", "Toggle Domain Tree view", th)
-        }
-        if content_rows >= 30u64 {
-            draw_help_line(mut v, "h / l", "Tree: collapse/parent · expand/child", th)
-        }
-        if content_rows >= 31u64 {
-            draw_help_line(mut v, "x p s m", "Tree group: close/pin/discard/move domain tabs", th)
-        }
-        if content_rows >= 32u64 {
-            draw_help_line(mut v, "Space", "Tree group: mark all domain tabs / leaf mark", th)
-        }
-        if content_rows >= 33u64 {
-            draw_help_line(mut v, "T", "Toggle Native Groups view (separate from Domain Tree)", th)
-        }
-        if content_rows >= 34u64 {
-            draw_help_line(mut v, "group:", "group:title · group:untitled · group:purple", th)
-        }
-        if content_rows >= 35u64 {
-            draw_help_line(mut v, "is:", "is:grouped · is:ungrouped native group filters", th)
-        }
+            draw_help_content(mut v, state, title, flat_help_rows(), layout, th)
         }
     }
 }

@@ -233,6 +233,9 @@ priv fn handle_key_inner(mut state: AppState, ev: terminal.Event) -> tui.Action 
             set_terminal_rows(mut state, std.num.min<u32>(rows, 65535u32).to_u16())
         }
         state.g_prefix = false
+        if state.help_visible {
+            help_clamp_scroll(mut state)
+        }
         return .Redraw
     }
     if state.suppress_enter_until_event {
@@ -269,10 +272,31 @@ priv fn handle_key_inner(mut state: AppState, ev: terminal.Event) -> tui.Action 
     if state.help_visible {
         if symbol_key_is(ev, '?') || key_is(ev, terminal.KEY_ESCAPE) {
             state.help_visible = false
+            state.help_scroll = 0u64
             return .Redraw
         }
         if key_is(ev, 'q') {
             return .Quit
+        }
+        if key_is(ev, 'j') || key_is(ev, terminal.KEY_DOWN) {
+            if help_scroll_by(mut state, 1i64) { return .Redraw } else { return .None }
+        }
+        if key_is(ev, 'k') || key_is(ev, terminal.KEY_UP) {
+            if help_scroll_by(mut state, -1i64) { return .Redraw } else { return .None }
+        }
+        if key_is(ev, terminal.KEY_PAGE_DOWN) {
+            let step = help_page_step(state).to_i64()
+            if help_scroll_by(mut state, step) { return .Redraw } else { return .None }
+        }
+        if key_is(ev, terminal.KEY_PAGE_UP) {
+            let step = help_page_step(state).to_i64()
+            if help_scroll_by(mut state, -step) { return .Redraw } else { return .None }
+        }
+        if key_is(ev, terminal.KEY_HOME) {
+            if help_scroll_to(mut state, 0u64) { return .Redraw } else { return .None }
+        }
+        if key_is(ev, terminal.KEY_END) || key_is(ev, 'G') {
+            if help_scroll_to(mut state, help_max_scroll(state)) { return .Redraw } else { return .None }
         }
         return .None
     }
@@ -449,6 +473,7 @@ priv fn handle_key_inner(mut state: AppState, ev: terminal.Event) -> tui.Action 
             .Redraw
         } else if symbol_key_is(ev, '?') {
             state.help_visible = true
+            state.help_scroll = 0u64
             .Redraw
         } else if key_is(ev, 'j') || key_is(ev, terminal.KEY_DOWN) {
             if move_process_selection(mut state, 1i64) { .Redraw } else { .None }
@@ -467,6 +492,7 @@ priv fn handle_key_inner(mut state: AppState, ev: terminal.Event) -> tui.Action 
         }
     } else if symbol_key_is(ev, '?') {
         state.help_visible = true
+        state.help_scroll = 0u64
         .Redraw
     } else if symbol_key_is(ev, '/') {
         enter_search(mut state)

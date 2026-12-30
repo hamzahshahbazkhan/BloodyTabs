@@ -1,0 +1,420 @@
+namespace bloodytabs
+
+/// Central static key/help metadata shared by the TUI help overlay, footer
+/// hints, tests and documentation-facing copy. Arrays contain static strings
+/// only; no heap allocation occurs while rendering.
+struct HelpEntry {
+    key: str
+    description: str
+}
+
+struct KeyHint {
+    key: str
+    label: str
+}
+
+@derive(Copy)
+struct HelpLayout {
+    panel_w: u16
+    panel_h: u16
+    content_rows: u64
+    content_w: u64
+    viewport_rows: u64
+    key_w: u64
+    compact: bool
+}
+
+priv fn help_title(state: AppState) -> str {
+    if state.resource_view {
+        "Resource monitor shortcuts"
+    } else if state.view_mode is .DomainTree {
+        "Domain Tree shortcuts"
+    } else if state.view_mode is .NativeGroups {
+        "Native Groups shortcuts"
+    } else {
+        "Keyboard shortcuts"
+    }
+}
+
+priv fn help_panel_height(state: AppState, total_rows: u16) -> u16 {
+    let cap = if state.resource_view {
+        40u16
+    } else if state.view_mode is .DomainTree {
+        30u16
+    } else if state.view_mode is .NativeGroups {
+        38u16
+    } else {
+        40u16
+    }
+    std.num.min<u16>(cap, total_rows)
+}
+
+priv fn help_layout(state: AppState, width: u16, total_rows: u16) -> HelpLayout {
+    let panel_w = if width >= 78u16 {
+        74u16
+    } else if width >= 20u16 {
+        width - 4u16
+    } else {
+        width
+    }
+    let panel_h = help_panel_height(state, total_rows)
+    let content_rows = if panel_h > 2u16 { (panel_h - 2u16).to_u64() } else { 0u64 }
+    let content_w = if panel_w > 6u16 { (panel_w - 6u16).to_u64() } else { 0u64 }
+    let key_w = if state.resource_view { 12u64 } else { 10u64 }
+    let compact = content_rows < 4u64 || content_w < key_w + 8u64
+    let viewport_rows = if compact { 0u64 } else { content_rows - 3u64 }
+    HelpLayout {
+        panel_w
+        panel_h
+        content_rows
+        content_w
+        viewport_rows
+        key_w
+        compact
+    }
+}
+
+priv fn help_vertical_viewport_rows(state: AppState) -> u64 {
+    let total_rows = if state.terminal_rows > 0u16 { state.terminal_rows } else { 24u16 }
+    let panel_h = help_panel_height(state, total_rows)
+    let content_rows = if panel_h > 2u16 { (panel_h - 2u16).to_u64() } else { 0u64 }
+    if content_rows < 4u64 { 0u64 } else { content_rows - 3u64 }
+}
+
+priv fn flat_help_rows() -> [HelpEntry; 38] {
+    [
+        HelpEntry { key: "", description: "Navigation" }
+        HelpEntry { key: "j / ↓", description: "Move selection down / extend visual" }
+        HelpEntry { key: "k / ↑", description: "Move selection up / shrink visual" }
+        HelpEntry { key: "gg / G", description: "First / last result (Home/End)" }
+        HelpEntry { key: "PgUp/PgDn", description: "Page up / page down" }
+        HelpEntry { key: "", description: "Tab actions" }
+        HelpEntry { key: "Enter", description: "Activate selected tab/toggle group" }
+        HelpEntry { key: "x", description: "Close selected tab or marked tabs" }
+        HelpEntry { key: "p", description: "Pin or unpin selected tab or marked" }
+        HelpEntry { key: "m", description: "Move tab to another window" }
+        HelpEntry { key: "J / K", description: "Reorder tabs in browser order" }
+        HelpEntry { key: "s", description: "Discard eligible selected tabs" }
+        HelpEntry { key: "w", description: "Wake discarded selected tab" }
+        HelpEntry { key: "u", description: "Undo last closed tab/window" }
+        HelpEntry { key: "Space", description: "Toggle multi-selection mark" }
+        HelpEntry { key: "v", description: "Visual selection mode (red dots); x p s m u J/K" }
+        HelpEntry { key: "", description: "Search and sort" }
+        HelpEntry { key: "/", description: "Search title, domain, or status" }
+        HelpEntry { key: "Enter", description: "In search: open result; keeps filter" }
+        HelpEntry { key: "Esc", description: "Cancel interaction or clear selection" }
+        HelpEntry { key: "n", description: "Sort: manual/name/domain/recent↓/oldest↑/pinned/active" }
+        HelpEntry { key: "b", description: "Cycle browser-instance filter" }
+        HelpEntry { key: "", description: "Search filters" }
+        HelpEntry { key: "fields", description: "title/URL/domain/browser/window/status" }
+        HelpEntry { key: "is:", description: "is:pinned · active · discarded" }
+        HelpEntry { key: "is:", description: "is:audible · loading" }
+        HelpEntry { key: "is:", description: "is:grouped · is:ungrouped" }
+        HelpEntry { key: "domain:", description: "domain:github.com matches domain" }
+        HelpEntry { key: "window:", description: "window:2 short or full window id" }
+        HelpEntry { key: "group:", description: "group:title · untitled · color" }
+        HelpEntry { key: "AND", description: "Multiple terms/operators are ANDed" }
+        HelpEntry { key: "", description: "Views and help" }
+        HelpEntry { key: "t / T", description: "Domain Tree / Native Groups views" }
+        HelpEntry { key: "r", description: "Resource monitor: browser/process" }
+        HelpEntry { key: "r view", description: "j/k select · m/c/t sort · b filter" }
+        HelpEntry { key: "r/Esc", description: "In Resource: return to tabs" }
+        HelpEntry { key: "?", description: "Toggle this help" }
+        HelpEntry { key: "q / ^C", description: "Quit BloodyTabs" }
+    ]
+}
+
+priv fn tree_help_rows() -> [HelpEntry; 29] {
+    [
+        HelpEntry { key: "", description: "Tree navigation" }
+        HelpEntry { key: "j / ↓", description: "Move down one visible tree node" }
+        HelpEntry { key: "k / ↑", description: "Move up one visible tree node" }
+        HelpEntry { key: "h / ←", description: "Collapse group or move to parent" }
+        HelpEntry { key: "l / →", description: "Expand group or move to child" }
+        HelpEntry { key: "Enter", description: "Toggle domain group / open leaf" }
+        HelpEntry { key: "gg / G", description: "First / last visible node (Home/End)" }
+        HelpEntry { key: "PgUp/PgDn", description: "Move one viewport with overlap" }
+        HelpEntry { key: "", description: "Domain actions" }
+        HelpEntry { key: "x", description: "Close all tabs in selected domain" }
+        HelpEntry { key: "p", description: "Pin/unpin all tabs in domain" }
+        HelpEntry { key: "s", description: "Discard eligible tabs in domain" }
+        HelpEntry { key: "m", description: "Move all tabs in selected domain" }
+        HelpEntry { key: "Space", description: "Mark domain tabs / toggle leaf mark" }
+        HelpEntry { key: "w", description: "Wake discarded selected leaf" }
+        HelpEntry { key: "", description: "Search, sort and views" }
+        HelpEntry { key: "/", description: "Search domains and tabs" }
+        HelpEntry { key: "Enter", description: "In search: open result / toggle group" }
+        HelpEntry { key: "Esc", description: "Clear filter or return to flat list" }
+        HelpEntry { key: "t", description: "Return to the flat tab list" }
+        HelpEntry { key: "T", description: "Switch to Native Groups view" }
+        HelpEntry { key: "b", description: "Cycle browser-instance filter" }
+        HelpEntry { key: "n", description: "Cycle sort for tabs inside domains" }
+        HelpEntry { key: "?", description: "Toggle this help" }
+        HelpEntry { key: "q / ^C", description: "Quit BloodyTabs" }
+        HelpEntry { key: "", description: "Domain Tree notes" }
+        HelpEntry { key: "grouping", description: "Curated registrable-domain heuristic" }
+        HelpEntry { key: "scope", description: "Group actions cover filtered tabs too" }
+        HelpEntry { key: "leaves", description: "Full host/status shown on leaf rows" }
+    ]
+}
+
+priv fn native_help_rows() -> [HelpEntry; 33] {
+    [
+        HelpEntry { key: "", description: "Navigation and folding" }
+        HelpEntry { key: "j / ↓", description: "Move down one hierarchy node" }
+        HelpEntry { key: "k / ↑", description: "Move up one hierarchy node" }
+        HelpEntry { key: "h / ←", description: "Collapse TUI branch / move parent" }
+        HelpEntry { key: "l / →", description: "Expand TUI branch / first child" }
+        HelpEntry { key: "Enter", description: "Toggle TUI fold or activate tab" }
+        HelpEntry { key: "gg / G", description: "First / last visible node (Home/End)" }
+        HelpEntry { key: "PgUp/PgDn", description: "Move one viewport with overlap" }
+        HelpEntry { key: "", description: "Group actions (capability-gated)" }
+        HelpEntry { key: "c", description: "Create group from selected/marked tabs" }
+        HelpEntry { key: "a", description: "Add selected/marked tabs to group" }
+        HelpEntry { key: "d", description: "Remove selected tabs from group" }
+        HelpEntry { key: "R / C", description: "Rename group / change group color" }
+        HelpEntry { key: "z", description: "Toggle native browser collapsed state" }
+        HelpEntry { key: "X", description: "Remove group / ungroup all tabs" }
+        HelpEntry { key: "Space", description: "Mark node tabs / toggle member mark" }
+        HelpEntry { key: "v", description: "Visual select visible member tabs" }
+        HelpEntry { key: "x p s m w", description: "Close/pin/discard/move/wake tabs" }
+        HelpEntry { key: "n / b", description: "Cycle sort / browser-instance filter" }
+        HelpEntry { key: "t / T", description: "Switch to Domain Tree / flat tabs" }
+        HelpEntry { key: "Esc", description: "Cancel overlay/filter or return to flat" }
+        HelpEntry { key: "?", description: "Toggle this help" }
+        HelpEntry { key: "q / ^C", description: "Quit BloodyTabs" }
+        HelpEntry { key: "", description: "Search filters" }
+        HelpEntry { key: "/", description: "Search tabs/groups (existing syntax)" }
+        HelpEntry { key: "fields", description: "title/URL/domain/browser/window/status" }
+        HelpEntry { key: "is:", description: "is:grouped · is:ungrouped" }
+        HelpEntry { key: "is:", description: "pinned · active · discarded" }
+        HelpEntry { key: "is:", description: "audible · loading" }
+        HelpEntry { key: "group:", description: "group:title · untitled · color" }
+        HelpEntry { key: "", description: "Expansion vs native state" }
+        HelpEntry { key: "h/l/Enter", description: "TUI expansion only; browser unchanged" }
+        HelpEntry { key: "z", description: "Sends update_tab_group collapsed state" }
+    ]
+}
+
+priv fn resource_help_rows() -> [HelpEntry; 20] {
+    [
+        HelpEntry { key: "", description: "Resource view" }
+        HelpEntry { key: "r / Esc", description: "Return to tab list" }
+        HelpEntry { key: "?", description: "Toggle this help" }
+        HelpEntry { key: "j / ↓", description: "Select next process" }
+        HelpEntry { key: "k / ↑", description: "Select previous process" }
+        HelpEntry { key: "", description: "Process sorting" }
+        HelpEntry { key: "m", description: "Sort by memory (descending)" }
+        HelpEntry { key: "c", description: "Sort by CPU (descending)" }
+        HelpEntry { key: "t", description: "Sort by PID (ascending)" }
+        HelpEntry { key: "", description: "Browser filter" }
+        HelpEntry { key: "b", description: "Cycle browser-instance filter" }
+        HelpEntry { key: "", description: "Displayed metrics" }
+        HelpEntry { key: "LIVE / STALE", description: "Metric freshness from host sample" }
+        HelpEntry { key: "WAITING", description: "No metrics sample received yet" }
+        HelpEntry { key: "DISCONNECTED", description: "Selected browser is offline" }
+        HelpEntry { key: "UNSUPPORTED", description: "Adapter does not report metrics" }
+        HelpEntry { key: "~ / stale", description: "Estimated or stale metric value" }
+        HelpEntry { key: "N/A", description: "Unavailable / no process values" }
+        HelpEntry { key: "note", description: "Shared process CPU/RSS, not per-tab" }
+        HelpEntry { key: "q / ^C", description: "Quit BloodyTabs" }
+    ]
+}
+
+priv fn help_line_count(state: AppState) -> u64 {
+    if state.resource_view {
+        resource_help_rows().len()
+    } else if state.view_mode is .DomainTree {
+        tree_help_rows().len()
+    } else if state.view_mode is .NativeGroups {
+        native_help_rows().len()
+    } else {
+        flat_help_rows().len()
+    }
+}
+
+priv fn help_max_scroll(state: AppState) -> u64 {
+    let viewport = help_vertical_viewport_rows(state)
+    let total = help_line_count(state)
+    if viewport == 0u64 || total <= viewport { 0u64 } else { total - viewport }
+}
+
+priv fn help_clamp_scroll(mut state: AppState) {
+    let max_scroll = help_max_scroll(state)
+    if state.help_scroll > max_scroll {
+        state.help_scroll = max_scroll
+    }
+}
+
+priv fn help_scroll_by(mut state: AppState, delta: i64) -> bool {
+    if delta == 0i64 { return false }
+    let max_scroll = help_max_scroll(state)
+    let current = std.num.min<u64>(state.help_scroll, max_scroll)
+    let amount = if delta < 0i64 { (-delta).to_u64() } else { delta.to_u64() }
+    let next = if delta < 0i64 {
+        if current <= amount { 0u64 } else { current - amount }
+    } else {
+        let wanted = current + amount
+        if wanted > max_scroll { max_scroll } else { wanted }
+    }
+    if next == state.help_scroll { return false }
+    state.help_scroll = next
+    true
+}
+
+priv fn help_scroll_to(mut state: AppState, target: u64) -> bool {
+    let max_scroll = help_max_scroll(state)
+    let next = std.num.min<u64>(target, max_scroll)
+    if next == state.help_scroll { return false }
+    state.help_scroll = next
+    true
+}
+
+priv fn help_page_step(state: AppState) -> u64 {
+    let viewport = help_vertical_viewport_rows(state)
+    if viewport > 1u64 { viewport - 1u64 } else { 1u64 }
+}
+
+priv fn search_fields_hint() -> str {
+    "title/URL/domain/browser/window/status"
+}
+
+priv fn search_syntax_hint() -> str {
+    "Syntax: is: domain: window: group:"
+}
+
+priv fn search_active_hint_text(width: u16) -> str {
+    if width >= 96u16 {
+        "Type to filter by title, domain, or status · is: domain: window: group:"
+    } else if width >= 72u16 {
+        "Filter title/domain · is:domain:window:group:"
+    } else if width >= 48u16 {
+        "Filter · is:domain:window:group:"
+    } else {
+        "is:domain:window:group:"
+    }
+}
+
+priv fn search_idle_hint_text(width: u16) -> str {
+    if width >= 96u16 {
+        "Search tabs by title/URL/domain/browser/window/status · is:domain:window:group:"
+    } else if width >= 76u16 {
+        "Search tabs by title/URL/domain/window · is:domain:window:group:"
+    } else if width >= 44u16 {
+        "Search tabs · is:domain:window:group:"
+    } else {
+        "Search · is:domain:window:group:"
+    }
+}
+
+priv fn search_footer_hints() -> [KeyHint; 5] {
+    [
+        KeyHint { key: "type", label: "filter" }
+        KeyHint { key: "↑/↓", label: "move" }
+        KeyHint { key: "Enter", label: "open" }
+        KeyHint { key: "Esc", label: "clear" }
+        KeyHint { key: "^C", label: "quit" }
+    ]
+}
+
+priv fn flat_footer_hints() -> [KeyHint; 13] {
+    [
+        KeyHint { key: "j/k", label: "move" }
+        KeyHint { key: "/", label: "search" }
+        KeyHint { key: "Enter", label: "open" }
+        KeyHint { key: "x", label: "close" }
+        KeyHint { key: "p", label: "pin" }
+        KeyHint { key: "m", label: "move" }
+        KeyHint { key: "s", label: "sleep" }
+        KeyHint { key: "w", label: "wake" }
+        KeyHint { key: "Space", label: "mark" }
+        KeyHint { key: "n", label: "sort" }
+        KeyHint { key: "r/t/T", label: "views" }
+        KeyHint { key: "?", label: "help" }
+        KeyHint { key: "q", label: "quit" }
+    ]
+}
+
+priv fn filtered_footer_hints() -> [KeyHint; 6] {
+    [
+        KeyHint { key: "j/k ↑↓", label: "move" }
+        KeyHint { key: "/", label: "edit" }
+        KeyHint { key: "Esc", label: "clear" }
+        KeyHint { key: "n", label: "sort" }
+        KeyHint { key: "?", label: "help" }
+        KeyHint { key: "q", label: "quit" }
+    ]
+}
+
+priv fn visual_footer_hints() -> [KeyHint; 8] {
+    [
+        KeyHint { key: "j/k ↑↓", label: "extend" }
+        KeyHint { key: "x p s m", label: "act" }
+        KeyHint { key: "J/K", label: "reorder" }
+        KeyHint { key: "u", label: "undo" }
+        KeyHint { key: "v", label: "keep" }
+        KeyHint { key: "Esc", label: "cancel" }
+        KeyHint { key: "n", label: "sort" }
+        KeyHint { key: "q", label: "quit" }
+    ]
+}
+
+priv fn tree_footer_hints_clear() -> [KeyHint; 9] {
+    [
+        KeyHint { key: "j/k", label: "move" }
+        KeyHint { key: "h/l", label: "fold" }
+        KeyHint { key: "Enter", label: "open" }
+        KeyHint { key: "x p s m", label: "domain act" }
+        KeyHint { key: "Space", label: "select" }
+        KeyHint { key: "Esc/t", label: "tabs" }
+        KeyHint { key: "T", label: "groups" }
+        KeyHint { key: "?", label: "help" }
+        KeyHint { key: "q", label: "quit" }
+    ]
+}
+
+priv fn tree_footer_hints_filtered() -> [KeyHint; 9] {
+    [
+        KeyHint { key: "j/k", label: "move" }
+        KeyHint { key: "h/l", label: "fold" }
+        KeyHint { key: "Enter", label: "open" }
+        KeyHint { key: "x p s m", label: "domain act" }
+        KeyHint { key: "Space", label: "select" }
+        KeyHint { key: "Esc", label: "clear" }
+        KeyHint { key: "T", label: "groups" }
+        KeyHint { key: "?", label: "help" }
+        KeyHint { key: "q", label: "quit" }
+    ]
+}
+
+priv fn native_nav_footer_hints() -> [KeyHint; 6] {
+    [
+        KeyHint { key: "j/k", label: "move" }
+        KeyHint { key: "h/l", label: "fold" }
+        KeyHint { key: "Space", label: "select" }
+        KeyHint { key: "v", label: "visual" }
+        KeyHint { key: "x p s m w", label: "act" }
+        KeyHint { key: "n/b", label: "sort/filter" }
+    ]
+}
+
+priv fn native_exit_footer_hints() -> [KeyHint; 3] {
+    [
+        KeyHint { key: "Esc/T", label: "tabs" }
+        KeyHint { key: "?", label: "help" }
+        KeyHint { key: "q", label: "quit" }
+    ]
+}
+
+priv fn resource_footer_hints() -> [KeyHint; 8] {
+    [
+        KeyHint { key: "r/Esc", label: "tabs" }
+        KeyHint { key: "j/k", label: "select" }
+        KeyHint { key: "m", label: "memory" }
+        KeyHint { key: "c", label: "cpu" }
+        KeyHint { key: "t", label: "pid" }
+        KeyHint { key: "b", label: "filter" }
+        KeyHint { key: "?", label: "help" }
+        KeyHint { key: "q", label: "quit" }
+    ]
+}

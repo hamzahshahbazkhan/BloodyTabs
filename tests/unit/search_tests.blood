@@ -393,9 +393,11 @@ test "overlay key priority blocks normal tab actions and Esc cancels top interac
     // Help overlay blocks normal actions; Esc closes help only.
     assert search_press(mut state, '?') == .Redraw
     let selected_before = state.selected_id.clone()
-    assert search_press(mut state, 'j') == .None
+    assert search_press(mut state, 'j') == .Redraw
+    assert state.help_scroll == 1u64
     assert state.selected_id == selected_before
     assert search_press(mut state, 'x') == .None
+    assert state.selected_id == selected_before
     assert state.outbound.len() == 0u64
     assert search_press(mut state, terminal.KEY_ESCAPE) == .Redraw
     assert !state.help_visible
@@ -544,8 +546,7 @@ test "help overlay and empty states document search filters and sort modes" {
     search_query(mut state, "no-such-tab")
     let _ = app.draw { mut v => draw(mut v, state) }
     assert app.contains("No tabs match")
-    assert app.contains("Filters:")
-    assert app.contains("is:pinned/active/discarded")
+    assert app.contains(search_syntax_hint())
     assert tui.lint_layout(app.rt.view.decl, app.rt.laid).len() == 0u64
 }
 
