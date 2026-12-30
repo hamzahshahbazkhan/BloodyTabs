@@ -618,3 +618,130 @@ test "visual close cancel retains visual selection and confirm dispatches once" 
     assert state.marked.len() == 0u64
     assert state.status_message == "Closed 2 tabs"
 }
+
+test "cross-window pinned moves target the destination pinned block" {
+    let t = ops_connected_transport()
+    let state = ops_standard_state(mut t)
+    // tab-1 is pinned in window-1; window-2 has only unpinned tabs.
+    assert dispatch_move_tabs_existing(mut state, ["tab-1"], MOCK_WINDOW_SECONDARY)
+    assert state.pending.len() == 1u64
+    match state.outbound[0u64].payload {
+        .MoveTab { tab_id, window_id, index } => {
+            assert tab_id == "tab-1"
+            assert window_id == MOCK_WINDOW_SECONDARY
+            assert index == 0u64
+        }
+        _ => assert false
+    }
+    ops_run_until_idle(mut state, mut t)
+    let moved = find_tab_index(state, "tab-1") ?? 99u64
+    assert moved < state.tabs.len()
+    assert state.tabs[moved].window_id == MOCK_WINDOW_SECONDARY
+    assert state.tabs[moved].index == .Some(0u64)
+    assert state.tabs[moved].pinned == .Some(true)
+
+    // With one existing pinned tab in window-2, an arriving pinned tab goes
+    // after it (index 1), while an arriving unpinned tab still appends after
+    // all existing tabs.
+    let t2 = ops_connected_transport()
+    let state2 = ops_standard_state(mut t2)
+    assert apply_envelope(mut state2, Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabPinned { tab_id: "tab-9", pinned: true }
+    })
+    assert dispatch_move_tabs_existing(mut state2, ["tab-2"], MOCK_WINDOW_SECONDARY)
+    match state2.outbound[0u64].payload {
+        .MoveTab { tab_id, window_id, index } => {
+            assert tab_id == "tab-2"
+            assert window_id == MOCK_WINDOW_SECONDARY
+            assert index == 1u64
+        }
+        _ => assert false
+    }
+    // Clear outbound/pending without executing the first move, then check an
+    // unpinned source still appends at the destination tab count.
+    state2.outbound.clear()
+    state2.outbound_targets.clear()
+    state2.pending.clear()
+    let t3 = ops_connected_transport()
+    let state3 = ops_standard_state(mut t3)
+    assert apply_envelope(mut state3, Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabPinned { tab_id: "tab-9", pinned: true }
+    })
+    assert dispatch_move_tabs_existing(mut state3, ["tab-3"], MOCK_WINDOW_SECONDARY)
+    match state3.outbound[0u64].payload {
+        .MoveTab { tab_id, window_id, index } => {
+            assert tab_id == "tab-3"
+            assert window_id == MOCK_WINDOW_SECONDARY
+            assert index == 4u64
+        }
+        _ => assert false
+    }
+}
+
+test "mixed pinned and unpinned bulk new-window moves keep valid pinned indices" {
+    let t = ops_connected_transport()
+    let state = ops_standard_state(mut t)
+    // Put pinned tab-9 in the secondary window so physical selection order is
+    // unpinned tab-3 (window-1) followed by pinned tab-9 (window-2).
+    assert apply_envelope(mut state, Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabPinned { tab_id: "tab-9", pinned: true }
+    })
+    assert dispatch_move_tabs_new_window_for_browser(mut state, MOCK_BROWSER_ID, ["tab-3", "tab-9"])
+    assert state.move_sequences.len() == 1u64
+    assert state.outbound.len() == 1u64
+    assert state.outbound[0u64].payload is .MoveTabToNewWindow { .. }
+    // Complete the first move (unpinned tab creates the new window).
+    ops_flush_to_transport(mut state, mut t)
+    ops_pump_to_state(mut state, mut t)
+    assert state.outbound.len() == 1u64
+    assert state.move_sequences.len() == 1u64
+    let first_window = state.move_sequences[0u64].destination_window.clone()
+    assert first_window.len() > 0u64
+    match state.outbound[0u64].payload {
+        .MoveTab { tab_id, window_id, index } => {
+            assert tab_id == "tab-9"
+            assert window_id == first_window
+            // The new window contains one unpinned tab and zero pinned tabs,
+            // so the pinned tab must be inserted at index 0 (before unpinned),
+            // not appended after it.
+            assert index == 0u64
+        }
+        _ => assert false
+    }
+    ops_run_until_idle(mut state, mut t)
+    let i3 = find_tab_index(state, "tab-3") ?? 99u64
+    let i9 = find_tab_index(state, "tab-9") ?? 99u64
+    assert i3 < state.tabs.len() && i9 < state.tabs.len()
+    assert state.tabs[i3].window_id == first_window
+    assert state.tabs[i9].window_id == first_window
+    assert state.tabs[i9].index == .Some(0u64)
+    assert state.tabs[i9].pinned == .Some(true)
+    assert state.tabs[i3].index == .Some(1u64)
+    assert state.status_kind == .Success
+}
+
+test "move overlay source fallback uses pinned-aware destination index" {
+    let t = ops_connected_transport()
+    let state = ops_standard_state(mut t)
+    // Pinned tab-1 in window-1, destination window-2 has no pinned tabs.
+    assert open_move_overlay_for_ids(mut state, ["tab-1"])
+    assert state.move_open
+    // Simulate selected IDs becoming unavailable while the source fallback
+    // remains; confirm_move_overlay falls back to the source tab.
+    state.move_selected_ids.clear()
+    state.move_selected = 0u64
+    assert confirm_move_overlay(mut state)
+    assert !state.move_open
+    assert state.outbound.len() == 1u64
+    match state.outbound[0u64].payload {
+        .MoveTab { tab_id, window_id, index } => {
+            assert tab_id == "tab-1"
+            assert window_id == MOCK_WINDOW_SECONDARY
+            assert index == 0u64
+        }
+        _ => assert false
+    }
+}
