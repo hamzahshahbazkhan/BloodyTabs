@@ -105,7 +105,7 @@ pub struct NativeGroupsCache {
     pub browser_map: Map<str, u64>,
     pub window_map: Map<str, u64>,
     pub group_map: Map<str, u64>,
-    pub collapsed: Set<str>,
+    pub expanded: Set<str>,
     pub selected_node: u64,
     pub selected_key: str,
     pub return_key: str,
@@ -126,7 +126,7 @@ pub fn NativeGroupsCache.empty() -> NativeGroupsCache {
         browser_map: Map.new<str, u64>()
         window_map: Map.new<str, u64>()
         group_map: Map.new<str, u64>()
-        collapsed: Set.new<str>()
+        expanded: Set.new<str>()
         selected_node: 0u64
         selected_key: ""
         return_key: ""
@@ -356,7 +356,7 @@ pub fn native_groups_refresh_group_texts(mut state: AppState, group_index: u64) 
     if pending_text.len() > 0u64 {
         ng_push_sep(mut meta, pending_text)
     }
-    state.native_groups_view.groups[group_index].display_label = browser_prefixed_label(state, browser_id, label)
+    state.native_groups_view.groups[group_index].display_label = label.clone()
     state.native_groups_view.groups[group_index].label = label
     state.native_groups_view.groups[group_index].color_text = color_text
     state.native_groups_view.groups[group_index].counts_text = counts_text
@@ -591,7 +591,7 @@ pub fn rebuild_native_groups_view(mut state: AppState) {
     let previous_key = state.native_groups_view.selected_key.clone()
     let previous_index = state.native_groups_view.selected_node
     let previous_return = state.native_groups_view.return_key.clone()
-    let collapsed = state.native_groups_view.collapsed.clone()
+    let expanded = state.native_groups_view.expanded.clone()
 
     // Browser identity order: connected/known instances first, then any
     // additional tab/group owners deterministically by first appearance.
@@ -997,23 +997,23 @@ pub fn rebuild_native_groups_view(mut state: AppState) {
     }
 
     let old_nodes_capacity = state.native_groups_view.nodes.cap();
-    let valid_collapsed: Set<str> = Set.new<str>()
+    let valid_expanded: Set<str> = Set.new<str>()
     for browser in mut_browsers {
-        valid_collapsed.insert(browser.key.clone())
+        valid_expanded.insert(browser.key.clone())
     }
     for window in windows {
-        valid_collapsed.insert(window.key.clone())
+        valid_expanded.insert(window.key.clone())
     }
     for group in groups {
-        valid_collapsed.insert(group.key.clone())
+        valid_expanded.insert(group.key.clone())
     }
-    let kept_collapsed: Set<str> = Set.new<str>()
-    for key in collapsed.items_view() {
-        if valid_collapsed.contains(key) {
-            kept_collapsed.insert(key.clone())
+    let kept_expanded: Set<str> = Set.new<str>()
+    for key in expanded.items_view() {
+        if valid_expanded.contains(key) {
+            kept_expanded.insert(key.clone())
         }
     }
-    collapsed = kept_collapsed
+    expanded = kept_expanded
     state.native_groups_view.browsers = mut_browsers
     state.native_groups_view.windows = windows
     state.native_groups_view.groups = groups
@@ -1021,7 +1021,7 @@ pub fn rebuild_native_groups_view(mut state: AppState) {
     state.native_groups_view.browser_map = browser_id_map
     state.native_groups_view.window_map = window_map
     state.native_groups_view.group_map = group_map
-    state.native_groups_view.collapsed = collapsed
+    state.native_groups_view.expanded = expanded
     state.native_groups_view.groups_label = groups_label
     state.native_groups_view.visible_groups = visible_groups
     let _ = old_nodes_capacity
@@ -1076,7 +1076,7 @@ priv fn build_native_groups_nodes(state: AppState) -> Vec<NativeGroupsNode> {
             grouped: false
             branch: 0u8
         })
-        if cache.collapsed.contains(cache.browsers[bi].key) {
+        if !cache.expanded.contains(cache.browsers[bi].key) && !filters_active(state) {
             continue
         }
         let visible_window_count = 0u64
@@ -1105,7 +1105,7 @@ priv fn build_native_groups_nodes(state: AppState) -> Vec<NativeGroupsNode> {
                 grouped: false
                 branch: if window_last { 1u8 } else { 0u8 }
             })
-            if cache.collapsed.contains(cache.windows[wi].key) {
+            if !cache.expanded.contains(cache.windows[wi].key) && !filters_active(state) {
                 continue
             }
             let visible_group_count = cache.windows[wi].visible_groups
@@ -1130,7 +1130,7 @@ priv fn build_native_groups_nodes(state: AppState) -> Vec<NativeGroupsNode> {
                     grouped: false
                     branch: window_cont | (if group_last { 1u8 } else { 0u8 })
                 })
-                if cache.collapsed.contains(cache.groups[gi].key) {
+                if !cache.expanded.contains(cache.groups[gi].key) && !filters_active(state) {
                     continue
                 }
                 let child_count = cache.groups[gi].visible_indices.len()
@@ -1482,6 +1482,10 @@ pub fn native_groups_move_page(mut state: AppState, direction: i64) -> bool {
     native_groups_move(mut state, delta)
 }
 
+pub fn native_groups_branch_effectively_expanded(state: AppState, key: str) -> bool {
+    state.native_groups_view.expanded.contains(key) || filters_active(state)
+}
+
 pub fn native_groups_toggle_selected_node(mut state: AppState) -> bool {
     let node = match native_groups_selected_node(state) {
         .Some(value) => value
@@ -1491,10 +1495,10 @@ pub fn native_groups_toggle_selected_node(mut state: AppState) -> bool {
         return false
     }
     let key = native_groups_node_key(state, node)
-    if state.native_groups_view.collapsed.contains(key) {
-        let _ = state.native_groups_view.collapsed.remove(key)
+    if state.native_groups_view.expanded.contains(key) {
+        let _ = state.native_groups_view.expanded.remove(key)
     } else {
-        state.native_groups_view.collapsed.insert(key)
+        state.native_groups_view.expanded.insert(key)
     }
     rebuild_native_groups_nodes_only(mut state)
     true
@@ -1513,8 +1517,8 @@ pub fn native_groups_collapse_or_parent(mut state: AppState) -> bool {
         return false
     }
     let key = native_groups_node_key(state, node)
-    if !state.native_groups_view.collapsed.contains(key) {
-        state.native_groups_view.collapsed.insert(key)
+    if state.native_groups_view.expanded.contains(key) || filters_active(state) {
+        let _ = state.native_groups_view.expanded.remove(key)
         rebuild_native_groups_nodes_only(mut state)
         return true
     }
@@ -1531,8 +1535,8 @@ pub fn native_groups_expand_or_child(mut state: AppState) -> bool {
         return false
     }
     let key = native_groups_node_key(state, node)
-    if state.native_groups_view.collapsed.contains(key) {
-        let _ = state.native_groups_view.collapsed.remove(key)
+    if !state.native_groups_view.expanded.contains(key) && !filters_active(state) {
+        state.native_groups_view.expanded.insert(key)
         rebuild_native_groups_nodes_only(mut state)
         return true
     }
@@ -1543,6 +1547,44 @@ pub fn native_groups_expand_or_child(mut state: AppState) -> bool {
         }
     }
     false
+}
+
+pub fn native_groups_expand_all(mut state: AppState) -> bool {
+    ensure_native_groups_view(mut state)
+    if state.native_groups_view.nodes.len() == 0u64 {
+        return false
+    }
+    for browser in state.native_groups_view.browsers {
+        state.native_groups_view.expanded.insert(browser.key.clone())
+    }
+    for window in state.native_groups_view.windows {
+        state.native_groups_view.expanded.insert(window.key.clone())
+    }
+    for group in state.native_groups_view.groups {
+        state.native_groups_view.expanded.insert(group.key.clone())
+    }
+    rebuild_native_groups_nodes_only(mut state)
+    true
+}
+
+pub fn native_groups_collapse_all(mut state: AppState) -> bool {
+    ensure_native_groups_view(mut state)
+    if state.native_groups_view.nodes.len() == 0u64 {
+        return false
+    }
+    let idx = std.num.min<u64>(state.native_groups_view.selected_node, state.native_groups_view.nodes.len() - 1u64)
+    let node = state.native_groups_view.nodes[idx]
+    let browser_key = if node.browser_index < state.native_groups_view.browsers.len() {
+        state.native_groups_view.browsers[node.browser_index].key.clone()
+    } else {
+        ""
+    }
+    state.native_groups_view.expanded.clear()
+    if browser_key.len() > 0u64 {
+        state.native_groups_view.selected_key = browser_key
+    }
+    rebuild_native_groups_nodes_only(mut state)
+    true
 }
 
 pub fn native_groups_activate_selected(mut state: AppState) -> bool {

@@ -1,0 +1,565 @@
+namespace bloodytabs
+
+priv fn p2_press(mut state: AppState, code: u32) -> tui.Action {
+    handle_key(mut state, terminal.Event.Key { code, mods: 0u8, kind: terminal.KEY_PRESS })
+}
+
+priv fn p2_type(mut state: AppState, text: str) {
+    let bytes: [u8] = text
+    for b in bytes {
+        let _ = p2_press(mut state, b.to_u32())
+    }
+}
+
+priv fn p2_connected(browser_id: str, name: str, family: str) -> Envelope {
+    Envelope {
+        version: PROTOCOL_VERSION
+        payload: .BrowserConnected {
+            browser_id: browser_id.clone()
+            browser_name: name.clone()
+            adapter_name: "m20p2-test-adapter"
+            browser_family: .Some(family.clone())
+            capabilities: Capabilities.full()
+        }
+    }
+}
+
+priv fn p2_tab(
+    id: str,
+    browser_id: str,
+    window_id: str,
+    index: u64,
+    title: str,
+    domain: str,
+    group_id: Option<str>,
+    metrics: Option<TabMetrics>,
+) -> Tab {
+    Tab {
+        id: id.clone()
+        browser_id: browser_id.clone()
+        window_id: window_id.clone()
+        index: .Some(index)
+        title: .Some(title.clone())
+        url: .Some("https://${domain}/${id}")
+        domain: .Some(domain.clone())
+        active: .Some(false)
+        pinned: .Some(false)
+        discarded: .Some(false)
+        audible: .Some(false)
+        loading: .Some(false)
+        last_accessed_ms: .Some(1_700_000_000_000u64 + index)
+        metrics: metrics
+        group_id: group_id.clone()
+    }
+}
+
+priv fn p2_connect_tabs(
+    mut state: AppState,
+    browser_id: str,
+    name: str,
+    family: str,
+    move tabs: Vec<Tab>,
+    groups: Option<Vec<NativeTabGroup>>,
+) {
+    assert apply_envelope_from(mut state, browser_id, p2_connected(browser_id, name, family))
+    assert apply_envelope_from(mut state, browser_id, Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabSnapshot { tabs, groups: groups.clone() }
+    })
+}
+
+priv fn p2_single_state() -> AppState {
+    let state = AppState.new()
+    let tabs: Vec<Tab> = Vec.with_capacity<Tab>(3u64)
+    tabs.push(p2_tab("e1", "b1", "window-10", 0u64, "Example Alpha", "example.test", .None, .None))
+    tabs.push(p2_tab("e2", "b1", "window-10", 1u64, "Example Beta", "example.test", .None, .None))
+    tabs.push(p2_tab("g1", "b1", "window-20", 0u64, "GitHub Gamma", "github.com", .None, .None))
+    p2_connect_tabs(mut state, "b1", "Single Browser", "chromium", move tabs, .None)
+    state
+}
+
+priv fn p2_multi_state() -> AppState {
+    let state = AppState.new()
+    let a_tabs: Vec<Tab> = Vec.with_capacity<Tab>(2u64)
+    a_tabs.push(p2_tab("shared", "chr-a", "window-1", 0u64, "Shared Title", "alpha.test", .None, .None))
+    a_tabs.push(p2_tab("a2", "chr-a", "window-2", 0u64, "Alpha Other", "alpha.test", .None, .None))
+    p2_connect_tabs(mut state, "chr-a", "Chromium Alpha", "chromium", move a_tabs, .None)
+    let b_tabs: Vec<Tab> = Vec.with_capacity<Tab>(1u64)
+    b_tabs.push(p2_tab("shared", "ffx-b", "window-1", 0u64, "Shared Title", "bravo.test", .None, .None))
+    p2_connect_tabs(mut state, "ffx-b", "Firefox Bravo", "firefox", move b_tabs, .None)
+    state
+}
+
+priv fn p2_native_state() -> AppState {
+    let state = AppState.new()
+    let tabs: Vec<Tab> = Vec.with_capacity<Tab>(3u64)
+    tabs.push(p2_tab("a1", "b1", "window-1", 0u64, "Grouped Alpha", "alpha.test", .Some("g1"), .None))
+    tabs.push(p2_tab("a2", "b1", "window-1", 1u64, "Grouped Beta", "alpha.test", .Some("g1"), .None))
+    tabs.push(p2_tab("a3", "b1", "window-1", 2u64, "Free Gamma", "gamma.test", .None, .None))
+    let groups: Vec<NativeTabGroup> = Vec.with_capacity<NativeTabGroup>(1u64)
+    groups.push(NativeTabGroup {
+        id: "g1"
+        browser_id: "b1"
+        window_id: "window-1"
+        title: .Some("Work")
+        color: .Some(.Blue)
+        collapsed: .Some(false)
+    })
+    p2_connect_tabs(mut state, "b1", "Single Browser", "chromium", move tabs, .Some(groups))
+    state
+}
+
+priv fn p2_row_containing(app: tui.TestApp<Msg>, height: u16, needle: str) -> str {
+    for i in 0..height.to_u64() {
+        if app.row(i).contains(needle) {
+            return app.row(i)
+        }
+    }
+    ""
+}
+
+priv fn p2_group_id(state: AppState, domain: DomainGroupKind, key: str) -> str {
+    domain_group_id(state.tabs[0u64].browser_id, domain, key)
+}
+
+test "M20 phase 2 removes idle search row and docks active search/filter without overlap" {
+    let state = p2_multi_state()
+    let idle = tui.TestApp.new<Msg>(100u16, 24u16)
+    let _ = idle.draw { mut v => draw(mut v, state) }
+    assert !idle.contains("Search tabs by title")
+    assert !idle.contains("SEARCH")
+    assert !idle.contains("FILTER")
+    assert tui.lint_layout(idle.rt.view.decl, idle.rt.laid).len() == 0u64
+
+    assert p2_press(mut state, '/') == .Redraw
+    assert state.searching
+    let active = tui.TestApp.new<Msg>(100u16, 24u16)
+    let _ = active.draw { mut v => draw(mut v, state) }
+    assert active.contains("SEARCH")
+    assert active.contains("Type to filter")
+    assert active.contains("Enter open")
+    assert active.contains("Esc clear")
+    assert !active.contains("j/k move")
+    assert tui.lint_layout(active.rt.view.decl, active.rt.laid).len() == 0u64
+    // Active search remaining narrow/short must not collide with header/status.
+    let active44 = tui.TestApp.new<Msg>(44u16, 12u16)
+    let _ = active44.draw { mut v => draw(mut v, state) }
+    assert active44.contains("SEARCH")
+    assert tui.lint_layout(active44.rt.view.decl, active44.rt.laid).len() == 0u64
+    let active20 = tui.TestApp.new<Msg>(20u16, 5u16)
+    let _ = active20.draw { mut v => draw(mut v, state) }
+    assert active20.contains("SEARCH")
+    assert tui.lint_layout(active20.rt.view.decl, active20.rt.laid).len() == 0u64
+
+    p2_type(mut state, "Alpha")
+    state.searching = false
+    rebuild_visible(mut state)
+    state.status_message = "note"
+    state.status_kind = .Info
+    let filtered = tui.TestApp.new<Msg>(80u16, 10u16)
+    let _ = filtered.draw { mut v => draw(mut v, state) }
+    assert filtered.contains("FILTER")
+    assert filtered.contains("Alpha")
+    assert filtered.contains("note")
+    assert tui.lint_layout(filtered.rt.view.decl, filtered.rt.laid).len() == 0u64
+}
+
+test "M20 phase 2 browser boundaries carry identity without per-tab prefixes" {
+    let state = p2_multi_state()
+    assert state.rows.len() == 3u64
+    assert row_display_title(state, state.rows[0u64]) == "Shared Title"
+    assert row_display_title(state, state.rows[2u64]) == "Shared Title"
+    assert tab_selection_ref(state, 0u64) == "chr-a|shared"
+    assert tab_selection_ref(state, 2u64) == "ffx-b|shared"
+    assert state.window_sections[0u64].label == "WINDOW chr1:1"
+    assert state.window_sections[1u64].label == "WINDOW chr1:2"
+    assert state.window_sections[2u64].label == "WINDOW ffx2:1"
+    let flat = tui.TestApp.new<Msg>(100u16, 24u16)
+    let _ = flat.draw { mut v => draw(mut v, state) }
+    assert flat.contains("Shared Title")
+    assert flat.contains("[chr1]")
+    assert flat.contains("[ffx2]")
+    assert !flat.contains("[chr1] Shared Title")
+    assert !flat.contains("[ffx2] Shared Title")
+    assert flat.contains("BROWSERS")
+    assert tui.lint_layout(flat.rt.view.decl, flat.rt.laid).len() == 0u64
+
+    assert set_view_mode(mut state, .DomainTree)
+    assert domain_tree_expand_all(mut state)
+    let tree = tui.TestApp.new<Msg>(100u16, 24u16)
+    let _ = tree.draw { mut v => draw(mut v, state) }
+    assert tree.contains("[chr1] alpha.test")
+    assert tree.contains("[ffx2] bravo.test")
+    assert !tree.contains("[chr1] Shared Title")
+    assert !tree.contains("[ffx2] Shared Title")
+    assert !tree.contains("├")
+    assert !tree.contains("└")
+    assert tui.lint_layout(tree.rt.view.decl, tree.rt.laid).len() == 0u64
+
+    assert set_view_mode(mut state, .NativeGroups)
+    assert native_groups_expand_all(mut state)
+    let native = tui.TestApp.new<Msg>(100u16, 24u16)
+    let _ = native.draw { mut v => draw(mut v, state) }
+    assert native.contains("[chr1] Chromium Alpha")
+    assert native.contains("[ffx2] Firefox Bravo")
+    assert native.contains("WINDOW chr1:1")
+    assert native.contains("WINDOW ffx2:1")
+    assert !native.contains("[chr1] Shared Title")
+    assert !native.contains("[ffx2] Shared Title")
+    assert !native.contains("├")
+    assert !native.contains("│")
+    assert tui.lint_layout(native.rt.view.decl, native.rt.laid).len() == 0u64
+}
+
+test "M20 phase 2 metric columns hide when visible rows lack real per-tab metrics" {
+    let state = AppState.new()
+    let tabs: Vec<Tab> = Vec.with_capacity<Tab>(3u64)
+    tabs.push(p2_tab("m1", "b1", "window-1", 0u64, "Metric One", "alpha.test", .None, .None))
+    tabs.push(p2_tab("m2", "b1", "window-1", 1u64, "Metric Two", "beta.test", .None, .None))
+    tabs.push(p2_tab("m3", "b1", "window-1", 2u64, "Metric Three", "gamma.test", .None, .None))
+    p2_connect_tabs(mut state, "b1", "Single Browser", "chromium", move tabs, .None)
+    assert state.selected_id == "m1"
+
+    let no_metrics = tui.TestApp.new<Msg>(100u16, 24u16)
+    let _ = no_metrics.draw { mut v => draw(mut v, state) }
+    assert !no_metrics.contains("Memory")
+    assert !no_metrics.contains("CPU")
+    assert !state.visible_has_memory_metrics
+    assert !state.visible_has_cpu_metrics
+    assert tui.lint_layout(no_metrics.rt.view.decl, no_metrics.rt.laid).len() == 0u64
+
+    // Add real memory and CPU only to the second visible row.
+    let updated = state.tabs[1u64].clone()
+    updated.metrics = .Some(TabMetrics {
+        memory: .Some(MetricSample {
+            value: 10u64 * 1048576u64
+            unit: .Bytes
+            scope: .Tab
+            timestamp_ms: 1000u64
+            estimated: false
+            shared: false
+        })
+        cpu: .Some(MetricSample {
+            value: 120u64
+            unit: .Permille
+            scope: .Tab
+            timestamp_ms: 1000u64
+            estimated: false
+            shared: false
+        })
+    })
+    assert apply_envelope(mut state, Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabUpdated { tab: updated }
+    })
+    assert state.visible_has_memory_metrics
+    assert state.visible_has_cpu_metrics
+    assert state.selected_id == "m1"
+    let with_metrics = tui.TestApp.new<Msg>(100u16, 24u16)
+    let _ = with_metrics.draw { mut v => draw(mut v, state) }
+    assert with_metrics.contains("Memory")
+    assert with_metrics.contains("CPU")
+    assert with_metrics.contains("10 MB")
+    assert with_metrics.contains("12.0%")
+    assert tui.lint_layout(with_metrics.rt.view.decl, with_metrics.rt.laid).len() == 0u64
+
+    // Filtering to a visible row without real metrics hides both columns again.
+    state.query = "Metric One"
+    rebuild_visible(mut state)
+    assert state.visible.len() == 1u64
+    assert !state.visible_has_memory_metrics
+    assert !state.visible_has_cpu_metrics
+    assert state.selected_id == "m1"
+    let filtered = tui.TestApp.new<Msg>(100u16, 24u16)
+    let _ = filtered.draw { mut v => draw(mut v, state) }
+    assert !filtered.contains("Memory")
+    assert !filtered.contains("CPU")
+    assert filtered.contains("Metric One")
+    assert tui.lint_layout(filtered.rt.view.decl, filtered.rt.laid).len() == 0u64
+
+    state.query = ""
+    rebuild_visible(mut state)
+    assert state.visible_has_memory_metrics
+    assert state.visible_has_cpu_metrics
+    assert state.selected_id == "m1"
+    let restored = tui.TestApp.new<Msg>(100u16, 24u16)
+    let _ = restored.draw { mut v => draw(mut v, state) }
+    assert restored.contains("Memory")
+    assert restored.contains("CPU")
+    assert tui.lint_layout(restored.rt.view.decl, restored.rt.laid).len() == 0u64
+}
+
+test "M20 phase 2 window labels clarify local IDs omit non-manual headers and use ASCII plus" {
+    let state = p2_single_state()
+    assert window_display_label(state, "b1", "window-10") == "WINDOW 10 (local)"
+    assert window_display_label(state, "b1", "window-20") == "WINDOW 20 (local)"
+    assert state.window_sections.len() == 2u64
+    assert state.window_sections[0u64].label == "WINDOW 10 (local)"
+    assert state.window_sections[1u64].label == "WINDOW 20 (local)"
+    let manual = tui.TestApp.new<Msg>(100u16, 24u16)
+    let _ = manual.draw { mut v => draw(mut v, state) }
+    assert manual.contains("WINDOW 10 (local)")
+    assert manual.contains("WINDOW 20 (local)")
+    assert tui.lint_layout(manual.rt.view.decl, manual.rt.laid).len() == 0u64
+
+    set_sort(mut state, .NameAsc)
+    assert state.window_sections.len() == 0u64
+    assert state.display_rows.len() == state.visible.len()
+    let sorted = tui.TestApp.new<Msg>(100u16, 24u16)
+    let _ = sorted.draw { mut v => draw(mut v, state) }
+    assert !sorted.contains("WINDOW 10")
+    assert !sorted.contains("WINDOW 20")
+    assert sorted.contains("Win")
+    assert tui.lint_layout(sorted.rt.view.decl, sorted.rt.laid).len() == 0u64
+
+    set_sort(mut state, .Manual)
+    let targets = build_move_targets_for(state, "b1", "window-10")
+    assert targets.len() == 2u64
+    assert targets[0u64].label == "WINDOW 20 (local)"
+    assert targets[1u64].label == "+ New Window"
+    assert text_cells("+ New Window") == 12u64
+    assert !targets[1u64].label.contains("＋")
+    let _ = select_row(mut state, 0u64)
+    assert open_move_overlay(mut state)
+    assert move_overlay_to(mut state, state.move_targets.len() - 1u64)
+    let picker = tui.TestApp.new<Msg>(100u16, 24u16)
+    let _ = picker.draw { mut v => draw(mut v, state) }
+    assert picker.contains("▸ + New Window")
+    assert !picker.contains("＋")
+    assert tui.lint_layout(picker.rt.view.decl, picker.rt.laid).len() == 0u64
+}
+
+test "M20 phase 2 domain tree starts collapsed with filter auto reveal and manual restore" {
+    let state = p2_single_state()
+    assert set_view_mode(mut state, .DomainTree)
+    let example_id = p2_group_id(state, .Registrable, "example.test")
+    let github_id = p2_group_id(state, .Registrable, "github.com")
+    assert state.domain_tree.expanded.len() == 0u64
+    assert state.domain_tree.groups.len() == 2u64
+    // Only domain group rows are visible by default; leaves stay hidden.
+    assert state.domain_tree.nodes.len() == 2u64
+    for node in state.domain_tree.nodes {
+        assert node.kind is .Group
+    }
+    let collapsed = tui.TestApp.new<Msg>(100u16, 24u16)
+    let _ = collapsed.draw { mut v => draw(mut v, state) }
+    let example_row = p2_row_containing(collapsed, 24u16, "example.test")
+    assert example_row.contains("+")
+    assert !example_row.contains("[chr1]")
+    assert !collapsed.contains("Example Alpha")
+    assert !collapsed.contains("GitHub Gamma")
+    assert tui.lint_layout(collapsed.rt.view.decl, collapsed.rt.laid).len() == 0u64
+
+    // Manual expand of one group keeps selection on the group and dispatches nothing.
+    let selected_before = state.domain_tree.selected_key.clone()
+    let outbound_before = state.outbound.len()
+    let pending_before = state.pending.len()
+    assert p2_press(mut state, 'l') == .Redraw
+    assert state.domain_tree.expanded.contains(example_id)
+    assert !state.domain_tree.expanded.contains(github_id)
+    assert state.domain_tree.selected_key == selected_before
+    assert state.outbound.len() == outbound_before
+    assert state.pending.len() == pending_before
+    assert state.domain_tree.nodes.len() == 4u64
+    let expanded = tui.TestApp.new<Msg>(100u16, 24u16)
+    let _ = expanded.draw { mut v => draw(mut v, state) }
+    assert expanded.contains("Example Alpha")
+    assert expanded.contains("Example Beta")
+
+    // Filter auto-reveals the collapsed github group without mutating manual preferences.
+    state.query = "GitHub"
+    rebuild_visible(mut state)
+    assert state.domain_tree.expanded.contains(example_id)
+    assert !state.domain_tree.expanded.contains(github_id)
+    assert state.domain_tree.nodes.len() == 2u64
+    let filtered = tui.TestApp.new<Msg>(100u16, 24u16)
+    let _ = filtered.draw { mut v => draw(mut v, state) }
+    assert filtered.contains("GitHub Gamma")
+    assert !filtered.contains("Example Alpha")
+    assert tui.lint_layout(filtered.rt.view.decl, filtered.rt.laid).len() == 0u64
+
+    // Clearing the filter restores the manual expansion state and selection.
+    state.query = ""
+    rebuild_visible(mut state)
+    assert state.domain_tree.expanded.contains(example_id)
+    assert !state.domain_tree.expanded.contains(github_id)
+    assert state.domain_tree.nodes.len() == 4u64
+    let restored = tui.TestApp.new<Msg>(100u16, 24u16)
+    let _ = restored.draw { mut v => draw(mut v, state) }
+    assert restored.contains("Example Alpha")
+    assert !restored.contains("GitHub Gamma")
+    assert state.domain_tree.selected_key == selected_before
+    assert tui.lint_layout(restored.rt.view.decl, restored.rt.laid).len() == 0u64
+
+    // H/L collapse and expand all without dispatching operations.
+    assert p2_press(mut state, 'L') == .Redraw
+    assert state.domain_tree.expanded.contains(example_id)
+    assert state.domain_tree.expanded.contains(github_id)
+    assert state.domain_tree.nodes.len() == 5u64
+    assert p2_press(mut state, 'H') == .Redraw
+    assert state.domain_tree.expanded.len() == 0u64
+    assert state.domain_tree.nodes.len() == 2u64
+    assert state.outbound.len() == outbound_before
+    assert state.pending.len() == pending_before
+    assert state.marked.len() == 0u64
+}
+
+test "M20 phase 2 native groups start collapsed with filter reveal and H/L controls" {
+    let state = p2_native_state()
+    assert set_view_mode(mut state, .NativeGroups)
+    assert state.native_groups_view.browsers.len() == 1u64
+    assert state.native_groups_view.windows.len() == 1u64
+    assert state.native_groups_view.groups.len() == 1u64
+    assert state.native_groups_view.expanded.len() == 0u64
+    // Default: browser row only; window/group/tab branches are collapsed.
+    assert state.native_groups_view.nodes.len() == 1u64
+    assert state.native_groups_view.nodes[0u64].kind is .Browser
+    let collapsed = tui.TestApp.new<Msg>(100u16, 24u16)
+    let _ = collapsed.draw { mut v => draw(mut v, state) }
+    assert collapsed.contains("Single Browser")
+    assert !collapsed.contains("[chr1] Single Browser")
+    assert !collapsed.contains("WINDOW 1")
+    assert !collapsed.contains("Work")
+    assert !collapsed.contains("Grouped Alpha")
+    assert tui.lint_layout(collapsed.rt.view.decl, collapsed.rt.laid).len() == 0u64
+
+    // Browser expand keeps selection on the browser and reveals only the window row.
+    let selected_before = state.native_groups_view.selected_key.clone()
+    let outbound_before = state.outbound.len()
+    let pending_before = state.pending.len()
+    let browser_key = state.native_groups_view.browsers[0u64].key.clone()
+    let window_key = state.native_groups_view.windows[0u64].key.clone()
+    let group_key = state.native_groups_view.groups[0u64].key.clone()
+    assert p2_press(mut state, terminal.KEY_ENTER) == .Redraw
+    assert state.native_groups_view.expanded.contains(browser_key)
+    assert state.native_groups_view.expanded.len() == 1u64
+    assert state.native_groups_view.selected_key == selected_before
+    assert state.native_groups_view.nodes.len() == 2u64
+    assert state.outbound.len() == outbound_before
+    assert state.pending.len() == pending_before
+    // Expand the window: group row + ungrouped free tab appear; group stays collapsed.
+    assert p2_press(mut state, 'j') == .Redraw
+    assert p2_press(mut state, 'l') == .Redraw
+    assert state.native_groups_view.expanded.contains(window_key)
+    assert !state.native_groups_view.expanded.contains(group_key)
+    assert state.native_groups_view.nodes.len() == 4u64
+    let window_open = tui.TestApp.new<Msg>(100u16, 24u16)
+    let _ = window_open.draw { mut v => draw(mut v, state) }
+    assert window_open.contains("WINDOW 1 (local)")
+    assert window_open.contains("Work")
+    assert window_open.contains("Free Gamma")
+    assert !window_open.contains("Grouped Alpha")
+    assert tui.lint_layout(window_open.rt.view.decl, window_open.rt.laid).len() == 0u64
+
+    // Filter auto-reveal shows the full path without changing manual expansion.
+    state.query = "Grouped Alpha"
+    rebuild_visible(mut state)
+    assert state.native_groups_view.expanded.contains(browser_key)
+    assert state.native_groups_view.expanded.contains(window_key)
+    assert !state.native_groups_view.expanded.contains(group_key)
+    let filtered = tui.TestApp.new<Msg>(100u16, 24u16)
+    let _ = filtered.draw { mut v => draw(mut v, state) }
+    assert filtered.contains("Grouped Alpha")
+    assert !filtered.contains("Free Gamma")
+    assert tui.lint_layout(filtered.rt.view.decl, filtered.rt.laid).len() == 0u64
+    state.query = ""
+    rebuild_visible(mut state)
+    assert state.native_groups_view.expanded.contains(browser_key)
+    assert state.native_groups_view.expanded.contains(window_key)
+    assert !state.native_groups_view.expanded.contains(group_key)
+    let restored = tui.TestApp.new<Msg>(100u16, 24u16)
+    let _ = restored.draw { mut v => draw(mut v, state) }
+    assert restored.contains("Work")
+    assert restored.contains("Free Gamma")
+    assert !restored.contains("Grouped Alpha")
+    assert tui.lint_layout(restored.rt.view.decl, restored.rt.laid).len() == 0u64
+
+    // L expands all branches, H collapses back to browser rows; no operations dispatch.
+    assert p2_press(mut state, 'L') == .Redraw
+    assert state.native_groups_view.expanded.contains(group_key)
+    assert state.native_groups_view.nodes.len() == 6u64
+    let all_open = tui.TestApp.new<Msg>(100u16, 24u16)
+    let _ = all_open.draw { mut v => draw(mut v, state) }
+    assert all_open.contains("Grouped Alpha")
+    assert all_open.contains("Grouped Beta")
+    assert tui.lint_layout(all_open.rt.view.decl, all_open.rt.laid).len() == 0u64
+    assert p2_press(mut state, 'H') == .Redraw
+    assert state.native_groups_view.expanded.len() == 0u64
+    assert state.native_groups_view.nodes.len() == 1u64
+    assert state.outbound.len() == outbound_before
+    assert state.pending.len() == pending_before
+    assert state.marked.len() == 0u64
+}
+
+test "M20 phase 2 expansion preserves selection marks and ACTIONS query isolation" {
+    let state = p2_single_state()
+    assert set_view_mode(mut state, .DomainTree)
+    assert domain_tree_expand_all(mut state)
+    // Select and mark a leaf, collapse its group: selection falls to the group
+    // row but the explicit mark and descendant count stay intact.
+    let example_leaf = for i in 0..state.domain_tree.nodes.len() {
+        if state.domain_tree.nodes[i].kind is .Tab && state.domain_tree.nodes[i].tab_index == 0u64 {
+            break i
+        }
+    } else { 9999u64 }
+    assert example_leaf < state.domain_tree.nodes.len()
+    assert domain_tree_move_to_node(mut state, example_leaf)
+    assert p2_press(mut state, ' ') == .Redraw
+    assert state.marked.len() == 1u64
+    // First h returns to the parent group, second h collapses the branch.
+    assert p2_press(mut state, 'h') == .Redraw
+    assert state.domain_tree.nodes[state.domain_tree.selected_node].kind is .Group
+    assert p2_press(mut state, 'h') == .Redraw
+    assert !state.domain_tree.expanded.contains(p2_group_id(state, .Registrable, "example.test"))
+    assert state.marked.len() == 1u64
+    assert state.domain_tree.groups[0u64].marked_tabs == 1u64
+    // Collapsed branch hides the marked leaf row while the group retains ●1;
+    // the transient status still names the selected group/leaf explicitly.
+    let hidden_leaf_nodes = state.domain_tree.nodes.len()
+    for node in state.domain_tree.nodes {
+        if node.kind is .Tab && node.tab_index == 0u64 {
+            hidden_leaf_nodes = 0u64
+        }
+    }
+    assert hidden_leaf_nodes >= 2u64
+    let collapsed = tui.TestApp.new<Msg>(100u16, 24u16)
+    let _ = collapsed.draw { mut v => draw(mut v, state) }
+    assert collapsed.contains("▸ + example.test")
+    assert collapsed.contains("●1")
+    assert tui.lint_layout(collapsed.rt.view.decl, collapsed.rt.laid).len() == 0u64
+
+    // Search result ACTIONS mode after expansion keeps query isolated while
+    // H/L only change expansion state and never dispatch operations.
+    assert p2_press(mut state, '/') == .Redraw
+    p2_type(mut state, "Example")
+    assert p2_press(mut state, terminal.KEY_TAB) == .Redraw
+    assert state.search_action_mode
+    assert state.query == "Example"
+    let outbound_before = state.outbound.len()
+    let pending_before = state.pending.len()
+    assert p2_press(mut state, 'H') == .Redraw
+    assert state.query == "Example"
+    assert state.search_action_mode
+    assert state.domain_tree.expanded.len() == 0u64
+    assert p2_press(mut state, 'L') == .Redraw
+    assert state.query == "Example"
+    assert state.search_action_mode
+    assert state.domain_tree.expanded.len() == 2u64
+    assert state.outbound.len() == outbound_before
+    assert state.pending.len() == pending_before
+    assert state.marked.len() == 1u64
+    assert p2_press(mut state, terminal.KEY_ESCAPE) == .Redraw
+    assert !state.search_action_mode
+    assert state.searching
+    assert state.query == "Example"
+    assert p2_press(mut state, terminal.KEY_ESCAPE) == .Redraw
+    assert state.query == ""
+    assert !state.searching
+    assert state.view_mode is .DomainTree
+    assert state.marked.len() == 1u64
+    let after = tui.TestApp.new<Msg>(100u16, 24u16)
+    let _ = after.draw { mut v => draw(mut v, state) }
+    assert after.contains("Example Alpha")
+    assert after.contains("●1")
+    assert tui.lint_layout(after.rt.view.decl, after.rt.laid).len() == 0u64
+}

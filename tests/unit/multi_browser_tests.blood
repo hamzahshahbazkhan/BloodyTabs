@@ -63,6 +63,7 @@ test "two browser instances preserve independent snapshots and duplicate ids" {
     assert browser_family_for(state, "chr-a") == "chromium"
     // Same domain is in distinct Domain Tree groups per browser instance.
     assert set_view_mode(mut state, .DomainTree)
+    let _ = domain_tree_expand_all(mut state)
     let example_groups = count_domain_groups_for(state, "example.test")
     assert example_groups == 2u64
     // Targeted snapshot replaces only its browser's tabs.
@@ -245,6 +246,7 @@ test "search matches browser metadata per tab and domains disambiguate in UI" {
     state.query = ""
     rebuild_visible(mut state)
     assert set_view_mode(mut state, .DomainTree)
+    let _ = domain_tree_expand_all(mut state)
     let app = tui.TestApp.new<Msg>(120u16, 34u16)
     let _ = app.draw { mut v => draw(mut v, state) }
     assert app.contains("[chr1]")
@@ -641,6 +643,7 @@ test "wrong-source protocol error cannot fail another browser pending operation"
 test "duplicate raw ids use scoped marks and actions in Domain Tree and Flat views" {
     let state = mb_two_browsers()
     assert set_view_mode(mut state, .DomainTree)
+    let _ = domain_tree_expand_all(mut state)
     let b_idx = find_tab_index_scoped(state, "chr-b", "shared-tab") ?? 99u64
     let selected_node = 0u64
     let found = for i in 0..state.domain_tree.nodes.len() {

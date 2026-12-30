@@ -46,6 +46,8 @@ python3 tests/integration/tui_accessibility_consistency_pty_smoke.py
 python3 tests/integration/tui_domain_tree_mock_pty_smoke.py
 python3 tests/integration/tui_native_groups_mock_pty_smoke.py
 python3 tests/integration/tui_native_groups_bridge_pty_smoke.py
+python3 tests/integration/tui_m20_phase1_interaction_pty_smoke.py
+python3 tests/integration/tui_m20_phase2_layout_hierarchy_pty_smoke.py
 ```
 
 `release_tooling_smoke.py` validates shell syntax, manifest/JS metadata,
@@ -148,7 +150,7 @@ runs all tiers by default for full validation.
 | `tests/unit/search_tests.blood` | Fuzzy matching, filters, sorting, navigation |
 | `tests/unit/navigation_tests.blood` | First/last, page, visual, filtered, window/event and overlay navigation regressions |
 | `tests/unit/sort_tests.blood` | Chronological directions, timestamps, ties/missing values, pinned boundaries, event updates and 5000-tab sorting |
-| `tests/unit/window_sections_tests.blood` | Window headers/counts/active markers, global-sort continuation, filtered/event updates, navigation and responsive rendering |
+| `tests/unit/window_sections_tests.blood` | Manual window headers/counts/active markers, non-manual header omission + `Win` ownership column, local/badge-scoped labels, filtered/event updates, navigation and responsive rendering |
 | `tests/unit/operations_tests.blood` | Async commands, bulk operations, overlays, protocol confirmations |
 | `tests/unit/move_operations_tests.blood` | Bulk move/reorder, visual actions, move sequences, pinned cross-window destination block and New Window/fallback indices |
 | `tests/unit/reliability_adversarial_tests.blood` | M17 deterministic adversarial identity/source/snapshot/alias/deferred-cache/ambiguity/group-overlay/retirement/timeout/capability scenarios |
@@ -163,17 +165,18 @@ runs all tiers by default for full validation.
 | `tests/unit/search_sort_optimization_tests.blood` | Search scoring/prepared-filter equivalence against reference, all sort-mode cache invalidation and active-search event relevance |
 | `tests/unit/protocol_lifecycle_optimization_tests.blood` | Snapshot capacity/shrink/clear release, selection storage release and mock wake deadlines |
 | `tests/unit/product_regression_audit_tests.blood` | Deterministic randomized mixed events/search/sort cache and ordering invariants across 400 operations |
-| `tests/unit/domain_tree_tests.blood` | Domain normalization/edge hosts, grouping, navigation/collapse, rendering/empty states, search counts, incremental cache invalidation, group operations, pending-cap skips and randomized tree invariants |
-| `tests/unit/native_groups_view_tests.blood` | Native Groups hierarchy/order/mixed sections, unknown/orphan/ambiguous groups, duplicate browser-scoped IDs, metadata-unavailable membership-only flows, TUI vs native folding, pending state, selection/search/replacement stability, visual/mark actions, capability gating, disconnect/reconnect, empty states, narrow layouts and overlays |
+| `tests/unit/domain_tree_tests.blood` | Domain normalization/edge hosts, grouping, navigation/collapse/expand-all, default-collapsed/indentation rendering/empty states, search counts, incremental cache invalidation, group operations, pending-cap skips and randomized tree invariants |
+| `tests/unit/native_groups_view_tests.blood` | Native Groups hierarchy/order/mixed sections, default-collapsed branches/expand-all, unknown/orphan/ambiguous groups, duplicate browser-scoped IDs, metadata-unavailable membership-only flows, TUI vs native folding, pending state, selection/search/replacement stability, visual/mark actions, capability gating, disconnect/reconnect, empty states, narrow layouts and overlays |
 | `tests/unit/browser_lifecycle_tests.blood` | Browser Connected/disconnected-grace/retired lifecycle, exact-before/at/after reconnect races, duplicate disconnect deadline stability, forgotten-state cleanup (pending/outbound/move/overlay/selection/marks/visual/aliases/deferred/groups/filter/views), same-family profile isolation, rapid restart/reload bounds, Domain Tree/Native Groups rebuild and Tick redraw |
 | `tests/unit/bridge_limits_tests.blood` | Bridge/lifecycle environment config defaults/clamps/overflow, connection-limit boundary, outgoing queue byte accounting, exact-limit admission/overflow rejection, partial writes, WouldBlock, compaction/recovery/cleanup and slow-vs-healthy peer isolation |
 | `tests/unit/metrics_tests.blood` | CPU deltas, metric freshness/units, `/proc` parsers, mock metrics, dashboard/sorting |
 | `tests/unit/app_tests.blood` | TUI rendering, key handling and layout |
 | `tests/unit/responsive_layout_selection_tests.blood` | M19 Phase 4 responsive width/height tiers, whole-hint footer packing/fallback, mode/capability footers, header/summary/status/Resource compact layout, selection identity across sort/filter/browser-filter/duplicate IDs, collapsed/visual/mark group markers, replacement/resize reconciliation |
 | `tests/unit/multi_browser_identity_tests.blood` | M19 Phase 5 cached browser identity/badges/filter/all indicators/hidden other-browser counts, non-clipping full/compact/badge roster with long names, browser-qualified window headers/Native/Tree/move targets/source/skip status, single-browser label preservation, disconnect/retire/reconnect refresh, marks/selection/visual/footers/overlays across Flat/Tree/Native/Resource at narrow/short sizes |
-| `tests/unit/hierarchy_clarity_tests.blood` | M19 Phase 6 fold/cursor separation (`-`/`+` vs `▸`), static `├`/`└`/`│` hierarchy prefixes wide/compact, Domain Tree leaf connectors/right-side counts, Native multi-browser/window/group/empty/single-child hierarchy, cached branch bits/connector layout, omitted `0 groups` metadata, collapse/expand/mark/visual/filter/duplicate-identity preservation, all target responsive sizes/modes lint-clean |
+| `tests/unit/hierarchy_clarity_tests.blood` | M20 Phase 2 fold/cursor separation (`-`/`+` vs `▸`), indentation-only `hierarchy_prefix` wide/compact (no connector glyphs), Domain Tree indentation/right-side counts, Native multi-browser/window/group/empty/single-child hierarchy without repeated browser prefixes, boundary labels, omitted `0 groups` metadata, collapse/expand/mark/visual/filter/duplicate-identity preservation, all target responsive sizes/modes lint-clean |
 | `tests/unit/accessibility_consistency_tests.blood` | M19 Phase 7 distinct leaf `●`/`◉` mark/visual shapes across Flat/Native/monochrome (both-precedence), Help/Tree/Native mark/visual/cursor/fold/`G/U/?` legends and wide Native header membership legend, cell-width `text_cells` for CJK/emoji/combining labels and multi-browser responsive lint |
 | `tests/unit/m20_phase1_interaction_tests.blood` | M20 Phase 1 Backspace edit/empty exit/cursor restore/persistent browser filter/modal isolation, Flat/Tree/Native Escape priority transition matrices, search action mode (`Tab` ACTIONS) non-activating actions/query isolation/Enter activation/modal nesting/active-discarded guards/multiple results/failure-retry/selection cleanup, Domain Tree visual range/marks/visual counts/composite duplicate-ID ownership/collapsed-filtered scope/close confirmation/pin/discard/move/wake rejection/undo/partial-failure-selection retention |
+| `tests/unit/m20_phase2_layout_hierarchy_tests.blood` | M20 Phase 2 no-idle-search/bottom Search+filter layout at wide/compact/tiny + status, boundary browser identity/raw titles/footer roster, metric-column hide/show/filter/selection stability with real tab metrics, `(local)`/scoped window labels + Manual headers vs non-manual `Win` column + ASCII `+ New Window` picker alignment, Tree/Native default collapse/manual/filter reveal+restore/H-L/no-dispatch, collapsed hidden counts, selection/ACTIONS query isolation after expansion |
 | `tests/protocol/protocol_tests.blood` | Protocol round-trips, validation, request tracker |
 | `tests/protocol/framing_tests.blood` | Native Messaging framing/limits |
 | `tests/mock/mock_adapter_tests.blood` | Deterministic mock transport/events/commands/metrics |
@@ -336,13 +339,14 @@ non-clipping browser roster fallback/markers, `b` footer hints, marks/selection
 restoration, browser-qualified window headers/Native Groups/move-picker
 source+targets/skip context, Domain Tree/Resource views, and disconnect/offline/
 retirement/reconnect identity refresh (deterministic wait loops, no arbitrary
-sync sleeps). `tui_hierarchy_clarity_pty_smoke.py` is the corresponding M19
-Phase 6 bridge PTY fixture: two browsers with long/colliding window/group IDs
-exercise `├`/`└`/`│` connectors, real per-depth Native indentation, ASCII
+sync sleeps). `tui_hierarchy_clarity_pty_smoke.py` is the corresponding hierarchy bridge PTY
+fixture updated for M20 Phase 2: two browsers with long/colliding window/group
+IDs exercise indentation-only Native/Domain hierarchy (no connector glyphs),
+boundary browser badges/raw act titles, full baseline expansion via `L`, ASCII
 `-`/`+` fold markers distinct from `▸`, collapsed-parent mark/visual counts,
-empty/single-child groups, Domain Tree leaf connectors/filter restore, and
-responsive 150/100/80/60/44/20-column and 30/24/20/12/7/5/4/3-row layouts
-across Tree/Native/Flat/Resource without crashes or double-arrow rows.
+empty/single-child groups, Domain Tree default-collapsed expand/collapse/filter
+restore, and responsive 150/100/80/60/44/20-column and 30/24/20/12/7/5/4/3-row
+layouts across Tree/Native/Flat/Resource without crashes or double-arrow rows.
 `tui_accessibility_consistency_pty_smoke.py` is the M19 Phase 7 deterministic
 PTY fixture: normal mock run verifies production mouse capture is disabled,
 Flat marks/visual shapes round-trip, and Flat/Native Help + wide Native header
@@ -358,6 +362,16 @@ two-browser fake-bridge `--multi` scenario exercises persistent browser filter
 across search dismissal, Domain Tree visual range/cancel preserving marks,
 mixed cross-browser duplicate-ID marks dispatching scoped `set_pinned` commands
 with no `activate_tab`, pending selection retention and completion cleanup.
+`tui_m20_phase2_layout_hierarchy_pty_smoke.py` is the M20 Phase 2 deterministic
+PTY fixture: mock scenarios cover idle-search removal, bottom Search/filter
+slot at wide/compact/tiny sizes, hidden empty metric columns, ASCII
+`+ New Window` selected alignment, Tree/Native indentation-only default
+collapse, filter auto-reveal/manual restore and ACTIONS H/L query isolation; a
+two-browser fake-bridge scenario covers footer roster/boundary identity/raw
+titles, real per-tab metric update hiding/restoring columns through browser
+filter, scoped/local window labels, Tree/Native default collapse/filter
+restore, no repeated group/leaf browser prefixes, and zero browser commands
+from expansion/filter toggles.
 `multi_chromium_profiles_smoke.py` launches two
 real headless Chromium profiles/extensions/native hosts concurrently, verifies
 `2/2 connected`, distinct snapshots and `[chr1]`/`[chr2]` ownership badges, and
@@ -372,16 +386,21 @@ personal browser data.
 
 M20 Phase 1 interaction coverage is implemented in
 `tests/unit/m20_phase1_interaction_tests.blood` and
-`tests/integration/tui_m20_phase1_interaction_pty_smoke.py` (listed above).
-The remaining M20/M21 work is not implemented; until corresponding tests exist,
-do not claim these checks passed:
+`tests/integration/tui_m20_phase1_interaction_pty_smoke.py`; **M20 Phase 2
+layout/hierarchy/collapse coverage is implemented** in
+`tests/unit/m20_phase2_layout_hierarchy_tests.blood` and
+`tests/integration/tui_m20_phase2_layout_hierarchy_pty_smoke.py` (listed
+above), alongside updated responsive/hierarchy/multi-browser/help/accessibility
+suites. Phase 2 verified no-idle-search bottom Search/filter, footer roster and
+boundary identity, metric visibility, non-manual `Win` ownership, local window
+labels, ASCII `+ New Window`, indentation-only hierarchy, default-collapsed
+Tree/Native branches, manual `H/L`/filter auto-reveal/restore, hidden counts
+and selection/ACTIONS isolation across responsive/NO_COLOR/CJK coverage.
+Remaining M20/M21 work is not implemented; until corresponding tests exist, do
+not claim these checks passed:
 
-- **Layout/hierarchy wireframes:** approved M20 Phase 2 defaults (idle search
-  removal, bottom search/footer, indentation-only hierarchy, collapsed-by-default
-  policy) require text/lint/PTY fixtures across 150/100/80/60/44/20 columns and
-  short heights, `NO_COLOR`/monochrome, CJK/combining labels, selections/marks/
-  hidden counts and responsive navigation.
-- **Capability probes before implementation:** future mute, window-close,
+- **M20 Phase 3 and capability probes:** operation-scope/wake consistency and
+  future mute, window-close,
   group-move, URL navigation, copy/create/duplicate work requires real-browser
   Chromium/Firefox/Zen probes in isolated temporary profiles/HOME before
   capability flags or protocol additions are promised; unsupported/fallback

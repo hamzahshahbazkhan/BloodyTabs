@@ -66,6 +66,13 @@ priv fn ws_section_continued(state: AppState) -> Vec<bool> {
 }
 
 priv fn ws_assert_sections_consistent(state: AppState) {
+    if state.window_sections.len() == 0u64 {
+        assert state.display_rows.len() == state.visible.len()
+        for slot in 0..state.visible.len() {
+            assert state.display_rows[slot] == slot
+        }
+        return
+    }
     assert state.display_rows.len() == state.visible.len() + state.window_sections.len()
     let seen: Vec<str> = Vec.with_capacity<str>(state.window_sections.len())
     let expected_slot = 0u64
@@ -115,7 +122,7 @@ test "window sections expose stable fallback labels counts active and pinned met
     assert state.window_sections.len() == 2u64
     let s0 = state.window_sections[0u64]
     assert s0.window_id == "window-12"
-    assert s0.label == "WINDOW 12"
+    assert s0.label == "WINDOW 12 (local)"
     assert s0.total_tabs == 2u64
     assert s0.visible_tabs == 2u64
     assert s0.pinned_tabs == 1u64
@@ -126,7 +133,7 @@ test "window sections expose stable fallback labels counts active and pinned met
     assert !s0.active
     let s1 = state.window_sections[1u64]
     assert s1.window_id == "browser:win:42"
-    assert s1.label == "WINDOW 42"
+    assert s1.label == "WINDOW 42 (local)"
     assert s1.total_tabs == 2u64
     assert s1.count_text == "2 tabs"
     assert s1.pinned_text == "1 pinned"
@@ -139,8 +146,8 @@ test "window sections expose stable fallback labels counts active and pinned met
     assert apply_envelope(mut state, move focus)
     assert state.window_sections[0u64].active
     assert !state.window_sections[1u64].active
-    assert state.window_sections[0u64].label == "WINDOW 12"
-    assert state.window_sections[1u64].label == "WINDOW 42"
+    assert state.window_sections[0u64].label == "WINDOW 12 (local)"
+    assert state.window_sections[1u64].label == "WINDOW 42 (local)"
     ws_assert_sections_consistent(state)
 
     // One-window/one-tab labels and singular count.
@@ -148,7 +155,7 @@ test "window sections expose stable fallback labels counts active and pinned met
     single_tabs.push(ws_tab("only", "window-77", 0u64, "Only", "example.test", false, true, .Some(1u64)))
     let single = ws_state(move single_tabs)
     assert single.window_sections.len() == 1u64
-    assert single.window_sections[0u64].label == "WINDOW 77"
+    assert single.window_sections[0u64].label == "WINDOW 77 (local)"
     assert single.window_sections[0u64].count_text == "1 tab"
     assert single.window_sections[0u64].active
 }
@@ -173,7 +180,7 @@ test "manual sorting renders contiguous sections and filters remove empty window
     rebuild_visible(mut state)
     assert ws_visible_ids(state) == ["w1a", "w1b"]
     assert state.window_sections.len() == 1u64
-    assert state.window_sections[0u64].label == "WINDOW 1"
+    assert state.window_sections[0u64].label == "WINDOW 1 (local)"
     ws_assert_sections_consistent(state)
 
     // Filter leaves one tab from window-1: count shows visible of total.
@@ -226,15 +233,21 @@ test "all global sort modes preserve tab order and mark repeated window runs con
             visible_windows.push(short_window_id(state.tabs[tab_index].window_id))
         }
         assert visible_windows == expected_windows[i]
-        let section_windows: Vec<str> = ws_section_windows(state)
-        assert section_windows.len() > 0u64 && section_windows.len() <= state.visible.len()
-        // First occurrence of each window is not continued; later runs are.
-        let seen: Vec<str> = Vec.with_capacity<str>(2u64)
-        for s in state.window_sections {
-            assert s.continued == seen.contains(s.window_id)
-            if !seen.contains(s.window_id) {
-                seen.push(s.window_id.clone())
+        if modes[i] is .Manual {
+            let section_windows: Vec<str> = ws_section_windows(state)
+            assert section_windows.len() > 0u64 && section_windows.len() <= state.visible.len()
+            let seen: Vec<str> = Vec.with_capacity<str>(2u64)
+            for s in state.window_sections {
+                assert s.continued == seen.contains(s.window_id)
+                if !seen.contains(s.window_id) {
+                    seen.push(s.window_id.clone())
+                }
             }
+        } else {
+            // Global sorts omit repeated header/separator rows; the cached Win
+            // column keeps ownership visible instead.
+            assert state.window_sections.len() == 0u64
+            assert state.display_rows.len() == state.visible.len()
         }
         ws_assert_sections_consistent(state)
     }
@@ -280,7 +293,7 @@ test "active window indicators update on focus activation closure and fallback" 
     }
     assert apply_envelope(mut state, move close_c)
     assert state.window_sections.len() == 1u64
-    assert state.window_sections[0u64].label == "WINDOW 42"
+    assert state.window_sections[0u64].label == "WINDOW 42 (local)"
     // Before explicit fallback focus, stale focused window-12 is ignored and
     // the active-tab window (window-42 for tab b) is marked active.
     assert state.window_sections[0u64].active
@@ -461,8 +474,8 @@ test "navigation skips headers and visual ranges cross windows by tab identity" 
         paged_tabs.push(ws_tab(id, "window-2", i, "Page Two", "two.test", false, false, .Some(2u64)))
     }
     let paged = ws_state(move paged_tabs)
-    set_terminal_rows(mut paged, 10u16)
-    // 10 rows no status: header/search/table/footer = 4 -> body 6 lines,
+    set_terminal_rows(mut paged, 9u16)
+    // 9 rows no status: header/table/footer = 3 -> body 6 lines,
     // page step 5 display lines. Rows: H1, p1-0, p1-1, p1-2, H2, p2-0, p2-1, p2-2.
     assert tab_list_viewport_rows(paged) == 6u64
     assert paged.display_rows.len() == 8u64
@@ -487,15 +500,15 @@ test "window headers render compactly with active markers and degrade on narrow 
     let state = ws_sample_state()
     let app = tui.TestApp.new<Msg>(100u16, 30u16)
     let _ = app.draw { mut v => draw(mut v, state) }
-    assert app.contains("WINDOW 12")
-    assert app.contains("WINDOW 42")
+    assert app.contains("WINDOW 12 (local)")
+    assert app.contains("WINDOW 42 (local)")
     assert app.contains("ACTIVE")
     assert app.contains("2 tabs")
     assert app.contains("1 pinned")
     assert tui.lint_layout(app.rt.view.decl, app.rt.laid).len() == 0u64
     // Header line is decorative, not a selectable tab row.
-    assert app.row(4u64).contains("WINDOW 12")
-    assert !app.row(4u64).contains("▸")
+    assert app.row(3u64).contains("WINDOW 12 (local)")
+    assert !app.row(3u64).contains("▸")
 
     // Interleaved sorting shows a continuation label rather than a misleading
     // duplicate full window section.
@@ -504,20 +517,26 @@ test "window headers render compactly with active markers and degrade on narrow 
     sorted_tabs.push(ws_tab("b", "browser:win:42", 0u64, "Bravo", "a.example", false, false, .Some(100u64)))
     sorted_tabs.push(ws_tab("c", "window-12", 1u64, "Charlie", "a.example", false, false, .Some(200u64)))
     sorted_tabs.push(ws_tab("d", "browser:win:42", 1u64, "Delta", "b.example", true, false, .Some(400u64)))
+    let sorted_tabs_copy: Vec<Tab> = sorted_tabs.clone()
     let sorted = ws_state(move sorted_tabs)
     set_sort(mut sorted, .NameAsc)
     let _ = app.draw { mut v => draw(mut v, sorted) }
-    assert app.contains("continued")
+    // Non-manual global sorts omit repeated window header/separator rows and
+    // expose window ownership in the cached Win column instead.
+    assert !app.contains("continued")
+    assert !app.contains("WINDOW 12")
+    assert app.contains("Win")
     assert tui.lint_layout(app.rt.view.decl, app.rt.laid).len() == 0u64
 
-    // Narrow layout hides secondary metadata but keeps labels/active marker.
+    // Manual narrow layout hides secondary metadata but keeps labels/ACTIVE.
+    let manual = ws_state(move sorted_tabs_copy)
     let narrow = tui.TestApp.new<Msg>(44u16, 14u16)
-    let _ = narrow.draw { mut v => draw(mut v, sorted) }
-    assert narrow.contains("WINDOW 12")
+    let _ = narrow.draw { mut v => draw(mut v, manual) }
+    assert narrow.contains("WINDOW 12 (local)")
     assert narrow.contains("ACTIVE")
     assert tui.lint_layout(narrow.rt.view.decl, narrow.rt.laid).len() == 0u64
     let tiny = tui.TestApp.new<Msg>(26u16, 10u16)
-    let _ = tiny.draw { mut v => draw(mut v, sorted) }
+    let _ = tiny.draw { mut v => draw(mut v, manual) }
     assert tiny.contains("WINDOW")
     assert tui.lint_layout(tiny.rt.view.decl, tiny.rt.laid).len() == 0u64
 
@@ -528,7 +547,7 @@ test "window headers render compactly with active markers and degrade on narrow 
     resized.resize(52u16, 10u16)
     let _ = resized.draw { mut v => draw(mut v, sorted) }
     assert resized.contains("Delta")
-    assert resized.contains("WINDOW")
+    assert !resized.contains("WINDOW")
     assert tui.lint_layout(resized.rt.view.decl, resized.rt.laid).len() == 0u64
 }
 
@@ -557,7 +576,7 @@ test "single-tab windows and single-window large lists keep exact counts" {
     }
     let one = ws_state(move many)
     assert one.window_sections.len() == 1u64
-    assert one.window_sections[0u64].label == "WINDOW 900"
+    assert one.window_sections[0u64].label == "WINDOW 900 (local)"
     assert one.window_sections[0u64].total_tabs == 1000u64
     assert one.window_sections[0u64].count_text == "1000 tabs"
     assert one.window_sections[0u64].pinned_text == "100 pinned"
@@ -596,8 +615,8 @@ test "large multi-window lists keep one header per contiguous run" {
     assert state.window_sections.len() == 8u64
     assert state.display_rows.len() == 5008u64
     ws_assert_sections_consistent(state)
-    assert state.window_sections[0u64].label == "WINDOW 1"
-    assert state.window_sections[7u64].label == "WINDOW 8"
+    assert state.window_sections[0u64].label == "WINDOW 1 (local)"
+    assert state.window_sections[7u64].label == "WINDOW 8 (local)"
     assert state.window_sections[0u64].total_tabs == 625u64
     assert state.window_sections[0u64].active
     assert state.window_sections[1u64].active == false
@@ -606,7 +625,7 @@ test "large multi-window lists keep one header per contiguous run" {
     rebuild_visible(mut state)
     assert state.visible.len() == 625u64
     assert state.window_sections.len() == 1u64
-    assert state.window_sections[0u64].label == "WINDOW 3"
+    assert state.window_sections[0u64].label == "WINDOW 3 (local)"
     ws_assert_sections_consistent(state)
     // Name sort interleaves windows into many continued runs but never
     // reorders tabs by window.
@@ -614,10 +633,7 @@ test "large multi-window lists keep one header per contiguous run" {
     rebuild_visible(mut state)
     set_sort(mut state, .NameAsc)
     assert state.visible.len() == 5000u64
-    assert state.window_sections.len() > 8u64
-    assert state.display_rows.len() == state.visible.len() + state.window_sections.len()
-    // Every tab row slot appears exactly once in display rows.
-    let header_count = state.window_sections.len()
-    assert state.display_rows.len() == 5000u64 + header_count
+    assert state.window_sections.len() == 0u64
+    assert state.display_rows.len() == state.visible.len()
     ws_assert_sections_consistent(state)
 }

@@ -241,6 +241,12 @@ priv fn search_action_dispatch(mut state: AppState, ev: terminal.Event) -> tui.A
         } else if key_is(ev, 'u') {
             let _ = dispatch_restore_closed(mut state)
             .Redraw
+        } else if key_is(ev, 'H') {
+            let _ = domain_tree_collapse_all(mut state)
+            .Redraw
+        } else if key_is(ev, 'L') {
+            let _ = domain_tree_expand_all(mut state)
+            .Redraw
         } else if key_is(ev, 'b') {
             let _ = cycle_browser_filter(mut state)
             .Redraw
@@ -297,6 +303,12 @@ priv fn search_action_dispatch(mut state: AppState, ev: terminal.Event) -> tui.A
         } else if key_is(ev, 'w') {
             let ids = native_groups_action_selection_ids(state)
             trigger_wake_ids(mut state, ids)
+            .Redraw
+        } else if key_is(ev, 'H') {
+            let _ = native_groups_collapse_all(mut state)
+            .Redraw
+        } else if key_is(ev, 'L') {
+            let _ = native_groups_expand_all(mut state)
             .Redraw
         } else if key_is(ev, 'b') {
             let _ = cycle_browser_filter(mut state)
@@ -789,6 +801,12 @@ priv fn handle_key_inner(mut state: AppState, ev: terminal.Event) -> tui.Action 
             move_action(domain_tree_collapse_or_parent(mut state))
         } else if key_is(ev, 'l') || key_is(ev, terminal.KEY_RIGHT) {
             move_action(domain_tree_expand_or_child(mut state))
+        } else if key_is(ev, 'H') {
+            let _ = domain_tree_collapse_all(mut state)
+            .Redraw
+        } else if key_is(ev, 'L') {
+            let _ = domain_tree_expand_all(mut state)
+            .Redraw
         } else if key_is(ev, terminal.KEY_ENTER) {
             if tree_activate_selected(mut state) { .Redraw } else { .None }
         } else if key_is(ev, 'v') {
@@ -874,6 +892,12 @@ priv fn handle_key_inner(mut state: AppState, ev: terminal.Event) -> tui.Action 
             move_action(native_groups_collapse_or_parent(mut state))
         } else if key_is(ev, 'l') || key_is(ev, terminal.KEY_RIGHT) {
             move_action(native_groups_expand_or_child(mut state))
+        } else if key_is(ev, 'H') {
+            let _ = native_groups_collapse_all(mut state)
+            .Redraw
+        } else if key_is(ev, 'L') {
+            let _ = native_groups_expand_all(mut state)
+            .Redraw
         } else if key_is(ev, terminal.KEY_ENTER) {
             if native_groups_activate_selected(mut state) { .Redraw } else { .None }
         } else if key_is(ev, 'v') {

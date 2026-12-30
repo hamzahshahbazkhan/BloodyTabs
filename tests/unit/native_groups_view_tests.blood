@@ -83,7 +83,13 @@ priv fn ngv_finalize(mut state: AppState) {
 }
 
 priv fn ngv_press(mut state: AppState, code: u32) -> tui.Action {
-    handle_key(mut state, terminal.Event.Key { code, mods: 0u8, kind: terminal.KEY_PRESS })
+    let action = handle_key(mut state, terminal.Event.Key { code, mods: 0u8, kind: terminal.KEY_PRESS })
+    if code == 'T' && state.view_mode is .NativeGroups {
+        // Legacy regression setup enters with all TUI branches expanded;
+        // default-collapsed policy is verified by M20 Phase 2 tests.
+        let _ = native_groups_expand_all(mut state)
+    }
+    action
 }
 
 priv fn ngv_type(mut state: AppState, text: str) {
@@ -103,6 +109,9 @@ priv fn ngv_find_node(state: AppState, key: str) -> Option<u64> {
 }
 
 priv fn ngv_select_node(mut state: AppState, key: str) -> bool {
+    if ngv_find_node(state, key) is .None {
+        let _ = native_groups_expand_all(mut state)
+    }
     match ngv_find_node(state, key) {
         .Some(idx) => {
             if state.native_groups_view.selected_node == idx {
@@ -180,6 +189,7 @@ test "native groups hierarchy ordering members and ungrouped sections" {
     let state = state
     state.view_mode = .NativeGroups
     rebuild_native_groups_view(mut state)
+    let _ = native_groups_expand_all(mut state)
     assert state.native_groups_view.browsers.len() == 1u64
     assert state.native_groups_view.windows.len() == 2u64
     assert state.native_groups_view.groups.len() == 2u64
@@ -237,6 +247,7 @@ test "native groups unknown metadata orphan ambiguous duplicate IDs and multi-br
     let state = state
     state.view_mode = .NativeGroups
     rebuild_native_groups_view(mut state)
+    let _ = native_groups_expand_all(mut state)
     assert state.native_groups_view.browsers.len() == 2u64
     assert state.native_groups_view.groups.len() == 4u64
     let orphan_gi = ngv_group_index(state, "b1", "w1", "orphan")
@@ -314,6 +325,7 @@ test "native groups membership unavailable metadata unavailable and search seman
     let state = state
     state.view_mode = .NativeGroups
     rebuild_native_groups_view(mut state)
+    let _ = native_groups_expand_all(mut state)
     // Without metadata permission, membership still derives both groups;
     // metadata is explicitly unknown and browser notes membership-only mode.
     assert state.native_groups_view.groups.len() == 2u64
@@ -346,6 +358,7 @@ test "native groups membership unavailable metadata unavailable and search seman
     full.view_mode = .NativeGroups
     rebuild_native_groups_view(mut full)
     // Starting selected node is browser; select group g1 then filter to hidden and restore.
+    let _ = native_groups_expand_all(mut full)
     let g1_node = ngv_find_node(full, full.native_groups_view.groups[0u64].key)
     assert g1_node is .Some(_)
     if g1_node is .Some(idx) {
@@ -435,7 +448,7 @@ test "native groups TUI expansion is separate from native collapsed state and se
     let before_rebuilds = state.native_groups_view.rebuilds
     // Collapse TUI group: children hidden, native collapsed unchanged, no op.
     assert ngv_press(mut state, 'h') == .Redraw
-    assert state.native_groups_view.collapsed.contains(state.native_groups_view.groups[0u64].key)
+    assert !state.native_groups_view.expanded.contains(state.native_groups_view.groups[0u64].key)
     assert state.native_groups_view.nodes.len() == before_nodes - 2u64
     assert state.native_groups_view.groups[0u64].native_collapsed == .Some(false)
     assert state.pending.len() == 0u64 && state.outbound.len() == 0u64
@@ -449,7 +462,7 @@ test "native groups TUI expansion is separate from native collapsed state and se
     assert state.native_groups_view.nodes[state.native_groups_view.selected_node].kind is .Group
     // Enter toggles TUI expansion only as well.
     assert ngv_press(mut state, terminal.KEY_ENTER) == .Redraw
-    assert state.native_groups_view.collapsed.contains(state.native_groups_view.groups[0u64].key)
+    assert !state.native_groups_view.expanded.contains(state.native_groups_view.groups[0u64].key)
     assert state.pending.len() == 0u64
     // z sends native update_tab_group collapsed command, remains non-optimistic.
     assert ngv_press(mut state, 'z') == .Redraw
@@ -558,6 +571,7 @@ test "native groups empty states rendering narrow layout and sanitization" {
     let ungrouped = ungrouped
     ungrouped.view_mode = .NativeGroups
     rebuild_native_groups_view(mut ungrouped)
+    let _ = native_groups_expand_all(mut ungrouped)
     let app4 = tui.TestApp.new<Msg>(90u16, 24u16)
     let _ = app4.draw { mut v => draw(mut v, ungrouped) }
     assert app4.contains("No native groups")
@@ -1363,23 +1377,21 @@ test "native groups node actions fall back to selected node tabs" {
 
 test "native groups cache prunes TUI collapsed keys for removed groups" {
     let state = ngv_overlay_state()
-    let first_group_key = state.native_groups_view.groups[0u64].key.clone()
-    assert ngv_select_node(mut state, first_group_key)
-    assert ngv_press(mut state, 'h') == .Redraw
+    let _ = native_groups_expand_all(mut state)
     let gkey = state.native_groups_view.groups[0u64].key.clone()
-    assert state.native_groups_view.collapsed.contains(gkey)
+    assert state.native_groups_view.expanded.contains(gkey)
     let removed = Envelope { version: PROTOCOL_VERSION, payload: .TabGroupRemoved { group_id: "g1" } }
     assert apply_envelope_from(mut state, "b1", move removed)
     // Membership still references the orphan group, so the derived group node
-    // remains until the authoritative tab update ungroups it.
-    assert state.native_groups_view.collapsed.contains(gkey)
+    // and its manual expansion key remain until the authoritative tab update.
+    assert state.native_groups_view.expanded.contains(gkey)
     let member = state.tabs[find_tab_index(state, "member") ?? 0u64].clone()
     member.group_id = .None
     assert apply_envelope_from(mut state, "b1", Envelope {
         version: PROTOCOL_VERSION
         payload: .TabUpdated { tab: member }
     })
-    assert !state.native_groups_view.collapsed.contains(gkey)
+    assert !state.native_groups_view.expanded.contains(gkey)
 }
 
 priv fn ngv_resize(mut state: AppState, rows: u32) -> tui.Action {

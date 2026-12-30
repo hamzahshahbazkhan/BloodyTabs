@@ -115,6 +115,7 @@ priv fn rls_native_state() -> AppState {
     refresh_rows(mut state)
     rebuild_visible(mut state)
     assert set_view_mode(mut state, .NativeGroups)
+    let _ = native_groups_expand_all(mut state)
     state
 }
 
@@ -137,34 +138,40 @@ test "responsive layout tiers footer cursor and selection markers are determinis
     assert width_tier(39u16) is .Tiny
     assert width_tier(20u16) is .Tiny
 
-    let full = list_layout(24u64, false)
-    assert full.show_header && full.show_search && full.show_summary && full.show_table_header && full.show_footer
+    let full = list_layout(24u64, false, false)
+    assert full.show_header && !full.show_search && full.show_summary && full.show_table_header && full.show_footer
     assert !full.show_status
-    assert full.body_rows == 19u64
-    let full_status = list_layout(24u64, true)
+    assert full.body_rows == 20u64
+    let full_status = list_layout(24u64, true, false)
     assert full_status.show_status
-    assert full_status.body_rows == 18u64
-    let compact = list_layout(8u64, false)
-    assert compact.show_header && compact.show_search && compact.show_table_header && compact.show_footer
+    assert full_status.body_rows == 19u64
+    let full_search = list_layout(24u64, false, true)
+    assert full_search.show_search && !full_search.show_footer
+    assert full_search.body_rows == 20u64
+    let compact = list_layout(8u64, false, false)
+    assert compact.show_header && !compact.show_search && compact.show_table_header && compact.show_footer
     assert !compact.show_summary && !compact.show_status
-    assert compact.body_rows == 4u64
-    let compact_status = list_layout(6u64, true)
+    assert compact.body_rows == 5u64
+    let compact_status = list_layout(6u64, true, false)
     assert compact_status.show_status && compact_status.show_footer
-    assert compact_status.body_rows == 1u64
-    let minimal = list_layout(5u64, false)
-    assert minimal.show_header && minimal.show_search && minimal.show_table_header
+    assert compact_status.body_rows == 2u64
+    let minimal = list_layout(5u64, false, false)
+    assert minimal.show_header && !minimal.show_search && minimal.show_table_header
     assert !minimal.show_summary && !minimal.show_footer && !minimal.show_status
-    assert minimal.body_rows == 2u64
-    let minimal_status = list_layout(5u64, true)
+    assert minimal.body_rows == 3u64
+    let minimal_status = list_layout(5u64, true, false)
     assert minimal_status.show_status
-    assert minimal_status.body_rows == 1u64
-    let short = list_layout(3u64, false)
+    assert minimal_status.body_rows == 2u64
+    let minimal_search = list_layout(5u64, false, true)
+    assert minimal_search.show_search && !minimal_search.show_footer
+    assert minimal_search.body_rows == 2u64
+    let short = list_layout(3u64, false, false)
     assert short.show_header && !short.show_search && !short.show_table_header && !short.show_footer
     assert short.body_rows == 2u64
-    let short_status = list_layout(3u64, true)
+    let short_status = list_layout(3u64, true, false)
     assert short_status.show_status
     assert short_status.body_rows == 1u64
-    let too_small = list_layout(2u64, true)
+    let too_small = list_layout(2u64, true, false)
     assert !too_small.show_header && too_small.show_status
     assert too_small.body_rows == 1u64
 
@@ -272,9 +279,7 @@ test "footer adapts by whole-hint priority across widths and modal states" {
     let search_app = tui.TestApp.new<Msg>(44u16, 12u16)
     let _ = search_app.draw { mut v => draw(mut v, search_state) }
     let search_footer = search_app.row(11u64)
-    assert search_footer.contains("Enter open")
-    assert search_footer.contains("Esc clear")
-    assert search_footer.contains("type filter")
+    assert search_footer.contains("is:domain:window:group:")
     assert !search_footer.contains("j/k move")
     assert !search_footer.contains("…")
 
@@ -417,18 +422,18 @@ test "responsive summary header columns and status retain essential state" {
 
     let standard = tui.TestApp.new<Msg>(60u16, 20u16)
     let _ = standard.draw { mut v => draw(mut v, state) }
-    let std_summary = standard.row(2u64)
+    let std_summary = standard.row(1u64)
     assert std_summary.contains("TABS 12 tabs")
     assert std_summary.contains("LINK connected")
     assert std_summary.contains("SORT manual")
     assert !std_summary.contains("…")
-    assert standard.contains("CPU")
+    assert !standard.contains("CPU")
     assert standard.contains("Status")
     assert !standard.contains("Memory")
 
     let compact = tui.TestApp.new<Msg>(44u16, 12u16)
     let _ = compact.draw { mut v => draw(mut v, state) }
-    let compact_summary = compact.row(2u64)
+    let compact_summary = compact.row(1u64)
     assert compact_summary.contains("12 tabs")
     assert compact_summary.contains("LINK online")
     assert compact_summary.contains("SORT manual")
@@ -437,7 +442,7 @@ test "responsive summary header columns and status retain essential state" {
     let tiny = tui.TestApp.new<Msg>(20u16, 24u16)
     let _ = tiny.draw { mut v => draw(mut v, state) }
     assert tiny.row(0u64).contains("LINK on")
-    assert tiny.row(2u64).contains("12 tabs")
+    assert tiny.row(1u64).contains("12 tabs")
     assert tiny.contains("Title")
     assert !tiny.contains("Idx")
     assert !tiny.contains("Status")
@@ -673,8 +678,12 @@ test "tree and native group markers surface collapsed and visual selections" {
     assert tree.view_mode is .DomainTree
     assert rls_press(mut tree, ' ') == .Redraw
     assert tree.marked.len() == 1u64
+    // Branches start collapsed; expand then collapse to verify the hidden
+    // descendant marker count stays on the group row.
+    assert rls_press(mut tree, 'l') == .Redraw
+    assert tree.domain_tree.expanded.len() == 1u64
     assert rls_press(mut tree, 'h') == .Redraw
-    assert tree.domain_tree.collapsed.len() == 1u64
+    assert tree.domain_tree.expanded.len() == 0u64
     assert tree.domain_tree.groups[0u64].marked_tabs == 1u64
     let tree80 = tui.TestApp.new<Msg>(80u16, 24u16)
     let _ = tree80.draw { mut v => draw(mut v, tree) }

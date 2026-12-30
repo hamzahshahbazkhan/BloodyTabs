@@ -994,7 +994,7 @@ pub fn build_move_targets_for(state: AppState, browser_id: str, source_window: s
     if operation_supported_for_browser(state, browser_id, .NewWindow) {
         targets.push(MoveTarget {
             window_id: ""
-            label: "＋ New Window"
+            label: "+ New Window"
             count_text: ""
             pinned_text: ""
             tab_count: 0u64

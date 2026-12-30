@@ -259,6 +259,8 @@ def main():
         wait_for("127.0.0.1")
         wait_for("4 tabs")
         wait_for("about:")
+        # Phase 2 Tree starts collapsed; expand the selected 127.0.0.1 group.
+        send(b"l")
         wait_for("Domain Page One")
         assert "injected" not in screen.text().lower()
 

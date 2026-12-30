@@ -44,8 +44,8 @@ test "initial screen renders branded header, full table, count, and key bar" {
     assert app.contains("Idx")
     assert app.contains("Title")
     assert app.contains("Domain")
-    assert app.contains("Memory")
-    assert app.contains("CPU")
+    assert !app.contains("Memory")
+    assert !app.contains("CPU")
     assert app.contains("Status")
     assert app.contains("Blood Language Guide")
     assert app.contains("docs.blood-lang.org")
@@ -84,7 +84,8 @@ test "search filters live, shows a clean empty state, and Escape clears then exi
     assert state.searching
     let _ = app.draw { mut v => draw(mut v, state) }
     assert app.contains("SEARCH")
-    assert app.contains("Type to filter by title, domain, or status")
+    assert app.contains("Type to filter")
+    assert app.contains("is: domain: window: group:")
     assert tui.lint_layout(app.rt.view.decl, app.rt.laid).len() == 0u64
 
     type_ascii(mut state, "github")
@@ -308,8 +309,8 @@ test "resize keeps layout valid, adapts columns, and keeps selection visible" {
     let _ = app.draw { mut v => draw(mut v, state) }
     assert tui.lint_layout(app.rt.view.decl, app.rt.laid).len() == 0u64
     assert app.contains("Domain")
-    assert app.contains("Memory")
-    assert app.contains("CPU")
+    assert !app.contains("Memory")
+    assert !app.contains("CPU")
     assert app.contains("Blood Language Guide")
     assert app.contains("Rust std::collections")
 
@@ -329,7 +330,7 @@ test "clicking a visible row selects it" {
     let state = app_mock_state()
     let app = tui.TestApp.new<Msg>(100u16, 30u16)
     let _ = app.draw { mut v => draw(mut v, state) }
-    let clicked = app.click(12u16, 6u16)
+    let clicked = app.click(12u16, 5u16)
     assert clicked is .Some(_)
     if clicked is .Some(ix) {
         if app.rt.msg_at(ix) is .Some(msg) {

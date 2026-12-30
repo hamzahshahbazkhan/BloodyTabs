@@ -20,17 +20,25 @@ struct Columns {
     window_w: u16,
 }
 
-priv fn columns_for(width: u16) -> Columns {
+priv fn columns_for(state: AppState, width: u16) -> Columns {
+    let multi_window = state.window_order.len() > 1u64
+    let show_window = if state.sort is .Manual {
+        width >= 108u16 && multi_window
+    } else {
+        // Non-manual global sorts omit repeated window header rows; keep an
+        // explicit cached window column so ownership remains visible.
+        width >= 60u16 && multi_window
+    }
     Columns {
         show_index: width >= 28u16
         show_status: width >= 36u16
         show_pin: width >= 48u16
         show_domain: width >= 74u16
-        show_window: width >= 108u16
-        show_memory: width >= 62u16
-        show_cpu: width >= 54u16
+        show_window
+        show_memory: width >= 62u16 && state.visible_has_memory_metrics
+        show_cpu: width >= 54u16 && state.visible_has_cpu_metrics
         domain_w: 22u16
-        window_w: 6u16
+        window_w: if state.browsers.len() > 1u64 { 10u16 } else { 6u16 }
     }
 }
 
@@ -311,23 +319,25 @@ priv fn draw_header(mut v: tui.View<Msg>, state: AppState, show_state: bool) {
 priv fn draw_search(mut v: tui.View<Msg>, state: AppState) {
     let th = v.theme()
     let width = v.width()
-    if state.searching {
-        if state.search_action_mode {
-            v.row_keyed("search_actions", width: .Fill, height: .fixed(1), background: th.selected, padding: .x(1), gap: 1) { mut v =>
-                v.text("ACTIONS", foreground: th.accent.foreground, bold: true)
-                v.rich(width: .Fill) { mut v =>
-                    v.span(safe_text(state.query), tui.Style { foreground: th.text.foreground, bold: true })
-                }
-                if width >= 84u16 {
-                    v.text("Space mark · v visual · x p s m w act · Tab/Esc edit", foreground: th.quiet.foreground, dim: true)
-                } else if width >= 52u16 {
-                    v.text("Space mark · action keys · Tab/Esc edit", foreground: th.quiet.foreground, dim: true)
-                } else if width >= 28u16 {
-                    v.text("Tab/Esc edit", foreground: th.quiet.foreground, dim: true)
-                }
+    if state.searching && state.search_action_mode {
+        v.row_keyed("search_actions", width: .Fill, height: .fixed(1), background: th.selected, padding: .x(1), gap: 1) { mut v =>
+            v.text("ACTIONS", foreground: th.accent.foreground, bold: true)
+            v.rich(width: .Fill) { mut v =>
+                v.span(safe_text(state.query), tui.Style { foreground: th.text.foreground, bold: true })
             }
-            return
+            if width >= 100u16 {
+                v.text("Enter open · Space mark · v visual · x p s m w act · Tab edit · Esc edit", foreground: th.quiet.foreground, dim: true)
+            } else if width >= 76u16 {
+                v.text("Enter open · Space mark · x p s m act · Tab edit · Esc edit", foreground: th.quiet.foreground, dim: true)
+            } else if width >= 52u16 {
+                v.text("Enter open · Tab edit · Esc edit", foreground: th.quiet.foreground, dim: true)
+            } else if width >= 28u16 {
+                v.text("Tab edit", foreground: th.quiet.foreground, dim: true)
+            }
         }
+        return
+    }
+    if state.searching {
         v.row_keyed("search_active", width: .Fill, height: .fixed(1), background: th.selected, padding: .x(1), gap: 1) { mut v =>
             v.text("SEARCH", foreground: th.accent.foreground, bold: true)
             v.rich(width: .Fill) { mut v =>
@@ -348,7 +358,11 @@ priv fn draw_search(mut v: tui.View<Msg>, state: AppState) {
                     }
                 }
             }
-            if width >= 64u16 {
+            if width >= 96u16 {
+                v.text("Enter open · Tab actions · Esc clear", foreground: th.quiet.foreground, dim: true)
+            } else if width >= 72u16 {
+                v.text("Enter open · Tab · Esc", foreground: th.quiet.foreground, dim: true)
+            } else if width >= 64u16 {
                 v.text("Esc clear", foreground: th.quiet.foreground, dim: true)
             }
         }
@@ -365,68 +379,30 @@ priv fn draw_search(mut v: tui.View<Msg>, state: AppState) {
             }
             if width >= 72u16 {
                 if hidden_cursor {
-                    v.text("Esc restores cursor · / edit", foreground: th.quiet.foreground, dim: true)
+                    if state.browsers.len() > 1u64 {
+                        v.text("Esc restores cursor · / edit · b filter", foreground: th.quiet.foreground, dim: true)
+                    } else {
+                        v.text("Esc restores cursor · / edit", foreground: th.quiet.foreground, dim: true)
+                    }
+                } else if state.browsers.len() > 1u64 {
+                    v.text("Esc clear · / edit · b filter", foreground: th.quiet.foreground, dim: true)
                 } else {
                     v.text("Esc clear · / edit", foreground: th.quiet.foreground, dim: true)
                 }
             } else if width >= 44u16 {
                 if hidden_cursor {
-                    v.text("Esc restore", foreground: th.quiet.foreground, dim: true)
+                    if state.browsers.len() > 1u64 {
+                        v.text("Esc restore · b filter", foreground: th.quiet.foreground, dim: true)
+                    } else {
+                        v.text("Esc restore", foreground: th.quiet.foreground, dim: true)
+                    }
+                } else if state.browsers.len() > 1u64 {
+                    v.text("Esc clear · b filter", foreground: th.quiet.foreground, dim: true)
                 } else {
                     v.text("Esc clear", foreground: th.quiet.foreground, dim: true)
                 }
             }
         }
-        return
-    }
-    if state.browsers.len() > 1u64 {
-        let inner = if width > 4u16 { (width - 4u16).to_u64() } else { 0u64 }
-        let base = 3u64
-        let list_text = ""
-        if state.browser_list_full.len() > 0u64 && base + text_cells(state.browser_list_full) <= inner {
-            list_text = state.browser_list_full.clone()
-        } else if state.browser_list_compact.len() > 0u64 && base + text_cells(state.browser_list_compact) <= inner {
-            list_text = state.browser_list_compact.clone()
-        } else if state.browser_list_badges.len() > 0u64 && base + text_cells(state.browser_list_badges) <= inner {
-            list_text = state.browser_list_badges.clone()
-        }
-        let hint = ""
-        if list_text.len() > 0u64 {
-            let budget = if inner > base + text_cells(list_text) + 1u64 {
-                inner - base - text_cells(list_text) - 1u64
-            } else {
-                0u64
-            }
-            if budget > 0u64 {
-                let wanted = search_idle_hint_text_multi(width)
-                if wanted.len() > 0u64 && text_cells(wanted) <= budget {
-                    hint = wanted
-                } else if width >= 36u16 && text_cells("Search tabs") <= budget {
-                    hint = "Search tabs"
-                } else if width >= 24u16 && text_cells("Search") <= budget {
-                    hint = "Search"
-                }
-            }
-        } else {
-            hint = search_idle_hint_text_multi(width)
-        }
-        v.row_keyed("search_idle", width: .Fill, height: .fixed(1), background: th.sunken, padding: .x(1), gap: 1) { mut v =>
-            v.text("/", foreground: th.accent.foreground, bold: true)
-            if hint.len() > 0u64 {
-                v.text(hint, foreground: th.faint.foreground, dim: true)
-            }
-            v.spacer(.Fill, .fixed(1))
-            if list_text.len() > 0u64 {
-                let list_w = text_cells(list_text).to_u16()
-                v.text_untrusted(list_text, width: .fixed(list_w), height: .fixed(1), cut: .Right, foreground: th.accent.foreground)
-            }
-        }
-        return
-    }
-    v.row_keyed("search_idle", width: .Fill, height: .fixed(1), background: th.sunken, padding: .x(1), gap: 1) { mut v =>
-        v.text("/", foreground: th.accent.foreground, bold: true)
-        v.text(search_idle_hint_text(width), foreground: th.faint.foreground, dim: true)
-        v.spacer(.Fill, .fixed(1))
     }
 }
 
@@ -897,11 +873,40 @@ priv fn draw_footer_fallback(mut v: tui.View<Msg>, text: str, th: tui.Theme) {
     v.text(text, width: .Fill, height: .fixed(1), cut: .Right, foreground: th.quiet.foreground)
 }
 
+priv fn footer_roster_text(state: AppState, width: u16) -> str {
+    if state.browsers.len() <= 1u64 || width < 14u16 {
+        return ""
+    }
+    // Leave two cells beside the roster so footer packing never collides with
+    // hints. Prefer the fuller variants only while they fit the restrained
+    // footer budget; otherwise fall back to compact badges.
+    let max_w = if width > 7u16 { (width - 7u16).to_u64() } else { 0u64 }
+    let soft_w = if width >= 120u16 {
+        (width.to_u64() * 3u64) / 5u64
+    } else {
+        (width.to_u64() * 2u64) / 5u64
+    }
+    if state.browser_list_full.len() > 0u64 && text_cells(state.browser_list_full) <= soft_w {
+        return state.browser_list_full.clone()
+    }
+    if state.browser_list_compact.len() > 0u64 && text_cells(state.browser_list_compact) <= soft_w {
+        return state.browser_list_compact.clone()
+    }
+    if state.browser_list_badges.len() > 0u64 && text_cells(state.browser_list_badges) <= max_w {
+        return state.browser_list_badges.clone()
+    }
+    ""
+}
+
 priv fn draw_footer(mut v: tui.View<Msg>, state: AppState) {
     let th = v.theme()
     let width = v.width()
     v.row_keyed("shortcuts", width: .Fill, height: .fixed(1), background: th.sunken, padding: .x(1), gap: 1, clip: true) { mut v =>
+        let roster = footer_roster_text(state, width)
         let cursor = footer_cursor(width)
+        if roster.len() > 0u64 && cursor.avail > text_cells(roster) + 2u64 {
+            cursor.avail = cursor.avail - text_cells(roster) - 2u64
+        }
         let fallback = if state.searching && state.search_action_mode {
             let _ = draw_footer_hints_fit(mut v, search_action_footer_hints(), mut cursor, th)
             "Tab edit"
@@ -1006,8 +1011,13 @@ priv fn draw_footer(mut v: tui.View<Msg>, state: AppState) {
             let _ = draw_footer_hints_fit(mut v, flat_footer_hints(), mut cursor, th)
             "? help"
         }
-        if cursor.count == 0u64 {
+        if cursor.count == 0u64 && roster.len() == 0u64 {
             draw_footer_fallback(mut v, fallback, th)
+        }
+        if roster.len() > 0u64 {
+            v.spacer(.Fill, .fixed(1))
+            let roster_w = text_cells(roster).to_u16()
+            v.text_untrusted(safe_text(roster), width: .fixed(roster_w), height: .fixed(1), cut: .Right, foreground: th.accent.foreground)
         }
     }
 }
@@ -1171,7 +1181,9 @@ priv fn draw_move_overlay(mut v: tui.View<Msg>, state: AppState) {
     let content_rows = layout.content_rows
     let list_rows = layout.list_rows
     let row_w = if panel_w > 6u16 { (panel_w - 6u16).to_u64() } else { panel_w.to_u64() }
-    let label_w: u16 = if row_w >= 43u64 {
+    let label_w: u16 = if row_w >= 45u64 {
+        18u16
+    } else if row_w >= 34u64 {
         16u16
     } else if row_w >= 32u64 {
         14u16
@@ -1322,14 +1334,12 @@ pub fn draw(mut v: tui.View<Msg>, state: AppState) {
         }
         return
     }
-    let layout = list_layout(total_rows.to_u64(), has_status)
-    let cols = columns_for(width)
+    let search_active = search_chrome_active(state)
+    let layout = list_layout(total_rows.to_u64(), has_status, search_active)
+    let cols = columns_for(state, width)
     v.col_keyed("root", width: .Fill, height: .Fill, background: th.base, padding: .x(1), gap: 0) { mut v =>
         if layout.show_header {
             draw_header(mut v, state, !layout.show_summary)
-        }
-        if layout.show_search {
-            draw_search(mut v, state)
         }
         if layout.show_summary {
             draw_summary(mut v, state)
@@ -1355,7 +1365,9 @@ pub fn draw(mut v: tui.View<Msg>, state: AppState) {
         if layout.show_status {
             draw_status(mut v, state)
         }
-        if layout.show_footer {
+        if layout.show_search {
+            draw_search(mut v, state)
+        } else if layout.show_footer {
             draw_footer(mut v, state)
         }
     }

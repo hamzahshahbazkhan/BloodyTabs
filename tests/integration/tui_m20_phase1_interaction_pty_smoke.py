@@ -79,7 +79,7 @@ def mock_scenario():
         assert "githubx" not in s.text()
         for _ in range(6):
             s.send(b"\x7f")
-        s.wait_for("Type to filter by title, domain, or status")
+        s.wait_for("Type to filter")
         assert "SEARCH" in s.text() and "12 tabs" in s.text()
         s.send(b"\x7f")
         s.wait_absent("SEARCH")
@@ -288,6 +288,7 @@ def bridge_scenario():
         # independent Space mark.
         send(b"t")
         wait_for("DOMAIN TREE")
+        send(b"L")
         wait_for("[chr1] shared.test")
         wait_for("[ffx2] shared.test")
         wait_until(lambda t: "▸" in screen.text() and "[chr1] shared.test" in selected_line_helper(screen), "chr1 group selected")

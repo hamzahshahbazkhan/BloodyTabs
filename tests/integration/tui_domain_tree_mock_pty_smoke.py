@@ -82,6 +82,9 @@ def main():
         wait_for("DOMAIN TREE")
         wait_for("12 domains")
         wait_for("blood-lang.org")
+        # Legacy interaction flow uses a fully expanded baseline; default
+        # collapsed policy is covered by the M20 Phase 2 PTY fixture.
+        send(b"L")
         wait_for("Blood Language Guide")
         # First group is selected; h collapses and l expands.
         send(b"h")

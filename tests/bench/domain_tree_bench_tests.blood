@@ -67,8 +67,16 @@ test "domain tree construction updates filtering navigation and rendering" {
             let _ = set_view_mode(mut state, .DomainTree)
             let build_cold_us = (tree_bench_now() - t0) / 1000u64
             assert state.domain_tree.groups.len() == domain_slots
-            assert state.domain_tree.nodes.len() == n + domain_slots
+            // Phase 2 default-collapsed first paint emits domain group rows only.
+            assert state.domain_tree.nodes.len() == domain_slots
             assert state.domain_tree.rebuilds == 1u64
+            // Explicit expansion gives the legacy fully-expanded comparison
+            // baseline for rebuild/render/filter/navigation measurements.
+            let x0 = tree_bench_now()
+            let _ = domain_tree_expand_all(mut state)
+            let expand_us = (tree_bench_now() - x0) / 1000u64
+            assert state.domain_tree.nodes.len() == n + domain_slots
+            assert state.domain_tree.rebuilds == 2u64
 
             let rebuild_iters = 5u64
             let r0 = tree_bench_now()
@@ -150,6 +158,7 @@ test "domain tree construction updates filtering navigation and rendering" {
             let line = "BENCH tree_tabs=${n}"
             tree_bench_push(mut line, "domains", domain_slots)
             tree_bench_push(mut line, "build_cold_us", build_cold_us)
+            tree_bench_push(mut line, "expand_us", expand_us)
             tree_bench_push(mut line, "rebuild_us", rebuild_us)
             tree_bench_push(mut line, "pin_event_us", pin_event_us)
             tree_bench_push(mut line, "filter_us", filter_us)

@@ -113,6 +113,7 @@ class PtySession:
 
 
 def select_group_named(s, name):
+    s.send(b"L")
     s.send(b"/")
     s.type_text("group:" + name.lower())
     s.wait_for(name)
@@ -124,6 +125,7 @@ def select_group_named(s, name):
 
 
 def select_single_tab(s, needle):
+    s.send(b"L")
     s.send(b"/")
     s.type_text(needle)
     s.wait_for(needle)
@@ -148,6 +150,8 @@ def main():
         s.send(b"T")
         s.wait_for("NATIVE GROUPS")
         s.wait_for("No native groups")
+        # Existing regression flow uses the fully expanded baseline.
+        s.send(b"L")
         s.wait_for("WINDOW 1")
         assert "GROUPS" in s.screen.text()
         s.send(b"T")
@@ -187,6 +191,7 @@ def main():
         s.wait_for("2 selected")
         s.send(b"T")
         s.wait_for("NATIVE GROUPS")
+        s.send(b"L")
 
         # Group creation dialog: title + color, then authoritative confirmation.
         s.send(b"c")

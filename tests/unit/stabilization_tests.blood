@@ -111,17 +111,17 @@ test "visual mode selects current tab, extends downward and upward, and retains 
     assert state.marked.len() == 0u64
     let _ = app.draw { mut v => draw(mut v, state) }
     assert app.contains("VISUAL")
-    assert app.row(5u64).contains("◉")
-    assert !app.row(6u64).contains("◉")
+    assert app.row(4u64).contains("◉")
+    assert !app.row(5u64).contains("◉")
     assert tui.lint_layout(app.rt.view.decl, app.rt.laid).len() == 0u64
 
     assert stab_press(mut state, 'j') == .Redraw
     assert state.visual_anchor_id == "tab-1"
     assert state.visual_selected == ["tab-1", "tab-2"]
     let _ = app.draw { mut v => draw(mut v, state) }
+    assert app.row(4u64).contains("◉")
     assert app.row(5u64).contains("◉")
-    assert app.row(6u64).contains("◉")
-    assert !app.row(7u64).contains("◉")
+    assert !app.row(6u64).contains("◉")
 
     assert stab_press(mut state, 'j') == .Redraw
     assert state.visual_selected == ["tab-1", "tab-2", "tab-3"]
@@ -139,7 +139,7 @@ test "visual mode selects current tab, extends downward and upward, and retains 
     assert state.status_message.contains("Visual selection kept")
     let _ = app.draw { mut v => draw(mut v, state) }
     assert !app.contains("VISUAL")
-    assert app.row(5u64).contains("●")
+    assert app.row(4u64).contains("●")
 }
 
 test "v twice selects one tab and Esc cancels visual while preserving Space marks" {
@@ -513,8 +513,8 @@ test "visual indicator and visual markers render cleanly at narrow and wide size
     let wide = tui.TestApp.new<Msg>(100u16, 30u16)
     let _ = wide.draw { mut v => draw(mut v, state) }
     assert wide.contains("VISUAL")
+    assert wide.row(4u64).contains("◉")
     assert wide.row(5u64).contains("◉")
-    assert wide.row(6u64).contains("◉")
     assert tui.lint_layout(wide.rt.view.decl, wide.rt.laid).len() == 0u64
 
     let narrow = tui.TestApp.new<Msg>(44u16, 10u16)

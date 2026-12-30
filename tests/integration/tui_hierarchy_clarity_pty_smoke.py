@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Deterministic multi-browser hierarchy PTY regression test for M19 Phase 6.
+"""Deterministic multi-browser hierarchy PTY regression test for M20 Phase 2.
 
 Uses the built --multi TUI with fake bridge clients (two browsers, colliding
 raw window/group IDs, long browser/window/group/domain labels) to verify:
 
 - distinct cursor vs +/- fold markers (no double-arrow rows),
-- connector/indent hierarchy at Browser > Window > Group > Tab and Tree levels,
+- indentation-only hierarchy at Browser > Window > Group > Tab and Tree levels,
 - right-side descendant mark/visual counts and collapsed-parent preservation,
 - empty groups, single-child groups, duplicate identities and selection return,
 - responsive layouts at 150/100/80/60/44/20 columns and 30/24/20/12/7/5/4/3 rows,
@@ -209,23 +209,27 @@ def main():
         wait_for("Alpha Shared Group Tab One")
         wait_for("Bravo Shared Group Tab")
 
-        # Native Groups at 150x30: clear connectors, parent headers and metadata.
+        # Native Groups at 150x30: indentation-only hierarchy, boundary browser
+        # identity and metadata (legacy flow uses fully expanded baseline).
         send(b"T")
         wait_for("NATIVE GROUPS")
+        send(b"L")
         wait_for("▸ - [chr1] Chromium Alpha With A Very Long Profile Name")
         wait_for("- [ffx2] Firefox Bravo With Another Long Profile Name")
-        wait_for("├ - WINDOW chr1:10")
-        wait_for("└ - WINDOW chr1:very-long-window-identifier-20")
-        wait_for("├ - WINDOW ffx2:10")
-        wait_for("└ - WINDOW ffx2:very-long-window-identifier-20")
-        wait_for("│ ├ - [chr1] Long Work Group Name For Hierarchy")
-        wait_for("│ └ - [ffx2] Long Work Group Name For Hierarchy")
-        wait_for("│ ├ - [chr1] Empty Group")
-        wait_for("  ├ - [chr1] Solo")
-        wait_for("│ │ ├")
-        wait_for("│ │ └")
-        wait_for("  │ └")
+        wait_for("WINDOW chr1:10")
+        wait_for("WINDOW chr1:very-long-window-identifier-20")
+        wait_for("WINDOW ffx2:10")
+        wait_for("WINDOW ffx2:very-long-window-identifier-20")
+        wait_for("Long Work Group Name For Hierarchy")
+        wait_for("Empty Group")
+        wait_for("Solo")
+        wait_for("Alpha Shared Group Tab One")
+        wait_for("Bravo Shared Group Tab")
         wait_for("0 tabs")
+        for glyph in ("├", "└", "│"):
+            assert glyph not in screen.text(), screen.text()
+        assert "[chr1] Long Work Group Name" not in screen.text(), screen.text()
+        assert "[ffx2] Long Work Group Name" not in screen.text(), screen.text()
         assert_no_double_arrows()
         assert "0 groups ·" not in screen.text(), screen.text()
         wait_for("n/b sort/filter")
@@ -242,7 +246,7 @@ def main():
         send(b"\x1b")
         wait_for("NATIVE GROUPS")
         wait_until(
-            lambda _t: "Long Work Group Name" in selected_line() and "[chr1]" in selected_line(),
+            lambda _t: "Long Work Group Name" in selected_line() and "[chr1]" not in selected_line(),
             "Chromium group selected",
         )
         assert_no_double_arrows()
@@ -250,27 +254,27 @@ def main():
         wait_for("SEL 2")
         wait_for("●2")
         wait_until(
-            lambda _t: "▸ │ ├ - [chr1] Long Work Group Name" in selected_line() and "●2" in selected_line(),
+            lambda _t: "▸      - Long Work Group Name" in selected_line() and "●2" in selected_line(),
             "group row with descendant mark count",
         )
         send(b"h")
         wait_for("Alpha Shared Group Tab One", present=False)
         wait_for("SEL 2")
         wait_until(
-            lambda _t: "▸ │ ├ + [chr1] Long Work Group Name" in selected_line() and "●2" in selected_line(),
+            lambda _t: "▸      + Long Work Group Name" in selected_line() and "●2" in selected_line(),
             "collapsed group marker and count",
         )
         assert_no_double_arrows()
         send(b"l")
         wait_for("Alpha Shared Group Tab One")
-        wait_until(lambda _t: "▸ │ ├ - [chr1] Long Work Group Name" in selected_line(), "expanded group selected")
+        wait_until(lambda _t: "▸      - Long Work Group Name" in selected_line(), "expanded group selected")
         send(b"l")
         wait_until(
-            lambda _t: "[chr1] Alpha Shared Group Tab One" in selected_line(),
+            lambda _t: "Alpha Shared Group Tab One" in selected_line(),
             "group child selected",
         )
         send(b"h")
-        wait_until(lambda _t: "▸ │ ├ - [chr1] Long Work Group Name" in selected_line(), "parent returned")
+        wait_until(lambda _t: "▸      - Long Work Group Name" in selected_line(), "parent returned")
         send(b"l")
         send(b"v")
         wait_for("VISUAL")
@@ -284,26 +288,28 @@ def main():
         send(b" ")
         wait_for("Deselected 2 tabs")
         wait_for("SEL 2", present=False)
-        wait_until(lambda _t: "▸ │ ├ - [chr1] Long Work Group Name" in selected_line(), "group still selected")
+        wait_until(lambda _t: "▸      - Long Work Group Name" in selected_line(), "group still selected")
         assert_no_double_arrows()
 
-        # Domain Tree: connectors, marks, collapse/expand, filter/restore, and
-        # responsive checks at every required size.
+        # Domain Tree: indentation-only, marks, default-collapsed expand/collapse,
+        # filter/restore, and responsive checks at every required size.
         send(b"t")
         wait_for("DOMAIN TREE")
         wait_for("[chr1] verylongshareddomain.test")
         wait_for("[ffx2] verylongshareddomain.test")
         wait_for("[chr1] loose.test")
         wait_for("[chr1] solo.test")
-        wait_for("├")
-        wait_for("└")
+        for glyph in ("├", "└", "│"):
+            assert glyph not in screen.text(), screen.text()
         assert_no_double_arrows()
         wait_for("b filter")
-        assert_no_double_arrows()
         send(b" ")
         wait_for("SEL 1")
         wait_for("●1")
-        wait_until(lambda _t: "▸ - [ffx2] bravo.test" in selected_line(), "first tree group selected")
+        wait_until(lambda _t: "▸ + [ffx2] bravo.test" in selected_line(), "first collapsed tree group selected")
+        send(b"l")
+        wait_for("Bravo Window Twenty Loose")
+        wait_until(lambda _t: "▸ - [ffx2] bravo.test" in selected_line(), "first tree group expanded")
         send(b"h")
         wait_for("Bravo Window Twenty Loose", present=False)
         wait_until(lambda _t: "▸ + [ffx2] bravo.test" in selected_line() and "●1" in selected_line(), "collapsed tree group")
@@ -350,11 +356,10 @@ def main():
         wait_for("b filter")
         resize(24, 80)
         wait_for("T groups")
-        wait_for("b filter")
         assert "…" not in footer_line(), footer_line()
         resize(20, 60)
         wait_for("j/k move")
-        wait_for("T groups")
+        wait_for("Esc/t tabs")
         resize(12, 44)
         footer = footer_line()
         assert "j/k move" in footer and "h/l fold" in footer and "? help" not in footer, footer
@@ -392,13 +397,14 @@ def main():
         wait_for("NATIVE GROUPS")
         wait_for("3 groups · 5 tabs")
         wait_for("2 tabs")
-        wait_for("│ │ ├")
+        wait_for("Alpha Shared Group Tab One")
+        assert "├" not in screen.text() and "│" not in screen.text(), screen.text()
         resize(12, 44)
         wait_for("NATIVE GROUPS")
         assert_no_double_arrows()
         resize(24, 100)
         wait_for("NATIVE GROUPS")
-        wait_for("n/b sort/filter")
+        wait_for("j/k move")
 
         # Shared Flat/Resource presentation remains layout-safe after hierarchy.
         send(b"T")

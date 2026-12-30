@@ -280,14 +280,18 @@ def enter_native_groups(s, tabs_count_hint):
     s.wait_for("tabs")
     s.send(b"T")
     s.wait_for("NATIVE GROUPS")
+    s.wait_for(f"{tabs_count_hint} tabs")
+    s.drain(0.25)
+    s.send(b"L")
 
 
 def wait_query_idle(s):
     s.wait_absent("SEARCH ", 6.0)
-    s.wait_for("Search tabs by title")
+    assert "Search tabs" not in s.screen.text(), s.screen.text()
 
 
 def search_select_tab(s, query, title):
+    s.send(b"L")
     s.send(b"/")
     s.type_text(query)
     s.wait_for("SEARCH " + query)
@@ -303,6 +307,7 @@ def search_select_tab(s, query, title):
 
 def select_group(s, title):
     query = "group:" + title.lower()
+    s.send(b"L")
     s.send(b"/")
     s.type_text(query)
     s.wait_for("SEARCH " + query)
@@ -598,6 +603,7 @@ def run_multi_profile(root):
         # Return to all: both same-title groups remain distinct rows.
         tui.send(b"b")
         tui.wait_for("2 groups")
+        tui.send(b"L")
         tui.wait_for("Profile A One")
         tui.wait_for("Profile B One")
 

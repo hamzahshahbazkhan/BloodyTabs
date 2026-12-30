@@ -249,47 +249,25 @@ pub fn hierarchy_fold_glyph(collapsed: bool) -> str {
     if collapsed { "+" } else { "-" }
 }
 
-/// Static hierarchy connector prefix derived from cached node branch bits.
-/// Wide layouts use 2-cell ancestor units; compact layouts use 1-cell units.
-/// `branch` bit0 = current node is last child; bit1/bit2 mark continuing
-/// ancestor guides (depth 2/3). No allocation happens per rendered row.
+/// Indentation-only hierarchy prefix (M20 Phase 2): no continuous connector
+/// lines. Wide layouts use two cells per depth; compact layouts use one cell.
+/// Returned strings are static literals for common depths and avoid per-frame
+/// connector/padding allocations.
 pub fn hierarchy_prefix(branch: u8, depth: u8, compact: bool) -> str {
-    let last = (branch & 1u8) != 0u8
-    let cont1 = (branch & 2u8) != 0u8
-    let cont2 = (branch & 4u8) != 0u8
+    let _ = branch
     if compact {
-        if depth == 1u8 {
-            if last { "└" } else { "├" }
-        } else if depth == 2u8 {
-            if cont1 {
-                if last { "│└" } else { "│├" }
-            } else if last { " └" } else { " ├" }
-        } else if depth >= 3u8 {
-            if cont1 {
-                if cont2 {
-                    if last { "││└" } else { "││├" }
-                } else if last { "│ └" } else { "│ ├" }
-            } else if cont2 {
-                if last { " │└" } else { " │├" }
-            } else if last { "  └" } else { "  ├" }
-        } else {
-            ""
+        match depth {
+            0u8 => ""
+            1u8 => " "
+            2u8 => "  "
+            _ => "   "
         }
-    } else if depth == 1u8 {
-        if last { "└" } else { "├" }
-    } else if depth == 2u8 {
-        if cont1 {
-            if last { "│ └" } else { "│ ├" }
-        } else if last { "  └" } else { "  ├" }
-    } else if depth >= 3u8 {
-        if cont1 {
-            if cont2 {
-                if last { "│ │ └" } else { "│ │ ├" }
-            } else if last { "│   └" } else { "│   ├" }
-        } else if cont2 {
-            if last { "  │ └" } else { "  │ ├" }
-        } else if last { "    └" } else { "    ├" }
     } else {
-        ""
+        match depth {
+            0u8 => ""
+            1u8 => "  "
+            2u8 => "    "
+            _ => "      "
+        }
     }
 }

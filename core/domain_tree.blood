@@ -42,7 +42,7 @@ pub struct DomainTreeCache {
     pub groups: Vec<DomainGroup>
     pub nodes: Vec<DomainTreeNode>
     pub tab_groups: Vec<u64>
-    pub collapsed: Set<str>
+    pub expanded: Set<str>
     pub selected_node: u64
     pub selected_key: str
     pub return_key: str
@@ -57,7 +57,7 @@ pub fn DomainTreeCache.empty() -> DomainTreeCache {
         groups: Vec.with_capacity<DomainGroup>(16u64)
         nodes: Vec.with_capacity<DomainTreeNode>(32u64)
         tab_groups: Vec.with_capacity<u64>(16u64)
-        collapsed: Set.new<str>()
+        expanded: Set.new<str>()
         selected_node: 0u64
         selected_key: ""
         return_key: ""
@@ -221,7 +221,7 @@ pub fn reset_domain_tree_cache(mut state: AppState) {
     state.domain_tree.groups = Vec.with_capacity<DomainGroup>(16u64)
     state.domain_tree.nodes = Vec.with_capacity<DomainTreeNode>(32u64)
     state.domain_tree.tab_groups = Vec.with_capacity<u64>(16u64)
-    state.domain_tree.collapsed = Set.new<str>()
+    state.domain_tree.expanded = Set.new<str>()
     state.domain_tree.selected_node = 0u64
     state.domain_tree.selected_key = ""
     state.domain_tree.return_key = ""
@@ -422,17 +422,17 @@ pub fn rebuild_domain_tree(mut state: AppState) {
         }
     }
     groups.sort_by(compare_domain_groups)
-    let valid_collapsed: Set<str> = Set.new<str>()
+    let valid_expanded: Set<str> = Set.new<str>()
     for group in groups {
-        valid_collapsed.insert(group.id.clone())
+        valid_expanded.insert(group.id.clone())
     }
-    let kept_collapsed: Set<str> = Set.new<str>()
-    for key in state.domain_tree.collapsed.items_view() {
-        if valid_collapsed.contains(key) {
-            kept_collapsed.insert(key.clone())
+    let kept_expanded: Set<str> = Set.new<str>()
+    for key in state.domain_tree.expanded.items_view() {
+        if valid_expanded.contains(key) {
+            kept_expanded.insert(key.clone())
         }
     }
-    state.domain_tree.collapsed = kept_collapsed
+    state.domain_tree.expanded = kept_expanded
     let sorted_lookup: Map<str, u64> = Map.new<str, u64>()
     for i in 0..groups.len() {
         sorted_lookup.insert(groups[i].id.clone(), i)
@@ -478,7 +478,7 @@ pub fn rebuild_domain_tree(mut state: AppState) {
             depth: 0u8
             branch: 0u8
         })
-        if !state.domain_tree.collapsed.contains(groups[gi].id) {
+        if state.domain_tree.expanded.contains(groups[gi].id) || filters_active(state) {
             let child_count = groups[gi].visible_indices.len()
             for tpos in 0..child_count {
                 let tab_index = groups[gi].visible_indices[tpos]
@@ -771,6 +771,10 @@ priv fn tree_dummy_node() -> DomainTreeNode {
     DomainTreeNode { kind: .Group, group_index: 0u64, tab_index: 0u64, depth: 0u8, branch: 0u8 }
 }
 
+pub fn domain_tree_group_effectively_expanded(state: AppState, group_id: str) -> bool {
+    state.domain_tree.expanded.contains(group_id) || filters_active(state)
+}
+
 priv fn collapse_tree_group_at(mut state: AppState, group_node_index: u64) {
     if group_node_index >= state.domain_tree.nodes.len() {
         return
@@ -780,7 +784,12 @@ priv fn collapse_tree_group_at(mut state: AppState, group_node_index: u64) {
         return
     }
     let group_id = state.domain_tree.groups[node.group_index].id.clone()
-    state.domain_tree.collapsed.insert(group_id)
+    let _ = state.domain_tree.expanded.remove(group_id)
+    // Active search/filter auto-reveals matching descendants without mutating
+    // the user's manual expansion set; visual nodes stay while filtering.
+    if filters_active(state) {
+        return
+    }
     let start = group_node_index + 1u64
     let end = start
     while end < state.domain_tree.nodes.len() && state.domain_tree.nodes[end].kind is .Tab {
@@ -817,7 +826,15 @@ priv fn expand_tree_group_at(mut state: AppState, group_node_index: u64) {
     }
     let group_index = node.group_index
     let group_id = state.domain_tree.groups[group_index].id.clone()
-    let _ = state.domain_tree.collapsed.remove(group_id)
+    state.domain_tree.expanded.insert(group_id)
+    // Under an active filter matching descendants are already visible.
+    if filters_active(state) {
+        return
+    }
+    if group_node_index + 1u64 < state.domain_tree.nodes.len()
+        && state.domain_tree.nodes[group_node_index + 1u64].kind is .Tab {
+        return
+    }
     let add_count = state.domain_tree.groups[group_index].visible_indices.len()
     if add_count == 0u64 {
         return
@@ -861,10 +878,10 @@ pub fn domain_tree_toggle_selected_group(mut state: AppState) -> bool {
         .Some(idx) => idx,
         .None => return false
     }
-    if state.domain_tree.collapsed.contains(group_id) {
-        expand_tree_group_at(mut state, group_node_index)
-    } else {
+    if state.domain_tree.expanded.contains(group_id) {
         collapse_tree_group_at(mut state, group_node_index)
+    } else {
+        expand_tree_group_at(mut state, group_node_index)
     }
     true
 }
@@ -877,7 +894,8 @@ pub fn domain_tree_collapse_or_parent(mut state: AppState) -> bool {
     let node_index = std.num.min<u64>(state.domain_tree.selected_node, n - 1u64)
     let node = state.domain_tree.nodes[node_index]
     if node.kind is .Group {
-        if node_index < n && !state.domain_tree.collapsed.contains(state.domain_tree.groups[node.group_index].id) {
+        let group_id = state.domain_tree.groups[node.group_index].id.clone()
+        if state.domain_tree.expanded.contains(group_id) || filters_active(state) {
             collapse_tree_group_at(mut state, node_index)
             return true
         }
@@ -910,7 +928,7 @@ pub fn domain_tree_expand_or_child(mut state: AppState) -> bool {
         return false
     }
     let group_id = state.domain_tree.groups[node.group_index].id.clone()
-    if state.domain_tree.collapsed.contains(group_id) {
+    if !state.domain_tree.expanded.contains(group_id) && !filters_active(state) {
         expand_tree_group_at(mut state, node_index)
         return true
     }
@@ -922,6 +940,38 @@ pub fn domain_tree_expand_or_child(mut state: AppState) -> bool {
         return true
     }
     false
+}
+
+pub fn domain_tree_expand_all(mut state: AppState) -> bool {
+    ensure_domain_tree(mut state)
+    if state.domain_tree.groups.len() == 0u64 {
+        return false
+    }
+    for group in state.domain_tree.groups {
+        state.domain_tree.expanded.insert(group.id.clone())
+    }
+    state.domain_tree.dirty = true
+    rebuild_domain_tree(mut state)
+    true
+}
+
+pub fn domain_tree_collapse_all(mut state: AppState) -> bool {
+    ensure_domain_tree(mut state)
+    if state.domain_tree.nodes.len() == 0u64 {
+        return false
+    }
+    if state.domain_tree.selected_node < state.domain_tree.nodes.len() {
+        let node = state.domain_tree.nodes[state.domain_tree.selected_node]
+        if node.kind is .Tab && node.group_index < state.domain_tree.groups.len() {
+            let key = "g:"
+            key.push(state.domain_tree.groups[node.group_index].id.clone())
+            state.domain_tree.selected_key = key
+        }
+    }
+    state.domain_tree.expanded.clear()
+    state.domain_tree.dirty = true
+    rebuild_domain_tree(mut state)
+    true
 }
 
 pub fn domain_tree_toggle_mark(mut state: AppState) -> bool {

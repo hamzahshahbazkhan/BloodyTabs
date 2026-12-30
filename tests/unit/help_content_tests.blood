@@ -74,6 +74,7 @@ test "key reference help rows cover documented mode keys without wrong-mode comm
     assert hc_has_desc(flat, "Search title, domain, or status")
     assert hc_has_desc(flat, "Toggle this help")
     assert hc_has_desc(flat, "title/URL/domain/browser/window/status")
+    assert hc_has_desc(flat, "Local opaque browser IDs")
 
     let tree = tree_help_rows()
     assert hc_has_key(tree, "T")
@@ -84,6 +85,7 @@ test "key reference help rows cover documented mode keys without wrong-mode comm
     assert hc_has_key(tree, "/")
     assert hc_has_desc(tree, "Return to the flat tab list")
     assert hc_has_desc(tree, "Switch to Native Groups view")
+    assert hc_has_desc(tree, "Branches start collapsed")
 
     let native = native_help_rows()
     assert hc_has_key(native, "c")
@@ -98,6 +100,7 @@ test "key reference help rows cover documented mode keys without wrong-mode comm
     assert hc_has_key(native, "t / T")
     assert hc_has_desc(native, "capability-gated")
     assert hc_has_desc(native, "group:title · untitled · color")
+    assert hc_has_desc(native, "Branches start collapsed")
 
     let resource = resource_help_rows()
     assert hc_has_key(resource, "r / Esc")
@@ -147,9 +150,9 @@ test "mode footer hints and search copy are centralized and consistent" {
 
     assert search_syntax_hint() == "Syntax: is: domain: window: group:"
     assert search_fields_hint() == "title/URL/domain/browser/window/status"
-    assert search_active_hint_text(100u16).contains("Type to filter by title, domain, or status")
+    assert search_active_hint_text(100u16).contains("Type to filter")
     assert search_active_hint_text(100u16).contains("is: domain: window: group:")
-    assert search_active_hint_text(80u16).contains("title/domain")
+    assert search_active_hint_text(80u16).contains("Filter")
     assert search_active_hint_text(80u16).contains("is:domain:window:group:")
     assert search_active_hint_text(60u16).contains("is:domain:window:group:")
     assert search_active_hint_text(44u16).contains("is:domain:window:group:")
@@ -197,7 +200,7 @@ test "help overlay scrolls with internal legend and clamps across resizes" {
     assert !bottom.contains("Quit BloodyTabs")
     assert tui.lint_layout(bottom.rt.view.decl, bottom.rt.laid).len() == 0u64
     assert hc_press(mut state, terminal.KEY_PAGE_DOWN) == .Redraw
-    assert state.help_scroll == 23u64
+    assert state.help_scroll == 24u64
     let last = tui.TestApp.new<Msg>(100u16, 24u16)
     let _ = last.draw { mut v => draw(mut v, state) }
     assert last.contains("Toggle this help")
@@ -206,9 +209,9 @@ test "help overlay scrolls with internal legend and clamps across resizes" {
     assert hc_press(mut state, terminal.KEY_PAGE_DOWN) == .None
     assert hc_press(mut state, 'j') == .None
     assert hc_press(mut state, 'k') == .Redraw
-    assert state.help_scroll == 22u64
-    assert hc_press(mut state, terminal.KEY_END) == .Redraw
     assert state.help_scroll == 23u64
+    assert hc_press(mut state, terminal.KEY_END) == .Redraw
+    assert state.help_scroll == 24u64
     assert hc_press_shift(mut state, 'G') == .None
     assert hc_press(mut state, terminal.KEY_HOME) == .Redraw
     assert state.help_scroll == 0u64
@@ -216,7 +219,7 @@ test "help overlay scrolls with internal legend and clamps across resizes" {
     // Resize while Help is open clamps scroll to the new viewport and preserves
     // a visible compact fallback; scrolling again returns to the top.
     assert hc_press(mut state, terminal.KEY_END) == .Redraw
-    assert state.help_scroll == 23u64
+    assert state.help_scroll == 24u64
     assert hc_resize(mut state, 80u32, 4u32) == .Redraw
     assert state.help_scroll == 0u64
     let tiny = tui.TestApp.new<Msg>(80u16, 4u16)
@@ -314,16 +317,16 @@ test "search hints render consistently across modes and search Enter copy matche
     // Idle and active placeholders expose syntax hints at standard/narrow widths.
     let idle100 = tui.TestApp.new<Msg>(100u16, 24u16)
     let _ = idle100.draw { mut v => draw(mut v, state) }
-    assert idle100.contains("Search tabs by title/URL/domain/browser/window/status")
-    assert idle100.contains("is:domain:window:group:")
+    assert !idle100.contains("Search tabs by title/URL/domain/browser/window/status")
+    assert !idle100.contains("SEARCH")
     let idle60 = tui.TestApp.new<Msg>(60u16, 20u16)
     let _ = idle60.draw { mut v => draw(mut v, state) }
-    assert idle60.contains("Search tabs · is:domain:window:group:")
+    assert !idle60.contains("Search tabs · is:domain:window:group:")
 
     assert hc_press(mut state, '/') == .Redraw
     let active100 = tui.TestApp.new<Msg>(100u16, 24u16)
     let _ = active100.draw { mut v => draw(mut v, state) }
-    assert active100.contains("Type to filter by title, domain, or status")
+    assert active100.contains("Type to filter")
     assert active100.contains("is: domain: window: group:")
     assert active100.contains("Enter open")
     assert !active100.contains("Enter apply")

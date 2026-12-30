@@ -51,8 +51,8 @@ def footer_and_layout_scenario():
         assert "SOURCE mock fixture" in line_with(s, "TABS 12 tabs")
 
         s.resize(rows=24, cols=80)
-        s.wait_for("Search tabs by title/URL/domain/window")
         s.wait_for("LINK connected")
+        assert "Search tabs" not in s.text()
         footer = footer_line(s)
         assert "j/k move" in footer and "/ search" in footer and "? help" in footer
         assert "Space mark" in footer and "n sort" in footer and "w wake" not in footer
@@ -60,8 +60,8 @@ def footer_and_layout_scenario():
         assert "…" not in line_with(s, "TABS 12 tabs")
 
         s.resize(rows=20, cols=60)
-        s.wait_for("Search tabs · is:domain:window:group:")
         s.wait_for("LINK connected")
+        assert "Search tabs" not in s.text()
         footer = footer_line(s)
         assert "j/k move" in footer and "/ search" in footer and "? help" in footer
         assert "Space mark" in footer and "…" not in footer
@@ -151,6 +151,7 @@ def mode_footer_scenario():
         s.wait_for("12 tabs")
         s.send(b"t")
         s.wait_for("DOMAIN TREE")
+        s.send(b"L")
         footer = footer_line(s)
         assert "j/k move" in footer and "h/l fold" in footer
         assert "Esc/t tabs" in footer and "T groups" in footer
@@ -188,6 +189,7 @@ def mode_footer_scenario():
         s.wait_for("LINK connected")
         s.send(b"T")
         s.wait_for("NATIVE GROUPS")
+        s.send(b"L")
         footer = footer_line(s)
         assert "j/k move" in footer and "h/l fold" in footer
         assert "Esc/T tabs" in footer and "Space mark" in footer
@@ -260,7 +262,7 @@ def search_visual_selection_scenario():
         s.wait_for("1 of 12 tabs")
         s.wait_for("SEL 1 (1 hidden)")
         footer = footer_line(s)
-        assert "Enter open" in footer and "Esc clear" in footer and "type filter" in footer
+        assert "SEARCH" in footer and "Esc clear" in footer
         assert "j/k move" not in footer and "…" not in footer
         s.send(b"\x1b")
         s.wait_for("12 tabs")
@@ -294,14 +296,14 @@ def search_visual_selection_scenario():
         s.wait_for("Selection cleared")
         s.wait_until(lambda t: "SEL " not in t, "marks cleared")
 
-        # Narrow search state keeps compact syntax and footer hints readable.
+        # Narrow search state keeps compact syntax readable without old idle row/footer.
         s.resize(rows=20, cols=60)
-        s.wait_for("Search tabs · is:domain:window:group:")
+        assert "Search tabs" not in s.text()
         s.send(b"/")
         s.wait_for("Filter · is:domain:window:group:")
         footer = footer_line(s)
-        assert "Enter open" in footer and "Esc clear" in footer and "type filter" in footer
-        assert "…" not in footer
+        assert "SEARCH" in footer and "…" not in footer
+        assert "j/k move" not in footer
         type_text(s, "is:zzz")
         s.wait_for("Invalid filter")
         s.wait_for("Syntax: is: domain: window: group:")

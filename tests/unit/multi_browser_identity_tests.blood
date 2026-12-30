@@ -138,10 +138,9 @@ test "multi browser identity labels cache window qualification and lifecycle ref
     assert tab_selection_ref(state, 0u64) == "chr-a|shared"
     assert tab_selection_ref(state, 2u64) == "chr-b|shared"
     assert tab_selection_ref(state, 4u64) == "ffx-c|shared"
-    assert state.rows[0u64].display_title == "[chr1] Alpha Shared"
-    assert state.rows[2u64].display_title == "[chr2] Bravo Shared"
-    assert state.rows[4u64].display_title == "[ffx3] Charlie Shared"
-    assert row_display_title(state, state.rows[2u64]) == "[chr2] Bravo Shared"
+    assert row_display_title(state, state.rows[0u64]) == "Alpha Shared"
+    assert row_display_title(state, state.rows[2u64]) == "Bravo Shared"
+    assert row_display_title(state, state.rows[4u64]) == "Charlie Shared"
 
     // Same raw window IDs are browser-qualified in cached window headers.
     assert state.window_sections.len() == 6u64
@@ -180,8 +179,8 @@ test "multi browser identity labels cache window qualification and lifecycle ref
     assert state.browsers[1u64].badge_code == "ffx2"
     assert state.browsers[1u64].badge_tag == "[ffx2]"
     assert state.rows.len() == 4u64
-    assert row_display_title(state, state.rows[0u64]) == "[chr1] Bravo Shared"
-    assert row_display_title(state, state.rows[2u64]).starts_with("[ffx2] ")
+    assert row_display_title(state, state.rows[0u64]) == "Bravo Shared"
+    assert row_display_title(state, state.rows[2u64]) == "Charlie Shared"
     assert state.window_sections[0u64].label == "WINDOW chr1:1"
     assert state.window_sections[2u64].label == "WINDOW ffx2:1"
 
@@ -193,16 +192,16 @@ test "multi browser identity labels cache window qualification and lifecycle ref
     assert state.browsers[2u64].badge_code == "chr3"
     assert state.browsers[2u64].identity_label == "[chr3] Chromium Profile A"
     assert state.window_sections[4u64].label == "WINDOW chr3:1"
-    assert row_display_title(state, state.rows[4u64]) == "[chr3] Alpha Reconnected"
+    assert row_display_title(state, state.rows[4u64]) == "Alpha Reconnected"
     assert state.tabs.len() == 5u64
 }
 
 test "single browser labels stay legacy and filter indicator is absent" {
     let state = mbi_single_state()
     assert state.browsers.len() == 1u64
-    assert state.window_sections[0u64].label == "WINDOW 1"
-    assert state.window_sections[1u64].label == "WINDOW 2"
-    assert state.rows[0u64].display_title == ""
+    assert state.window_sections[0u64].label == "WINDOW 1 (local)"
+    assert state.window_sections[1u64].label == "WINDOW 2 (local)"
+    assert row_display_title(state, state.rows[0u64]) == "Solo One"
     assert row_display_title(state, state.rows[0u64]) == "Solo One"
     assert state.browser_filter_full == ""
     assert state.browser_filter_compact == ""
@@ -213,11 +212,11 @@ test "single browser labels stay legacy and filter indicator is absent" {
     assert state.browser_count_label == ""
     let targets = build_move_targets_for(state, "solo", "window-1")
     assert targets.len() == 2u64
-    assert targets[0u64].label == "WINDOW 2"
-    assert targets[1u64].label == "＋ New Window"
+    assert targets[0u64].label == "WINDOW 2 (local)"
+    assert targets[1u64].label == "+ New Window"
     let _ = select_row(mut state, 0u64)
     assert open_move_overlay(mut state)
-    assert state.move_source_context == "FROM WINDOW 1"
+    assert state.move_source_context == "FROM WINDOW 1 (local)"
     let app = tui.TestApp.new<Msg>(100u16, 24u16)
     let _ = app.draw { mut v => draw(mut v, state) }
     assert app.contains("FROM WINDOW 1")
@@ -351,26 +350,26 @@ test "multi browser roster variants avoid clipping with long names and markers" 
     let s150 = tui.TestApp.new<Msg>(150u16, 30u16)
     let _ = s150.draw { mut v => draw(mut v, state) }
     assert s150.contains(state.browser_list_compact)
-    assert s150.contains("Search tabs")
+    assert !s150.contains("Search tabs")
     assert !s150.row(0u64).contains("…")
     assert !s150.row(1u64).contains("…")
-    assert !s150.row(2u64).contains("…")
     assert tui.lint_layout(s150.rt.view.decl, s150.rt.laid).len() == 0u64
 
     let s100 = tui.TestApp.new<Msg>(100u16, 24u16)
     let _ = s100.draw { mut v => draw(mut v, state) }
     assert s100.contains(state.browser_list_compact)
-    assert s100.contains("Search tabs")
+    assert !s100.contains("Search tabs")
     assert !s100.row(0u64).contains("…")
     assert !s100.row(1u64).contains("…")
-    assert !s100.row(2u64).contains("…")
     assert tui.lint_layout(s100.rt.view.decl, s100.rt.laid).len() == 0u64
 
     for width in [80u16, 60u16, 44u16] {
         let rows = if width == 44u16 { 12u16 } else { 24u16 }
         let app = tui.TestApp.new<Msg>(width, rows)
         let _ = app.draw { mut v => draw(mut v, state) }
-        assert app.contains(state.browser_list_compact)
+        // Footer-side roster falls back to restrained badges when compact
+        // would crowd the hint row.
+        assert app.contains(state.browser_list_badges)
         assert !app.contains(state.browser_list_full)
         assert !app.row(0u64).contains("…")
         assert !app.row(1u64).contains("…")
@@ -381,11 +380,17 @@ test "multi browser roster variants avoid clipping with long names and markers" 
 
     let s20 = tui.TestApp.new<Msg>(20u16, 5u16)
     let _ = s20.draw { mut v => draw(mut v, state) }
-    assert s20.contains(state.browser_list_badges)
+    assert s20.contains("B:chr1+1")
     assert !s20.row(0u64).contains("…")
     assert !s20.row(1u64).contains("…")
-    assert s20.contains("B:chr1+1")
     assert tui.lint_layout(s20.rt.view.decl, s20.rt.laid).len() == 0u64
+    let s20_tall = tui.TestApp.new<Msg>(20u16, 8u16)
+    let _ = s20_tall.draw { mut v => draw(mut v, state) }
+    assert s20_tall.contains(state.browser_list_badges)
+    assert !s20_tall.row(0u64).contains("…")
+    assert !s20_tall.row(1u64).contains("…")
+    assert s20_tall.contains("B:chr1+1")
+    assert tui.lint_layout(s20_tall.rt.view.decl, s20_tall.rt.laid).len() == 0u64
 
     // Three long browsers cannot fit tiny badge roster in 20 columns: omit the
     // roster instead of clipping it; header filter indicator remains visible.
@@ -444,21 +449,25 @@ test "multi browser window qualification in tree native hierarchy and move picke
     assert state.window_sections[1u64].label == "WINDOW chr1:2"
     assert state.window_sections[2u64].label == "WINDOW ffx2:1"
     assert state.window_sections[3u64].label == "WINDOW ffx2:2"
-    assert state.rows[0u64].display_title == "[chr1] Alpha Shared"
-    assert state.rows[2u64].display_title == "[ffx2] Bravo Shared"
+    assert row_display_title(state, state.rows[0u64]) == "Alpha Shared"
+    assert row_display_title(state, state.rows[2u64]) == "Bravo Shared"
 
     // Domain Tree groups and leaves carry cached browser identity.
     assert set_view_mode(mut state, .DomainTree)
+    let _ = domain_tree_expand_all(mut state)
     let tree = tui.TestApp.new<Msg>(100u16, 24u16)
     let _ = tree.draw { mut v => draw(mut v, state) }
     assert tree.contains("[chr1] shared.test")
     assert tree.contains("[ffx2] shared.test")
-    assert tree.contains("[chr1] Alpha Shared")
-    assert tree.contains("[ffx2] Bravo Shared")
+    assert tree.contains("Alpha Shared")
+    assert tree.contains("Bravo Shared")
+    assert !tree.contains("[chr1] Alpha Shared")
+    assert !tree.contains("[ffx2] Bravo Shared")
     assert tui.lint_layout(tree.rt.view.decl, tree.rt.laid).len() == 0u64
 
     // Native Groups browser/window/group/tab hierarchy is qualified and cached.
     assert set_view_mode(mut state, .NativeGroups)
+    let _ = native_groups_expand_all(mut state)
     assert state.native_groups_view.browsers.len() == 2u64
     assert state.native_groups_view.browsers[0u64].label == "[chr1] Chromium Profile A"
     assert state.native_groups_view.browsers[1u64].label == "[ffx2] Firefox Profile B"
@@ -466,15 +475,16 @@ test "multi browser window qualification in tree native hierarchy and move picke
     assert state.native_groups_view.windows[1u64].label == "WINDOW chr1:2"
     assert state.native_groups_view.windows[2u64].label == "WINDOW ffx2:1"
     assert state.native_groups_view.groups[0u64].label == "Work"
-    assert state.native_groups_view.groups[0u64].display_label == "[chr1] Work"
-    assert state.native_groups_view.groups[1u64].display_label == "[ffx2] Work"
+    assert state.native_groups_view.groups[0u64].display_label == "Work"
+    assert state.native_groups_view.groups[1u64].display_label == "Work"
     let native = tui.TestApp.new<Msg>(100u16, 24u16)
     let _ = native.draw { mut v => draw(mut v, state) }
     assert native.contains("WINDOW chr1:1")
     assert native.contains("WINDOW ffx2:1")
-    assert native.contains("[chr1] Work")
-    assert native.contains("[ffx2] Work")
-    assert native.contains("n/b sort/filter")
+    assert native.contains("Work")
+    assert native.contains("[chr1] Chromium Profile A")
+    assert native.contains("[ffx2] Firefox Profile B")
+    assert native.contains("j/k")
     assert tui.lint_layout(native.rt.view.decl, native.rt.laid).len() == 0u64
 
     // Move picker source and destinations are qualified for each browser and
@@ -483,7 +493,7 @@ test "multi browser window qualification in tree native hierarchy and move picke
     let target_a = build_move_targets_for(state, "chr-a", "window-1")
     assert target_a.len() == 2u64
     assert target_a[0u64].label == "WINDOW chr1:2"
-    assert target_a[1u64].label == "＋ New Window"
+    assert target_a[1u64].label == "+ New Window"
     let target_b = build_move_targets_for(state, "ffx-b", "window-1")
     assert target_b.len() == 2u64
     assert target_b[0u64].label == "WINDOW ffx2:2"
@@ -499,7 +509,10 @@ test "multi browser window qualification in tree native hierarchy and move picke
     let _ = move_app.draw { mut v => draw(mut v, state) }
     assert move_app.contains("FROM WINDOW ffx2:1")
     assert move_app.contains("WINDOW ffx2:2")
-    assert !move_app.contains("WINDOW chr1:2")
+    for target in state.move_targets {
+        assert target.label != "WINDOW chr1:2"
+        assert target.label != "WINDOW chr1:1"
+    }
     assert tui.lint_layout(move_app.rt.view.decl, move_app.rt.laid).len() == 0u64
     close_move_overlay(mut state)
 
@@ -518,11 +531,11 @@ test "multi browser window qualification in tree native hierarchy and move picke
     })
     assert retire_browser_instance(mut state, "ffx-b")
     assert state.browsers.len() == 1u64
-    assert state.window_sections[0u64].label == "WINDOW 1"
-    assert state.window_sections[1u64].label == "WINDOW 2"
+    assert state.window_sections[0u64].label == "WINDOW 1 (local)"
+    assert state.window_sections[1u64].label == "WINDOW 2 (local)"
     assert row_display_title(state, state.rows[0u64]) == "Alpha Shared"
     let single_targets = build_move_targets_for(state, "chr-a", "window-1")
-    assert single_targets[0u64].label == "WINDOW 2"
+    assert single_targets[0u64].label == "WINDOW 2 (local)"
     let after = tui.TestApp.new<Msg>(100u16, 24u16)
     let _ = after.draw { mut v => draw(mut v, state) }
     assert after.contains("WINDOW 1")
@@ -595,6 +608,7 @@ test "multi browser filter keeps marks selection visual views and footers intact
 
     // Domain Tree and Native Groups keep the filter indicator and b footer.
     assert set_view_mode(mut state, .DomainTree)
+    let _ = domain_tree_expand_all(mut state)
     let tree = tui.TestApp.new<Msg>(100u16, 24u16)
     let _ = tree.draw { mut v => draw(mut v, state) }
     assert tree.contains("BROWSER Chromium Profile A (on) · 2 hidden")
@@ -609,12 +623,14 @@ test "multi browser filter keeps marks selection visual views and footers intact
     assert tui.lint_layout(tree44.rt.view.decl, tree44.rt.laid).len() == 0u64
 
     assert set_view_mode(mut state, .NativeGroups)
+    let _ = native_groups_expand_all(mut state)
     let native = tui.TestApp.new<Msg>(100u16, 24u16)
     let _ = native.draw { mut v => draw(mut v, state) }
     assert native.contains("BROWSER Chromium Profile A (on) · 2 hidden")
     assert native.contains("WIN")
     assert native.contains("WINDOW chr1:1")
-    assert native.contains("n/b sort/filter")
+    assert native.contains("FILTER Alpha")
+    assert native.contains("b filter")
     assert tui.lint_layout(native.rt.view.decl, native.rt.laid).len() == 0u64
 
     // Resource view retains the filter indicator and b footer at narrow widths.

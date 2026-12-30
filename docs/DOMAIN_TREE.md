@@ -34,17 +34,28 @@ selection, visual mode and operation behavior.
   registrable domain share one domain group. Subdomain hosts remain visible on
   each leaf row (for example `docs.example.com` under `example.com`), while the
   group key is the registrable domain.
-- **Pinned/discarded representation:** leaf rows retain pin and display status
-  (`Active`, `Idle`, `Sleeping`, `Audible`, `Loading`) plus independent `●`
-  mark, `◉` visual-range marker and `├`/`└` leaf connectors beneath their group
-  (Help explains the mark/visual/cursor/fold legend). Group rows are bold
-  headers with subtle raised background when unselected, ASCII `-`/`+`
-  expanded/collapsed markers distinct from the `▸` selection cursor, and
-  visible/total tab counts plus compact metadata (`ACTIVE`, pinned count,
-  sleeping count). Marked/visual descendant counts (`●N`, `◉M`) stay on the
-  right side of the group row so hierarchy columns do not shift when
+- **Hierarchy and identity:** M20 Phase 2 uses indentation-only hierarchy (no
+  continuous connector lines) with group rows at the domain boundary and
+  indented leaf tabs; in multi-browser sessions the domain group carries its
+  `[chrN]` browser badge and leaves use raw cached titles without repeated
+  `[chrN]` prefixes. Group rows are bold headers with subtle raised background
+  when unselected, ASCII `-`/`+` expanded/collapsed markers distinct from the
+  `▸` selection cursor, and visible/total tab counts plus compact metadata
+  (`ACTIVE`, pinned count, sleeping count). Leaf rows retain pin and display
+  status (`Active`, `Idle`, `Sleeping`, `Audible`, `Loading`) plus independent
+  `●` mark / `◉` visual-range shape markers (Help explains the mark/visual/
+  cursor/fold legend). Marked/visual descendant counts (`●N`, `◉M`) stay on
+  the right side of the group row so hierarchy columns do not shift when
   marking/visual selecting. CJK/emoji/combining browser text is measured by
   terminal cell width for responsive layout.
+- **Default collapse and filtering:** all domain groups start collapsed for
+  the session; `h/l`/`Enter` change local expansion, `H`/`L` collapse/expand
+  all groups. Active search/filter auto-reveals matching domain descendants
+  without mutating the manual expansion set; clearing the filter restores the
+  prior per-group expansion and stable selection/cursor where it still exists.
+  Collapsed groups retain descendant mark/visual counts; hidden filtered marks
+  remain reported in selection summaries. Expansion never dispatches browser
+  operations or changes marks/query.
 
 ## Data model and cache
 
@@ -54,11 +65,12 @@ selection, visual mode and operation behavior.
   indices, visible tab indices, total/visible/pinned/discarded/active counts,
   marked/visual descendant counts and cached count/meta text.
 - `DomainTreeNode`: flattened visible row reference (`Group` or `Tab`) with
-  depth, group index, tab index and cached connector `branch` bits (bit0 = last
-  child) used to render `├`/`└` branch connectors without per-frame tree scans.
+  depth, group index, tab index and cached `branch` bits (retained layout
+  metadata; Phase 2 rendering is indentation-only and uses no connector glyphs).
 - `DomainTreeCache`: dirty flag, groups, flattened nodes, per-tab group mapping,
-  collapsed group IDs, stable selected node key, filter-return key, visible
-  group count/label and a rebuild counter for tests/benchmarks.
+  manual `expanded` group-key set (default empty), stable selected node key,
+  filter-return key, visible group count/label and a rebuild counter for
+  tests/benchmarks.
 
 The tree is rebuilt lazily when dirty and only while Tree Mode is active.
 `refresh_rows` marks structural/domain changes dirty; search/sort changes rebuild
@@ -83,8 +95,10 @@ sort/search order.
 | Key | Behavior in Domain Tree Mode |
 | --- | --- |
 | `j` / `k` or Down / Up | Move between visible tree nodes |
-| `h` / Left | Collapse selected group, or move from a leaf to its parent domain |
-| `l` / Right | Expand selected group, or move from an expanded group to its first leaf |
+| `h` / Left | Collapse selected group (updates manual preference), or move from a leaf to its parent domain |
+| `l` / Right | Expand selected group (updates manual preference), or move from an expanded group to its first leaf |
+| `H` | Collapse all domain groups for the session (filter auto-reveal still applies while filtering) |
+| `L` | Expand all domain groups for the session |
 | `Enter` | Toggle selected domain group; activate selected tab leaf |
 | `gg` / `G` or Home / End | First / last visible tree node |
 | `PageUp` / `PageDown` | Move one tree viewport with overlap |
@@ -111,7 +125,9 @@ visual sets are shared with Flat/Native and remain independent of the tree node
 cursor; marking a leaf and moving the cursor does not silently retarget actions
 to the newly selected node. Tree selection is keyed by stable group or tab ID
 and survives events/filtering where possible; a hidden selection is restored
-when the filter clears.
+when the filter clears. Manual expansion is in-memory session state only (no
+config/persistence yet); filter auto-reveal derives visibility on rebuild and
+never overwrites that manual set.
 
 Search result action mode (`Tab` while searching) uses the same Tree target
 selection (`Space`/`v`/`x p s m w` dispatch as actions rather than query text)
@@ -165,23 +181,29 @@ engine.
   normalization, edge hosts, grouping, browser/window identity, navigation,
   rendering, search/filtering/sorting, incremental invalidation, group
   operations, pending-cap skips and randomized state-transition invariants;
-  `tests/unit/hierarchy_clarity_tests.blood` covers connector/fold helper
-  matrices, Domain Tree branch connectors, right-side marker stability,
+  `tests/unit/hierarchy_clarity_tests.blood` covers indentation/fold helper
+  matrices, Domain Tree indentation-only hierarchy, right-side marker stability,
   collapse/expand/filter selection restore and responsive sizes;
   `tests/unit/m20_phase1_interaction_tests.blood` covers M20 Phase 1 Tree
   visual ranges/marks, composite duplicate-ID action ownership, filtered/
-  collapsed scope, move/discard/wake/undo and partial-failure retention.
+  collapsed scope, move/discard/wake/undo and partial-failure retention;
+  `tests/unit/m20_phase2_layout_hierarchy_tests.blood` covers default-collapsed
+  groups, manual expansion, filter auto-reveal/restore, H/L, selection/ACTIONS
+  isolation and no-dispatch expansion.
 - Mock/real integration: `tests/integration/tui_domain_tree_mock_pty_smoke.py`,
   `tests/integration/tui_hierarchy_clarity_pty_smoke.py` (multi-browser
-  deterministic bridge PTY covering hierarchy connectors/fold markers/
+  deterministic bridge PTY covering indentation-only hierarchy/fold markers/
   responsive sizes alongside Native Groups/Flat/Resource),
   `tests/integration/tui_m20_phase1_interaction_pty_smoke.py` (M20 Phase 1
-  Tree visual/cross-browser duplicate-ID pin/escape priority coverage) and
+  Tree visual/cross-browser duplicate-ID pin/escape priority coverage),
+  `tests/integration/tui_m20_phase2_layout_hierarchy_pty_smoke.py` (Phase 2
+  default collapse/filter restore/ACTIONS/identity/roster) and
   `tests/integration/tui_domain_tree_chromium_pty_smoke.py`.
 - Benchmarks: `tests/bench/domain_tree_bench_tests.blood` measure cold/warm
   construction, incremental pin update, filter rebuild, navigation, group
   toggle and viewport rendering at 100–10,000 tabs; actual results are recorded
-  in `docs/PERFORMANCE.md`.
+  in `docs/PERFORMANCE.md`; the M20 Phase 2 comparison is in
+  `docs/M20_PRODUCT_DIRECTION_INVESTIGATION.md` §10.4.
 
 ## Known limitations
 
@@ -189,8 +211,9 @@ engine.
   multi-label public suffixes may use the last-two-label fallback.
 - Domain grouping ignores port and preserves browser identity; it is not a
   full-origin/Punycode-display UI (IDNA hosts display in canonical ASCII form).
-- No persistence of collapsed groups or selection across process restarts;
-  Phase 6 retained the existing fully-expanded default and did not add
-  configuration/persistence (PI-07 remains maintainer-decision-gated).
+- No persistence of expansion/collapse or selection across process restarts;
+  M20 Phase 2 changed the default to collapsed groups with session-only `H`/`L`
+  and manual expansion state, and did not add configuration/persistence
+  (M21 config plans persist explicit collapse defaults).
 - Native browser tab groups are a separate Milestone 12 feature and are not
   modeled by the Domain Tree.

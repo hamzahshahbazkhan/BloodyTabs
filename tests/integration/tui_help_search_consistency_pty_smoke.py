@@ -117,12 +117,12 @@ def search_hints_scenario():
     s = Session(rows=24, cols=100)
     try:
         s.wait_for("12 tabs")
-        s.wait_for("Search tabs by title/URL/domain/browser/window/status")
-        s.wait_for("is:domain:window:group:")
+        assert "Search tabs" not in s.text()
+        assert "SEARCH" not in s.text()
 
         s.send(b"/")
         s.wait_for("SEARCH")
-        s.wait_for("Type to filter by title, domain, or status")
+        s.wait_for("Type to filter")
         s.wait_for("is: domain: window: group:")
         s.wait_for("Enter open")
         assert "Enter apply" not in s.text()
@@ -132,9 +132,9 @@ def search_hints_scenario():
         s.send(b"\x1b")
         s.wait_for("12 tabs")
 
-        # Narrow layout keeps compact shared syntax hints visible.
+        # Narrow layout keeps compact shared syntax hints visible in active search.
         s.resize(rows=20, cols=60)
-        s.wait_for("Search tabs · is:domain:window:group:")
+        assert "Search tabs" not in s.text()
         s.send(b"/")
         s.wait_for("Filter · is:domain:window:group:")
         type_text(s, "is:zzz")

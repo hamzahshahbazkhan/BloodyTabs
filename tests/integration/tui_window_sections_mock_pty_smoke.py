@@ -109,11 +109,21 @@ def main():
         wait_until(lambda _t: "7 tabs" in header_line("WINDOW 1"), "window 1 count after move")
         wait_until(lambda _t: "5 tabs" in header_line("WINDOW 2"), "window 2 count after move")
 
-        # Global Name sort interleaves windows and marks continuation headers.
+        # Global Name sort omits repeated window header/separator rows and
+        # exposes ownership through the cached Win column instead.
         send(b"n")
         wait_for("SORT name A-Z")
-        wait_for("continued")
-        wait_until(lambda _t: header_line("WINDOW 1") != "" and header_line("WINDOW 2") != "", "headers after sort")
+        wait_for("Win")
+        wait_until(lambda _t: "WINDOW 1" not in screen.text() and "WINDOW 2" not in screen.text(), "global sort hides window headers")
+        assert "continued" not in screen.text()
+        # Return to Manual sort so window headers/filter boundaries are testable.
+        for _ in range(8):
+            if "SORT manual" in screen.text():
+                break
+            send(b"n")
+        wait_for("SORT manual")
+        wait_for("WINDOW 1")
+        wait_for("WINDOW 2")
 
         # Filtering removes an entire window header without fabricating extras.
         send(b"/")

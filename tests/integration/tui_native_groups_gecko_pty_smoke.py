@@ -235,10 +235,11 @@ class GeckoBrowser:
 
 def wait_query_idle(s):
     s.wait_absent("SEARCH ", 6.0)
-    s.wait_for("Search tabs by title")
+    assert "Search tabs" not in s.screen.text(), s.screen.text()
 
 
 def search_select_tab(s, query, title):
+    s.send(b"L")
     s.send(b"/")
     s.type_text(query)
     s.wait_for("SEARCH " + query)
@@ -252,6 +253,7 @@ def search_select_tab(s, query, title):
 
 def select_group(s, title):
     query = "group:" + title.lower()
+    s.send(b"L")
     s.send(b"/")
     s.type_text(query)
     s.wait_for("SEARCH " + query)
@@ -275,6 +277,8 @@ def enter_native_groups(s, reconnect=False):
     s.wait_for("tabs")
     s.send(b"T")
     s.wait_for("NATIVE GROUPS")
+    s.drain(0.25)
+    s.send(b"L")
 
 
 def create_group(s, title, color_tabs=0):

@@ -232,7 +232,7 @@ test "move overlay lists other windows, navigates, confirms and preserves select
     assert state.move_open
     assert state.move_targets.len() == 2u64
     assert state.move_targets[0].window_id == MOCK_WINDOW_SECONDARY
-    assert state.move_targets[0].label == "WINDOW 2"
+    assert state.move_targets[0].label == "WINDOW 2 (local)"
     assert state.move_targets[0].count_text == "4 tabs"
     assert !state.move_targets[0].is_new_window
     assert state.move_targets[1].is_new_window

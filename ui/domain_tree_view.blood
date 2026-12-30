@@ -44,7 +44,7 @@ pub fn draw_domain_tree_header(mut v: tui.View<Msg>, state: AppState) {
         }
         v.text_untrusted(state.domain_tree.domains_label, width: .Fill, height: .fixed(1), cut: .Right, foreground: th.text.foreground)
         if width >= 70u16 {
-            v.text("folders = domains · leaves = tabs", foreground: th.faint.foreground, dim: true)
+            v.text("domains contain tabs · indentation shows nesting", foreground: th.faint.foreground, dim: true)
         }
     }
 }
@@ -97,7 +97,8 @@ pub fn draw_domain_tree_body(mut v: tui.View<Msg>, state: AppState, body_rows: u
             let chosen = pos == state.domain_tree.selected_node
             if node.kind is .Group {
                 let group = state.domain_tree.groups[node.group_index]
-                let collapsed = state.domain_tree.collapsed.contains(group.id)
+                let expanded = domain_tree_group_effectively_expanded(state, group.id)
+                let collapsed = !expanded
                 let fold = hierarchy_fold_glyph(collapsed)
                 let fold_fg = if collapsed { th.warn.foreground } else { th.accent.foreground }
                 let marker = if show_markers { selection_marker_text(group.marked_tabs, group.visual_tabs, marker_w) } else { "" }
@@ -139,10 +140,11 @@ pub fn draw_domain_tree_body(mut v: tui.View<Msg>, state: AppState, body_rows: u
                     selection_leaf_marker(.None)
                 }
                 let branch = hierarchy_prefix(node.branch, 1u8, compact_indent)
+                let branch_w = text_cells(branch).to_u16()
                 v.indexed(pos) { mut v =>
                     v.row_keyed("tree_tab", width: .Fill, height: .fixed(1), gap: 1, padding: .x(1), selected: chosen, hover_background: if chosen { tui.Color.default() } else { th.overlay }) { mut v =>
                         v.text(if chosen { "▸" } else { " " }, width: .fixed(1), height: .fixed(1), foreground: th.accent.foreground, bold: true)
-                        v.text(branch, width: .fixed(1), height: .fixed(1), foreground: th.faint.foreground, dim: true)
+                        v.text(branch, width: .fixed(branch_w), height: .fixed(1), foreground: th.faint.foreground, dim: true)
                         v.text(leaf_marker, width: .fixed(1), height: .fixed(1), foreground: if visual { th.danger.foreground } else { th.warn.foreground }, bold: marked || visual)
                         v.text(if row.pinned { "★" } else { " " }, width: .fixed(1), height: .fixed(1), foreground: th.warn.foreground, bold: true)
                         let leaf_title = row_display_title(state, row)

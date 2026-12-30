@@ -138,42 +138,24 @@ priv fn hct_row_containing(app: tui.TestApp<Msg>, height: u16, needle: str) -> s
 }
 
 test "hierarchy prefix helpers and fold glyphs are deterministic and unambiguous" {
+    // M20 Phase 2: indentation-only hierarchy with no continuous connector lines.
     assert hierarchy_fold_glyph(false) == "-"
     assert hierarchy_fold_glyph(true) == "+"
     assert hierarchy_prefix(0u8, 0u8, false) == ""
-    assert hierarchy_prefix(0u8, 1u8, false) == "├"
-    assert hierarchy_prefix(1u8, 1u8, false) == "└"
-    assert hierarchy_prefix(0u8, 1u8, true) == "├"
-    assert hierarchy_prefix(1u8, 1u8, true) == "└"
-    assert hierarchy_prefix(0u8, 2u8, false) == "  ├"
-    assert hierarchy_prefix(1u8, 2u8, false) == "  └"
-    assert hierarchy_prefix(2u8, 2u8, false) == "│ ├"
-    assert hierarchy_prefix(3u8, 2u8, false) == "│ └"
-    assert hierarchy_prefix(0u8, 2u8, true) == " ├"
-    assert hierarchy_prefix(1u8, 2u8, true) == " └"
-    assert hierarchy_prefix(2u8, 2u8, true) == "│├"
-    assert hierarchy_prefix(3u8, 2u8, true) == "│└"
-    assert hierarchy_prefix(0u8, 3u8, false) == "    ├"
-    assert hierarchy_prefix(1u8, 3u8, false) == "    └"
-    assert hierarchy_prefix(2u8, 3u8, false) == "│   ├"
-    assert hierarchy_prefix(3u8, 3u8, false) == "│   └"
-    assert hierarchy_prefix(4u8, 3u8, false) == "  │ ├"
-    assert hierarchy_prefix(5u8, 3u8, false) == "  │ └"
-    assert hierarchy_prefix(6u8, 3u8, false) == "│ │ ├"
-    assert hierarchy_prefix(7u8, 3u8, false) == "│ │ └"
-    assert hierarchy_prefix(0u8, 3u8, true) == "  ├"
-    assert hierarchy_prefix(1u8, 3u8, true) == "  └"
-    assert hierarchy_prefix(2u8, 3u8, true) == "│ ├"
-    assert hierarchy_prefix(3u8, 3u8, true) == "│ └"
-    assert hierarchy_prefix(4u8, 3u8, true) == " │├"
-    assert hierarchy_prefix(5u8, 3u8, true) == " │└"
-    assert hierarchy_prefix(6u8, 3u8, true) == "││├"
-    assert hierarchy_prefix(7u8, 3u8, true) == "││└"
+    assert hierarchy_prefix(1u8, 1u8, false) == "  "
+    assert hierarchy_prefix(0u8, 1u8, true) == " "
+    assert hierarchy_prefix(0u8, 2u8, false) == "    "
+    assert hierarchy_prefix(7u8, 2u8, true) == "  "
+    assert hierarchy_prefix(0u8, 3u8, false) == "      "
+    assert hierarchy_prefix(7u8, 3u8, true) == "   "
+    assert !hierarchy_prefix(0u8, 3u8, false).contains("├")
+    assert !hierarchy_prefix(0u8, 3u8, false).contains("│")
 }
 
-test "domain tree renders distinct fold/cursor connectors stable right markers and long labels" {
+test "domain tree renders indentation markers stable right markers and long labels" {
     let state = hct_domain_state()
     assert set_view_mode(mut state, .DomainTree)
+    let _ = domain_tree_expand_all(mut state)
     assert state.domain_tree.groups.len() == 4u64
     let example_gi = match state.domain_tree.nodes[0u64].kind {
         .Group => state.domain_tree.nodes[0u64].group_index
@@ -199,9 +181,10 @@ test "domain tree renders distinct fold/cursor connectors stable right markers a
     let app = tui.TestApp.new<Msg>(100u16, 30u16)
     let _ = app.draw { mut v => draw(mut v, state) }
     assert app.contains("DOMAIN TREE")
-    assert app.contains("└")
-    assert app.contains("├")
+    assert !app.contains("└")
+    assert !app.contains("├")
     assert app.contains("▸ - ")
+    assert app.contains("      ")
     assert !app.text().contains("▸ ▾")
     assert !app.text().contains("▸ ▸")
     assert app.contains("[chr1] example.test")
@@ -250,7 +233,8 @@ test "domain tree renders distinct fold/cursor connectors stable right markers a
     let filtered = tui.TestApp.new<Msg>(100u16, 30u16)
     let _ = filtered.draw { mut v => draw(mut v, state) }
     assert filtered.contains("SEL 2 (2 hidden)")
-    assert filtered.contains("└")
+    assert !filtered.contains("└")
+    assert filtered.contains("    ")
     assert tui.lint_layout(filtered.rt.view.decl, filtered.rt.laid).len() == 0u64
     assert hct_press(mut state, terminal.KEY_ESCAPE) == .Redraw
     assert state.query == ""
@@ -270,6 +254,7 @@ test "domain tree renders distinct fold/cursor connectors stable right markers a
 test "native groups hierarchy depth connectors group headers metadata and empty/single-child nodes" {
     let state = hct_multi_native_state()
     assert set_view_mode(mut state, .NativeGroups)
+    let _ = native_groups_expand_all(mut state)
     assert state.native_groups_view.browsers.len() == 2u64
     assert state.native_groups_view.groups.len() == 4u64
     assert state.native_groups_view.windows.len() == 4u64
@@ -323,20 +308,16 @@ test "native groups hierarchy depth connectors group headers metadata and empty/
     assert app.contains("NATIVE GROUPS")
     assert app.contains("▸ - [chr1] Chromium Alpha With A Long Profile Name")
     assert app.contains("- [ffx2] Firefox Bravo With Another Long Profile Name")
-    assert app.contains("├ - WINDOW chr1:w10")
-    assert app.contains("└ - WINDOW chr1:w20")
-    assert app.contains("├ - WINDOW ffx2:w10")
-    assert app.contains("└ - WINDOW ffx2:w20")
-    assert app.contains("│ ├ - [chr1] Long Work Group Name For Hierarchy")
-    assert app.contains("│ └ - [ffx2] Long Work Group Name For Hierarchy")
-    assert !app.contains("│ ├ + ")
-    assert app.contains("│ ├ - [chr1] Empty Group")
-    assert app.contains("  ├ - [chr1] Solo")
-    assert app.contains("│ │ ├")
-    assert app.contains("│ │ └")
-    assert app.contains("│ └")
-    assert app.contains("  │ └")
-    assert app.contains("  └")
+    assert app.contains("  - WINDOW chr1:w10")
+    assert app.contains("  - WINDOW chr1:w20")
+    assert app.contains("  - WINDOW ffx2:w10")
+    assert app.contains("  - WINDOW ffx2:w20")
+    assert app.contains("    - Long Work Group Name For Hierarchy")
+    assert app.contains("    - Empty Group")
+    assert app.contains("    - Solo")
+    assert !app.contains("├")
+    assert !app.contains("└")
+    assert !app.contains("│")
     assert app.contains("0 tabs")
     assert !app.text().contains("▸ ▾")
     assert !app.text().contains("▸ ▸")
@@ -353,15 +334,18 @@ test "native groups hierarchy depth connectors group headers metadata and empty/
     assert !state.marked.contains("b1")
     let marked = tui.TestApp.new<Msg>(150u16, 30u16)
     let _ = marked.draw { mut v => draw(mut v, state) }
-    let group_line = hct_row_containing(marked, 30u16, "[chr1] Long Work Group Name")
-    assert group_line.contains("▸ │ ├ - [chr1] Long Work Group Name")
+    let group_line = hct_row_containing(marked, 30u16, "Long Work Group Name")
+    assert group_line.contains("▸      - Long Work Group Name")
+    assert !group_line.contains("[chr1] Long Work Group Name")
+    assert !group_line.contains("├")
     assert group_line.contains("●2")
     assert tui.lint_layout(marked.rt.view.decl, marked.rt.laid).len() == 0u64
     assert hct_press(mut state, 'h') == .Redraw
     assert state.native_groups_view.selected_key == native_group_view_key("chr-a", "w10", "g1")
     let collapsed = tui.TestApp.new<Msg>(150u16, 30u16)
     let _ = collapsed.draw { mut v => draw(mut v, state) }
-    assert collapsed.contains("▸ │ ├ + [chr1] Long Work Group Name")
+    assert collapsed.contains("▸      + Long Work Group Name")
+    assert !collapsed.contains("[chr1] Long Work Group Name")
     assert collapsed.contains("●2")
     assert !collapsed.contains("Alpha Shared Group Tab One")
     assert tui.lint_layout(collapsed.rt.view.decl, collapsed.rt.laid).len() == 0u64
@@ -388,7 +372,7 @@ test "native groups hierarchy depth connectors group headers metadata and empty/
     assert hct_press(mut state, 'h') == .Redraw
     let visual_collapsed = tui.TestApp.new<Msg>(150u16, 30u16)
     let _ = visual_collapsed.draw { mut v => draw(mut v, state) }
-    assert visual_collapsed.contains("▸ │ ├ + [chr1] Long Work Group Name")
+    assert visual_collapsed.contains("▸      + Long Work Group Name")
     assert visual_collapsed.contains("●2 ◉1")
     assert !visual_collapsed.contains("Alpha Shared Group Tab One")
     assert tui.lint_layout(visual_collapsed.rt.view.decl, visual_collapsed.rt.laid).len() == 0u64
@@ -424,6 +408,7 @@ test "multi browser hierarchy keeps composite identity and responsive layouts li
     // layout-clean at all required sizes, with no double-arrow cursor/fold.
     for i in 0..sizes.len() {
         assert set_view_mode(mut state, .DomainTree)
+        let _ = domain_tree_expand_all(mut state)
         let tree = tui.TestApp.new<Msg>(sizes[i], heights[i])
         let _ = tree.draw { mut v => draw(mut v, state) }
         assert tui.lint_layout(tree.rt.view.decl, tree.rt.laid).len() == 0u64
@@ -433,6 +418,7 @@ test "multi browser hierarchy keeps composite identity and responsive layouts li
             assert tree.contains("TREE")
         }
         assert set_view_mode(mut state, .NativeGroups)
+    let _ = native_groups_expand_all(mut state)
         let native = tui.TestApp.new<Msg>(sizes[i], heights[i])
         let _ = native.draw { mut v => draw(mut v, state) }
         assert tui.lint_layout(native.rt.view.decl, native.rt.laid).len() == 0u64
@@ -456,10 +442,12 @@ test "multi browser hierarchy keeps composite identity and responsive layouts li
     // Multi-browser group labels remain cache-backed and browser-qualified at
     // every hierarchy level; duplicate raw window/group IDs stay isolated.
     assert set_view_mode(mut state, .NativeGroups)
+    let _ = native_groups_expand_all(mut state)
     assert state.native_groups_view.windows[0u64].label == "WINDOW chr1:w10"
     assert state.native_groups_view.windows[2u64].label == "WINDOW ffx2:w10"
-    assert state.native_groups_view.groups[0u64].display_label.starts_with("[chr1] ")
-    assert state.native_groups_view.groups[3u64].display_label.starts_with("[ffx2] ")
-    assert state.rows[0u64].display_title.starts_with("[chr1] ")
-    assert state.rows[5u64].display_title.starts_with("[ffx2] ")
+    assert state.native_groups_view.groups[0u64].display_label == "Long Work Group Name For Hierarchy"
+    assert state.native_groups_view.groups[2u64].display_label == "Solo"
+    assert state.native_groups_view.groups[3u64].display_label == "Long Work Group Name For Hierarchy"
+    assert row_display_title(state, state.rows[0u64]).starts_with("Alpha Shared")
+    assert row_display_title(state, state.rows[5u64]).starts_with("Bravo")
 }

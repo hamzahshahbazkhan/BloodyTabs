@@ -450,9 +450,12 @@ Browser instance
 
 - Member order follows the existing flat filtered/sorted tab order; browsers
   and windows follow stable browser/window order.
-- Multi-browser badges (`[chr1]`, `[ffx2]`, ...) appear on browser rows and
-  group/member labels where needed; duplicate raw tab/group IDs across browser
-  instances stay isolated by browser-scoped keys.
+- In multi-browser sessions, `[chr1]`/`[ffx2]` badges appear once at the
+  browser row boundary and browser-scoped window labels (`WINDOW chr1:10`)
+  identify ownership; native group and member tab labels use raw cached titles
+  without repeated per-tab browser prefixes. Duplicate raw tab/group IDs across
+  browser instances stay isolated by browser-scoped keys and composite
+  selection refs.
 - Stable node keys (`b:`, `w:`, `g:` with `browser|window|group`, and `t:` with
   the tab selection ref) preserve selection across sorting, filtering, group
   metadata updates, membership events and snapshots where the node still
@@ -476,10 +479,20 @@ Browser instance
 
 ### TUI expansion is separate from browser native collapsed state
 
-- `h`/Left, `l`/Right, arrow keys and `Enter` on browser/window/group rows
-  only expand/collapse the **TUI tree**. They never call a browser API and never
-  change `NativeTabGroup.collapsed`. TUI collapsed keys are stored separately in
-  the Native Groups cache.
+- **Default policy and filter auto-reveal:** Browser, Window and native Group
+  branches all start collapsed for the session (the manual expansion set is an
+  empty keyed `expanded` set). Expanding a browser shows Window rows; expanding
+  a Window shows its Group rows and ungrouped tabs; expanding a Group shows its
+  member tabs. Active search/filter auto-reveals matching paths on rebuild
+  without mutating the manual expansion set; clearing restores the prior manual
+  state and stable selection. Collapsed/filtered descendants keep their
+  mark/visual aggregate counts and hidden-selection reporting.
+- `h`/Left, `l`/Right, arrow keys and `Enter` on browser/window/group rows only
+  expand/collapse the **TUI tree**; `H`/`L` collapse/expand all TUI branches for
+  the session. They never call a browser API, never change
+  `NativeTabGroup.collapsed`, never dispatch tab/group operations, and preserve
+  explicit marks/query. TUI expansion keys are stored separately in the Native
+  Groups cache; they are session-only (no config/persistence yet).
 - `z` sends `update_tab_group` for the selected group's browser-native
   `collapsed` state and remains non-optimistic: the UI waits for authoritative
   events/response confirmation and displays pending state (`pending: ...`) in
@@ -494,6 +507,7 @@ Browser instance
 | --- | --- |
 | `j`/`k` or Down/Up | Move between visible hierarchy rows |
 | `h`/Left, `l`/Right | TUI collapse/parent or TUI expand/first child (no browser call) |
+| `H` / `L` | Collapse all / expand all TUI branches for the session (no browser call) |
 | `Enter` | Toggle TUI fold on non-tab rows, or activate selected member tab |
 | `gg` / `G`, Home / End | First/last visible hierarchy node |
 | `PageUp` / `PageDown` | Move one viewport with overlap |
@@ -570,10 +584,11 @@ hierarchy:
   metadata where known; metadata-unavailable groups show only their membership
   and `metadata unavailable`; ambiguous groups show their warning; membership
   unknown windows show `group membership unknown`.
-- Hierarchy rendering uses cached connector bits (`├`/`└`/`│`) with real
-  per-depth indentation wide/compact (Browser → Window → Group → Tab, plus
-  depth-2 ungrouped tabs), bold/raised parent headers vs plain leaf rows, and
-  ASCII `-`/`+` TUI fold markers distinct from the `▸` cursor. Leaf rows use
+- Hierarchy rendering is indentation-only (no continuous connector lines) with
+  capped per-depth spaces wide/compact (Browser → Window → Group → Tab, plus
+  depth-2 ungrouped tabs), browser badges at the boundary, bold/raised parent
+  headers vs plain leaf rows, and ASCII `-`/`+` TUI fold markers distinct from
+  the `▸` cursor. Leaf rows use
   distinct shape markers without relying on color: `●` independent Space mark
   vs `◉` visual range (visual takes precedence when both; parent aggregate
   counts remain `●N`/`◉M`). Help includes “Marks and legend” rows, and at ≥100
@@ -606,10 +621,13 @@ hierarchy:
   preserving retryable selection, permission-less membership-only bridge,
   multi-browser filter, offline/reconnect, larger hierarchy) and
   `tests/integration/tui_hierarchy_clarity_pty_smoke.py` (multi-browser long/
-  duplicate IDs, connector/indent hierarchy, `-`/`+` folds, collapsed parent
-  mark/visual counts, empty/single-child groups and responsive target sizes);
-  `tests/unit/hierarchy_clarity_tests.blood` also covers Native hierarchy
-  branch bits/connectors/selection/fold/filter invariants.
+  duplicate IDs, indentation-only hierarchy, `-`/`+` and H/L folds, collapsed
+  parent mark/visual counts, empty/single-child groups and responsive target
+  sizes), `tests/integration/tui_m20_phase2_layout_hierarchy_pty_smoke.py`
+  (Phase 2 default collapse/filter restore/boundary labels/roster/metrics),
+  `tests/unit/hierarchy_clarity_tests.blood` and
+  `tests/unit/m20_phase2_layout_hierarchy_tests.blood` cover Native hierarchy
+  indentation/selection/fold/filter/default-collapse/ACTIONS invariants.
 - Real browser PTY smoke:
   `tests/integration/tui_native_groups_chromium_pty_smoke.py` (full permission,
   permission-less membership-only, remove group keeping tabs open, real TUI
@@ -621,14 +639,15 @@ hierarchy:
   mixed 1,000-tab/50-group, 5,000-tab/500-group and two-browser 5,000-tab/
   500-group shapes (cold build, cache rebuild, metadata-only incremental update,
   membership update, search/filter, navigation, fold and viewport render).
-  Actual results and Phase 2 comparisons are in `docs/PERFORMANCE.md`.
+  Actual results are recorded in `docs/PERFORMANCE.md`; the M20 Phase 2
+  comparison is in `docs/M20_PRODUCT_DIRECTION_INVESTIGATION.md` §10.4.
 
 ### Known limitations
 
-- TUI fold state and selection are in-memory only; there is no persistence across
-  process restarts. The existing fully-expanded default was retained after
-  Phase 6 evaluation of preserve/default-collapse/adaptive/user-preference
-  options (PI-07 remains maintainer-decision-gated; no config added).
+- TUI expansion state and selection are in-memory only; there is no persistence
+  across process restarts. M20 Phase 2 changed the default to all branches
+  collapsed with session-only manual/`H`/`L` state and filter auto-reveal;
+  M21 config plans persist explicit collapse defaults (no config added yet).
 - Native Groups TUI follows the existing non-optimistic operation model, so
   browser-event latency is visible as pending state rather than an optimistic
   local change.
@@ -665,7 +684,7 @@ closing duplicate/ambiguity and reconciliation gaps:
 - Membership-only pending `AddGroupTabs` cannot be confirmed by a snapshot
   when metadata is unavailable; ambiguity blocks update/add confirmation and
   reconciliation. Snapshot group removals tombstone removed keys with a
-  1024-entry bound; TUI collapsed-key sets prune keys for removed groups.
+  1024-entry bound; TUI expansion-key sets prune keys for removed groups.
 - Native Groups `x/p/s/m` fall back from a selected group/window/browser node
   to that node's authoritative member tabs when no leaf tab is selected.
 - Mock group close/remove-tab paths clean empty group metadata and emit

@@ -155,6 +155,13 @@ test "native groups view construction navigation search updates and rendering" {
             let cold_us = (ngv_bench_now() - cold0) / 1000u64
             assert state.native_groups_view.groups.len() == gcount
             assert state.native_groups_view.browsers.len() == bcount
+            // Phase 2 default-collapsed first paint emits browser rows only.
+            assert state.native_groups_view.nodes.len() == bcount
+            // Explicit expansion restores the legacy fully-expanded comparison
+            // baseline for rebuild/render/filter/navigation measurements.
+            let ex0 = ngv_bench_now()
+            let _ = native_groups_expand_all(mut state)
+            let expand_us = (ngv_bench_now() - ex0) / 1000u64
             assert state.native_groups_view.nodes.len() == n + gcount + bcount * 2u64
 
             let rebuild_iters = 5u64
@@ -282,6 +289,7 @@ test "native groups view construction navigation search updates and rendering" {
             ngv_bench_push(mut line, "mixed_grouped", n / 2u64)
             ngv_bench_push(mut line, "mixed_ungrouped", n - n / 2u64)
             ngv_bench_push(mut line, "cold_build_us", cold_us)
+            ngv_bench_push(mut line, "expand_us", expand_us)
             ngv_bench_push(mut line, "rebuild_us", rebuild_us)
             ngv_bench_push(mut line, "metadata_update_us", metadata_update_us)
             ngv_bench_push(mut line, "membership_update_us", membership_update_us)

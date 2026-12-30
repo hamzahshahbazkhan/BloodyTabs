@@ -172,6 +172,7 @@ test "leaf marks and visual ranges use distinct shapes without color" {
     // Native Groups leaf rows keep the same independent mark vs visual shape.
     let native_state = act_mock_state()
     assert set_view_mode(mut native_state, .NativeGroups)
+    let _ = native_groups_expand_all(mut native_state)
     native_state.marked.push("tab-1")
     native_state.visual_active = true
     native_state.visual_selected.push("tab-2")

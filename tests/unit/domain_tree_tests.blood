@@ -74,6 +74,15 @@ priv fn dt_state_with_tabs(move tabs: Vec<Tab>, browser_id: str) -> AppState {
     state.tabs = tabs
     refresh_rows(mut state)
     rebuild_visible(mut state)
+    // Existing operation/navigation regression tests use the fully expanded
+    // baseline; default-collapsed policy is covered by M20 Phase 2 tests.
+    let _ = set_view_mode(mut state, .DomainTree)
+    for group in state.domain_tree.groups {
+        state.domain_tree.expanded.insert(group.id.clone())
+    }
+    state.view_mode = .Flat
+    state.domain_tree.dirty = true
+    state.domain_tree.rebuilds = 0u64
     state
 }
 
@@ -173,7 +182,7 @@ test "domain tree navigation expand collapse and mode switches preserve flat sta
     // Collapse example.com group (selected initially): nodes drop its three leaves.
     assert dt_press(mut state, 'h') == .Redraw
     assert state.domain_tree.nodes.len() == 4u64
-    assert state.domain_tree.collapsed.contains(state.domain_tree.groups[0u64].id)
+    assert !state.domain_tree.expanded.contains(state.domain_tree.groups[0u64].id)
     // Collapsed h does nothing; l expands and keeps selection on the group.
     assert dt_press(mut state, 'h') == .None
     assert dt_press(mut state, 'l') == .Redraw
@@ -186,9 +195,9 @@ test "domain tree navigation expand collapse and mode switches preserve flat sta
     assert state.domain_tree.nodes[state.domain_tree.selected_node].kind is .Group
     // Enter toggles group collapse/expand.
     assert dt_press(mut state, terminal.KEY_ENTER) == .Redraw
-    assert state.domain_tree.collapsed.contains(state.domain_tree.groups[0u64].id)
+    assert !state.domain_tree.expanded.contains(state.domain_tree.groups[0u64].id)
     assert dt_press(mut state, terminal.KEY_ENTER) == .Redraw
-    assert !state.domain_tree.collapsed.contains(state.domain_tree.groups[0u64].id)
+    assert state.domain_tree.expanded.contains(state.domain_tree.groups[0u64].id)
     // j/k and gg/G navigate visible nodes; slash search and Escape clear filter before leaving tree.
     assert dt_press(mut state, 'G') == .Redraw
     assert state.domain_tree.selected_node == state.domain_tree.nodes.len() - 1u64
@@ -417,6 +426,11 @@ test "domain tree cache updates incrementally and rebuilds only for structural o
     // Select a leaf and replace its stable ID; selection follows the replacement.
     let leaf_node = state.domain_tree.nodes[state.domain_tree.selected_node]
     if leaf_node.kind is .Group {
+        assert domain_tree_expand_or_child(mut state) == true
+    }
+    // A newly derived group starts collapsed; expand first, then move to its
+    // first child so the leaf replacement path is exercised deterministically.
+    if state.domain_tree.nodes[state.domain_tree.selected_node].kind is .Group {
         assert domain_tree_expand_or_child(mut state) == true
     }
     let selected_leaf = state.domain_tree.nodes[state.domain_tree.selected_node].tab_index
@@ -783,7 +797,8 @@ priv fn dt_assert_tree_invariants(state: AppState) {
             assert node.group_index < state.domain_tree.groups.len()
             let group = state.domain_tree.groups[node.group_index]
             assert group.visible_tabs > 0u64
-            let collapsed = state.domain_tree.collapsed.contains(group.id)
+            let expanded = state.domain_tree.expanded.contains(group.id) || filters_active(state)
+            let collapsed = !expanded
             let expected_children = if collapsed { 0u64 } else { group.visible_tabs }
             for offset in 0..expected_children {
                 let child_index = gi + 1u64 + offset
@@ -1029,11 +1044,11 @@ test "domain tree cache prunes collapse state for removed domains" {
     }
     let _ = domain_tree_toggle_selected_group(mut state)
     // Collapse selected group if it was not already selected.
-    if !state.domain_tree.collapsed.contains(group_id) {
+    if !state.domain_tree.expanded.contains(group_id) {
         let _ = domain_tree_move_to_node(mut state, group_node)
         let _ = domain_tree_toggle_selected_group(mut state)
     }
-    assert state.domain_tree.collapsed.contains(group_id)
+    assert state.domain_tree.expanded.contains(group_id)
     // Remove the only tab via a snapshot; rebuilding prunes the stale collapse key.
     let empty: Vec<Tab> = Vec.with_capacity<Tab>(0u64)
     assert apply_envelope(mut state, Envelope {
@@ -1041,5 +1056,5 @@ test "domain tree cache prunes collapse state for removed domains" {
         payload: .TabSnapshot { tabs: empty }
     })
     assert state.domain_tree.groups.len() == 0u64
-    assert !state.domain_tree.collapsed.contains(group_id)
+    assert !state.domain_tree.expanded.contains(group_id)
 }

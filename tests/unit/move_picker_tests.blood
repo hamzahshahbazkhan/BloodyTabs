@@ -96,7 +96,7 @@ test "move picker rows share consistent metadata and New Window identity" {
     let t0 = state.move_targets[0u64]
     assert !t0.is_new_window
     assert t0.window_id == "window-2"
-    assert t0.label == "WINDOW 2"
+    assert t0.label == "WINDOW 2 (local)"
     assert t0.count_text == "2 tabs"
     assert t0.pinned_text == "1 pinned"
     assert t0.pinned_count == 1u64
@@ -104,7 +104,7 @@ test "move picker rows share consistent metadata and New Window identity" {
     assert !t0.active
     let t1 = state.move_targets[1u64]
     assert t1.window_id == "window-3"
-    assert t1.label == "WINDOW 3"
+    assert t1.label == "WINDOW 3 (local)"
     assert t1.count_text == "1 tab"
     assert t1.pinned_text == "1 pinned"
     assert !t1.active
@@ -639,7 +639,7 @@ test "move picker short terminal keeps selected target visible and rejects invis
     let app = tui.TestApp.new<Msg>(80u16, 5u16)
     let _ = app.draw { mut v => draw(mut v, state) }
     assert app.contains("MOVE 1 TAB TO")
-    assert app.contains("▸ WINDOW 2")
+    assert app.contains("▸ WINDOW 2 (local)")
     assert app.contains("Enter move · Esc cancel")
     assert !app.contains("▸ WINDOW 3")
     assert tui.lint_layout(app.rt.view.decl, app.rt.laid).len() == 0u64
@@ -652,7 +652,7 @@ test "move picker short terminal keeps selected target visible and rejects invis
     let app1 = tui.TestApp.new<Msg>(80u16, 5u16)
     let _ = app1.draw { mut v => draw(mut v, state) }
     assert app1.contains("▸ WINDOW 3")
-    assert !app1.contains("▸ WINDOW 2")
+    assert !app1.contains("▸ WINDOW 2 (local)")
     assert tui.lint_layout(app1.rt.view.decl, app1.rt.laid).len() == 0u64
 
     assert mp_press(mut state, 'j') == .Redraw
@@ -693,7 +693,7 @@ test "move picker resize while open keeps selection synchronized and rejects inv
     assert state.move_selected == 0u64
     let normal = tui.TestApp.new<Msg>(80u16, 14u16)
     let _ = normal.draw { mut v => draw(mut v, state) }
-    assert normal.contains("▸ WINDOW 2")
+    assert normal.contains("▸ WINDOW 2 (local)")
     assert normal.contains("WINDOW 3")
     assert normal.contains("New Window")
     assert tui.lint_layout(normal.rt.view.decl, normal.rt.laid).len() == 0u64
@@ -709,7 +709,7 @@ test "move picker resize while open keeps selection synchronized and rejects inv
     let short = tui.TestApp.new<Msg>(80u16, 5u16)
     let _ = short.draw { mut v => draw(mut v, state) }
     assert short.contains("▸ WINDOW 3")
-    assert !short.contains("▸ WINDOW 2")
+    assert !short.contains("▸ WINDOW 2 (local)")
     assert tui.lint_layout(short.rt.view.decl, short.rt.laid).len() == 0u64
 
     // At 2 rows no target row fits: navigation is a no-op and confirmation is

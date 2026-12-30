@@ -52,9 +52,9 @@ pub fn draw_native_groups_header(mut v: tui.View<Msg>, state: AppState) {
         }
         v.text_untrusted(state.native_groups_view.groups_label, width: .Fill, height: .fixed(1), cut: .Right, foreground: th.text.foreground)
         if width >= 100u16 {
-            v.text("G grouped · U ungrouped · ? unknown · h/l folds TUI only", foreground: th.faint.foreground, dim: true)
+            v.text("G grouped · U ungrouped · ? unknown · h/l/H/L TUI branches", foreground: th.faint.foreground, dim: true)
         } else if width >= 74u16 {
-            v.text("browser › window › group › tabs · h/l folds TUI only", foreground: th.faint.foreground, dim: true)
+            v.text("browser › window › group › tabs · indentation · h/l/H/L", foreground: th.faint.foreground, dim: true)
         }
     }
 }
@@ -133,7 +133,8 @@ pub fn draw_native_groups_body(mut v: tui.View<Msg>, state: AppState, body_rows:
             match node.kind {
                 .Browser => {
                     let browser = state.native_groups_view.browsers[node.browser_index]
-                    let collapsed = state.native_groups_view.collapsed.contains(browser.key)
+                    let expanded = native_groups_branch_effectively_expanded(state, browser.key)
+                    let collapsed = !expanded
                     let fold = hierarchy_fold_glyph(collapsed)
                     let fold_fg = if collapsed { th.warn.foreground } else { th.accent.foreground }
                     let marker = if show_markers { selection_marker_text(browser.marked_tabs, browser.visual_tabs, marker_w) } else { "" }
@@ -156,7 +157,8 @@ pub fn draw_native_groups_body(mut v: tui.View<Msg>, state: AppState, body_rows:
                 }
                 .Window => {
                     let window = state.native_groups_view.windows[node.window_index]
-                    let collapsed = state.native_groups_view.collapsed.contains(window.key)
+                    let expanded = native_groups_branch_effectively_expanded(state, window.key)
+                    let collapsed = !expanded
                     let fold = hierarchy_fold_glyph(collapsed)
                     let fold_fg = if collapsed { th.warn.foreground } else { th.accent.foreground }
                     let marker = if show_markers { selection_marker_text(window.marked_tabs, window.visual_tabs, marker_w) } else { "" }
@@ -184,7 +186,8 @@ pub fn draw_native_groups_body(mut v: tui.View<Msg>, state: AppState, body_rows:
                 }
                 .Group => {
                     let group = state.native_groups_view.groups[node.group_index]
-                    let collapsed = state.native_groups_view.collapsed.contains(group.key)
+                    let expanded = native_groups_branch_effectively_expanded(state, group.key)
+                    let collapsed = !expanded
                     let fold = hierarchy_fold_glyph(collapsed)
                     let fold_fg = if collapsed { th.warn.foreground } else { th.accent.foreground }
                     let marker = if show_markers { selection_marker_text(group.marked_tabs, group.visual_tabs, marker_w) } else { "" }
@@ -200,7 +203,7 @@ pub fn draw_native_groups_body(mut v: tui.View<Msg>, state: AppState, body_rows:
                             let label = if group.display_label.len() > 0u64 {
                                 group.display_label.clone()
                             } else {
-                                browser_prefixed_label(state, group.browser_id, group.label)
+                                group.label.clone()
                             }
                             v.text_untrusted(label, width: .Fill, height: .fixed(1), cut: .Right, foreground: th.text.foreground, bold: true)
                             if show_markers {

@@ -130,9 +130,9 @@ test "first last Home End and gg G navigation with boundary and prefix cancel" {
 test "page navigation derives viewport from current layout and clamps" {
     let state = nav_mock_state()
     set_terminal_rows(mut state, 14u16)
-    // 14 rows, no status: header/search/summary/table/footer = 5 -> body 9.
-    assert tab_list_viewport_rows(state) == 9u64
-    assert navigation_page_step(state) == 8u64
+    // 14 rows, no status: header/summary/table/footer = 4 -> body 10.
+    assert tab_list_viewport_rows(state) == 10u64
+    assert navigation_page_step(state) == 9u64
     assert nav_press(mut state, terminal.KEY_PAGE_DOWN) == .Redraw
     assert state.selected_slot == 8u64
     assert state.selected_id == "tab-9"
@@ -141,8 +141,8 @@ test "page navigation derives viewport from current layout and clamps" {
     assert state.selected_id == "tab-12"
     assert nav_press(mut state, terminal.KEY_PAGE_DOWN) == .None
     assert nav_press(mut state, terminal.KEY_PAGE_UP) == .Redraw
-    assert state.selected_slot == 4u64
-    assert state.selected_id == "tab-5"
+    assert state.selected_slot == 3u64
+    assert state.selected_id == "tab-4"
     assert nav_press(mut state, terminal.KEY_PAGE_UP) == .Redraw
     assert state.selected_slot == 0u64
     assert state.selected_id == "tab-1"
@@ -150,20 +150,20 @@ test "page navigation derives viewport from current layout and clamps" {
 
     // A visible status line reduces the usable list height by one.
     state.status_message = "note"
-    assert tab_list_viewport_rows(state) == 8u64
-    assert navigation_page_step(state) == 7u64
+    assert tab_list_viewport_rows(state) == 9u64
+    assert navigation_page_step(state) == 8u64
     assert nav_press(mut state, terminal.KEY_PAGE_DOWN) == .Redraw
-    assert state.selected_slot == 7u64
-    assert state.selected_id == "tab-8"
+    assert state.selected_slot == 8u64
+    assert state.selected_id == "tab-9"
 
     // Small and large terminal heights use the real layout thresholds.
     set_terminal_rows(mut state, 8u16)
     state.status_message = ""
-    assert tab_list_body_rows(8u64, false) == 4u64
-    assert navigation_page_step(state) == 3u64
+    assert tab_list_body_rows(8u64, false, false) == 5u64
+    assert navigation_page_step(state) == 4u64
     set_terminal_rows(mut state, 40u16)
-    assert tab_list_body_rows(40u64, false) == 35u64
-    assert navigation_page_step(state) == 34u64
+    assert tab_list_body_rows(40u64, false, false) == 36u64
+    assert navigation_page_step(state) == 35u64
     assert nav_press(mut state, terminal.KEY_HOME) == .Redraw
     assert nav_press(mut state, terminal.KEY_PAGE_DOWN) == .Redraw
     assert state.selected_slot == 11u64
@@ -178,8 +178,8 @@ test "page navigation derives viewport from current layout and clamps" {
     }
     assert handle_key(mut state, ev) == .Redraw
     assert state.terminal_rows == 10u16
-    assert tab_list_body_rows(10u64, false) == 6u64
-    assert navigation_page_step(state) == 5u64
+    assert tab_list_body_rows(10u64, false, false) == 7u64
+    assert navigation_page_step(state) == 6u64
 }
 
 test "empty and single-tab lists handle all navigation safely" {
@@ -390,12 +390,12 @@ test "visual navigation extends and shrinks through line page Home End and G" {
     set_terminal_rows(mut paged, 10u16)
     assert paged.selected_id == "tab-1"
     assert nav_press(mut paged, 'v') == .Redraw
-    // 10 rows + visual status line => body 5, page step 4.
-    assert navigation_page_step(paged) == 4u64
+    // 10 rows + visual status line => body 6, page step 5.
+    assert navigation_page_step(paged) == 5u64
     assert nav_press(mut paged, terminal.KEY_PAGE_DOWN) == .Redraw
-    assert paged.visual_selected == ["tab-1", "tab-2", "tab-3", "tab-4", "tab-5"]
+    assert paged.visual_selected.len() == 6u64
     assert nav_press(mut paged, terminal.KEY_PAGE_DOWN) == .Redraw
-    assert paged.visual_selected.len() == 9u64
+    assert paged.visual_selected.len() == 10u64
     assert nav_press(mut paged, terminal.KEY_PAGE_UP) == .Redraw
     assert paged.visual_selected.len() == 6u64
     assert nav_press(mut paged, terminal.KEY_ESCAPE) == .Redraw
@@ -563,12 +563,12 @@ test "large 5000-tab list navigation keeps stable identity and clamps" {
     assert state.selected_slot == 0u64
     assert state.selected_id == "large-tab-0"
     set_terminal_rows(mut state, 24u16)
-    // 24 rows, no status: body 19, page step 18.
-    assert navigation_page_step(state) == 18u64
+    // 24 rows, no status: body 20, page step 19.
+    assert navigation_page_step(state) == 19u64
     assert nav_press(mut state, terminal.KEY_PAGE_DOWN) == .Redraw
-    assert state.selected_slot == 18u64
+    assert state.selected_slot == 19u64
     assert nav_press(mut state, terminal.KEY_PAGE_DOWN) == .Redraw
-    assert state.selected_slot == 36u64
+    assert state.selected_slot == 38u64
     assert nav_press(mut state, terminal.KEY_END) == .Redraw
     assert state.selected_id == "large-tab-4999"
     // Filtered large navigation stays inside the filtered result set.

@@ -19,10 +19,13 @@ safe asynchronous operations and minimal runtime overhead.
   persistent compact browser/filter indicator (with hidden other-browser tab
   count and offline marker) remains visible at every supported width,
   including Resource and short-height layouts; `b` is advertised in applicable
-  footers; the idle search row shows a non-clipping full/compact/badge browser
-  roster with connection (`●`/`○`) and active-filter markers. Window headers
-  and move-picker source/targets are browser-qualified (`WINDOW chr1:10`) when
-  multiple browsers exist, while single-browser labels stay unchanged. Initial
+  footers; the normal footer carries a restrained right-side full/compact/badge
+  browser roster with connection (`●`/`○`) and active-filter markers. Tab leaf
+  rows use raw titles without repeated per-tab `[chrN]` prefixes: browser
+  boundaries carry `[chr1]`/`[ffx2]` badges, while window headers and
+  move-picker source/targets are browser-qualified (`WINDOW chr1:10`) when
+  multiple browsers exist. Single-browser window labels are explicitly local
+  opaque IDs (`WINDOW 10 (local)`), not ordinals. Initial
   snapshots, live lifecycle events, reconnects, and asynchronous commands are
   confirmed by browser events/snapshots. Disconnected instances keep cached
   state during a bounded configurable grace period (default 30 s), recover on
@@ -48,15 +51,17 @@ safe asynchronous operations and minimal runtime overhead.
 - **Sorting modes:** Manual, Name A-Z/Z-A, Domain, Recent (newest first),
   Oldest (oldest first), Pinned and Active with deterministic ties and missing
   values last.
-- **Window sections:** compact one-line per-window headers with stable fallback
-  window labels (`WINDOW <short>`; `WINDOW <badge>:<short>` in multi-browser
-  mode), visible/total tab counts, pinned count, `continued` markers under
-  global sorts and text `ACTIVE` markers, while preserving global sorting and
+- **Window sections:** manual order keeps compact one-line per-window headers
+  with visible/total tab counts, pinned count and text `ACTIVE` markers;
+  non-manual global sorts omit repeated header/separator rows and show an
+  explicit `Win` ownership column at standard widths instead. Labels clarify
+  browser-session-local opaque IDs (`WINDOW <short> (local)` single-browser;
+  `WINDOW <badge>:<short>` multi-browser), preserving global sorting and
   tab-only navigation.
 - **Move picker:** consistent aligned destination rows for existing windows and
-  `New Window`, active/count/pinned metadata, full keyboard navigation,
-  explicit unavailable-destination warnings, already-destination skip
-  reporting and sequential bulk moves that preserve failed selections.
+  one-cell ASCII `+ New Window`, active/count/pinned metadata, full keyboard
+  navigation, explicit unavailable-destination warnings, already-destination
+  skip reporting and sequential bulk moves that preserve failed selections.
 - **Visual selection and Space marks:** Vim-style `v` range selection with
   distinct `◉` visual markers versus `●` Space marks (shape distinction without
   relying on color), Help mark/visual legends, stable tab-ID tracking across
@@ -64,25 +69,31 @@ safe asynchronous operations and minimal runtime overhead.
   close/pin/discard/move/reorder.
 - **Domain Tree Mode (`t`):** a separate file-explorer-style view grouping tabs
   by browser-scoped registrable domain, with `localhost`/IP/scheme/unknown
-  handling, bold group headers with `├`/`└` leaf connectors and `-`/`+`
-  expanded/collapsed markers distinct from the `▸` cursor, hierarchy
-  navigation, search/filter-aware counts and collapsed-parent mark/visual
-  descendant counts right-aligned without shifting labels, Space marks,
+  handling, indentation-only hierarchy (no connector lines), bold group headers
+  with `-`/`+` expanded/collapsed markers distinct from the `▸` cursor and
+  boundary `[chrN]` browser badges in multi-browser mode, raw leaf titles,
+  hierarchy navigation, search/filter-aware counts and collapsed-parent mark/
+  visual descendant counts right-aligned without shifting labels, Space marks,
   visual ranges (`v`) over visible tab leaves, and safe close/pin/unpin/
   discard/move/wake/undo operations driven by explicit marks/visual selection
   (or selected group/leaf when none) through the existing operation
-  batch/confirmation system. Composite browser identities prevent duplicate
-  raw IDs from crossing browsers; bulk wake is rejected explicitly where the
-  current wake command is activation-based. Flat Mode remains the default and
-  keeps its own selection/marks across mode switches. See
-  [docs/DOMAIN_TREE.md](docs/DOMAIN_TREE.md).
+  batch/confirmation system. Domain groups start collapsed; `l`/`Enter`
+  expand locally and `H`/`L` collapse/expand all branches for the session.
+  Search/filter auto-reveals matching descendants without changing manual
+  expansion preferences and clearing restores the prior state. Composite
+  browser identities prevent duplicate raw IDs from crossing browsers; bulk
+  wake is rejected explicitly where the current wake command is activation-
+  based. Flat Mode remains the default and keeps its own selection/marks
+  across mode switches. See [docs/DOMAIN_TREE.md](docs/DOMAIN_TREE.md).
 - **Native Groups Mode (`T`):** a separate view for browser-native tab groups
-  derived from authoritative group metadata/membership, with a clearly
-  indented Browser → Window → Native group → member tabs hierarchy (cached
-  `├`/`└`/`│` connectors, bold/raised parent headers, `-`/`+` TUI fold markers
-  distinct from the `▸` cursor) plus ungrouped tabs, multi-browser badges,
-  stable selection/search/sort integration, TUI folds separate from
-  browser-native collapsed state, right-aligned descendant mark/visual counts
+  derived from authoritative group metadata/membership, with an
+  indentation-only Browser → Window → Native group → member tabs hierarchy
+  (no connector lines, bold/raised parent headers, `-`/`+` TUI fold markers
+  distinct from the `▸` cursor) plus ungrouped tabs, multi-browser badges at
+  the browser boundary only, stable selection/search/sort integration, TUI
+  expansion separate from browser-native collapsed state (all branches start
+  collapsed; `H`/`L` collapse/expand all for the session; filter auto-reveal
+  restores manual preferences), right-aligned descendant mark/visual counts
   that stay put when marking, capability-gated create/add/remove-tabs/rename/
   color/native collapse/remove-group actions, explicit overlays/confirmations,
   honest metadata-unavailable/membership-only and ambiguous-group states,
@@ -263,11 +274,19 @@ all supported widths; `b` is listed in applicable footers and Help.
 The TUI uses deliberate responsive tiers instead of clipping labels mid-word:
 width tiers (`wide` ≥100, `standard` 60–99, `compact` 40–59, `tiny` <40) and
 height tiers (`full` ≥11 rows, `compact` 6–10, `minimal` 3–5, `too-small`
-0–2). Footer hints are whole priority-ordered key/label pairs; lower-priority
-hints are dropped cleanly with a compact fallback (`? help`, `Esc cancel`, etc.)
-rather than shown as ellipsis fragments. Below 11 rows summary state
-(`LINK`, `SEL`, active mode/filter) folds into the header; status, pending
-counts (from 44 columns) and errors remain visible at short heights. The target
+0–2). There is no permanent idle search row: active Search and persistent
+filters occupy the bottom search/footer slot and replace normal footer hints
+without overlapping status or modals; ending search/filter restores the normal
+footer immediately. Footer hints are whole priority-ordered key/label pairs;
+lower-priority hints are dropped cleanly with a compact fallback (`? help`,
+`Esc cancel`, etc.) rather than shown as ellipsis fragments. In multi-browser
+sessions the normal footer carries a right-side full/compact/badge roster
+(badges when space is restrained; the header filter/all indicator stays visible
+at tiny sizes/short heights). Below 11 rows summary state (`LINK`, `SEL`,
+active mode/filter) folds into the header; status, pending counts (from 44
+columns) and errors remain visible at short heights. Placeholder Memory/CPU
+columns are hidden when visible rows have no real per-tab metrics and return
+when real values are present. The target
 compact-support floor is 20×5; widths below 20 are best-effort, and modal
 safety down to 0–2 rows follows the short-terminal contract. Selection is shown
 distinctly by shape as well as color: cursor (`▸`), independent `Space` marks
@@ -277,9 +296,12 @@ collapsed Tree/Native Groups rows retain descendant mark/visual counts
 (`●N`/`◉M`) on the right side of parent headers so hierarchy columns stay
 stable. Help includes mark/visual/cursor/fold legends and the wide Native
 Groups header shows the `G`/`U`/`?` membership legend (`grouped`/`ungrouped`/
-`membership unknown`). Tree/Native hierarchy uses cached branch connectors
-(`├`/`└`/`│`) and ASCII `-`/`+` fold markers; both views start fully expanded
-(no collapse preference is persisted). UTF-8 terminal/font support with basic
+`membership unknown`). Tree/Native hierarchy is indentation-only (no
+continuous connector lines) with ASCII `-`/`+` fold markers; both views start
+collapsed by default for the session. Manual `h`/`l`/`Enter` changes persist
+across filters within the session, `H`/`L` collapse/expand all branches, and
+filter/search auto-reveal never overwrites manual expansion preferences; no
+collapse preference is persisted to disk yet. UTF-8 terminal/font support with basic
 box/symbol glyphs and a 20×5 minimum layout are recommended; `NO_COLOR=1`
 switches the terminal capability layer to monochrome (no color SGR) and shape/
 text cues remain readable. Production mouse capture is intentionally disabled

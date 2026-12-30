@@ -287,6 +287,7 @@ def main():
         wait_for("3 tabs")
         send(b"T")
         wait_for("NATIVE GROUPS")
+        send(b"L")  # fully expanded baseline; default collapsed covered by Phase 2
         wait_for("Chromium Alpha")
         wait_for("Firefox Bravo")
         wait_for("Work")

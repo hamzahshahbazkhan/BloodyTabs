@@ -152,6 +152,7 @@ def type_text(s, text):
 
 
 def search_select_tab(s, needle):
+    s.send(b"L")
     s.send(b"/")
     type_text(s, needle)
     s.wait_for(needle)
@@ -162,6 +163,7 @@ def search_select_tab(s, needle):
 
 
 def select_group_named(s, name):
+    s.send(b"L")
     s.send(b"/")
     type_text(s, "group:" + name.lower())
     s.wait_for(name)

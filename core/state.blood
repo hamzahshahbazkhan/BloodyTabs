@@ -73,7 +73,6 @@ pub struct TabRow {
     pub group_membership: TabGroupMembership
     pub group_search_text: str
     pub title: str
-    pub display_title: str
     pub title_lower: str
     pub title_key: u64,
     pub title_rank: u64,
@@ -92,6 +91,8 @@ pub struct TabRow {
     pub pinned: bool
     pub memory_label: str
     pub cpu_label: str
+    pub memory_available: bool
+    pub cpu_available: bool
     pub cpu_high: bool
     pub status: TabStatus
     pub visible: bool,
@@ -228,6 +229,8 @@ pub struct AppState {
     pub process_selected: u64,
     pub last_resource_tick_ms: u64,
     pub next_control_request_id: u64,
+    pub visible_has_memory_metrics: bool,
+    pub visible_has_cpu_metrics: bool,
 }
 
 pub fn AppState.new() -> AppState {
@@ -335,6 +338,8 @@ pub fn AppState.new() -> AppState {
         process_selected: 0u64
         last_resource_tick_ms: 0u64
         next_control_request_id: 1_000_000_000u64
+        visible_has_memory_metrics: false
+        visible_has_cpu_metrics: false
     }
     state
 }
@@ -425,6 +430,26 @@ priv fn cpu_is_high(tab: Tab) -> bool {
     }
 }
 
+priv fn tab_memory_available(tab: Tab) -> bool {
+    match tab.metrics {
+        .Some(metrics) => match metrics.memory {
+            .Some(sample) => sample.unit is .Bytes
+            .None => false
+        }
+        .None => false
+    }
+}
+
+priv fn tab_cpu_available(tab: Tab) -> bool {
+    match tab.metrics {
+        .Some(metrics) => match metrics.cpu {
+            .Some(sample) => sample.unit is .Permille
+            .None => false
+        }
+        .None => false
+    }
+}
+
 priv fn display_status(tab: Tab) -> TabStatus {
     // An externally discarded tab can still be Chromium's active tab in its
     // window (especially in a background window, or if discarded by external
@@ -499,7 +524,6 @@ priv fn build_row(
         group_membership: .Unknown
         group_search_text: ""
         title
-        display_title: ""
         title_lower
         title_key
         title_rank: 0u64
@@ -518,6 +542,8 @@ priv fn build_row(
         pinned: tab.pinned == .Some(true)
         memory_label: format_memory(tab)
         cpu_label: format_cpu(tab)
+        memory_available: tab_memory_available(tab)
+        cpu_available: tab_cpu_available(tab)
         cpu_high: cpu_is_high(tab)
         status
         visible: false
@@ -681,22 +707,27 @@ pub fn refresh_rows(mut state: AppState) {
                 .None => copy_lower(legacy_browser_text)
             }
         }
+        let window_cell = if multi_browser {
+            let label = browser_badge_code(state, tab.browser_id)
+            label.push(":")
+            label.push(window_labels[rank].clone())
+            label
+        } else {
+            window_labels[rank].clone()
+        }
         let row = build_row(
             tab,
             i,
             browser_rank,
             browser_text_lower,
             rank,
-            window_labels[rank],
+            window_cell,
             window_lowers[rank],
             window_short_lowers[rank],
         )
         let group_fields = tab_row_group_fields(state, tab)
         row.group_membership = group_fields.0
         row.group_search_text = group_fields.1
-        if multi_browser {
-            row.display_title = browser_prefixed_label(state, tab.browser_id, row.title)
-        }
         state.rows.push(row)
     }
     let count = state.window_order.len()
@@ -713,11 +744,8 @@ pub fn refresh_rows(mut state: AppState) {
 }
 
 pub fn row_display_title(state: AppState, row: TabRow) -> str {
-    if state.browsers.len() > 1u64 && row.display_title.len() > 0u64 {
-        row.display_title.clone()
-    } else {
-        row.title.clone()
-    }
+    let _ = state
+    row.title.clone()
 }
 
 priv fn normalize_ambiguity_ref(state: AppState, value: str) -> str {
@@ -843,22 +871,27 @@ pub fn refresh_row_only(mut state: AppState, index: u64) {
     }
     let browser_text_lower = std.text.lower(browser_search_text(state, tab.browser_id))
     let was_visible = if index < state.rows.len() { state.rows[index].visible } else { false }
+    let window_cell = if state.browsers.len() > 1u64 {
+        let label = browser_badge_code(state, tab.browser_id)
+        label.push(":")
+        label.push(short)
+        label
+    } else {
+        short.clone()
+    }
     let row = build_row(
         tab,
         index,
         browser_rank,
         browser_text_lower,
         rank,
-        short,
+        window_cell,
         std.text.lower(tab.window_id),
         std.text.lower(short),
     )
     let group_fields = tab_row_group_fields(state, tab)
     row.group_membership = group_fields.0
     row.group_search_text = group_fields.1
-    if state.browsers.len() > 1u64 {
-        row.display_title = browser_prefixed_label(state, tab.browser_id, row.title)
-    }
     row.visible = was_visible
     state.rows[index] = row
 }
@@ -874,7 +907,6 @@ pub fn refresh_row_fields(mut state: AppState, index: u64, old_tab: Tab) {
         refresh_row_only(mut state, index)
         return
     }
-    let display_browser_changed = old_tab.browser_id != new_tab.browser_id || old_tab.title != new_tab.title
     if old_tab.browser_id != new_tab.browser_id {
         match browser_find_index(state, old_tab.browser_id) {
             .Some(old_bi) => if state.browsers[old_bi].tab_count > 0u64 {
@@ -905,15 +937,8 @@ pub fn refresh_row_fields(mut state: AppState, index: u64, old_tab: Tab) {
         state.rows[index].title_key = title_key
         state.title_ranks_valid = false
     }
-    if display_browser_changed {
-        if state.browsers.len() > 1u64 {
-            state.rows[index].display_title = browser_prefixed_label(state, state.rows[index].browser_id.clone(), state.rows[index].title.clone())
-        } else {
-            state.rows[index].display_title = ""
-        }
-        if old_tab.browser_id != new_tab.browser_id {
-            refresh_browser_presentation(mut state)
-        }
+    if old_tab.browser_id != new_tab.browser_id {
+        refresh_browser_presentation(mut state)
     }
     if old_tab.domain != new_tab.domain {
         let domain = match new_tab.domain {
@@ -952,7 +977,10 @@ pub fn refresh_row_fields(mut state: AppState, index: u64, old_tab: Tab) {
     if old_tab.metrics != new_tab.metrics {
         state.rows[index].memory_label = format_memory(new_tab)
         state.rows[index].cpu_label = format_cpu(new_tab)
+        state.rows[index].memory_available = tab_memory_available(new_tab)
+        state.rows[index].cpu_available = tab_cpu_available(new_tab)
         state.rows[index].cpu_high = cpu_is_high(new_tab)
+        refresh_visible_metric_availability(mut state)
     }
     let group_fields = tab_row_group_fields(state, new_tab)
     state.rows[index].group_membership = group_fields.0
@@ -976,8 +1004,26 @@ pub fn refresh_row_metrics(mut state: AppState, index: u64) {
         let tab = state.tabs[index]
         state.rows[index].memory_label = format_memory(tab)
         state.rows[index].cpu_label = format_cpu(tab)
+        state.rows[index].memory_available = tab_memory_available(tab)
+        state.rows[index].cpu_available = tab_cpu_available(tab)
         state.rows[index].cpu_high = cpu_is_high(tab)
+        refresh_visible_metric_availability(mut state)
     }
+}
+
+pub fn refresh_visible_metric_availability(mut state: AppState) {
+    let memory = false
+    let cpu = false
+    for slot in 0..state.visible.len() {
+        let index = state.visible[slot]
+        if index < state.rows.len() {
+            if state.rows[index].memory_available { memory = true }
+            if state.rows[index].cpu_available { cpu = true }
+            if memory && cpu { break }
+        }
+    }
+    state.visible_has_memory_metrics = memory
+    state.visible_has_cpu_metrics = cpu
 }
 
 pub fn refresh_active_tab_window_fallback(mut state: AppState) {
@@ -1434,10 +1480,15 @@ pub fn window_scope_key(state: AppState, browser_id: str, window_id: str) -> str
 pub fn window_display_label(state: AppState, browser_id: str, window_id: str) -> str {
     let label = "WINDOW "
     if state.browsers.len() > 1u64 && browser_id.len() > 0u64 {
+        // Browser-badge qualification already scopes the local window id to
+        // its browser instance; never treat these IDs as global/ordinal.
         label.push(browser_badge_code(state, browser_id))
         label.push(":")
+        label.push(short_window_id(window_id))
+        return label
     }
     label.push(short_window_id(window_id))
+    label.push(" (local)")
     label
 }
 
@@ -1554,6 +1605,15 @@ pub fn rebuild_window_view(mut state: AppState) {
     state.window_sections.clear()
     state.display_rows.clear()
     if state.visible.len() == 0u64 {
+        return
+    }
+    // Global sorts interleave windows; repeated header/separator rows fragment
+    // the list. Manual order keeps clear window boundary headers; non-manual
+    // sorts use plain rows plus the cached Win column marker instead.
+    if !(state.sort is .Manual) {
+        for slot in 0..state.visible.len() {
+            state.display_rows.push(slot)
+        }
         return
     }
     let window_count = state.window_order.len()
@@ -1694,20 +1754,22 @@ pub struct ListLayout {
     pub body_rows: u64,
 }
 
-/// Deterministic tab-list height contract shared by draw and page navigation:
-/// - Full (>=11): header/search/summary/table/body/status/footer.
-/// - Compact (6..10): header/search/table/body/status/footer; summary state is
-///   folded into the header.
-/// - Minimal (3..5): header/search/table/body/status; footer hidden, status
-///   row preserved whenever feedback exists.
-/// - TooSmall (0..2): status-only fallback if feedback exists, otherwise the
-///   Phase 2 border-only/modal-safe layout behavior.
-pub fn list_layout(total_rows: u64, has_status: bool) -> ListLayout {
+/// Deterministic tab-list height contract shared by draw and page navigation.
+/// The idle Search row is removed; active Search/filter input occupies the
+/// bottom search/footer slot and replaces normal footer hints. Status is always
+/// preserved when present and never overlapped by the bottom search line.
+/// - Full (>=11): header/summary/table/body/status/[bottom search or footer].
+/// - Compact (6..10): header/table/body/status/[bottom search or footer];
+///   summary state folds into the header.
+/// - Minimal (3..5): header/[table]/body/status plus bottom search input when
+///   active (>=4 rows); normal footer remains hidden.
+/// - TooSmall (0..2): status-only fallback if feedback exists.
+priv fn list_layout(total_rows: u64, has_status: bool, search_active: bool) -> ListLayout {
     let show_header = total_rows >= 3u64
-    let show_search = total_rows >= 4u64
+    let show_search = search_active && total_rows >= 4u64
     let show_summary = total_rows >= 11u64
     let show_table_header = total_rows >= 5u64
-    let show_footer = total_rows >= 6u64
+    let show_footer = !show_search && total_rows >= 6u64
     let show_status = has_status && total_rows >= 1u64
     let fixed: u64 = (if show_header { 1u64 } else { 0u64 })
         + (if show_search { 1u64 } else { 0u64 })
@@ -1719,8 +1781,12 @@ pub fn list_layout(total_rows: u64, has_status: bool) -> ListLayout {
     ListLayout { show_header, show_search, show_summary, show_table_header, show_footer, show_status, body_rows }
 }
 
-pub fn tab_list_body_rows(total_rows: u64, has_status: bool) -> u64 {
-    list_layout(total_rows, has_status).body_rows
+priv fn tab_list_body_rows(total_rows: u64, has_status: bool, search_active: bool) -> u64 {
+    list_layout(total_rows, has_status, search_active).body_rows
+}
+
+pub fn search_chrome_active(state: AppState) -> bool {
+    state.searching || state.query.len() > 0u64
 }
 
 @derive(Copy)
@@ -1770,7 +1836,7 @@ pub fn picker_index_visible(index: u64, count: u64, list_rows: u64) -> bool {
 
 pub fn tab_list_viewport_rows(state: AppState) -> u64 {
     let rows = effective_terminal_rows(state)
-    tab_list_body_rows(rows, state.status_message.len() > 0u64)
+    tab_list_body_rows(rows, state.status_message.len() > 0u64, search_chrome_active(state))
 }
 
 pub fn navigation_page_step(state: AppState) -> u64 {
@@ -1939,6 +2005,7 @@ pub fn rebuild_visible(mut state: AppState) {
         } else {
             mark_native_groups_view_dirty(mut state)
         }
+        refresh_visible_metric_availability(mut state)
         return
     }
     let mode = state.sort
@@ -2058,6 +2125,7 @@ pub fn rebuild_visible(mut state: AppState) {
     } else {
         mark_native_groups_view_dirty(mut state)
     }
+    refresh_visible_metric_availability(mut state)
 }
 
 pub fn move_selection_to_slot(mut state: AppState, slot: u64) -> bool {

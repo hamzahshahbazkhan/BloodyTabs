@@ -157,6 +157,7 @@ priv fn m20_tree_group_node(state: AppState, browser_id: str, label: str) -> u64
 priv fn m20_tree_select_leaf(mut state: AppState, tab_ref: str) {
     assert set_view_mode(mut state, .DomainTree)
     ensure_domain_tree(mut state)
+    assert domain_tree_expand_all(mut state)
     let node = m20_tree_leaf_node(state, tab_ref)
     assert node < state.domain_tree.nodes.len()
     assert domain_tree_move_to_node(mut state, node)
@@ -176,6 +177,7 @@ priv fn m20_selected_group_index(state: AppState) -> u64 {
 priv fn m20_tree_select_group(mut state: AppState, browser_id: str, label: str) {
     assert set_view_mode(mut state, .DomainTree)
     ensure_domain_tree(mut state)
+    assert domain_tree_expand_all(mut state)
     let node = m20_tree_group_node(state, browser_id, label)
     assert node < state.domain_tree.nodes.len()
     assert domain_tree_move_to_node(mut state, node)
@@ -539,6 +541,7 @@ test "M20 Escape priority matrix for Domain Tree and Native Groups" {
     let state = m20_multi_state()
     assert set_view_mode(mut state, .DomainTree)
     ensure_domain_tree(mut state)
+    assert domain_tree_expand_all(mut state)
     assert m20_press(mut state, ' ') == .Redraw
     assert state.marked.len() > 0u64
     state.query = "Alpha"
@@ -593,6 +596,7 @@ test "M20 Domain Tree visual range and marks reuse shared actions with composite
     let state = m20_multi_state()
     assert set_view_mode(mut state, .DomainTree)
     ensure_domain_tree(mut state)
+    assert domain_tree_expand_all(mut state)
     // Mark an independent leaf and select another leaf for a visual range.
     let mark_leaf = m20_tree_leaf_node(state, "a4")
     assert domain_tree_move_to_node(mut state, mark_leaf)
@@ -661,6 +665,7 @@ test "M20 Domain Tree marks scope, filtered/collapsed hidden tabs and close conf
     let state = m20_multi_state()
     assert set_view_mode(mut state, .DomainTree)
     ensure_domain_tree(mut state)
+    assert domain_tree_expand_all(mut state)
     // Mark one tab inside a two-tab domain, collapse the group: action uses the
     // explicit mark, not all domain descendants; the group count remains visible.
     let leaf = m20_tree_leaf_node(state, "chr-a|dup")
@@ -669,7 +674,7 @@ test "M20 Domain Tree marks scope, filtered/collapsed hidden tabs and close conf
     let group_node = m20_tree_group_node(state, "chr-a", "alpha.test")
     assert domain_tree_move_to_node(mut state, group_node)
     assert m20_press(mut state, 'h') == .Redraw
-    assert state.domain_tree.collapsed.len() > 0u64
+    assert state.domain_tree.expanded.len() > 0u64
     let alpha_group = m20_selected_group_index(state)
     assert alpha_group < state.domain_tree.groups.len()
     assert state.domain_tree.groups[alpha_group].marked_tabs == 1u64
@@ -728,7 +733,7 @@ test "M20 Domain Tree marks scope, filtered/collapsed hidden tabs and close conf
     assert g < state.domain_tree.nodes.len()
     let _ = domain_tree_move_to_node(mut state, g)
     let gi = m20_selected_group_index(state)
-    if gi < state.domain_tree.groups.len() && state.domain_tree.collapsed.contains(state.domain_tree.groups[gi].id) {
+    if gi < state.domain_tree.groups.len() && !state.domain_tree.expanded.contains(state.domain_tree.groups[gi].id) {
         assert m20_press(mut state, 'l') == .Redraw
     }
     let a_dup2 = m20_tree_leaf_node(state, "chr-a|dup")
@@ -782,6 +787,7 @@ test "M20 Domain Tree discard skips active tabs, move preserves selection and wa
     let state = m20_multi_state()
     assert set_view_mode(mut state, .DomainTree)
     ensure_domain_tree(mut state)
+    assert domain_tree_expand_all(mut state)
     // Mark active chr-a|dup and inactive chr-a|a2; discard targets only eligible.
     let active_leaf = m20_tree_leaf_node(state, "chr-a|dup")
     assert domain_tree_move_to_node(mut state, active_leaf)
@@ -890,6 +896,7 @@ test "M20 Domain Tree undo uses shared restore dispatch without clearing marks" 
     let state = m20_multi_state()
     assert set_view_mode(mut state, .DomainTree)
     ensure_domain_tree(mut state)
+    assert domain_tree_expand_all(mut state)
     let leaf = m20_tree_leaf_node(state, "a2")
     assert domain_tree_move_to_node(mut state, leaf)
     assert m20_press(mut state, ' ') == .Redraw
@@ -915,6 +922,7 @@ test "M20 Domain Tree visual total failure preserves retryable range and partial
     let state = m20_multi_state()
     assert set_view_mode(mut state, .DomainTree)
     ensure_domain_tree(mut state)
+    assert domain_tree_expand_all(mut state)
     let leaf = m20_tree_leaf_node(state, "a2")
     assert domain_tree_move_to_node(mut state, leaf)
     assert m20_press(mut state, 'v') == .Redraw
@@ -938,6 +946,7 @@ test "M20 Domain Tree visual total failure preserves retryable range and partial
     let partial = m20_multi_state()
     assert set_view_mode(mut partial, .DomainTree)
     ensure_domain_tree(mut partial)
+    assert domain_tree_expand_all(mut partial)
     let first = m20_tree_leaf_node(partial, "a2")
     assert domain_tree_move_to_node(mut partial, first)
     assert m20_press(mut partial, ' ') == .Redraw
