@@ -26,6 +26,7 @@ python3 tests/integration/bridge_limits_smoke.py
 python3 tests/integration/startup_reconnect_smoke.py
 python3 tests/integration/adapter_reliability_mock_smoke.py
 python3 tests/integration/zen_adapter_mock_smoke.py
+python3 tests/integration/reliability_transport_stress.py
 python3 tests/integration/tui_mock_pty_smoke.py
 python3 tests/integration/tui_navigation_mock_pty_smoke.py
 python3 tests/integration/tui_window_sections_mock_pty_smoke.py
@@ -39,6 +40,44 @@ CI also runs `scripts/check-version.sh --toolchain "$BLOOD_VERSION"`, both
 builds, and the release search/sort benchmark smoke command below. Real
 Chromium tests remain local/manual checks as described later in this guide.
 
+### Reliability test tiers (M17)
+
+M17 separates fast deterministic invariants from longer stress benchmarking:
+
+```sh
+# 1. Fast deterministic unit/adversarial regression (includes all normal tests)
+blood test --skip-tag bench
+
+# 2. Deterministic adversarial + seeded state-machine tests only
+blood test -k "M17"
+
+# 3. Release stress benchmark (1000-tab churn, 5000-tab multi-browser,
+#    connection churn, 2000-op group model, 10,000-op seeded model replay)
+blood test --release -k "reliability stress" --show-output
+
+# 4. CI-safe transport/resource fault injection (real TUI bridge worker PTY)
+python3 tests/integration/reliability_transport_stress.py
+
+# 5. Existing transport/host/framing fault injection + bridge limits
+blood test -k "native framing|bridge outgoing queue|bridge connection limit"
+python3 tests/integration/native_host_pipe_smoke.py
+python3 tests/integration/transport_resilience_smoke.py
+python3 tests/integration/bridge_limits_smoke.py
+python3 tests/integration/multi_browser_worker_smoke.py
+python3 tests/integration/browser_lifecycle_smoke.py
+
+# 6. Real-browser lifecycle/chaos smokes (temporary profiles only)
+python3 tests/integration/chromium_lifecycle_smoke.py
+python3 tests/integration/gecko_multi_profile_smoke.py firefox
+python3 tests/integration/gecko_multi_profile_smoke.py zen
+```
+
+Every seeded failure is deterministic: `tests/unit/reliability_state_machine_tests.blood`
+uses fixed LCG seeds and operation traces; the stress benchmark prints
+`BENCH m17_stress ...` timings. Long-running tiers are tagged `@tag("bench")`
+so `--skip-tag bench` keeps ordinary development runs fast. `blood test` still
+runs all tiers by default for full validation.
+
 ### Blood test suites
 
 | Location | Responsibility |
@@ -51,6 +90,8 @@ Chromium tests remain local/manual checks as described later in this guide.
 | `tests/unit/window_sections_tests.blood` | Window headers/counts/active markers, global-sort continuation, filtered/event updates, navigation and responsive rendering |
 | `tests/unit/operations_tests.blood` | Async commands, bulk operations, overlays, protocol confirmations |
 | `tests/unit/move_operations_tests.blood` | Bulk move/reorder, visual actions, move sequences, pinned cross-window destination block and New Window/fallback indices |
+| `tests/unit/reliability_adversarial_tests.blood` | M17 deterministic adversarial identity/source/snapshot/alias/deferred-cache/ambiguity/group-overlay/retirement/timeout/capability scenarios |
+| `tests/unit/reliability_state_machine_tests.blood` | M17 seeded tab/group state-machine models with independent invariants plus mixed MockTransport operation load |
 | `tests/unit/move_picker_tests.blood` | Move picker presentation/navigation, destination refresh/fallback, skips, bulk lifecycle, disconnect and 5000-tab cases |
 | `tests/unit/stabilization_tests.blood` | Visual mode, discard/wake, layout and lifecycle regressions |
 | `tests/unit/reconciliation_tests.blood` | Replacement/out-of-order events, snapshots, restore confirmation |
@@ -98,6 +139,10 @@ Native Groups updates and independent new profiles through the real bridge PTY;
 connect/disconnect churn, oversized header rejection before payload allocation,
 truncated frame cleanup, slow-peer isolation and healthy-peer updates.
 
+M17 stress benchmarks live in `tests/bench/reliability_stress_tests.blood`
+(`@tag("bench")`) and print `BENCH m17_stress ...`; run with
+`blood test --release -k "reliability stress" --show-output`.
+
 Benchmarks live in `tests/bench/`:
 
 ```sh
@@ -142,6 +187,7 @@ personal browser profile.
 
 ```sh
 python3 tests/integration/chromium_adapter_smoke.py ./bloodytabs-host
+python3 tests/integration/chromium_lifecycle_smoke.py ./bloodytabs-host
 python3 tests/integration/chromium_move_reliability_smoke.py ./bloodytabs-host
 python3 tests/integration/native_group_chromium_smoke.py ./bloodytabs-host
 python3 tests/integration/multi_chromium_profiles_smoke.py
@@ -196,6 +242,8 @@ python3 tests/integration/gecko_adapter_smoke.py firefox
 python3 tests/integration/gecko_adapter_smoke.py zen
 python3 tests/integration/gecko_move_reliability_smoke.py firefox
 python3 tests/integration/gecko_move_reliability_smoke.py zen
+python3 tests/integration/gecko_multi_profile_smoke.py firefox
+python3 tests/integration/gecko_multi_profile_smoke.py zen
 python3 tests/integration/native_group_gecko_smoke.py firefox
 python3 tests/integration/native_group_gecko_smoke.py zen
 python3 tests/integration/multi_browser_worker_smoke.py

@@ -669,6 +669,16 @@ wrong-type required fields consistently to `invalid_message` rather than
 See `tests/protocol/protocol_tests.blood` and
 `tests/integration/protocol_compat_smoke.py`.
 
+M17 runtime state invariants (no wire change): source-attributed frames require
+a known connected browser instance; source-attributed snapshots validate tab
+and group ownership (including single-browser sessions) and reject duplicate
+composite `(browser_id, tab_id)` identities; replacement aliases/deferred
+caches never capture a raw ID reused by a live tab; and existing raw selection/
+mark/overlay references are scoped when duplicate raw IDs appear across browser
+instances. Legacy untargeted snapshots without a connection source retain their
+historical first-occurrence fixture semantics. See
+`docs/M17_END_TO_END_RELIABILITY_AUDIT.md` and `BUGS.md` BUG-075..079.
+
 
 ## Transport frame and worker resource bounds
 

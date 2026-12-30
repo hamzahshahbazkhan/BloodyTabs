@@ -2064,6 +2064,140 @@ general bug-fixing pass.
   ungrouped destination placement).
 - **Status:** fixed — Milestone 16
 
+### BUG-075 — Source-attributed snapshots accepted wrong-owner records and duplicate composite tab identities
+
+- **Severity:** P1 — Cross-instance state corruption / identity corruption
+- **Affected component:** `core/events.blood` `TabSnapshot` reconciliation
+- **Description:** Two snapshot-validation gaps were confirmed. First, owner
+  validation only ran for multi-browser targeted snapshots, so a
+  source-attributed snapshot in a single-browser session could replace that
+  browser's tabs with records whose `browser_id` belonged to another/unknown
+  instance. Second, a source-attributed snapshot could contain duplicate
+  `(browser_id, id)` records, violating unique composite tab identity and
+  making lookup/selection ambiguous.
+- **Reproduction:** deterministic Blood tests: connect `chr-a`, apply a valid
+  `chr-a` snapshot, then apply a `chr-a`-sourced snapshot containing a
+  `chr-b` tab (pre-fix accepted and replaced state) or two tabs with the same
+  `chr-a` id (pre-fix accepted duplicates). Legacy untargeted fixture
+  snapshots without a connection source retain their existing
+  first-occurrence compatibility semantics.
+- **Fix (M17):** Snapshot owner validation now runs whenever a connection
+  source is known (including single-browser sessions), validating both tabs
+  and groups. Source-attributed snapshots reject duplicate composite
+  `(browser_id, id)` identities with `invalid_message` before mutating state.
+- **Regression tests:** `tests/unit/reliability_adversarial_tests.blood`
+  (`M17 single browser rejects snapshot records owned by another instance`,
+  `M17 snapshot with duplicate composite tab identity is rejected`); existing
+  `stable_id_index_tests.blood` legacy duplicate test remains passing.
+- **Status:** fixed — Milestone 17
+
+### BUG-076 — Frames from unknown, disconnected, or retired browser sources could mutate state
+
+- **Severity:** P1 — Lifecycle/source isolation
+- **Affected component:** `core/events.blood` `apply_envelope_inner`
+- **Description:** Source validation was per-handler and incomplete. A frame
+  arriving with a source id that was not a known browser instance (including a
+  browser retired after the last instance disappeared, or an unknown source
+  while another browser survived) could create tabs/groups or replace state
+  through `tab_event_allowed`/`group_event_allowed`/single-browser snapshot
+  paths. Likewise, events/snapshots from a browser known to be disconnected
+  during its grace window could still mutate cached state before reconnect.
+- **Reproduction:** deterministic Blood tests: retire the last browser, then
+  apply `TabCreated`, `TabSnapshot`, and `TabGroupCreated` frames from the
+  retired source (pre-fix recreated state); separately disconnect a browser
+  and apply `TabCreated`/`TabUpdated`/`TabSnapshot` before `BrowserConnected`
+  (pre-fix mutated cached tab title/state).
+- **Fix (M17):** Central source guard in `apply_envelope_inner`: mutating
+  events/snapshots require the named source to be a known and currently
+  connected instance. `BrowserConnected` (new/reconnect), `Disconnected`,
+  `Error`, and app-control/response frames retain their explicit handling.
+  Invalid frames record `invalid_message` and return false without mutation.
+- **Regression tests:** `tests/unit/reliability_adversarial_tests.blood`
+  (`M17 events from retired or unknown browser sources are rejected`,
+  `M17 disconnected source cannot mutate cached state before reconnect`);
+  existing lifecycle/multi-browser tests remain passing.
+- **Status:** fixed — Milestone 17
+
+### BUG-077 — Replacement aliases and deferred reconciliation caches captured reused raw tab IDs
+
+- **Severity:** P1 — Wrong-tab action/data loss on raw ID reuse
+- **Affected component:** `core/events.blood` replacement aliases,
+  `resolve_tab_alias_for`, deferred closure/discard ledgers, `TabCreated`
+- **Description:** Replacement aliases (`old -> new`) were resolved without
+  checking whether the requested raw ID was live again, and were not cleared
+  when a new tab reused an old raw ID. A late close/update for the reused ID
+  could resolve through the old alias to the replacement tab and close/mutate
+  the wrong tab. Similarly, a deferred closure stored for an unknown raw ID
+  survived a later `TabCreated` reusing that ID; a subsequent legitimate
+  replacement of the new tab was treated as the old deferred closure and the
+  new tab was closed instead of renamed.
+- **Reproduction:** deterministic Blood tests: replace `a` -> `b`, create a
+  new tab with raw id `a`, then close `a` (pre-fix closed `b`/left `a`);
+  store a close event for unknown `ghost`, create a new tab `ghost`, then
+  replace `ghost` -> `ghost-new` (pre-fix closed `ghost` instead of renaming).
+- **Fix (M17):** `resolve_tab_alias_for` now treats a live tab ID as
+  authoritative before following aliases; `TabCreated` clears deferred
+  closure/discard entries and replacement aliases whose old id matches the
+  newly created raw id; snapshots prune aliases whose old id is live. Stale
+  deferred ledgers are also cleaned when a tab id becomes live.
+- **Regression tests:** `tests/unit/reliability_adversarial_tests.blood`
+  (`M17 replacement alias does not capture a live tab reusing the old id`,
+  `M17 stale deferred closure does not close a reused id after create and
+  replace`); existing reconciliation/restoration alias tests pass.
+- **Status:** fixed — Milestone 17
+
+### BUG-078 — Selection, marks, visual and overlay references could migrate to another browser when duplicate raw IDs appeared
+
+- **Severity:** P1 — Wrong-tab selection/marks across browser instances
+- **Affected component:** `core/state.blood` `refresh_rows` /
+  selection-state normalization
+- **Description:** Selection and mark references are stored as raw tab ids
+  until an id becomes ambiguous across browser instances. If a user selected
+  or marked a tab while only one browser had raw id `shared`, and a second
+  browser instance later exposed the same raw id, the stored references
+  remained raw `shared`. If the first browser's tab then disappeared, prune and
+  action lookup resolved `shared` to the unrelated tab in the second browser,
+  silently migrating selection/marks/visual/overlay state.
+- **Reproduction:** deterministic Blood tests: connect `chr-a`, snapshot tab
+  `shared`, select/mark it (and extend a visual range), connect `chr-b` with
+  duplicate raw id `shared` (pre-fix `selected_id == "shared"` and
+  `marked == ["shared"]`); remove `chr-a`'s tab (pre-fix the mark/selection
+  could resolve to `chr-b`'s tab).
+- **Fix (M17):** After `refresh_rows` computes `ambiguous_tab_ids`, normalize
+  all live selection-state references to composite
+  `browser_id|tab_id` form for ambiguous ids: selected/filter-return, marks,
+  visual anchor/selection, move source/selection, confirm ids, pending
+  selection refs, batch/sequence succeeded ids, group overlay target ids, and
+  Domain Tree / Native Groups selected/return keys. Existing refs already
+  scoped or unique remain unchanged.
+- **Regression tests:** `tests/unit/reliability_adversarial_tests.blood`
+  (`M17 selection and marks become browser-scoped when a duplicate raw id
+  appears`, `M17 visual selection refs scope on ambiguity and ignore
+  unrelated browser removal`); existing deterministic stable-id tests pass.
+- **Status:** fixed — Milestone 17
+
+### BUG-079 — Tab replacement did not remap open native group overlay targets
+
+- **Severity:** P2 — Stale overlay target action failure after tab replacement
+- **Affected component:** `core/events.blood` `remap_tab_references`
+- **Description:** `TabReplaced` remapped marks, selection, pending operations,
+  browser/group mutations and several overlay references but omitted
+  `state.group_overlay.tab_ids`. Closing a tab for Chrome discard-ID
+  replacement while the Native Groups Create/Add overlay was open left the
+  overlay targeting the old dead raw id; confirming then failed with "tab no
+  longer exists" instead of operating on the replacement tab.
+- **Reproduction:** deterministic Blood test: open native group create overlay
+  for marked tab `t1`, apply `TabReplaced t1 -> t1-new` (pre-fix overlay
+  targets remained `["t1"]`), confirm overlay (pre-fix dispatch failed); fixed
+  overlay targets `["t1-new"]` and dispatches `CreateTabGroup` for it.
+- **Fix (M17):** `remap_tab_references` now remaps
+  `state.group_overlay.tab_ids` using the same browser-aware selection-ref
+  remapping as marks/visual/confirm ids.
+- **Regression tests:** `tests/unit/reliability_adversarial_tests.blood`
+  (`M17 tab replacement remaps open native group overlay targets`); existing
+  Native Groups overlay tests pass.
+- **Status:** fixed — Milestone 17
+
 ## Known limitations observed in code and tests
 
 These are not confirmed defects; they are honest current limitations recorded
@@ -2108,6 +2242,15 @@ for follow-up planning.
   public/private suffix table rather than a full Public Suffix List dependency;
   uncommon multi-label suffixes may use deterministic last-two-label fallback,
   and IDNA hosts display in canonical ASCII form. See `docs/DOMAIN_TREE.md`.
+- Legacy untargeted snapshot fixtures without a connection source retain
+  first-occurrence duplicate raw-ID compatibility; source-attributed browser
+  frames enforce known/connected source ownership and unique composite tab
+  identity (M17).
+- Firefox/Zen temporary-addon reload through Gecko `AddonManager.reload()`
+  re-registers the temporary extension and produces a new browser-session
+  `browser_id`/fresh instance; normal same-session native-host/background-port
+  reconnect retains the ID, and real browser restart rotates it as designed.
+  See `docs/M17_END_TO_END_RELIABILITY_AUDIT.md`.
 
 ## Audit inventory — potential issues requiring reproduction
 

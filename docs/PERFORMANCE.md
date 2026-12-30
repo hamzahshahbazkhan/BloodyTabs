@@ -2444,3 +2444,50 @@ the existing fast paths. Structural bounds are validated by dedicated tests.
 Fresh-profile startup and command timings vary with host/browser scheduling;
 the 10k-tab snapshot frame remains 2,888,349 bytes, well within the unchanged
 16 MiB incoming frame bound and the bounded worker 64 KiB read chunks.
+
+## Milestone 17 end-to-end reliability and stress measurements
+
+Environment: Arch Linux x86-64; bloodytabs built from M17 tree; shared-host
+variance applies. These are measured values, not enforced thresholds; M17 made
+no speculative optimization.
+
+### M17 seeded/stress harness (`blood test --release -k "reliability stress" --show-output`)
+
+| Scenario | Measured |
+| --- | ---: |
+| 1000-tab snapshot ingest | 1,056 µs |
+| 1000 mixed 1000-tab churn operations (with invariants) | 360,244 µs |
+| 5000-tab two-browser snapshot (2500/browser, duplicate raw IDs, groups) | 12,345 µs |
+| 5000-tab 200 mixed multi-browser events | 319,268 µs |
+| 100 connection churn/retirement cycles | 660 µs |
+| 2000-op group model (seed 314159) | 19,440 µs |
+| 10,000-op tab model replay (seed 271828) | 996,051 µs |
+
+### Mock TUI / memory audit (`performance_baseline.py`, `performance_memory_audit.py`, `performance_audit.py`)
+
+- Baseline: startup 12.4 ms; idle CPU 0.00%, idle RSS 5.04 MB; input-to-render
+  avg 2.00 ms / p95 2.99 ms / max 3.18 ms (22 samples).
+- Fresh-process RSS (empty / after snapshot): 5.01/5.20 MB (100 tabs),
+  5.04/6.49 MB (1000), 5.01/12.32 MB (5000), 5.02/19.91 MB (10000); 10000-tab
+  ingest 26.90 ms, 5000-tab 14.75 ms.
+- 5-cycle 1000-tab reconnect RSS: 5.01 MB initial → 12.27/16.21/17.09/17.34/
+  17.34 MB (plateau at cycles 3–4); recover ~15 ms/cycle; no monotonic growth.
+- Lifecycle/soak: 5 startup first-frame runs 4.02–4.96 ms; 10 s idle soak CPU
+  0.00%, RSS stable 5.00 MB, threads 3, fds 9, zero idle output bytes;
+  2,638 ms rapid-interaction stress RSS +0.05 MB, fds 9→9, threads 3→3,
+  post-stress responsive ~1.11 ms; input line avg 1.92 ms, p95 2.11 ms.
+- M17 transport PTY stress: 200 connect/close churn 3.25 ms; 18 malformed
+  peers 2.01 s including test polling; fds 15→15, threads 3→3, RSS
+  5,156→5,280 KB across UI updates.
+
+### Release core benchmark audit (`blood test --release -k "performance audit" --show-output`)
+
+21/21 benchmark tests passed. Representative current values (no regression
+claim beyond shared-host comparison to the M13 tables above): selection stable-ID
+lookups ~22–30 ns, move picker open ~3–7 µs, 5000-tab window render/filter/sort
+scale rows ~2.9–3.3 ms and draw ~240–424 µs across mixed/long-title profiles;
+search/sort at 1000/5000/10000 tabs scaled comparably to the existing M13
+reference table; 10,000-tab selection structural reconciliation ~8.5–14.1 ms
+for the full event path, and sorted 10,000-tab modes ~2.4–5.5 ms. No O(n²)
+pattern beyond expected full-sort/selection scans was observed in the measured
+ranges.
