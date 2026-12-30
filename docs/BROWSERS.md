@@ -36,8 +36,10 @@ Extension packaging is local and unsigned: `scripts/package-extensions.sh`
 creates deterministic extension ZIPs for Chromium and shared Firefox/Zen.
 Firefox permanent installation still requires a signed XPI; unsigned packs
 are for development/testing and Zen's non-default signature-disabled path.
-`scripts/package-release.sh` refuses to build a release bundle while `LICENSE`
-contains the unresolved copyright-holder placeholder. See
+`LICENSE` is finalized MIT (Copyright (c) 2026 Hamzah Shahbaz Khan) and
+`THIRD_PARTY_NOTICES.md` is present. `scripts/package-release.sh` retains
+safety refusal checks for an unresolved copyright placeholder or missing/empty
+third-party notices and includes both notices in a reproducible bundle. See
 [TROUBLESHOOTING.md](TROUBLESHOOTING.md) for missing manifests, permissions,
 socket errors, stale extensions, upgrades, and safe uninstall.
 

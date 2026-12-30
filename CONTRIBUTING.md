@@ -89,9 +89,10 @@ browser support; see [docs/TESTING.md](docs/TESTING.md),
 [docs/ZEN.md](docs/ZEN.md). Never point tests at a personal browser profile or
 commit generated profiles/cache/log files. Installer/package tests use only
 temporary directories and must never be aimed at real `HOME`/browser config.
-Local packaging scripts intentionally refuse to create release bundles while
-the `LICENSE` copyright-holder placeholder remains unresolved; do not invent a
-copyright holder or claim release readiness.
+Local packaging scripts retain refusal gates for an unresolved copyright
+placeholder or missing/empty `THIRD_PARTY_NOTICES.md`; do not create a real
+release artifact, tag, or publication without maintainer approval or claim
+release readiness.
 
 ## Coding conventions
 
@@ -185,9 +186,10 @@ copyright holder or claim release readiness.
 
 ## License and contributions
 
-BloodyTabs uses the MIT License; see `LICENSE` and
-[docs/LICENSING.md](docs/LICENSING.md). The `LICENSE` copyright-holder line is
-still a placeholder awaiting maintainer confirmation. By contributing, do not
-introduce code or assets whose license conflicts with MIT or without clear
-provenance, and include third-party notices/license texts where required for
-redistribution.
+BloodyTabs uses the MIT License, Copyright (c) 2026 Hamzah Shahbaz Khan; see
+`LICENSE`, [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) and
+[docs/LICENSING.md](docs/LICENSING.md). Project-owned contributions are made
+under the project's MIT licensing; do not relicense third-party components. By
+contributing, do not introduce code or assets whose license conflicts with MIT
+or without clear provenance, and update third-party notices/license texts where
+required for redistribution.

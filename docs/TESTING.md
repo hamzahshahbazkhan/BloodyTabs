@@ -45,11 +45,12 @@ python3 tests/integration/tui_native_groups_bridge_pty_smoke.py
 `release_tooling_smoke.py` validates shell syntax, manifest/JS metadata,
 installer/check/uninstall/upgrade safety in isolated temp directories,
 deterministic extension packaging, deterministic release-bundle fixture output
-and checksum/content exclusions, and local Markdown links. It never writes to
-real browser configuration or modifies the repository `LICENSE`; the full
-release-bundle fixture uses a temporary fixture-only finalized license while
-the real placeholder remains untouched. It does not substitute for real-browser
-installation verification.
+and checksum/content exclusions, `LICENSE`/`THIRD_PARTY_NOTICES.md` content,
+and local Markdown links. It never writes to real browser configuration or
+modifies the repository `LICENSE`/`THIRD_PARTY_NOTICES.md`; isolated temporary
+fixture copies exercise placeholder/missing/empty-notice refusals and
+successful packaging mechanics without producing a real release artifact. It
+does not substitute for real-browser installation verification.
 
 CI also runs `scripts/check-version.sh --toolchain "$BLOOD_VERSION"`, both
 builds, shell/JS/manifest checks, the release search/sort benchmark smoke
@@ -89,8 +90,8 @@ python3 tests/integration/release_tooling_smoke.py
 # Deterministic unsigned local extension archives
 ./scripts/package-extensions.sh --out /tmp/bloodytabs-packages
 
-# Release bundle packaging refuses while LICENSE placeholder remains;
-# complete license confirmation and build binaries before an explicit release.
+# Release packaging retains refusal gates for placeholder/missing notices;
+# a real release artifact/tag/publish still requires explicit maintainer approval.
 ./scripts/package-release.sh --out /tmp/bloodytabs-release
 ```
 

@@ -95,8 +95,10 @@ is a successful no-op) and retains the host binary, extension, profile, and
 directory. See [TROUBLESHOOTING.md](TROUBLESHOOTING.md) for registration,
 permission, stale-extension, and bridge-socket diagnostics. Local deterministic
 unsigned extension packages can be built with `scripts/package-extensions.sh`;
-they are not signed store packages, and release bundling is blocked until the
-maintainer resolves the `LICENSE` placeholder.
+they are not signed store packages. Project `LICENSE` is finalized MIT and
+`THIRD_PARTY_NOTICES.md` is present; release bundling/tagging/publishing still
+requires explicit maintainer release approval and remains blocked by other
+distribution gates.
 
 Equivalently, create the manifest manually:
 

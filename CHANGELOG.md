@@ -11,6 +11,13 @@ No tagged releases have been published yet. The application package is currently
 
 ### Fixed
 
+- Licensing finalization: replaced the project MIT `LICENSE` copyright-holder
+  placeholder with the maintainer-authorized `Copyright (c) 2026 Hamzah
+  Shahbaz Khan`, added `THIRD_PARTY_NOTICES.md` reproducing pinned Blood MIT,
+  Unicode License V3, notcurses Apache-2.0 and Ghostty MIT notices with
+  attribution/scope/limitations, and updated packaging validation/tests and
+  licensing documentation without weakening placeholder/missing-notice refusal
+  checks or creating a release artifact.
 - M18 Phase 2 native-host manifest validation (BUG-081): installer
   `--check`/ownership verification now parses and validates JSON manifest shape
   and required browser-specific fields instead of only matching marker text;
@@ -417,7 +424,8 @@ No tagged releases have been published yet. The application package is currently
   Compiled binary distribution still requires the upstream Blood/third-party
   notice audit documented in `docs/LICENSING.md`; no third-party components are
   currently redistributed by the source repository.
-- Selected the MIT License and added `LICENSE` (copyright-holder line remains a
-  placeholder pending maintainer confirmation). Documented dependency/artifact
-  licensing and future binary-notice policy in `docs/LICENSING.md`; no
-  third-party components are currently redistributed by the source repository.
+- Selected the MIT License and added `LICENSE` (copyright holder subsequently
+  finalized as Hamzah Shahbaz Khan; see above). Documented dependency/artifact
+  licensing and future binary-notice policy in `docs/LICENSING.md`; third-party
+  notices for pinned binary components are now recorded in
+  `THIRD_PARTY_NOTICES.md`.

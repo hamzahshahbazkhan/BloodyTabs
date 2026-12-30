@@ -45,10 +45,12 @@ Reports are handled on a best-effort basis.
   check/uninstall modes verify a recognized BloodyTabs manifest before acting.
   Uninstall leaves host binaries, extensions, profiles, and directories intact.
 - Local release packaging scripts package only explicit allowlisted project
-  files; extension archives contain only `manifest.json` and `background.js`,
-  and release-bundle packaging refuses to run while `LICENSE` contains the
-  unresolved copyright-holder placeholder. Generated extension ZIPs are
-  unsigned and are not a signing or distribution service.
+  files; extension archives contain only `manifest.json` and `background.js`.
+  The project `LICENSE` is finalized MIT (Copyright (c) 2026 Hamzah Shahbaz
+  Khan), and release-bundle packaging requires `THIRD_PARTY_NOTICES.md` while
+  retaining refusal safety checks for placeholder/missing/empty notices.
+  Generated extension ZIPs are unsigned and are not a signing or distribution
+  service.
 - BloodyTabs performs no telemetry and does not persist browser tab snapshots.
 - Integration and release-tooling tests always use temporary browser profiles
   or temporary directories and must never be pointed at a personal profile or

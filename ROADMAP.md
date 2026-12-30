@@ -155,7 +155,7 @@ newly confirmed defects.
 
 | Priority | Item | Classification | Dependency / disposition |
 | --- | --- | --- | --- |
-| **P0** | Confirm legal copyright holder for `LICENSE` (replace exact placeholder without inventing identity) | Release blocker / requires maintainer decision | User decision; M18 |
+| **Resolved** | Confirm legal copyright holder for `LICENSE` and finalize third-party notices | Release blocker resolved | Completed: standard MIT `LICENSE` Copyright (c) 2026 Hamzah Shahbaz Khan; `THIRD_PARTY_NOTICES.md` added from pinned evidence with documented final-link-map/notcurses-NOTICE limitations |
 | **P0** | Reproducible release artifacts, install/uninstall/upgrade and clean fresh-profile verification | Release blocker / missing installation/release work | M18; depends on user-selected distribution scope/version |
 | **P0** | Release documentation consistency: CHANGELOG lacks M14–M17 entries; `SECURITY.md` stale extension `0.4.1`/permissions; README milestone labels/install scope | Release blocker / documentation issue | M18 |
 | **P1** | Domain Tree/Native Groups btop-like connectors, indentation, group-header hierarchy, counts/state summaries, default-collapse decision and configurable preference; preserve independent TUI folds and filtered/hidden group semantics | UX improvement / missing polish (M10/M12 base exists) | M19; default-collapse decision requires maintainer/user preference before M21 persistence |
@@ -187,7 +187,7 @@ These decisions gate scope or release and must not be invented by an agent:
 
 | Decision | Needed for | Current default / guardrail |
 | --- | --- | --- |
-| Legal copyright holder for MIT `LICENSE` | Release gate (M18) | Exact placeholder preserved; release remains blocked |
+| Legal copyright holder for MIT `LICENSE` / third-party notice confirmation | Release gate (M18) | Resolved: `LICENSE` Copyright (c) 2026 Hamzah Shahbaz Khan; `THIRD_PARTY_NOTICES.md` added from pinned evidence; final link-map/notcurses NOTICE limitation documented for release review |
 | First release version, distribution format/target and whether/when to tag or publish | Release gate (M18) | No tags/artifacts; no publishing without explicit request |
 | Firefox/Zen signed-XPI packaging path and Chromium extension distribution format | Release/install gate (M18) | Document signed-XPI requirement honestly; do not claim permanent unsigned Firefox install |
 | Default collapse policy, Backspace-empty/Esc behavior, mouse priority | M19 acceptance and M21 persistence | Preserve current documented bindings/behavior unless changed explicitly |
@@ -197,14 +197,17 @@ These decisions gate scope or release and must not be invented by an agent:
 
 ## 5. M18 — Release Readiness and Production Hardening
 
-**Status: M18 ENGINEERING VERIFICATION COMPLETE; M18 OVERALL INCOMPLETE —
-RELEASE STILL BLOCKED / NOT RELEASE-READY.** Clean-checkout build/test/lint/CI
-and packaging reproducibility, real-browser installation verification, and
-notice-provenance audit are complete for the available Linux environment, but
-legal/notice/signed-distribution/maintainer release gates remain open. This is
-not a release-readiness claim. See `docs/M18_RELEASE_READINESS_AUDIT.md` for
-the current audit, exact checks, hashes, sign-off matrix, and remaining
-blockers.
+**Status: M18 ENGINEERING VERIFICATION COMPLETE; PROJECT LICENSE AND
+THIRD-PARTY NOTICES FINALIZED; M18 OVERALL INCOMPLETE — RELEASE STILL BLOCKED /
+NOT RELEASE-READY.** Clean-checkout build/test/lint/CI and packaging
+reproducibility, real-browser installation verification, and notice-provenance
+audit are complete for the available Linux environment; `LICENSE` is finalized
+standard MIT with maintainer-authorized copyright holder Hamzah Shahbaz Khan
+and `THIRD_PARTY_NOTICES.md` is added from pinned evidence. Signed-distribution,
+release-artifact/tag/publication approval, and final stripped-link-map/notcurses
+NOTICE limitations remain. This is not a release-readiness claim. See
+`docs/M18_RELEASE_READINESS_AUDIT.md` for the current audit, exact checks,
+hashes, sign-off matrix, and remaining blockers.
 
 Implemented M18 progress so far:
 
@@ -243,7 +246,15 @@ Implemented M18 progress so far:
   TUI evidence supports Unicode License V3, notcurses Apache-2.0, Ghostty MIT,
   and upstream Blood MIT notices; host evidence supports Blood MIT only; no
   evidence for toolchain TLS/compression/image/diff/Wayland/test modules in
-  these binaries; final notice bundle remains unresolved/blocked.
+  these binaries.
+- Licensing/notices finalization: `LICENSE` placeholder replaced with
+  maintainer-authorized `Copyright (c) 2026 Hamzah Shahbaz Khan` preserving
+  standard MIT text; root `THIRD_PARTY_NOTICES.md` added with complete pinned
+  Blood MIT, Unicode License V3, notcurses Apache-2.0 and Ghostty MIT texts and
+  explicit application scope/limitations. Packaging safety gates for
+  placeholder/missing/empty notices retained; extension ZIP contents/hashes
+  unchanged; focused packaging/license tests updated and passing. No actual
+  release artifact/tag/publish created.
 - Isolated installer/package/release-bundle/documentation tests
   (`tests/integration/release_tooling_smoke.py`) and CI shell/JS/manifest/link
   checks added; `docs/TROUBLESHOOTING.md` added; README/SECURITY/CHANGELOG/
@@ -253,16 +264,16 @@ Implemented M18 progress so far:
 
 Still unresolved / not yet complete:
 
-- Maintainer must confirm the legal `LICENSE` copyright holder (placeholder
-  remains untouched) and provide/approve the exact compiled-binary
-  `THIRD_PARTY_NOTICES.md` bundle before release packaging can run. Current
-  audit found likely Unicode License V3 and notcurses/Ghostty terminal-table
-  notices required depending on exact linked symbols; final scope is unresolved.
+- Final-artifact notice-scope limitation: stripped binaries and absence of a
+  final release-optimized link/symbol map prevent exhaustive attribution; the
+  pinned notcurses notice/source records no upstream revision or separate
+  NOTICE file. `THIRD_PARTY_NOTICES.md` is conservative/evidence-based; revisit
+  if a final release build links additional components or upstream notcurses
+  NOTICE confirmation is required.
 - Clean-checkout engineering matrix is complete and passing (§18 of M18 audit);
-  actual release distribution/sign-off remains blocked by unresolved `LICENSE`,
-  missing approved compiled-binary `THIRD_PARTY_NOTICES.md`, Firefox/Zen
-  signed-XPI distribution path, and explicit maintainer version/tag/publication
-  approval.
+  actual release distribution/sign-off remains blocked by Firefox/Zen
+  signed-XPI distribution path and explicit maintainer version/tag/publication
+  approval. No actual release artifact/tag has been created.
 - macOS/Windows support is still absent/unverified; Zen remains experimental
   under BUG-056/BUG-065; BUG-057 cross-instance move limitation is preserved.
 
@@ -519,11 +530,12 @@ Original M18 proposal (kept for scope/reference):
 
 A first public release is **not ready** until all release gates pass:
 
-1. **Legal/licensing gate:** maintainer confirms the legal copyright holder in
-   `LICENSE` (replace the exact placeholder without inventing an identity) and
-   licensing/third-party notice audit matches the actual redistributed artifact
-   type (`docs/LICENSING.md`). No release tag/artifact may be published by the
-   agent without explicit instruction.
+1. **Legal/licensing gate:** project `LICENSE` is finalized MIT
+   (`Copyright (c) 2026 Hamzah Shahbaz Khan`) and `THIRD_PARTY_NOTICES.md`
+   contains pinned evidence-based third-party notices, with documented final
+   stripped-link-map/notcurses-NOTICE limitations (`docs/LICENSING.md`). No
+   release tag/artifact may be published by the agent without explicit
+   instruction; review any final release build for additional linked notices.
 2. **Version/release metadata:** application/extension/protocol/toolchain
    versions and release notes/changelog are consistent; `scripts/check-version.sh`
    passes; current known limitations and experimental statuses are explicit.
@@ -2680,25 +2692,26 @@ Milestone 17 is complete (see `docs/M17_END_TO_END_RELIABILITY_AUDIT.md` and
 commit `ea1cf11`). BloodyTabs is in pre-release development at `0.1.0`; no tag
 or release artifact has been published. **M18 — Release Readiness and
 Production Hardening engineering verification is complete for the available
-Linux environment but M18 overall is INCOMPLETE and not release-ready**:
+Linux environment and project licensing/notices are finalized from pinned
+evidence, but M18 overall is INCOMPLETE and not release-ready**:
 installer hardening, JSON manifest validation, diagnostics, deterministic
 packaging tooling, real-browser temporary-profile install/upgrade/uninstall
 verification, clean-checkout build/test/lint/CI validation, deterministic
-packaging reproducibility, notice-provenance investigation, CI checks,
-troubleshooting guide, and documentation corrections are implemented/verified;
-release/legal/distribution gates remain blocked (see
-`docs/M18_RELEASE_READINESS_AUDIT.md` §18). Do not mark M18 complete or start
-M19–M21 release feature work without resolving the blockers and maintainer
-decisions below.
+packaging reproducibility, license/notice finalization and provenance
+investigation, CI checks, troubleshooting guide, and documentation corrections
+are implemented/verified; signed distribution, actual release artifact/tag/
+publication approval, and final notice-scope limitations remain (see
+`docs/M18_RELEASE_READINESS_AUDIT.md` §18–§19). Do not mark M18 complete or
+start M19–M21 release feature work without resolving the blockers and
+maintainer decisions below.
 
-Release blocker reminders: confirm the legal copyright holder for the MIT
-`LICENSE` placeholder `[COPYRIGHT HOLDER — MAINTAINER CONFIRMATION REQUIRED]`
-(do not invent one); create/approve the exact compiled-binary
-`THIRD_PARTY_NOTICES.md` bundle (at minimum upstream Blood MIT notice and
-applicable Unicode/notcurses/Ghostty notices pending exact final link audit);
-review the completed clean-checkout engineering/performance verification and
-obtain explicit release sign-off; resolve Firefox/Zen signed-XPI distribution
-and release version/tag decisions; keep BUG-056/BUG-057/BUG-065 documented and
-Zen experimental. Preserve all completed M1–M17 behavior, protocol v1
-compatibility, M13 lifecycle/resource bounds, M15 Zen snapshot safety, M16
-adapter semantics and M17 reliability invariants.
+Release blocker reminders: project `LICENSE` is finalized MIT (Copyright (c)
+2026 Hamzah Shahbaz Khan) and `THIRD_PARTY_NOTICES.md` is present; keep packaging
+refusal gates for placeholder/missing/empty notices and document final
+stripped-link-map/notcurses-NOTICE limitations. Review completed clean-checkout
+engineering/performance verification and obtain explicit release sign-off;
+resolve Firefox/Zen signed-XPI distribution and release version/tag decisions;
+do not create/publish artifacts without approval; keep BUG-056/BUG-057/BUG-065
+documented and Zen experimental. Preserve all completed M1–M17 behavior,
+protocol v1 compatibility, M13 lifecycle/resource bounds, M15 Zen snapshot
+safety, M16 adapter semantics and M17 reliability invariants.

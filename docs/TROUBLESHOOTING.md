@@ -226,13 +226,12 @@ upload releases:
 
 `package-extensions.sh` produces deterministic unsigned extension ZIPs
 containing only `manifest.json` and `background.js`. `package-release.sh`
-requires built binaries, a finalized `LICENSE`, and an approved
-`THIRD_PARTY_NOTICES.md`; it refuses to run while the copyright-holder
-placeholder
-`[COPYRIGHT HOLDER — MAINTAINER CONFIRMATION REQUIRED]` remains or while the
-notice file is missing/empty. Release packaging is an unresolved blocker until
-the maintainer confirms the legal copyright holder and exact redistribution
-notices.
+requires built binaries, a finalized `LICENSE`, and a readable non-empty
+`THIRD_PARTY_NOTICES.md`; it retains refusal gates if the copyright-holder
+placeholder is present or if `THIRD_PARTY_NOTICES.md` is missing/empty.
+`LICENSE` is finalized MIT (Copyright (c) 2026 Hamzah Shahbaz Khan) and
+`THIRD_PARTY_NOTICES.md` is present; actual release packaging/tag/publishing
+still requires explicit maintainer approval and signed-distribution decisions.
 
 ## Unsupported platforms and limitations
 

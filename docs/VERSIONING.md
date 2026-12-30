@@ -3,7 +3,9 @@
 ## Current versions (do not change arbitrarily)
 
 - **BloodyTabs application package:** `0.1.0` (`package.blood`; also printed by
-  `./bloodytabs --help`). No tagged release exists yet.
+  `./bloodytabs --help`). No tagged release exists yet. Project license:
+  MIT, Copyright (c) 2026 Hamzah Shahbaz Khan (`LICENSE`); third-party
+  notices are in `THIRD_PARTY_NOTICES.md`.
 - **Chromium extension:** `0.5.0` (`adapters/chromium/manifest.json` and
   `EXTENSION_VERSION` in `adapters/chromium/background.js`; adapter identity is
   `bloodytabs-chromium-extension/0.5.0`).
@@ -73,10 +75,11 @@ Use `MAJOR.MINOR.PATCH`:
   application release, with extension version recorded in release notes.
 - Release artifacts are built only from a clean checkout using the documented
   commands (`blood pkg lock`, `blood check`, `blood test`, `blood lint`,
-  `blood build`, `blood build bloodytabs.host.main -o bloodytabs-host`). The
-  `LICENSE` copyright-holder placeholder MUST be resolved by the maintainer
-  before release packaging; required upstream/third-party notices for
-  redistributed components per `docs/LICENSING.md` must be included.
+  `blood build`, `blood build bloodytabs.host.main -o bloodytabs-host`).
+  `LICENSE` is finalized MIT (Copyright (c) 2026 Hamzah Shahbaz Khan) and
+  `THIRD_PARTY_NOTICES.md` documents reproduced third-party notices; packaging
+  still refuses an unresolved placeholder or missing/empty notice file and
+  actual release distribution requires explicit approval.
 - Deterministic local packaging tooling is provided:
   - `scripts/package-extensions.sh --out DIR` creates reproducible unsigned
     extension ZIP archives containing only `manifest.json` and `background.js`
@@ -97,10 +100,12 @@ Use `MAJOR.MINOR.PATCH`:
 
 ## Release checklist / workflow
 
-1. Confirm `LICENSE` copyright holder is filled in and create/approve the exact
-   `THIRD_PARTY_NOTICES.md` required for the redistributed artifact type (see
-   `docs/LICENSING.md`). Until both are present, release packaging is blocked
-   by design.
+1. Verify the finalized `LICENSE` (Copyright (c) 2026 Hamzah Shahbaz Khan) and
+   keep the exact `THIRD_PARTY_NOTICES.md` current for the redistributed
+   artifact type (see `docs/LICENSING.md`); note final stripped-link-map/
+   notcurses-NOTICE limitations. Packaging still refuses placeholder/missing/
+   empty notices; actual release approval/distribution remains blocked until
+   the remaining release gates are satisfied.
 2. Update application/extension/changelog versions deliberately (no arbitrary
    bumps); run `scripts/check-version.sh` with expected `--app`, `--extension`
    and `--toolchain` values where appropriate.

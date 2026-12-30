@@ -84,14 +84,16 @@ safe asynchronous operations and minimal runtime overhead.
 | Action-history popup | Deferred product feature (originally planned Milestone 13; M20 candidate per `ROADMAP.md`) — not implemented yet |
 
 **Release status:** BloodyTabs is pre-release development software at
-application version `0.1.0`. No release tag or artifact has been published, and
-`LICENSE` still contains the unresolved copyright-holder placeholder
-`[COPYRIGHT HOLDER — MAINTAINER CONFIRMATION REQUIRED]`. M18 provides installer,
-diagnostic and deterministic packaging tooling, but **it does not make the
-project release-ready**; see [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md)
-for installation recovery and [docs/VERSIONING.md](docs/VERSIONING.md) for
-release gates. Verified browser/platform support is Linux x86-64 only;
-macOS and Windows are not supported.
+application version `0.1.0`. No release tag or artifact has been published.
+The project is licensed under the MIT License with copyright holder
+`Hamzah Shahbaz Khan` (see [LICENSE](LICENSE)), and third-party attribution and
+license texts are in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). M18
+provides installer, diagnostic and deterministic packaging tooling, but **it
+does not make the project release-ready**; see
+[docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) for installation recovery
+and [docs/VERSIONING.md](docs/VERSIONING.md) for release gates. Verified
+browser/platform support is Linux x86-64 only; macOS and Windows are not
+supported.
 
 ## Installation
 
@@ -153,10 +155,10 @@ overview.
   adapter is loaded temporarily for development. Zen's unsigned-XPI workaround
   is not the default-safe distribution path. Local deterministic unsigned
   extension archives can be built with `./scripts/package-extensions.sh`; local
-  release bundles require built binaries, a finalized `LICENSE`, and an
-  approved `THIRD_PARTY_NOTICES.md` via `./scripts/package-release.sh`
-  (which refuses while the legal placeholder or notice file is unresolved).
-  Neither script tags, publishes, or uploads anything.
+  release bundles require built binaries, the finalized `LICENSE`, and a
+  non-empty `THIRD_PARTY_NOTICES.md` via `./scripts/package-release.sh`
+  (which still refuses an unresolved placeholder or missing/empty notice
+  file). Neither script tags, publishes, or uploads anything.
 
 ## Usage
 
@@ -277,7 +279,8 @@ python3 tests/integration/tui_move_picker_mock_pty_smoke.py
 isolated installer/check/uninstall/upgrade safety, deterministic extension
 archives, release-bundle reproducibility in a temporary fixture, and local
 documentation links. It needs no browser and never touches personal profiles or
-the repository's unresolved `LICENSE`.
+modifies the repository `LICENSE`/`THIRD_PARTY_NOTICES.md` (fixture-only copies
+exercise refusal and mechanics).
 
 Real Chromium/Firefox/Zen tests use temporary profiles and headless browsers;
 they never touch a personal browser profile. `multi_chromium_profiles_smoke.py`
@@ -297,10 +300,11 @@ reporting is in [SECURITY.md](SECURITY.md).
 
 ## License
 
-BloodyTabs is licensed under the **MIT License**; see [LICENSE](LICENSE).
-
-**Copyright-holder confirmation is still required:** the `LICENSE` file uses
-the placeholder `[COPYRIGHT HOLDER — MAINTAINER CONFIRMATION REQUIRED]` until
-the maintainer supplies the legal name/organization. Dependency licensing,
+BloodyTabs is licensed under the **MIT License**,
+Copyright (c) 2026 Hamzah Shahbaz Khan; see [LICENSE](LICENSE). Commercial and
+private use, modification and redistribution are permitted subject to the MIT
+conditions (retain copyright/license notices; no warranty). Third-party
+components retain their own licenses and attribution; see
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). Dependency licensing,
 redistribution/notice policy and artifact audit findings are documented in
 [docs/LICENSING.md](docs/LICENSING.md).

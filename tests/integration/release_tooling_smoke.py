@@ -357,20 +357,37 @@ def test_packaging(versions):
                     ).read_bytes()
                 assert archive.comment == b""
 
-        # The real repository LICENSE is intentionally unresolved; release
-        # packaging must refuse before creating output or claiming readiness.
-        blocked_out = work / "blocked-release"
-        result = run(
-            [SCRIPTS / "package-release.sh", "--out", blocked_out],
-            cwd=work,
-            expect=None,
-        )
-        assert result.returncode != 0
-        assert "placeholder" in result.stderr
-        assert not blocked_out.exists()
+        # Validate the finalized project license and third-party notice file.
+        license_text = (REPO / "LICENSE").read_text(encoding="utf-8")
+        assert PLACEHOLDER not in license_text
+        assert "MIT License" in license_text
+        assert "Copyright (c) 2026 Hamzah Shahbaz Khan" in license_text
+        license_flat = " ".join(license_text.split())
+        for phrase in (
+            "Permission is hereby granted, free of charge",
+            "The above copyright notice and this permission notice shall be included",
+            'THE SOFTWARE IS PROVIDED "AS IS"',
+            "IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE",
+        ):
+            assert phrase in license_flat, phrase
+        notice_text = (REPO / "THIRD_PARTY_NOTICES.md").read_text(encoding="utf-8")
+        notice_flat = " ".join(notice_text.split())
+        for phrase in (
+            "Copyright (c) 2026 Anomaly",
+            "UNICODE LICENSE V3",
+            "Copyright © 1991-2026 Unicode, Inc.",
+            "notcurses",
+            "Copyright (c) Nick Black and notcurses contributors",
+            "Apache License",
+            "Version 2.0, January 2004",
+            "END OF TERMS AND CONDITIONS",
+            "Ghostty v1.3.1",
+            "Copyright (c) Mitchell Hashimoto and Ghostty contributors",
+        ):
+            assert phrase in notice_flat, phrase
 
-        # Test the complete release bundle in an isolated fixture with a
-        # fixture-only finalized LICENSE; never alter the repository LICENSE.
+        # Build isolated fixture copies for packaging gate tests; never alter
+        # the repository or generate a real release artifact.
         fixture = work / "fixture-repo"
         (fixture / "adapters").mkdir(parents=True)
         shutil.copytree(SCRIPTS, fixture / "scripts")
@@ -378,20 +395,56 @@ def test_packaging(versions):
         shutil.copytree(REPO / "adapters" / "chromium", fixture / "adapters" / "chromium")
         shutil.copytree(REPO / "adapters" / "firefox", fixture / "adapters" / "firefox")
         shutil.copytree(REPO / "docs", fixture / "docs")
-        for name in ("README.md", "CHANGELOG.md", "SECURITY.md", "ROADMAP.md", "BUGS.md"):
+        for name in (
+            "LICENSE",
+            "THIRD_PARTY_NOTICES.md",
+            "README.md",
+            "CHANGELOG.md",
+            "SECURITY.md",
+            "ROADMAP.md",
+            "BUGS.md",
+        ):
             shutil.copy2(REPO / name, fixture / name)
-        license_text = (REPO / "LICENSE").read_text(encoding="utf-8")
-        assert PLACEHOLDER in license_text
-        (fixture / "LICENSE").write_text(
-            license_text.replace(PLACEHOLDER, "M18 Packaging Test Fixture"),
-            encoding="utf-8",
+
+        # The finalized repository LICENSE and THIRD_PARTY_NOTICES.md must pass
+        # the packaging gate checks up to the expected missing-binary refusal,
+        # without producing an artifact.
+        missing_binary_out = work / "missing-binary-release"
+        result = run(
+            [fixture / "scripts/package-release.sh", "--out", missing_binary_out],
+            cwd=work,
+            expect=None,
         )
+        assert result.returncode != 0
+        assert "built executable missing or not executable" in result.stderr
+        assert not missing_binary_out.exists()
+
         make_fake_host(fixture / "bloodytabs")
         make_fake_host(fixture / "bloodytabs-host")
 
-        # A finalized LICENSE alone is insufficient: the release notice bundle
-        # must be explicitly present/approved before packaging can proceed.
+        # Placeholder refusal remains enforced even when notices/binaries exist.
+        (fixture / "LICENSE").write_text(
+            license_text.replace("Hamzah Shahbaz Khan", PLACEHOLDER),
+            encoding="utf-8",
+        )
+        blocked_out = work / "blocked-release"
+        result = run(
+            [fixture / "scripts/package-release.sh", "--out", blocked_out],
+            cwd=work,
+            expect=None,
+        )
+        assert result.returncode != 0
+        assert "placeholder" in result.stderr
+        assert not blocked_out.exists()
+        (fixture / "LICENSE").write_text(
+            license_text.replace("Hamzah Shahbaz Khan", "M18 Packaging Test Fixture"),
+            encoding="utf-8",
+        )
+
+        # A finalized LICENSE alone is insufficient: missing or empty notice
+        # files must both refuse before creating output.
         missing_notice_out = work / "missing-notice-release"
+        (fixture / "THIRD_PARTY_NOTICES.md").unlink()
         result = run(
             [fixture / "scripts/package-release.sh", "--out", missing_notice_out],
             cwd=work,
@@ -400,6 +453,16 @@ def test_packaging(versions):
         assert result.returncode != 0
         assert "THIRD_PARTY_NOTICES.md" in result.stderr
         assert not missing_notice_out.exists()
+        empty_notice_out = work / "empty-notice-release"
+        (fixture / "THIRD_PARTY_NOTICES.md").write_text("", encoding="utf-8")
+        result = run(
+            [fixture / "scripts/package-release.sh", "--out", empty_notice_out],
+            cwd=work,
+            expect=None,
+        )
+        assert result.returncode != 0
+        assert "THIRD_PARTY_NOTICES.md" in result.stderr
+        assert not empty_notice_out.exists()
         fixture_notice = "M18 packaging test fixture notice bundle (not a real release notice).\n"
         (fixture / "THIRD_PARTY_NOTICES.md").write_text(fixture_notice, encoding="utf-8")
 
@@ -437,6 +500,12 @@ def test_packaging(versions):
                 assert "/tests/" not in member.name
                 assert "__pycache__" not in member.name
                 assert not member.name.endswith(".pyc")
+            notice_members = [
+                name for name in names
+                if name == f"{bundle_root}/THIRD_PARTY_NOTICES.md"
+                or name.endswith("/THIRD_PARTY_NOTICES.md")
+            ]
+            assert notice_members == [f"{bundle_root}/THIRD_PARTY_NOTICES.md"], notice_members
             for required in (
                 f"{bundle_root}/bloodytabs",
                 f"{bundle_root}/bloodytabs-host",

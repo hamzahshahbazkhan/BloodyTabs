@@ -184,10 +184,10 @@ unused test directories) were removed.
 
 Open-source readiness status is tracked in `README.md`, `CONTRIBUTING.md`,
 `docs/TESTING.md`, `docs/VERSIONING.md` and `docs/LICENSING.md`. The MIT
-License is present in `LICENSE`; its copyright-holder line remains an explicit
-placeholder requiring maintainer confirmation before the license is considered
-finalized. Source redistribution currently requires no bundled third-party
-notice file; binary-release notice requirements are documented in
+License is finalized in `LICENSE` with Copyright (c) 2026 Hamzah Shahbaz Khan
+for project-owned work. Third-party component attribution and license texts
+are in `THIRD_PARTY_NOTICES.md`; source redistribution includes project code
+and notices, while compiled-binary applicability/limitations are documented in
 `docs/LICENSING.md`.
 
 ## Milestone 18 release tooling (implemented)
@@ -208,16 +208,19 @@ from M9–M17.
 - `scripts/package-extensions.sh` builds deterministic unsigned extension ZIPs
   from explicit adapter allowlists; `scripts/package-release.sh` builds a
   reproducible local Linux bundle plus `SHA256SUMS` only after version
-  validation, built binaries, and a resolved `LICENSE` copyright-holder line
-  exist. It never tags, publishes, or uploads; Firefox/Zen signing remains
-  external.
+  validation, built binaries, a finalized `LICENSE`, and a readable non-empty
+  `THIRD_PARTY_NOTICES.md` exist; it retains refusal checks for placeholders
+  and missing/empty notices. It never tags, publishes, or uploads;
+  Firefox/Zen signing remains external.
 - CI adds shell syntax, JS syntax, manifest/metadata, installer/package
   smoke-test and local documentation-link checks. `docs/TROUBLESHOOTING.md`
   documents install recovery, missing manifests/permissions, bridge socket
   issues, stale extensions, safe uninstall, and unsupported platforms.
-- Unsolved legal/platform/release blockers stay explicit: `LICENSE` placeholder,
-  no tag/artifacts, no macOS/Windows support, no signed XPI fabrication, and no
-  release-readiness claim.
+- Project `LICENSE` and `THIRD_PARTY_NOTICES.md` are finalized from pinned
+  evidence (with final stripped-link-map/notcurses-NOTICE limitations
+  documented). Remaining release blockers stay explicit: no actual release
+  tag/artifact or distribution approval, no macOS/Windows support, no signed
+  XPI fabrication, and no release-readiness claim.
 
 ## Milestone 10 Domain Tree (implemented)
 
@@ -274,8 +277,8 @@ existing batch/pending/move-sequence infrastructure and selection lifecycle.
 - **Docs/scripts references:** `protocol_compat_smoke.py` reads `protocol.blood`
   and `tab.blood` by path; update it and documentation commands if files move.
 - **User-owned files:** never stage or modify `.gitattributes` or lowercase
-  `bugs.md`; the MIT `LICENSE` uses an explicit placeholder until the maintainer
-  confirms the copyright holder.
+  `bugs.md`; the MIT `LICENSE` copyright holder is finalized as Hamzah Shahbaz
+  Khan for project-owned work.
 
 ## Milestone 11 Multi-Browser Architecture (implemented)
 

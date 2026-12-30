@@ -1,11 +1,13 @@
 # M18 — Release Readiness and Production Hardening Audit
 
 **Date:** 2026-12-30
-**Status:** **M18 ENGINEERING VERIFICATION COMPLETE; M18 OVERALL INCOMPLETE —
-RELEASE BLOCKED / NOT RELEASE-READY.** Real-browser installation workflows,
-clean-checkout build/test/lint/CI-equivalent validation, packaging
-reproducibility, and notice provenance audit are complete for the available
-environment; legal/notice/signed-distribution/release-approval blockers remain.
+**Status:** **M18 ENGINEERING VERIFICATION COMPLETE; PROJECT LICENSE AND
+THIRD-PARTY NOTICES FINALIZED; M18 OVERALL INCOMPLETE — RELEASE BLOCKED / NOT
+RELEASE-READY.** Real-browser installation workflows, clean-checkout
+build/test/lint/CI-equivalent validation, packaging reproducibility, and notice
+provenance audit are complete for the available environment; project MIT
+licensing and third-party notices are finalized from pinned evidence, while
+signed-distribution/release-artifact/release-approval blockers remain.
 **Phase 3 baseline commit:** `b1cabbd` (`fix(release): validate host manifests
 and verify browser installs`)
 **Phase 1 baseline commit:** `3ccfe53` (`feat(release): harden installation and
@@ -473,18 +475,21 @@ clean-checkout suite above.
 
 ## 13. Remaining release blockers
 
-1. **Unresolved `LICENSE` copyright holder:** exact placeholder remains;
-   `package-release.sh` refuses.
-2. **Missing approved `THIRD_PARTY_NOTICES.md`:** real compiled-binary notice
-   bundle not finalized; `package-release.sh` refuses even after license
-   resolution until this file exists. Likely required entries include upstream
-   Blood MIT, Unicode License V3, notcurses Apache-2.0, Ghostty MIT; exact scope
-   must be verified against final linked binaries/link map.
+1. **Project license / notice file:** resolved in §19 — MIT `LICENSE` is
+   finalized as `Copyright (c) 2026 Hamzah Shahbaz Khan`, and
+   `THIRD_PARTY_NOTICES.md` is present with pinned-source license/attribution
+   texts and documented limitations.
+2. **Final-artifact notice scope limitation:** stripped binaries and absence
+   of a final release-optimized link/symbol map prevent exhaustive attribution;
+   the notcurses upstream revision/separate NOTICE file is not recorded in the
+   pinned Blood notice/source. Current notice set is conservative and
+   evidence-based; revisit if a final release build links additional components
+   or upstream NOTICE confirmation is required.
 3. **Release distribution/sign-off:** clean-checkout build/test/lint/CI/
-   packaging/performance engineering verification now passes (§18); actual
-   tagged release distribution/sign-off remains blocked by items 1–2, signed
-   XPI constraints, and maintainer release approval. No release artifact or tag
-   has been produced.
+   packaging/performance engineering verification passes (§18); actual tagged
+   release distribution/sign-off remains blocked by signed-XPI constraints,
+   release approval, and absence of a real release artifact. No release
+   artifact or tag has been produced.
 4. **Firefox/Zen signed-XPI distribution path:** permanent Firefox requires
    signed XPI; Zen unsigned permanent install requires non-default preference.
    No signing/distribution path established; unsigned local ZIPs are not signed
@@ -536,9 +541,10 @@ clean-checkout suite above.
 
 ## 16. M18 acceptance-criteria checklist
 
-- [ ] **LICENSE placeholder resolved or release explicitly blocked** — release
-  remains explicitly blocked and packaging refuses, but legal resolution is
-  still pending maintainer action.
+- [x] **LICENSE placeholder resolved or release explicitly blocked** —
+  placeholder replaced with maintainer-authorized `Copyright (c) 2026 Hamzah
+  Shahbaz Khan`; standard MIT text retained; packaging safety placeholder check
+  remains for future regressions.
 - [x] **Clean-checkout build/test/lint; version check; reproducible checksummed
   release artifacts** — clean checkout `b1cabbd` passed full build/check/lint/
   415-test suite and CI-equivalent integration, plus deterministic extension
@@ -568,10 +574,11 @@ clean-checkout suite above.
 **Conclusion:** M18 engineering verification is complete for the available
 Linux environment: real-browser installation workflows, clean-checkout
 build/test/lint/CI checks, deterministic packaging mechanics, and notice
-provenance investigation all pass/are documented. **M18 overall remains
-incomplete** and **BloodyTabs is not release-ready** because legal `LICENSE`
-confirmation, approved compiled-binary `THIRD_PARTY_NOTICES.md`, signed
-Firefox/Zen distribution, release version/tag/publication approval, and
+provenance investigation all pass/are documented. Project MIT licensing and
+third-party notices are finalized from pinned evidence (§19). **M18 overall
+remains incomplete** and **BloodyTabs is not release-ready** because signed
+Firefox/Zen distribution, actual release artifact/tag/publication approval,
+final-artifact notice-scope/notcurses-NOTICE confirmation limitations, and
 maintainer release decisions remain blocked/unresolved. Fixture-only packaging
 and temporary developer browser extensions are not real release artifacts or
 signed distribution.
@@ -676,9 +683,10 @@ Failures/unavailable checks in clean checkout:
   - Chromium `0.5.0`: `631e37b754cef50f740801afc1e65b0c78f14ff65d12389d26d28d30b3f66ac1`
   - Firefox/Zen `0.2.0`: `f4c9c1c07a72e06412cec64c4430d8f3ed15831958d2ac07a05949bee35cd9d4`
 - Actual clean-checkout `scripts/package-release.sh --out ...` refused with
-  exit `1` because `LICENSE` contains
+  exit `1` at Phase 3 baseline `b1cabbd` because `LICENSE` contained
   `[COPYRIGHT HOLDER — MAINTAINER CONFIRMATION REQUIRED]`; no output directory
-  was created.
+  was created. (Placeholder later finalized in §19; refusal checks remain for
+  regression.)
 - Disposable fixture from the clean checkout (fixture-only finalized LICENSE;
   fixture-only `THIRD_PARTY_NOTICES.md`; clean-built binaries) confirmed:
   - missing `THIRD_PARTY_NOTICES.md` refused with exit `1`, no output;
@@ -753,7 +761,7 @@ toolchain/package sources (no notice file fabricated):
 | JavaScript validation | **PASS** | `node --check` both adapter JS files; protocol compatibility smoke strict validators passed. |
 | Shell validation | **PASS** | `sh -n` all `scripts/*.sh` and `scripts/lib/*.sh` passed. |
 | Extension packaging | **PASS** | Deterministic unsigned ZIPs built twice with identical hashes/content/timestamps/modes. |
-| Release bundle packaging (actual) | **BLOCKED** | Actual `package-release.sh` correctly refused due unresolved `LICENSE` placeholder; also no approved `THIRD_PARTY_NOTICES.md`. No real release artifact created. |
+| Release bundle packaging (actual) | **BLOCKED** | Actual release artifact/tag/publication remains blocked by signed-distribution/release approval; Phase 3 clean-checkout refusals predated §19 finalization. Packaging gates now have finalized LICENSE/notices but no real release artifact was created. |
 | Release bundle mechanics (fixture-only) | **PASS** | Fixture copy with fixture-only license/notice and clean binaries produced reproducible bundle; not a real release artifact test. |
 | Checksums (actual release) | **BLOCKED** | Actual release artifact/packaging blocked; no real release checksums exist. |
 | Checksum mechanics (fixture-only) | **PASS** | `SHA256SUMS` matched all three fixture artifacts; two runs byte-identical. |
@@ -766,8 +774,8 @@ toolchain/package sources (no notice file fabricated):
 | Native messaging | **PASS** | Real browsers discovered/launched native host and TUI received snapshots; clean native-host pipe tests passed. |
 | Signed Firefox distribution | **BLOCKED** | No signed XPI or signing/distribution path exists; signature requirements were not disabled. |
 | Signed Zen distribution | **BLOCKED** | No signed XPI/safe permanent distribution path established; unsigned workaround not used. |
-| Third-party notices | **BLOCKED** | Provenance audit completed with concrete TUI/host evidence; approved `THIRD_PARTY_NOTICES.md` not created/finalized. |
-| License confirmation | **BLOCKED** | `LICENSE` still contains `[COPYRIGHT HOLDER — MAINTAINER CONFIRMATION REQUIRED]`; not modified. |
+| Third-party notices | **PASS** | `THIRD_PARTY_NOTICES.md` added from pinned toolchain/package evidence with full Blood MIT, Unicode V3, notcurses Apache-2.0, Ghostty MIT texts and scope/limitations (§19). |
+| License confirmation | **PASS** | `LICENSE` finalized as standard MIT with `Copyright (c) 2026 Hamzah Shahbaz Khan`; placeholder removed (§19). |
 | Documentation consistency | **PASS** | `release_tooling_smoke.py` local Markdown link/version checks passed; docs reconciled for M18. |
 | macOS support | **NOT SUPPORTED** | No installers/launchers/collectors/verification; unsupported. |
 | Windows support | **NOT SUPPORTED** | No installers/launchers/collectors/verification; unsupported. |
@@ -775,21 +783,24 @@ toolchain/package sources (no notice file fabricated):
 
 ### 18.5 Remaining release blockers and maintainer decisions (unchanged/confirmed)
 
-Blocked:
-1. `LICENSE` copyright-holder placeholder must be confirmed and replaced by
-   maintainer (never invented).
-2. Compiled-binary `THIRD_PARTY_NOTICES.md` must be finalized/approved for exact
-   release artifact; evidence points to upstream Blood MIT, Unicode License V3,
-   notcurses Apache-2.0, Ghostty MIT for TUI; host likely Blood MIT only; exact
-   final link-map confirmation still needed; current file absent.
-3. Real release distribution/tag/version/publication approval and signed
+Resolved by §19:
+- `LICENSE` copyright-holder placeholder replaced with authorized
+  `Hamzah Shahbaz Khan` under standard MIT; project ownership evidence checked.
+- `THIRD_PARTY_NOTICES.md` added with pinned-source license/attribution texts
+  and documented final-link-map/notcurses-NOTICE limitations.
+
+Still blocked:
+1. Final-artifact notice-scope limitation: stripped binaries/no final
+   release-optimized link map prevent exhaustive attribution; notcurses
+   upstream revision/separate NOTICE file is not recorded in pinned evidence.
+2. Real release distribution/tag/version/publication approval and signed
    Firefox/Zen distribution path not established.
-4. macOS/Windows unsupported; signed permanent Firefox/Zen installation not
+3. macOS/Windows unsupported; signed permanent Firefox/Zen installation not
    tested/claimed.
 
 Maintainer decisions still required:
-- Legal copyright holder for `LICENSE`.
-- Approval of exact `THIRD_PARTY_NOTICES.md` content and final artifact audit.
+- Confirm whether final release build/notice scope requires additional
+  linked-binary/link-map or upstream notcurses NOTICE confirmation.
 - First release version/tag, artifact set, distribution channels, explicit
   publish approval.
 - Firefox/Zen signing/distribution path and Chromium packaging/store scope.
@@ -805,3 +816,100 @@ or user file changed in Phase 3. No new confirmed defect was found; `BUGS.md`
 unchanged in Phase 3. Phase 3 commit message:
 `docs(release): record clean-checkout verification results`; final hash is
 reported in the completion summary.
+
+## 19. Project licensing finalization and third-party notices
+
+**Date:** 2026-12-30 (follow-up licensing finalization after `e690b1c`).
+This section supersedes earlier report statements that `LICENSE` still
+contained the placeholder or that `THIRD_PARTY_NOTICES.md` was absent.
+
+### 19.1 Project MIT license and ownership
+
+- Maintainer explicitly authorized the copyright-holder name
+  **Hamzah Shahbaz Khan** for project-owned work.
+- `LICENSE` placeholder
+  `[COPYRIGHT HOLDER — MAINTAINER CONFIRMATION REQUIRED]` was replaced with
+  `Copyright (c) 2026 Hamzah Shahbaz Khan`. The standard MIT License text was
+  preserved unchanged; the license remains MIT and permits commercial/private
+  use, modification, redistribution and sublicensing subject to retention of
+  copyright/permission notices and no-warranty terms. MIT does not remove
+  attribution/notice obligations and does not relicense third-party components.
+- Ownership check: Git history contains 73 commits, all authored and
+  committed by the single handle `Hamzah <khanhamzah142@gmail.com>`; no evidence
+  of another contributor holding copyright over substantial project-owned code
+  was found in tracked files/history. Project copyright applies only to
+  BloodyTabs project-owned code/documentation, not third-party components.
+  This is an engineering/ownership evidence record, not independent legal
+  verification of identity; maintainer authorization supplied the name.
+
+### 19.2 `THIRD_PARTY_NOTICES.md` creation and evidence
+
+Created root `THIRD_PARTY_NOTICES.md` from pinned sources (no fabricated
+copyright/license terms), reproducing complete applicable texts:
+
+| Component | Pinned source/revision | License / attribution | Artifact scope |
+| --- | --- | --- | --- |
+| Blood runtime, standard library, locked Blood packages (`tui`, `terminal`, `fuzzy`, `ansi`, `ui.tokens`, `ui.doc`) | Blood toolchain `0.0.23`; `anomalyco/blood` locked commit `f3fc22cb0beab5bef698feaf274a7d472deb61af` (`v0.0.23` tag) | MIT; `Copyright (c) 2026 Anomaly`; full text from pinned toolchain `LICENSE` | Embedded in both `bloodytabs` and `bloodytabs-host` compiled binaries; not vendored source or extension ZIPs |
+| Unicode character data / IDNA | Blood `0.0.23` pinned std/package sources per notice (`std/unicode.blood`, `std/url/idna/data.blood`, `pkg/regex/`); exact Unicode release not separately stated | Unicode License V3; `Copyright © 1991-2026 Unicode, Inc.`; full text from pinned toolchain `UNICODE-LICENSE.txt` | `bloodytabs` TUI binary only (symbols/source paths `std.idna_*`, `std/url/idna.blood`, `std/unicode.blood`); no host/extension evidence |
+| notcurses-derived octant lookup table | `pkg/terminal/subcell.blood:181` in locked `terminal` package hash `5d3b4f1b884b63de79095710554faee4b285a508a59136c74120cd0181ca5b13` (Blood commit `f3fc22...`); upstream notcurses version/NOTICE not recorded in pinned notice | Apache License 2.0; `Copyright (c) Nick Black and notcurses contributors`; full text from pinned Blood `0.0.23` `THIRD-PARTY-NOTICES.md` | `bloodytabs` TUI binary only; no host/extension evidence |
+| Ghostty-derived octant lookup table | `pkg/terminal/subcell.blood:181` (Ghostty v1.3.1); same locked package/hash/commit | MIT; `Copyright (c) Mitchell Hashimoto and Ghostty contributors`; full text from pinned toolchain notice | `bloodytabs` TUI binary only; no host/extension evidence |
+
+Additional scope/limitations recorded in the notice:
+
+- BloodyTabs original code is MIT (see `LICENSE`); extension ZIPs contain only
+  project-authored `manifest.json` and `background.js` (no third-party JS).
+- Source repo contains no vendored third-party code/assets; `CODE_OF_CONDUCT.md`
+  retains Contributor Covenant 2.1 attribution.
+- Build tools (Blood compiler, Clang/lld, Python, Node) are not bundled; Linux
+  binaries dynamically link only `libc.so.6` and the loader (not bundled).
+- Final release binaries are stripped and no release-optimized link/symbol map
+  exists; exact attribution of inlined/transformed tables is limited. Upstream
+  Blood notice lists other components not evidenced in BloodyTabs artifacts;
+  they were not blindly copied into the notice.
+- Pinned Blood `0.0.23` notice/source does not record a notcurses upstream
+  revision or separate NOTICE file; the attribution and Apache-2.0 text from
+  the pinned toolchain notice are preserved. If stricter upstream NOTICE
+  attribution for an exact derived revision is later confirmed, update the
+  notice before release.
+
+### 19.3 Packaging and validation updates
+
+- `scripts/package-release.sh` retains all safety gates:
+  - refuses missing/unreadable `LICENSE` or unresolved placeholder text;
+  - refuses missing, empty, symlinked, or unreadable `THIRD_PARTY_NOTICES.md`;
+  - includes `LICENSE` and `THIRD_PARTY_NOTICES.md` exactly once in the
+    deterministic reproducible bundle alongside extension ZIPs/checksums.
+- `tests/integration/release_tooling_smoke.py` updated to:
+  - validate actual repository `LICENSE` structure and authorized copyright
+    line/placeholder absence;
+  - validate actual repository `THIRD_PARTY_NOTICES.md` presence/required
+    attribution/license markers;
+  - exercise placeholder refusal, missing-notice refusal, and empty-notice
+    refusal in disposable fixture copies;
+  - verify repository finalized license/notices pass packaging gate checks up
+    to expected missing-binary refusal without creating an artifact;
+  - verify `THIRD_PARTY_NOTICES.md` appears exactly once in the fixture bundle;
+  - retain extension-ZIP reproducibility/content checks and docs links.
+- Extension ZIP contents and deterministic hashes remain unchanged:
+  - Chromium `0.5.0`: `631e37b754cef50f740801afc1e65b0c78f14ff65d12389d26d28d30b3f66ac1`
+  - Firefox/Zen `0.2.0`: `f4c9c1c07a72e06412cec64c4430d8f3ed15831958d2ac07a05949bee35cd9d4`
+- No real release artifact, tag, upload, or publish was created.
+
+### 19.4 Final conclusion distinctions
+
+- **Project licensing finalized:** YES — standard MIT with
+  `Copyright (c) 2026 Hamzah Shahbaz Khan`.
+- **Third-party notices finalized:** YES for current pinned evidence/artifacts
+  — `THIRD_PARTY_NOTICES.md` includes complete verified texts and attribution
+  for the evidenced components, with the explicit final stripped-link-map and
+  notcurses upstream-NOTICE/revision limitations documented above.
+- **M18 engineering work:** complete for available environment (clean-checkout
+  build/tests/lint/CI/reproducibility, real-browser installation workflows, and
+  licensing/notice audit).
+- **M18 overall:** **not complete** — signed Firefox/Zen distribution, actual
+  release artifact/tag/publication approval, maintainer release sign-off, and
+  final release-artifact notice-scope/notcurses-NOTICE confirmation limitations
+  remain.
+- **BloodyTabs release-ready:** **NO** — no release tag/artifact/publish; actual
+  release distribution/sign-off and signed-XPI path unresolved; macOS/Windows
+  remain unsupported.
