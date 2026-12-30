@@ -198,10 +198,10 @@ These decisions gate scope or release and must not be invented by an agent:
 ## 5. M18 — Release Readiness and Production Hardening
 
 **Status: IN PROGRESS / PARTIALLY IMPLEMENTED — RELEASE STILL BLOCKED.** M18
-tooling and documentation hardening have started, but acceptance criteria are
-not complete and this is not a release-readiness claim. See
-`docs/M18_RELEASE_READINESS_AUDIT.md` for the current audit, exact checks, and
-remaining blockers.
+tooling, real-browser installation verification, and clean-checkout packaging
+validation are implemented, but acceptance criteria are not complete and this
+is not a release-readiness claim. See `docs/M18_RELEASE_READINESS_AUDIT.md` for
+the current audit, exact checks, hashes, and remaining blockers.
 
 Implemented M18 progress so far:
 
@@ -209,12 +209,25 @@ Implemented M18 progress so far:
   manifest helpers, JSON-escaped atomic mode-`0644` writes, refusal of
   symlinks/directories/unrecognized files, idempotent install/upgrade,
   `--help`, `--host`, `--check`/`--status`, and ownership-verified `--uninstall`
-  that preserves unrelated files/profiles/binaries (BUG-080 fixed).
+  that preserves unrelated files/profiles/binaries (BUG-080 fixed). Manifest
+  validation now parses JSON and rejects malformed/truncated manifests
+  (BUG-081 fixed).
 - Read-only installation diagnostics (`scripts/check-installation.sh`),
   deterministic unsigned extension packaging (`scripts/package-extensions.sh`),
   and deterministic local release-bundle packaging with `SHA256SUMS`
   (`scripts/package-release.sh`, which refuses while the `LICENSE` placeholder
-  remains) added.
+  remains or while required `THIRD_PARTY_NOTICES.md` is missing/empty) added.
+- Real-browser temporary-profile verification
+  (`tests/integration/release_real_browser_smoke.py`) passed independently on
+  Chromium 159.0.8154.112, Firefox 162.0.2, and Zen 1.28b: installer-generated
+  manifest, actual browser native-host discovery, actual BloodyTabs TUI
+  receiving a real snapshot, idempotent reinstall, host-path upgrade, safe
+  uninstall, missing-executable recovery, and ambiguous-manifest refusal.
+  Firefox/Zen used temporary developer extension loading with signature
+  enforcement unchanged.
+- Clean checkout at `3ccfe53` verified tracked scripts/modes, deterministic
+  extension ZIPs twice, placeholder refusal by `package-release.sh`, and
+  deterministic fixture-only release bundle/checksum/content exclusions twice.
 - Isolated installer/package/release-bundle/documentation tests
   (`tests/integration/release_tooling_smoke.py`) and CI shell/JS/manifest/link
   checks added; `docs/TROUBLESHOOTING.md` added; README/SECURITY/CHANGELOG/
@@ -225,15 +238,16 @@ Implemented M18 progress so far:
 Still unresolved / not yet complete:
 
 - Maintainer must confirm the legal `LICENSE` copyright holder (placeholder
-  remains untouched) and complete the exact release-notice audit before
-  release packaging can run.
-- Fresh-profile real-browser user installation/upgrade/uninstall verification
-  on Chromium/Firefox/Zen has not been performed for this milestone; existing
-  installer tests use isolated temporary directories/fake host binaries, and
-  M14–M17 real-browser tests do not substitute for fresh installation checks.
+  remains untouched) and provide/approve the exact compiled-binary
+  `THIRD_PARTY_NOTICES.md` bundle before release packaging can run. Current
+  audit found likely Unicode License V3 and notcurses/Ghostty terminal-table
+  notices required depending on exact linked symbols; final scope is unresolved.
+- Actual clean-checkout build/test/lint release matrix and full release test
+  matrix (including performance baseline comparison) have not been run for
+  release sign-off; focused M18 tests and real-browser installer verification
+  pass.
 - Firefox/Zen signed-XPI distribution path, release version/tag/distribution
-  decision, full release test matrix, and explicit maintainer release approval
-  remain outstanding.
+  decision, and explicit maintainer release approval remain outstanding.
 - macOS/Windows support is still absent/unverified; Zen remains experimental
   under BUG-056/BUG-065; BUG-057 cross-instance move limitation is preserved.
 
@@ -2651,19 +2665,23 @@ Milestone 17 is complete (see `docs/M17_END_TO_END_RELIABILITY_AUDIT.md` and
 commit `ea1cf11`). BloodyTabs is in pre-release development at `0.1.0`; no tag
 or release artifact has been published. **M18 — Release Readiness and
 Production Hardening is IN PROGRESS and not complete**: installer hardening,
-diagnostics, deterministic packaging tooling, CI checks, troubleshooting guide,
-and documentation corrections are implemented and covered by
-`tests/integration/release_tooling_smoke.py`, but release acceptance criteria
-remain open (see `docs/M18_RELEASE_READINESS_AUDIT.md`). Do not mark M18
-complete or start M19–M21 release feature work without resolving the blockers
-and maintainer decisions below.
+JSON manifest validation, diagnostics, deterministic packaging tooling,
+real-browser temporary-profile install/upgrade/uninstall verification,
+clean-checkout packaging reproducibility, CI checks, troubleshooting guide, and
+documentation corrections are implemented and covered by the focused release
+tools, but release acceptance criteria remain open (see
+`docs/M18_RELEASE_READINESS_AUDIT.md`). Do not mark M18 complete or start
+M19–M21 release feature work without resolving the blockers and maintainer
+decisions below.
 
 Release blocker reminders: confirm the legal copyright holder for the MIT
 `LICENSE` placeholder `[COPYRIGHT HOLDER — MAINTAINER CONFIRMATION REQUIRED]`
-(do not invent one); complete licensing/notice audit for actual release
-artifacts; validate fresh-profile real-browser installation/uninstall/upgrade
-on the verified Linux x86-64 Chromium/Firefox/Zen paths; resolve Firefox/Zen
-signed-XPI distribution and release version/tag decisions; keep
-BUG-056/BUG-057/BUG-065 documented and Zen experimental. Preserve all completed
-M1–M17 behavior, protocol v1 compatibility, M13 lifecycle/resource bounds, M15
-Zen snapshot safety, M16 adapter semantics and M17 reliability invariants.
+(do not invent one); create/approve the exact compiled-binary
+`THIRD_PARTY_NOTICES.md` bundle (at minimum upstream Blood MIT notice and
+applicable Unicode/notcurses/Ghostty notices pending exact link audit); run the
+full clean-checkout build/test/lint/release matrix and performance comparison
+for sign-off; resolve Firefox/Zen signed-XPI distribution and release
+version/tag decisions; keep BUG-056/BUG-057/BUG-065 documented and Zen
+experimental. Preserve all completed M1–M17 behavior, protocol v1
+compatibility, M13 lifecycle/resource bounds, M15 Zen snapshot safety, M16
+adapter semantics and M17 reliability invariants.

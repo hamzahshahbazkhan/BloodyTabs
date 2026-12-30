@@ -195,6 +195,31 @@ def exercise_installer(script, wrapper_script, manifest_path, env, work, allowed
     assert "group/world writable" in result.stderr
     manifest_path.chmod(0o644)
 
+    # Invalid JSON must never be reported as a valid registration.
+    manifest_path.write_text(
+        "{\n"
+        '  "name": "com.bloodytabs.host",\n'
+        '  "description": "truncated",\n'
+        f'  "path": "{host2.resolve()}",\n'
+        '  "type": "stdio",\n'
+        f'  "{allowed_key}": [\n'
+        f'    "{allowed_value}"\n',
+        encoding="utf-8",
+    )
+    malformed_bytes = manifest_path.read_bytes()
+    result = run([script, "--check"], env=env, cwd=work, expect=None)
+    assert result.returncode != 0
+    assert "not valid JSON" in result.stderr
+    assert manifest_path.read_bytes() == malformed_bytes
+    result = run([script, host1], env=env, cwd=work, expect=None)
+    assert result.returncode != 0
+    assert "not a recognized BloodyTabs" in result.stderr
+    assert manifest_path.read_bytes() == malformed_bytes
+    result = run([script, "--uninstall"], env=env, cwd=work, expect=None)
+    assert result.returncode != 0
+    assert "not a recognized BloodyTabs" in result.stderr
+    assert manifest_path.read_bytes() == malformed_bytes
+
     # Never overwrite an unrelated existing file.
     manifest_path.write_text('{"name": "someone-else"}\n', encoding="utf-8")
     unrelated_bytes = manifest_path.read_bytes()
@@ -364,6 +389,20 @@ def test_packaging(versions):
         make_fake_host(fixture / "bloodytabs")
         make_fake_host(fixture / "bloodytabs-host")
 
+        # A finalized LICENSE alone is insufficient: the release notice bundle
+        # must be explicitly present/approved before packaging can proceed.
+        missing_notice_out = work / "missing-notice-release"
+        result = run(
+            [fixture / "scripts/package-release.sh", "--out", missing_notice_out],
+            cwd=work,
+            expect=None,
+        )
+        assert result.returncode != 0
+        assert "THIRD_PARTY_NOTICES.md" in result.stderr
+        assert not missing_notice_out.exists()
+        fixture_notice = "M18 packaging test fixture notice bundle (not a real release notice).\n"
+        (fixture / "THIRD_PARTY_NOTICES.md").write_text(fixture_notice, encoding="utf-8")
+
         rel1 = work / "release-a"
         rel2 = work / "release-b"
         run([fixture / "scripts/package-release.sh", "--out", rel1], cwd=work, expect=0)
@@ -402,13 +441,13 @@ def test_packaging(versions):
                 f"{bundle_root}/bloodytabs",
                 f"{bundle_root}/bloodytabs-host",
                 f"{bundle_root}/LICENSE",
+                f"{bundle_root}/THIRD_PARTY_NOTICES.md",
                 f"{bundle_root}/README.md",
                 f"{bundle_root}/CHANGELOG.md",
                 f"{bundle_root}/SECURITY.md",
                 f"{bundle_root}/docs/TROUBLESHOOTING.md",
                 f"{bundle_root}/docs/PERFORMANCE.md",
                 f"{bundle_root}/docs/ROADMAP_RECONCILIATION.md",
-                f"{bundle_root}/docs/M18_RELEASE_READINESS_AUDIT.md",
                 f"{bundle_root}/adapters/chromium/manifest.json",
                 f"{bundle_root}/adapters/firefox/manifest.json",
                 f"{bundle_root}/scripts/install-chromium-host.sh",
@@ -419,6 +458,7 @@ def test_packaging(versions):
                 assert required in names, f"missing from release tar: {required}"
             archive.extractall(work / "extracted")
         extracted_bundle = work / "extracted" / bundle_root
+        assert (extracted_bundle / "THIRD_PARTY_NOTICES.md").read_text(encoding="utf-8") == fixture_notice
         assert os.access(extracted_bundle / "scripts/install-chromium-host.sh", os.X_OK)
         run([extracted_bundle / "scripts/install-chromium-host.sh", "--help"], expect=0)
         bundle_env = clean_env(work / "bundle-home")

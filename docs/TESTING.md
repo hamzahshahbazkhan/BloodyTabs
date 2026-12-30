@@ -57,6 +57,26 @@ command below, and the CI-safe integration suites. Real Chromium/Firefox/Zen
 tests remain local/manual checks as described later in this guide; CI results
 must not be described as real-browser coverage.
 
+## Real-browser installer/package validation (local, temporary profiles)
+
+These tests require real browser binaries and temporary profile/HOME isolation.
+They exercise the actual Linux installer scripts, native-host discovery, the
+real BloodyTabs TUI receiving a browser snapshot, idempotent reinstall,
+host-path upgrade, safe uninstall, missing-executable recovery, and refusal of
+ambiguous manifests. Firefox/Zen use temporary developer extension loading via
+Marionette without changing signature enforcement; no persistent/signed XPI is
+installed.
+
+```sh
+python3 tests/integration/release_real_browser_smoke.py chromium
+python3 tests/integration/release_real_browser_smoke.py firefox
+python3 tests/integration/release_real_browser_smoke.py zen
+python3 tests/integration/release_real_browser_smoke.py all
+```
+
+If a browser binary is unavailable, the script reports it as untested rather
+than pretending coverage; pass explicit browser names to fail on unavailability.
+
 ## Installer/package checks without a browser
 
 ```sh

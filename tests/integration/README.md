@@ -32,6 +32,10 @@ python3 tests/integration/startup_reconnect_smoke.py
 `multi_browser_worker_smoke.py` also covers unnamed probe-socket closes and
 duplicate same-browser reconnect retirement without a false disconnect.
 
+## Real-browser installer/release validation (local, temporary profiles)
+
+- `release_real_browser_smoke.py [chromium|firefox|zen|all]` — actual Linux installer scripts + real browser + actual BloodyTabs TUI snapshot for fresh install, idempotent reinstall, host-path upgrade, safe uninstall, missing-host recovery, and ambiguous-manifest refusal. Uses isolated temporary HOME/profile/socket directories; Firefox/Zen use temporary developer extension loading without signature-pref changes. Not part of CI; requires installed browser binaries.
+
 ## Startup latency audit
 
 ```sh

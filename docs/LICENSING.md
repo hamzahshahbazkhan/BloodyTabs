@@ -66,17 +66,73 @@ source distribution today**.
   JavaScript libraries or vendored code; no extension third-party notice is
   required for those archives today. The archives are not signed XPIs.
 - `scripts/package-release.sh` refuses to run while `LICENSE` contains the
-  unresolved placeholder `[COPYRIGHT HOLDER — MAINTAINER CONFIRMATION REQUIRED]`.
-  Once the maintainer confirms the legal copyright holder, the local bundle
-  includes the root `LICENSE`, browser/platform/versioning/licensing docs and
-  the unsigned extension archives. It never tags, publishes, or uploads.
-- Compiled `bloodytabs` and `bloodytabs-host` binaries still statically link
-  the Blood runtime/standard library and locked Blood packages; the upstream
-  Blood/third-party notice work below must be completed for the exact artifact
-  before public binary redistribution. Source and extension packaging alone do
-  not satisfy binary redistribution obligations.
+  unresolved placeholder `[COPYRIGHT HOLDER — MAINTAINER CONFIRMATION REQUIRED]`,
+  or while a readable non-empty root `THIRD_PARTY_NOTICES.md` is absent. Once
+  both release notices are approved, the local bundle includes `LICENSE`,
+  `THIRD_PARTY_NOTICES.md`, browser/platform/versioning/licensing docs and the
+  unsigned extension archives. It never tags, publishes, or uploads. The
+  repository currently has no `THIRD_PARTY_NOTICES.md`, so release packaging
+  remains blocked even beyond the placeholder.
+- Compiled `bloodytabs` and `bloodytabs-host` binaries include the Blood
+  runtime/standard library and locked Blood packages; `ldd` on the current
+  Linux builds shows only `libc.so.6` and the dynamic loader, so the Blood
+  components are embedded in the binaries. The upstream Blood/third-party
+  notice work below must be completed for the exact artifact before public
+  binary redistribution. Source and extension packaging alone do not satisfy
+  binary redistribution obligations.
 - macOS/Windows artifacts are not produced or supported; Linux packaging does
   not claim verification beyond the documented Linux x86-64 browser paths.
+
+### M18 Phase 2 dependency and notice findings
+
+Inspected files: installed Blood `0.0.23` toolchain `LICENSE`,
+`THIRD-PARTY-NOTICES.md`, `UNICODE-LICENSE.txt`; repository `package.blood`,
+`package.lock`, tracked source list, adapter manifests/JS and build outputs;
+`file`/`ldd` on `bloodytabs` and `bloodytabs-host`.
+
+- **Source repository:** project-authored Blood/JS/Python/shell/Markdown/config
+  only; no vendored third-party code/assets/binaries. `CODE_OF_CONDUCT.md`
+  retains its Contributor Covenant attribution. No source `THIRD_PARTY_NOTICES`
+  file is required today; the BloodyTabs MIT `LICENSE` still has an unresolved
+  copyright-holder placeholder.
+- **Locked Blood packages/build tools:** `package.lock` pins `tui`, `terminal`,
+  `fuzzy`, `ansi`, `ui.tokens`, `ui.doc` at Blood `v0.0.23`
+  (`f3fc22cb...`), all declared MIT in upstream package metadata; Blood
+  compiler/toolchain `0.0.23` is a build-time tool (not needed at runtime) and
+  its `LICENSE` is MIT `Copyright (c) 2026 Anomaly`.
+- **Extension ZIPs:** only project-authored `manifest.json` + `background.js`;
+  no third-party JS, content scripts, or host permissions. No extension
+  third-party notice is required today, but copies/distribution should include
+  the finalized BloodyTabs MIT notice alongside the archive.
+- **Compiled binaries / actual potential notices:** `bloodytabs` (TUI) and
+  `bloodytabs-host` are ELF Linux x86-64 binaries dynamically linking only libc
+  and the loader; Blood runtime/std/packages are embedded. The upstream
+  toolchain's broad `THIRD-PARTY-NOTICES.md` lists Unicode License V3
+  (`std/unicode`, `std/url/idna/data`, `pkg/regex`), notcurses Apache-2.0 and
+  Ghostty MIT (`pkg/terminal/subcell.blood` octant table), plus other
+  toolchain/test/bench components (Wycheproof, Zstandard, libdeflate, musl math,
+  FDLIBM, Brotli, image-rs, tree-sitter-javascript, jsdiff/OpenCode, OpenTUI,
+  Żmij/Dragonbox, 1BRC/Zoekt, Wayland/wlr protocols).
+  - Current app source directly calls `std.url` (domain parsing), whose
+    Unicode IDNA data maps to the toolchain's Unicode License V3 notice.
+  - The TUI uses `tui` -> `terminal`/`ansi`/`ui.tokens`; upstream identifies
+    `pkg/terminal/subcell.blood` (octant table) as derived from notcurses
+    (Apache-2.0) and Ghostty (MIT), so an accurately scoped binary notice
+    bundle must include those notices if that code is embedded in the final
+    TUI binary. A conservative candidate bundle therefore includes Blood's MIT
+    `LICENSE`, `UNICODE-LICENSE.txt`/Unicode License V3, notcurses Apache-2.0
+    notice/text, and Ghostty MIT notice/text.
+  - No direct project imports of the toolchain's TLS/crypto test vectors,
+    compression, image, diff/tree-sitter, benchmark, or Wayland protocol
+    modules were found, so those entries should not be blindly copied. However
+    the release binaries are stripped and exact linked-symbol inclusion versus
+    transitive stdlib dependencies has not been proven with a non-stripped
+    link map; the final notice bundle must be verified against the exact
+    release build before it is declared complete.
+- **Current decision:** no real `THIRD_PARTY_NOTICES.md` is created from this
+  audit; the exact bundle remains a maintainer/release blocker.
+  `scripts/package-release.sh` now refuses to run without that file and will
+  include it in the bundle once approved.
 
 ### Future binary/extension release redistribution
 
@@ -84,23 +140,20 @@ When BloodyTabs publishes compiled `bloodytabs`/`bloodytabs-host` artifacts or
 packaged extension archives, release packaging must be audited against the exact
 pinned toolchain/dependency versions:
 
-- Compiled binaries statically link the Blood runtime/standard library and the
-  locked Blood packages, all MIT-licensed by Anomaly and contributors. Include
-  Anomaly's MIT copyright/permission notice (the upstream Blood `LICENSE`) in
-  binary distributions; do not claim ownership of that code.
+- Compiled binaries include the Blood runtime/standard library and the locked
+  Blood packages under the upstream Blood MIT license (`Copyright (c) 2026
+  Anomaly`). Include the upstream Blood `LICENSE` notice in binary
+  distributions; do not claim ownership of that code.
 - Some upstream Blood components that may be linked into the TUI binary embed
-  third-party-derived material. Upstream Blood `0.0.23` notices identify, for
-  example, the terminal octant lookup table in `pkg/terminal/subcell.blood` as
-  derived from notcurses (Apache License 2.0, Nick Black/contributors) and
-  Ghostty (MIT License, Mitchell Hashimoto/contributors). Depending on the
-  exact linked standard-library/toolchain symbols, other upstream notices
-  (for example Unicode License V3 for Unicode data or MIT/BSD/Apache components
-  listed in the upstream toolchain notice) may apply.
+  third-party-derived material identified above (for example Unicode data,
+  notcurses/Ghostty terminal table material). Depending on the exact linked
+  standard-library/toolchain symbols, the corresponding notices and full
+  license texts must accompany the binaries.
 - Do not copy the entire upstream `THIRD-PARTY-NOTICES.md` indiscriminately.
-  At release time, inspect the actual distributable binary/dependency set and
-  include an accurately scoped `THIRD_PARTY_NOTICES` (or equivalent release
-  notice bundle) with the upstream copyright notices and full license texts for
-  components actually redistributed, alongside the BloodyTabs `LICENSE`.
+  At release time, inspect the actual distributable binary/dependency/link-map
+  set and include an accurately scoped `THIRD_PARTY_NOTICES.md` with the
+  upstream copyright notices and full license texts for components actually
+  redistributed, alongside the BloodyTabs `LICENSE`.
 - Extension archives contain only project-authored JS/manifest; if third-party
   code is ever added, record its license and include required notices before
   distribution.

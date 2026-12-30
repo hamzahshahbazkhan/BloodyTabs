@@ -2231,6 +2231,38 @@ general bug-fixing pass.
   uninstall for both Chromium and shared Firefox/Zen paths).
 - **Status:** fixed — Milestone 18
 
+### BUG-081 — Native-host diagnostics accepted malformed JSON manifests as valid
+
+- **Severity:** P2 — Diagnostics/misleading validation state
+- **Affected component:** `scripts/lib/host-install-common.sh` (shared
+  manifest ownership/validation helper used by installer `--check`,
+  `--uninstall`, and `scripts/check-installation.sh`)
+- **Description:** The M18 shared manifest check recognized ownership by
+  matching individual text markers (`name`, `type`, allowed extension/origin)
+  and extracted the `path` line without requiring syntactically valid JSON. A
+  truncated or malformed manifest containing those marker lines was reported
+  as `ok` by `--check`, although a browser would reject the JSON manifest.
+- **Reproduction:** Isolated temporary Chromium profile with a truncated
+  `com.bloodytabs.host.json` containing the BloodyTabs name/type/path and an
+  unterminated `allowed_origins` array: pre-fix
+  `install-chromium-host.sh --check` returned exit `0` and printed `ok: ...`
+  for the malformed manifest.
+- **Fix (M18 Phase 2):** Added shared JSON loading/validation
+  (`bt_load_manifest_json`) that parses UTF-8 JSON, requires the exact expected
+  key set/types/values for the target browser, validates non-empty control-free
+  path strings, and is used consistently for install ownership checks, check
+  diagnostics, and uninstall verification. A dependency-free canonical
+  manifest fallback is retained for environments without Python 3. Malformed
+  JSON is now rejected with an explicit "not valid JSON or is not a recognized
+  BloodyTabs" diagnostic and is not overwritten/removed as an unrelated file.
+- **Regression tests:** `tests/integration/release_tooling_smoke.py` malformed
+  manifest check/install/uninstall refusal assertions; real-browser
+  `release_real_browser_smoke.py` exercises valid manifests, missing
+  executable recovery, and ambiguous-manifest refusal across Chromium,
+  Firefox, and Zen; manual reproduction confirms the malformed manifest now
+  exits nonzero.
+- **Status:** fixed — Milestone 18 Phase 2
+
 ## Known limitations observed in code and tests
 
 These are not confirmed defects; they are honest current limitations recorded

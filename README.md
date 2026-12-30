@@ -153,9 +153,10 @@ overview.
   adapter is loaded temporarily for development. Zen's unsigned-XPI workaround
   is not the default-safe distribution path. Local deterministic unsigned
   extension archives can be built with `./scripts/package-extensions.sh`; local
-  release bundles require a finalized `LICENSE` and built binaries via
-  `./scripts/package-release.sh` (which refuses while the legal placeholder
-  remains). Neither script tags, publishes, or uploads anything.
+  release bundles require built binaries, a finalized `LICENSE`, and an
+  approved `THIRD_PARTY_NOTICES.md` via `./scripts/package-release.sh`
+  (which refuses while the legal placeholder or notice file is unresolved).
+  Neither script tags, publishes, or uploads anything.
 
 ## Usage
 

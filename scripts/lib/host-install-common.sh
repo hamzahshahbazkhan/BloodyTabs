@@ -53,25 +53,96 @@ bt_resolve_host_path() {
   printf '%s/%s\n' "$BT_HOST_DIR" "$BT_HOST_BASE"
 }
 
-bt_manifest_is_ours() {
-  BT_CHECK_MANIFEST=${1:-}
-  BT_CHECK_KIND=${2:-}
-  [ -f "$BT_CHECK_MANIFEST" ] || return 1
-  [ -r "$BT_CHECK_MANIFEST" ] || return 1
-  grep -Fq -- '"name": "com.bloodytabs.host"' "$BT_CHECK_MANIFEST" || return 1
-  grep -Fq -- '"type": "stdio"' "$BT_CHECK_MANIFEST" || return 1
-  case "$BT_CHECK_KIND" in
-    chromium)
-      grep -Fq -- '"chrome-extension://hbifdeolpkkkidgfmiolfhppbjnjjbeb/"' "$BT_CHECK_MANIFEST" || return 1
-      ;;
-    gecko)
-      grep -Fq -- '"bloodytabs@bloodytabs.dev"' "$BT_CHECK_MANIFEST" || return 1
+bt_load_manifest_json() {
+  BT_JSON_MANIFEST=${1:-}
+  BT_JSON_KIND=${2:-}
+  BT_MANIFEST_JSON_PATH=""
+  [ -f "$BT_JSON_MANIFEST" ] || return 1
+  [ -r "$BT_JSON_MANIFEST" ] || return 1
+  if command -v python3 >/dev/null 2>&1; then
+    BT_MANIFEST_JSON_PATH=$(python3 - "$BT_JSON_MANIFEST" "$BT_JSON_KIND" <<'PY'
+import json
+import sys
+
+manifest_path, kind = sys.argv[1], sys.argv[2]
+try:
+    with open(manifest_path, "r", encoding="utf-8") as handle:
+        data = json.load(handle)
+except Exception:
+    raise SystemExit(1)
+if not isinstance(data, dict):
+    raise SystemExit(1)
+if kind == "chromium":
+    expected_keys = {"name", "description", "path", "type", "allowed_origins"}
+    expected_allowed = ["chrome-extension://hbifdeolpkkkidgfmiolfhppbjnjjbeb/"]
+    allowed_key = "allowed_origins"
+elif kind == "gecko":
+    expected_keys = {"name", "description", "path", "type", "allowed_extensions"}
+    expected_allowed = ["bloodytabs@bloodytabs.dev"]
+    allowed_key = "allowed_extensions"
+else:
+    raise SystemExit(1)
+if set(data.keys()) != expected_keys:
+    raise SystemExit(1)
+if data.get("name") != "com.bloodytabs.host" or data.get("type") != "stdio":
+    raise SystemExit(1)
+if not isinstance(data.get("description"), str):
+    raise SystemExit(1)
+host_path = data.get("path")
+if not isinstance(host_path, str) or not host_path:
+    raise SystemExit(1)
+if any(ord(ch) < 32 or ord(ch) == 127 for ch in host_path):
+    raise SystemExit(1)
+if data.get(allowed_key) != expected_allowed:
+    raise SystemExit(1)
+print(host_path)
+PY
+    ) || {
+      BT_MANIFEST_JSON_PATH=""
+      return 1
+    }
+    return 0
+  fi
+
+  # Minimal dependency-free fallback: accept only the canonical manifest
+  # structure emitted by these installers when Python is unavailable.
+  [ "$(wc -l < "$BT_JSON_MANIFEST" | tr -d ' ')" = "9" ] || return 1
+  [ "$(sed -n '1p' "$BT_JSON_MANIFEST")" = "{" ] || return 1
+  [ "$(sed -n '2p' "$BT_JSON_MANIFEST")" = '  "name": "com.bloodytabs.host",' ] || return 1
+  [ "$(sed -n '3p' "$BT_JSON_MANIFEST")" = '  "description": "BloodyTabs Native Messaging Host",' ] || [ "$(sed -n '3p' "$BT_JSON_MANIFEST")" = '  "description": "BloodyTabs Native Messaging Host (Firefox/Zen)",' ] || return 1
+  BT_PATH_LINE=$(sed -n '4p' "$BT_JSON_MANIFEST")
+  case "$BT_PATH_LINE" in
+    '  "path": "'*'",')
       ;;
     *)
       return 1
       ;;
   esac
+  [ "$(sed -n '5p' "$BT_JSON_MANIFEST")" = '  "type": "stdio",' ] || return 1
+  [ "$(sed -n '9p' "$BT_JSON_MANIFEST")" = '}' ] || return 1
+  case "$BT_JSON_KIND" in
+    chromium)
+      [ "$(sed -n '6p' "$BT_JSON_MANIFEST")" = '  "allowed_origins": [' ] || return 1
+      [ "$(sed -n '7p' "$BT_JSON_MANIFEST")" = '    "chrome-extension://hbifdeolpkkkidgfmiolfhppbjnjjbeb/"' ] || return 1
+      [ "$(sed -n '8p' "$BT_JSON_MANIFEST")" = '  ]' ] || return 1
+      ;;
+    gecko)
+      [ "$(sed -n '6p' "$BT_JSON_MANIFEST")" = '  "allowed_extensions": [' ] || return 1
+      [ "$(sed -n '7p' "$BT_JSON_MANIFEST")" = '    "bloodytabs@bloodytabs.dev"' ] || return 1
+      [ "$(sed -n '8p' "$BT_JSON_MANIFEST")" = '  ]' ] || return 1
+      ;;
+    *)
+      return 1
+      ;;
+  esac
+  BT_MANIFEST_JSON_PATH=$(printf '%s' "$BT_PATH_LINE" | sed 's/^  "path": "//; s/",$//; s/\\"/"/g; s/\\\\/\\/g')
   return 0
+}
+
+bt_manifest_is_ours() {
+  BT_CHECK_MANIFEST=${1:-}
+  BT_CHECK_KIND=${2:-}
+  bt_load_manifest_json "$BT_CHECK_MANIFEST" "$BT_CHECK_KIND"
 }
 
 bt_assert_manifest_install_target() {
@@ -194,8 +265,8 @@ bt_check_manifest() {
     bt_error "manifest is not readable: $BT_TARGET_MANIFEST"
     return 1
   fi
-  if ! bt_manifest_is_ours "$BT_TARGET_MANIFEST" "$BT_TARGET_KIND"; then
-    bt_error "manifest is not a recognized BloodyTabs $BT_TARGET_KIND manifest: $BT_TARGET_MANIFEST"
+  if ! bt_load_manifest_json "$BT_TARGET_MANIFEST" "$BT_TARGET_KIND"; then
+    bt_error "manifest is not valid JSON or is not a recognized BloodyTabs $BT_TARGET_KIND manifest: $BT_TARGET_MANIFEST"
     return 1
   fi
   if command -v stat >/dev/null 2>&1; then
@@ -211,7 +282,7 @@ bt_check_manifest() {
         ;;
     esac
   fi
-  BT_MANIFEST_HOST=$(sed -n 's/^[[:space:]]*"path"[[:space:]]*:[[:space:]]*"\(.*\)".*$/\1/p' "$BT_TARGET_MANIFEST" | head -n 1 | sed 's/\\"/"/g; s/\\\\/\\/g')
+  BT_MANIFEST_HOST=$BT_MANIFEST_JSON_PATH
   if [ -z "$BT_MANIFEST_HOST" ]; then
     bt_error "manifest has no readable path field: $BT_TARGET_MANIFEST"
     return 1

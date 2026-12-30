@@ -83,10 +83,11 @@ Use `MAJOR.MINOR.PATCH`:
     for Chromium and shared Firefox/Zen. These archives are not signed XPIs.
   - `scripts/package-release.sh --out DIR` requires built `bloodytabs` and
     `bloodytabs-host`, validates versions, refuses to run while the `LICENSE`
-    placeholder remains, and builds a reproducible Linux bundle plus
-    `SHA256SUMS`. The generated extension ZIPs remain unsigned; Firefox/Zen
-    permanent installation still requires a signed XPI from an appropriate
-    distribution channel.
+    placeholder remains or while required `THIRD_PARTY_NOTICES.md` is missing/
+    empty, and builds a reproducible Linux bundle (including LICENSE and
+    THIRD_PARTY_NOTICES.md) plus `SHA256SUMS`. The generated extension ZIPs
+    remain unsigned; Firefox/Zen permanent installation still requires a
+    signed XPI from an appropriate distribution channel.
   - Neither script creates Git tags, publishes, or uploads artifacts. Release
     packaging currently targets Linux; macOS and Windows are unsupported and
     unverified.
@@ -96,9 +97,10 @@ Use `MAJOR.MINOR.PATCH`:
 
 ## Release checklist / workflow
 
-1. Confirm `LICENSE` copyright holder is filled in and required third-party
-   notices for the redistributed artifact type are present (see
-   `docs/LICENSING.md`). Until then, release packaging is blocked by design.
+1. Confirm `LICENSE` copyright holder is filled in and create/approve the exact
+   `THIRD_PARTY_NOTICES.md` required for the redistributed artifact type (see
+   `docs/LICENSING.md`). Until both are present, release packaging is blocked
+   by design.
 2. Update application/extension/changelog versions deliberately (no arbitrary
    bumps); run `scripts/check-version.sh` with expected `--app`, `--extension`
    and `--toolchain` values where appropriate.

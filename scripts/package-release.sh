@@ -21,13 +21,14 @@ under DIR (default: <repo>/dist):
 
 The bundle contains the built bloodytabs/bloodytabs-host binaries, adapter
 source directories, installer/check scripts, selected documentation, LICENSE,
-and deterministic unsigned extension ZIP archives. It contains no Git metadata,
-tests, profiles, caches, secrets, or user files.
+THIRD_PARTY_NOTICES.md, and deterministic unsigned extension ZIP archives. It
+contains no Git metadata, tests, profiles, caches, secrets, or user files.
 
 The script refuses to run while LICENSE contains the unresolved copyright-holder
-placeholder, and requires built executable binaries in the repository root. It
-does not sign, tag, publish, or upload artifacts. Firefox/Zen permanent install
-still requires a signed XPI; the generated extension ZIPs are unsigned.
+placeholder or while required THIRD_PARTY_NOTICES.md is missing/empty, and
+requires built executable binaries in the repository root. It does not sign,
+tag, publish, or upload artifacts. Firefox/Zen permanent install still requires
+a signed XPI; the generated extension ZIPs are unsigned.
 
 Options:
   --out DIR    Output directory (created if missing)
@@ -73,6 +74,11 @@ fi
 if grep -Fq -- "$PLACEHOLDER" "$REPO_DIR/LICENSE"; then
   printf 'error: release packaging blocked: LICENSE still contains the unresolved copyright-holder placeholder:\n  %s\n' "$PLACEHOLDER" >&2
   printf 'Maintainer confirmation is required before generating release artifacts.\n' >&2
+  exit 1
+fi
+if [ ! -f "$REPO_DIR/THIRD_PARTY_NOTICES.md" ] || [ -L "$REPO_DIR/THIRD_PARTY_NOTICES.md" ] || [ ! -r "$REPO_DIR/THIRD_PARTY_NOTICES.md" ] || [ ! -s "$REPO_DIR/THIRD_PARTY_NOTICES.md" ]; then
+  printf 'error: release packaging blocked: required THIRD_PARTY_NOTICES.md is missing, empty, symlinked, or unreadable.\n' >&2
+  printf 'Complete the exact artifact notice audit documented in docs/LICENSING.md before generating release artifacts.\n' >&2
   exit 1
 fi
 if ! command -v python3 >/dev/null 2>&1; then
@@ -159,6 +165,7 @@ copy_executable_script() {
 }
 
 copy_release_file "LICENSE" "LICENSE"
+copy_release_file "THIRD_PARTY_NOTICES.md" "THIRD_PARTY_NOTICES.md"
 copy_release_file "README.md" "README.md"
 copy_release_file "CHANGELOG.md" "CHANGELOG.md"
 copy_release_file "SECURITY.md" "SECURITY.md"
@@ -176,7 +183,6 @@ for DOC in \
   M15_ZEN_SNAPSHOT_RECONCILIATION_AUDIT \
   M16_CROSS_BROWSER_RELIABILITY_AUDIT \
   M17_END_TO_END_RELIABILITY_AUDIT \
-  M18_RELEASE_READINESS_AUDIT \
   NATIVE_GROUPS \
   PERFORMANCE \
   PLATFORM \

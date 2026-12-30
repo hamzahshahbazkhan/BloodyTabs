@@ -11,6 +11,15 @@ No tagged releases have been published yet. The application package is currently
 
 ### Fixed
 
+- M18 Phase 2 native-host manifest validation (BUG-081): installer
+  `--check`/ownership verification now parses and validates JSON manifest shape
+  and required browser-specific fields instead of only matching marker text;
+  truncated/malformed manifests are rejected explicitly and are not reported
+  valid or silently overwritten. Release packaging now also requires and
+  includes a maintainer-approved `THIRD_PARTY_NOTICES.md`; missing/empty notice
+  files block release packaging alongside the unresolved `LICENSE` placeholder.
+  Added real-browser temporary-profile installation verification for Chromium,
+  Firefox, and Zen.
 - M18 native-host installer hardening (BUG-080): Linux Chromium/Firefox/Zen
   installers now refuse symlinks, directories, and unrecognized existing
   manifests instead of overwriting them, write JSON-escaped manifests atomically

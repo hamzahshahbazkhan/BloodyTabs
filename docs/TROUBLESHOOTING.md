@@ -226,11 +226,13 @@ upload releases:
 
 `package-extensions.sh` produces deterministic unsigned extension ZIPs
 containing only `manifest.json` and `background.js`. `package-release.sh`
-requires built binaries and a finalized `LICENSE`; it refuses to run while the
-copyright-holder placeholder
-`[COPYRIGHT HOLDER — MAINTAINER CONFIRMATION REQUIRED]` remains. Release
-packaging is an unresolved blocker until the maintainer confirms the legal
-copyright holder and redistribution notices.
+requires built binaries, a finalized `LICENSE`, and an approved
+`THIRD_PARTY_NOTICES.md`; it refuses to run while the copyright-holder
+placeholder
+`[COPYRIGHT HOLDER — MAINTAINER CONFIRMATION REQUIRED]` remains or while the
+notice file is missing/empty. Release packaging is an unresolved blocker until
+the maintainer confirms the legal copyright holder and exact redistribution
+notices.
 
 ## Unsupported platforms and limitations
 
