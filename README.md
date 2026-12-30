@@ -223,6 +223,22 @@ shows `LINK n/m connected`, and `b` cycles the browser-instance filter.
 | `BLOODYTABS_CHROMIUM_PROFILE=<profile>` | Profile directory used by `scripts/install-chromium-host.sh` for manifest placement |
 | `BLOODYTABS_FIREFOX_HOME=<home>` | Optional HOME root used by Firefox/Zen host install script (manifest at `<home>/.mozilla/native-messaging-hosts`) |
 
+### Terminal layout
+
+The TUI uses deliberate responsive tiers instead of clipping labels mid-word:
+width tiers (`wide` ≥100, `standard` 60–99, `compact` 40–59, `tiny` <40) and
+height tiers (`full` ≥11 rows, `compact` 6–10, `minimal` 3–5, `too-small`
+0–2). Footer hints are whole priority-ordered key/label pairs; lower-priority
+hints are dropped cleanly with a compact fallback (`? help`, `Esc cancel`, etc.)
+rather than shown as ellipsis fragments. Below 11 rows summary state
+(`LINK`, `SEL`, active mode/filter) folds into the header; status, pending
+counts (from 44 columns) and errors remain visible at short heights. The target
+compact-support floor is 20×5; widths below 20 are best-effort, and modal
+safety down to 0–2 rows follows the short-terminal contract. Selection is shown
+distinctly as cursor (`▸`), independent `Space` marks (`●`), visual ranges
+(`◉`/red markers), and compact `SEL N (H hidden)` summaries; collapsed
+Tree/Native Groups rows retain descendant mark/visual counts.
+
 No configuration file or persistent preferences are implemented yet.
 
 ## Architecture

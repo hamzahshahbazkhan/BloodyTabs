@@ -70,6 +70,7 @@ pub fn clear_selection_state(mut state: AppState) {
     state.visual_active = false
     state.visual_anchor_id = ""
     clear_selection_vec(mut state.visual_selected, 8u64)
+    refresh_selection_visibility_counts(mut state)
 }
 
 pub fn selection_contains_id(state: AppState, tab_id: str) -> bool {
@@ -133,6 +134,7 @@ pub fn remove_selection_ids(mut state: AppState, ids: Vec<str>) {
             }
         }
     }
+    refresh_selection_visibility_counts(mut state)
 }
 
 /// Exit visual mode without consuming independent Space marks.
@@ -143,6 +145,7 @@ pub fn exit_visual_selection(mut state: AppState) {
     state.visual_active = false
     state.visual_anchor_id = ""
     clear_selection_vec(mut state.visual_selected, 8u64)
+    refresh_selection_visibility_counts(mut state)
 }
 
 priv fn add_visual_selection_to_marks(mut state: AppState) {
@@ -180,6 +183,7 @@ pub fn keep_visual_as_marks_and_exit(mut state: AppState) {
     state.visual_anchor_id = ""
     clear_selection_vec(mut state.visual_selected, 8u64)
     state.visual_session += 1u64
+    refresh_selection_visibility_counts(mut state)
 }
 
 pub fn effective_selection_ids(state: AppState) -> Vec<str> {
@@ -281,6 +285,68 @@ pub fn effective_selection_count(state: AppState) -> u64 {
     state.marked.len() + state.visual_selected.len() - overlap
 }
 
+priv fn selection_id_hidden(state: AppState, tab_id: str) -> bool {
+    match find_tab_index(state, tab_id) {
+        .Some(index) => index < state.rows.len() && !state.rows[index].visible
+        .None => false
+    }
+}
+
+priv fn hidden_ids_count(state: AppState, ids: Vec<str>) -> u64 {
+    let hidden = 0u64
+    for id in ids {
+        if selection_id_hidden(state, id) {
+            hidden += 1u64
+        }
+    }
+    hidden
+}
+
+pub fn selection_hidden_count(state: AppState) -> u64 {
+    if state.marked.len() == 0u64 && !state.visual_active {
+        return 0u64
+    }
+    if !filters_active(state) {
+        return 0u64
+    }
+    let marked_hidden = hidden_ids_count(state, state.marked)
+    if !state.visual_active || state.visual_selected.len() == 0u64 {
+        return marked_hidden
+    }
+    let visual_hidden = hidden_ids_count(state, state.visual_selected)
+    if state.marked.len() == 0u64 {
+        return visual_hidden
+    }
+    // Overlap can only count as hidden when it is hidden in both lists.
+    let overlap = 0u64
+    if state.marked.len() <= state.visual_selected.len() {
+        for id in state.marked {
+            if selection_id_hidden(state, id) && state.visual_selected.contains(id) {
+                overlap += 1u64
+            }
+        }
+    } else {
+        for id in state.visual_selected {
+            if selection_id_hidden(state, id) && state.marked.contains(id) {
+                overlap += 1u64
+            }
+        }
+    }
+    marked_hidden + visual_hidden - overlap
+}
+
+pub fn refresh_selection_visibility_counts(mut state: AppState) {
+    sync_visible_row_flags_if_needed(mut state)
+    let need_domain = !state.visual_active || state.view_mode is .DomainTree
+    if need_domain {
+        refresh_domain_tree_mark_counts(mut state)
+    }
+    let need_native = state.view_mode is .NativeGroups || !state.visual_active
+    if need_native {
+        refresh_native_groups_selection_counts(mut state)
+    }
+}
+
 pub fn prune_marked(mut state: AppState) {
     let write = 0u64
     let marked_len = state.marked.len()
@@ -328,6 +394,7 @@ pub fn prune_marked(mut state: AppState) {
             }
         }
     }
+    refresh_selection_visibility_counts(mut state)
 }
 
 priv fn visible_contains_id(state: AppState, tab_id: str) -> bool {
@@ -392,6 +459,7 @@ pub fn visual_cursor_moved(mut state: AppState) {
     let count = effective_selection_count(state)
     let msg = "VISUAL · ${count} selected · j/k extend · v keep · Esc cancel"
     set_status(mut state, .Info, msg)
+    refresh_selection_visibility_counts(mut state)
 }
 
 pub fn start_or_exit_visual(mut state: AppState) -> bool {
@@ -408,6 +476,7 @@ pub fn start_or_exit_visual(mut state: AppState) -> bool {
             let msg = "Visual selection kept · ${count} selected"
             set_status(mut state, .Info, msg)
         }
+        refresh_selection_visibility_counts(mut state)
         return true
     }
     let tab_id = match selected_tab_id(state) {
@@ -423,6 +492,7 @@ pub fn start_or_exit_visual(mut state: AppState) -> bool {
     state.visual_selected.push(tab_id)
     state.visual_session += 1u64
     set_status(mut state, .Info, "VISUAL · 1 selected · j/k extend · v keep · Esc cancel")
+    refresh_selection_visibility_counts(mut state)
     true
 }
 
@@ -435,6 +505,7 @@ pub fn cancel_visual_selection(mut state: AppState) -> bool {
     clear_selection_vec(mut state.visual_selected, 8u64)
     state.visual_session += 1u64
     set_status(mut state, .Info, "Visual selection cancelled")
+    refresh_selection_visibility_counts(mut state)
     true
 }
 
@@ -443,6 +514,7 @@ pub fn clear_marked(mut state: AppState) -> bool {
         return false
     }
     clear_selection_vec(mut state.marked, 8u64)
+    refresh_selection_visibility_counts(mut state)
     true
 }
 
@@ -477,6 +549,7 @@ pub fn toggle_mark_tab(mut state: AppState, tab_id: str) -> bool {
     } else {
         set_status(mut state, .Info, "Selected ${title} · ${count} selected")
     }
+    refresh_selection_visibility_counts(mut state)
     true
 }
 

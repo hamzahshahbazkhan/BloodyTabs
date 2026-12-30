@@ -9,6 +9,8 @@ priv fn safe_text(raw: str) -> str {
 
 @derive(Copy)
 struct Columns {
+    show_index: bool,
+    show_status: bool,
     show_pin: bool,
     show_domain: bool,
     show_window: bool,
@@ -20,6 +22,8 @@ struct Columns {
 
 priv fn columns_for(width: u16) -> Columns {
     Columns {
+        show_index: width >= 28u16
+        show_status: width >= 36u16
         show_pin: width >= 48u16
         show_domain: width >= 74u16
         show_window: width >= 108u16
@@ -52,61 +56,179 @@ priv fn status_live(status: TabStatus) -> bool {
     }
 }
 
-priv fn draw_header(mut v: tui.View<Msg>, state: AppState) {
+priv fn draw_header(mut v: tui.View<Msg>, state: AppState, show_state: bool) {
     let th = v.theme()
     let width = v.width()
+    let tier = width_tier(width)
+    let avail = if width > 4u16 { (width - 4u16).to_u64() } else { 0u64 }
+    let brand = if width >= 40u16 { "◆ BLOODYTABS" } else { "BLOODYTABS" }
+    let show_brand = width >= 32u16
+    let used = if show_brand { text_cells(brand) } else { 0u64 }
+    let sel_count = effective_selection_count(state)
+    let need_link = show_state || width < 40u16
+    let need_sel = show_state && sel_count > 0u64
+    let show_link = false
+    let link_text = if need_link { link_badge_text(state, tier) } else { "" }
+    if need_link {
+        let w = text_cells(link_text)
+        if used + 2u64 + w <= avail {
+            show_link = true
+            used += 2u64 + w
+        }
+    }
+    let show_sel = false
+    let sel_full = if need_sel { selection_summary_text(state, true) } else { "" }
+    let sel_short = if need_sel { selection_summary_text(state, false) } else { "" }
+    let sel_text = ""
+    if need_sel {
+        let full_w = text_cells(sel_full)
+        if used + 2u64 + full_w <= avail {
+            show_sel = true
+            sel_text = sel_full.clone()
+            used += 2u64 + full_w
+        } else {
+            let short_w = text_cells(sel_short)
+            if used + 2u64 + short_w <= avail {
+                show_sel = true
+                sel_text = sel_short.clone()
+                used += 2u64 + short_w
+            }
+        }
+    }
+    let show_visual = false
+    if state.visual_active {
+        let w = text_cells("VISUAL")
+        if used + 2u64 + w <= avail {
+            show_visual = true
+            used += 2u64 + w
+        }
+    }
+    let mode_text = ""
+    if state.resource_view {
+        mode_text = "RESOURCES"
+    } else if state.view_mode is .DomainTree {
+        mode_text = "TREE"
+    } else if state.view_mode is .NativeGroups {
+        mode_text = "GROUPS"
+    }
+    let show_mode = false
+    if mode_text.len() > 0u64 {
+        let w = text_cells(mode_text)
+        if used + 2u64 + w <= avail {
+            show_mode = true
+            used += 2u64 + w
+        }
+    }
+    let need_filter = state.browsers.len() > 1u64
+        && state.browser_filter_id.len() > 0u64
+        && (width < 110u16 || show_state)
+    let filter_text = if need_filter {
+        browser_filter_badge_text(state, tier is .Compact || tier is .Tiny)
+    } else {
+        ""
+    }
+    let show_filter = false
+    if need_filter {
+        let w = text_cells(filter_text)
+        if used + 2u64 + w <= avail {
+            show_filter = true
+            used += 2u64 + w
+        }
+    }
+    let show_browsers = false
+    let connected = browser_connected_count(state)
+    let total = state.browsers.len()
+    let browser_text = if total > 1u64 {
+        "${connected}/${total} BROWSERS"
+    } else {
+        ""
+    }
+    if total > 1u64 {
+        let w = text_cells(browser_text)
+        if used + 2u64 + w <= avail {
+            show_browsers = true
+            used += 2u64 + w
+        }
+    }
+    let adapter_text = state.adapter_badge.clone()
+    let show_adapter = false
+    if adapter_text.len() > 0u64 && width >= 40u16 {
+        let w = text_cells(adapter_text)
+        if used + 2u64 + w <= avail {
+            show_adapter = true
+            used += 2u64 + w
+        }
+    }
+    let show_tagline = false
+    if width >= 60u16 {
+        let w = text_cells("tab manager")
+        if used + 2u64 + w <= avail {
+            show_tagline = true
+            used += 2u64 + w
+        }
+    }
     v.row_keyed("header", width: .Fill, height: .fixed(1), background: th.raised, padding: .x(1), gap: 1, align: .Center) { mut v =>
-        v.badge("◆ BLOODYTABS", tui.Style {
-            foreground: th.base
-            background: th.accent.foreground
-            bold: true
-        })
-        if width >= 52u16 {
+        if show_brand {
+            v.badge(brand, tui.Style {
+                foreground: th.base
+                background: th.accent.foreground
+                bold: true
+            })
+        }
+        if show_tagline {
             v.text("tab manager", foreground: th.quiet.foreground, dim: true)
         }
         v.spacer(.Fill, .fixed(1))
-        if state.visual_active {
+        if show_visual {
             v.badge("VISUAL", tui.Style {
                 foreground: th.base
                 background: th.danger.foreground
                 bold: true
             })
         }
-        if state.resource_view {
-            v.badge("RESOURCES", tui.Style {
+        if show_mode {
+            v.badge(mode_text, tui.Style {
                 foreground: th.base
                 background: th.accent.foreground
                 bold: true
             })
         }
-        if state.view_mode is .DomainTree && !state.resource_view {
-            v.badge("TREE", tui.Style {
+        if show_link {
+            let fg = if state.connected { th.ok.foreground } else { th.warn.foreground }
+            v.badge(link_text, tui.Style {
                 foreground: th.base
-                background: th.ok.foreground
+                background: fg
                 bold: true
             })
         }
-        if state.view_mode is .NativeGroups && !state.resource_view {
-            v.badge("GROUPS", tui.Style {
+        if show_sel {
+            v.badge(sel_text, tui.Style {
                 foreground: th.base
-                background: th.accent.foreground
+                background: th.danger.foreground
                 bold: true
             })
         }
-        if state.browsers.len() > 1u64 {
-            let connected = browser_connected_count(state)
-            let total = state.browsers.len()
-            v.badge("${connected}/${total} BROWSERS", tui.Style {
+        if show_filter {
+            v.badge(filter_text, tui.Style {
+                foreground: th.base
+                background: th.warn.foreground
+                bold: true
+            })
+        }
+        if show_browsers {
+            v.badge(browser_text, tui.Style {
                 foreground: th.base
                 background: if connected > 0u64 { th.ok.foreground } else { th.warn.foreground }
                 bold: true
             })
         }
-        v.badge(state.adapter_badge, tui.Style {
-            foreground: th.base
-            background: th.warn.foreground
-            bold: true
-        })
+        if show_adapter {
+            v.badge(adapter_text, tui.Style {
+                foreground: th.base
+                background: th.warn.foreground
+                bold: true
+            })
+        }
     }
 }
 
@@ -141,13 +263,26 @@ priv fn draw_search(mut v: tui.View<Msg>, state: AppState) {
         return
     }
     if state.query.len() > 0 {
+        let hidden_cursor = state.filter_return_id.len() > 0u64
+            || (state.view_mode is .DomainTree && state.domain_tree.return_key.len() > 0u64)
+            || (state.view_mode is .NativeGroups && state.native_groups_view.return_key.len() > 0u64)
         v.row_keyed("search_filtered", width: .Fill, height: .fixed(1), background: th.raised, padding: .x(1), gap: 1) { mut v =>
             v.text("FILTER", foreground: th.accent.foreground, bold: true)
             v.rich(width: .Fill) { mut v =>
                 v.span(safe_text(state.query), tui.Style { foreground: th.text.foreground, bold: true })
             }
-            if width >= 58u16 {
-                v.text("Esc clear · / edit", foreground: th.quiet.foreground, dim: true)
+            if width >= 72u16 {
+                if hidden_cursor {
+                    v.text("Esc restores cursor · / edit", foreground: th.quiet.foreground, dim: true)
+                } else {
+                    v.text("Esc clear · / edit", foreground: th.quiet.foreground, dim: true)
+                }
+            } else if width >= 44u16 {
+                if hidden_cursor {
+                    v.text("Esc restore", foreground: th.quiet.foreground, dim: true)
+                } else {
+                    v.text("Esc clear", foreground: th.quiet.foreground, dim: true)
+                }
             }
         }
         return
@@ -156,7 +291,7 @@ priv fn draw_search(mut v: tui.View<Msg>, state: AppState) {
         v.text("/", foreground: th.accent.foreground, bold: true)
         v.text(search_idle_hint_text(width), foreground: th.faint.foreground, dim: true)
         v.spacer(.Fill, .fixed(1))
-        if state.browsers.len() > 1u64 {
+        if state.browsers.len() > 1u64 && width >= 84u16 {
             let browser_line = "BROWSERS "
             for i in 0..state.browsers.len() {
                 if i > 0u64 {
@@ -170,53 +305,190 @@ priv fn draw_search(mut v: tui.View<Msg>, state: AppState) {
     }
 }
 
+priv fn summary_browser_text(state: AppState) -> str {
+    let text = "BROWSER "
+    if state.browser_filter_id.len() == 0u64 {
+        text.push("all")
+        return text
+    }
+    text.push(browser_display_name(state, state.browser_filter_id))
+    if browser_is_connected(state, state.browser_filter_id) {
+        text.push(" (on)")
+    } else {
+        text.push(" (off)")
+    }
+    text
+}
+
 priv fn draw_summary(mut v: tui.View<Msg>, state: AppState) {
     let th = v.theme()
     let width = v.width()
-    v.row_keyed("summary", width: .Fill, height: .fixed(1), gap: 3, padding: .x(1)) { mut v =>
-        v.rich { mut v =>
-            v.span("TABS ", tui.Style { foreground: th.quiet.foreground, bold: true })
-            v.span(state.tabs_label, tui.Style { foreground: th.accent.foreground, bold: true })
+    let tier = width_tier(width)
+    let sep = "  "
+    let sep_w = 2u64
+    let compact = tier is .Compact || tier is .Tiny
+    let mut_avail = if width > 4u16 { (width - 4u16).to_u64() } else { 0u64 }
+    let avail = if !compact && width >= 140u16 {
+        if mut_avail > 27u64 { mut_avail - 27u64 } else { 0u64 }
+    } else {
+        mut_avail
+    }
+    let used = 0u64
+    let any = false
+    let show_tabs = false
+    let show_link = false
+    let show_sel = false
+    let show_sort = false
+    let show_browser = false
+    let show_windows = false
+    let show_source = false
+    let sel_text = ""
+    let link_text = ""
+    let browser_text = ""
+    let tabs_w = if tier is .Compact || tier is .Tiny {
+        text_cells(state.tabs_label)
+    } else {
+        5u64 + text_cells(state.tabs_label)
+    }
+    if used + tabs_w <= avail {
+        show_tabs = true
+        used += tabs_w
+        any = true
+    }
+    // Standard/Wide order: TABS, SEL, LINK, SORT, BROWSER, windows, SOURCE.
+    // Compact order: TABS, LINK, SEL, SORT; Tiny keeps TABS+SEL and the header
+    // carries connection state.
+    if compact && tier is .Compact {
+        link_text = link_badge_text(state, .Compact)
+        let w = text_cells(link_text)
+        let need = if any { sep_w } else { 0u64 }
+        if used + need + w <= avail {
+            show_link = true
+            used += need + w
+            any = true
         }
-        v.rich { mut v =>
-            v.span("SORT ", tui.Style { foreground: th.quiet.foreground, bold: true })
-            v.span(sort_label(state.sort), tui.Style { foreground: th.text.foreground })
+    }
+    let sel_count = effective_selection_count(state)
+    if sel_count > 0u64 {
+        let full = selection_summary_text(state, true)
+        let short = selection_summary_text(state, false)
+        let need = if any { sep_w } else { 0u64 }
+        if used + need + text_cells(full) <= avail {
+            show_sel = true
+            sel_text = full.clone()
+            used += need + text_cells(full)
+            any = true
+        } else if used + need + text_cells(short) <= avail {
+            show_sel = true
+            sel_text = short.clone()
+            used += need + text_cells(short)
+            any = true
         }
-        if width >= 100u16 {
-            v.rich { mut v =>
-                v.span(state.windows_label, tui.Style { foreground: th.text.foreground })
-            }
+    }
+    if !compact {
+        link_text = link_badge_text(state, tier)
+        let w = text_cells(link_text)
+        let need = if any { sep_w } else { 0u64 }
+        if used + need + w <= avail {
+            show_link = true
+            used += need + w
+            any = true
         }
-        let selected_count = effective_selection_count(state)
-        if selected_count > 0u64 && width >= 100u16 {
-            v.rich { mut v =>
-                v.span("SEL ", tui.Style { foreground: th.quiet.foreground, bold: true })
-                v.span("${selected_count}", tui.Style { foreground: th.danger.foreground, bold: true })
-            }
-        }
-        v.rich { mut v =>
-            v.span("SOURCE ", tui.Style { foreground: th.quiet.foreground, bold: true })
-            v.span(safe_text(state.source_label), tui.Style { foreground: th.warn.foreground })
-        }
-        v.rich { mut v =>
-            v.span("LINK ", tui.Style { foreground: th.quiet.foreground, bold: true })
-            let link_fg = if state.connected { th.ok.foreground } else { th.warn.foreground }
-            v.span(state.connection_label, tui.Style { foreground: link_fg, bold: true })
+        let sort_value = sort_label(state.sort)
+        let sort_w = 5u64 + text_cells(sort_value)
+        let need = if any { sep_w } else { 0u64 }
+        if used + need + sort_w <= avail {
+            show_sort = true
+            used += need + sort_w
+            any = true
         }
         if state.browsers.len() > 1u64 && width >= 110u16 {
-            v.rich { mut v =>
-                v.span("BROWSER ", tui.Style { foreground: th.quiet.foreground, bold: true })
-                let filter_text = if state.browser_filter_id.len() == 0u64 {
-                    "all"
-                } else {
-                    let name = browser_display_name(state, state.browser_filter_id)
-                    "${name} (${if browser_is_connected(state, state.browser_filter_id) { "on" } else { "off" }})"
-                }
-                v.span(safe_text(filter_text), tui.Style { foreground: th.accent.foreground, bold: true })
+            browser_text = summary_browser_text(state)
+            let w = text_cells(browser_text)
+            let need = if any { sep_w } else { 0u64 }
+            if used + need + w <= avail {
+                show_browser = true
+                used += need + w
+                any = true
             }
         }
-        v.spacer(.Fill, .fixed(1))
-        if width >= 140u16 {
+        let win_w = text_cells(state.windows_label)
+        let need = if any { sep_w } else { 0u64 }
+        if used + need + win_w <= avail {
+            show_windows = true
+            used += need + win_w
+            any = true
+        }
+        let source_w = 7u64 + text_cells(state.source_label)
+        let need = if any { sep_w } else { 0u64 }
+        if used + need + source_w <= avail {
+            show_source = true
+            used += need + source_w
+            any = true
+        }
+    } else if tier is .Compact {
+        let sort_value = sort_label(state.sort)
+        let sort_w = 5u64 + text_cells(sort_value)
+        let need = if any { sep_w } else { 0u64 }
+        if used + need + sort_w <= avail {
+            show_sort = true
+            used += need + sort_w
+            any = true
+        }
+    }
+    let show_tagline = !compact && width >= 140u16
+    v.row_keyed("summary", width: .Fill, height: .fixed(1), gap: 3, padding: .x(1)) { mut v =>
+        v.rich(width: .Fill, height: .fixed(1), cut: .Right) { mut v =>
+            let drawn = false
+            if show_tabs {
+                if compact {
+                    v.span(state.tabs_label, tui.Style { foreground: th.accent.foreground, bold: true })
+                } else {
+                    v.span("TABS ", tui.Style { foreground: th.quiet.foreground, bold: true })
+                    v.span(state.tabs_label, tui.Style { foreground: th.accent.foreground, bold: true })
+                }
+                drawn = true
+            }
+            if show_link {
+                if drawn { v.span(sep, tui.Style { foreground: th.quiet.foreground }) }
+                let link_fg = if state.connected { th.ok.foreground } else { th.warn.foreground }
+                v.span(link_text, tui.Style { foreground: link_fg, bold: true })
+                drawn = true
+            }
+            if show_sel {
+                if drawn { v.span(sep, tui.Style { foreground: th.quiet.foreground }) }
+                v.span(sel_text, tui.Style { foreground: th.danger.foreground, bold: true })
+                drawn = true
+            }
+            if show_sort {
+                if drawn { v.span(sep, tui.Style { foreground: th.quiet.foreground }) }
+                if compact {
+                    v.span("SORT ", tui.Style { foreground: th.quiet.foreground, bold: true })
+                    v.span(sort_label(state.sort), tui.Style { foreground: th.text.foreground })
+                } else {
+                    v.span("SORT ", tui.Style { foreground: th.quiet.foreground, bold: true })
+                    v.span(sort_label(state.sort), tui.Style { foreground: th.text.foreground })
+                }
+                drawn = true
+            }
+            if show_browser {
+                if drawn { v.span(sep, tui.Style { foreground: th.quiet.foreground }) }
+                v.span(browser_text, tui.Style { foreground: th.accent.foreground, bold: true })
+                drawn = true
+            }
+            if show_windows {
+                if drawn { v.span(sep, tui.Style { foreground: th.quiet.foreground }) }
+                v.span(state.windows_label, tui.Style { foreground: th.text.foreground })
+                drawn = true
+            }
+            if show_source {
+                if drawn { v.span(sep, tui.Style { foreground: th.quiet.foreground }) }
+                v.span("SOURCE ", tui.Style { foreground: th.quiet.foreground, bold: true })
+                v.span(safe_text(state.source_label), tui.Style { foreground: th.warn.foreground })
+                drawn = true
+            }
+        }
+        if show_tagline {
             v.text("BloodyTabs · tab manager", foreground: th.faint.foreground, dim: true)
         }
     }
@@ -230,7 +502,9 @@ priv fn draw_table_header(mut v: tui.View<Msg>, state: AppState, cols: Columns) 
         if cols.show_pin {
             v.text("★", width: .fixed(1), height: .fixed(1), foreground: th.quiet.foreground, bold: true)
         }
-        v.text("Idx", width: .fixed(4), height: .fixed(1), foreground: th.quiet.foreground, bold: true, align: .End)
+        if cols.show_index {
+            v.text("Idx", width: .fixed(4), height: .fixed(1), foreground: th.quiet.foreground, bold: true, align: .End)
+        }
         match state.sort {
             .NameAsc => v.text_with_suffix("Title", " ↑", width: .Fill, height: .fixed(1), foreground: th.accent.foreground, bold: true)
             .NameDesc => v.text_with_suffix("Title", " ↓", width: .Fill, height: .fixed(1), foreground: th.accent.foreground, bold: true)
@@ -251,7 +525,9 @@ priv fn draw_table_header(mut v: tui.View<Msg>, state: AppState, cols: Columns) 
         if cols.show_cpu {
             v.text("CPU", width: .fixed(6), height: .fixed(1), foreground: th.quiet.foreground, bold: true, align: .End)
         }
-        v.text("Status", width: .fixed(9), height: .fixed(1), foreground: th.quiet.foreground, bold: true)
+        if cols.show_status {
+            v.text("Status", width: .fixed(9), height: .fixed(1), foreground: th.quiet.foreground, bold: true)
+        }
     }
 }
 
@@ -276,7 +552,9 @@ priv fn draw_tab_row(
             if cols.show_pin {
                 v.text(if row.pinned { "★" } else { " " }, width: .fixed(1), height: .fixed(1), foreground: th.warn.foreground, bold: true)
             }
-            v.text(row.index_label, width: .fixed(4), height: .fixed(1), foreground: if selected { th.text.foreground } else { th.quiet.foreground }, align: .End)
+            if cols.show_index {
+                v.text(row.index_label, width: .fixed(4), height: .fixed(1), foreground: if selected { th.text.foreground } else { th.quiet.foreground }, align: .End)
+            }
             let row_title = if state.browsers.len() > 1u64 {
                 "[${browser_badge_code(state, row.browser_id)}] ${row.title}"
             } else {
@@ -296,7 +574,9 @@ priv fn draw_tab_row(
                 let cpu_fg = if row.cpu_high { th.warn.foreground } else { th.quiet.foreground }
                 v.text(row.cpu_label, width: .fixed(6), height: .fixed(1), foreground: cpu_fg, align: .End)
             }
-            v.text(status_text(row.status), width: .fixed(9), height: .fixed(1), cut: .Right, foreground: status_color(row.status, th), bold: status_live(row.status))
+            if cols.show_status {
+                v.text(status_text(row.status), width: .fixed(9), height: .fixed(1), cut: .Right, foreground: status_color(row.status, th), bold: status_live(row.status))
+            }
         }
         v.on_click(.SelectRow(tab_index))
     }
@@ -318,7 +598,7 @@ priv fn draw_window_header(
         v.row_keyed("window_header", width: .Fill, height: .fixed(1), background: background, padding: .x(1), gap: 1) { mut v =>
             v.text("▌", width: .fixed(1), height: .fixed(1), foreground: bar_fg, bold: true)
             v.text_untrusted(section.label, foreground: th.accent.foreground, bold: true)
-            if section.active {
+            if section.active && width >= 24u16 {
                 v.text("ACTIVE", foreground: th.ok.foreground, bold: true)
             }
             if width >= 36u16 {
@@ -384,6 +664,11 @@ priv fn draw_empty_state(mut v: tui.View<Msg>, state: AppState) {
             if state.query.len() > 0u64 {
                 v.text(search_syntax_hint(), width: .Fill, height: .fixed(1), cut: .Right, foreground: th.faint.foreground, dim: true)
             }
+        }
+        if filters_active(state) && effective_selection_count(state) > 0u64 {
+            let kept = selection_summary_text(state, true)
+            kept.push(" kept · Esc clears filter")
+            v.text(kept, width: .Fill, height: .fixed(1), cut: .Right, foreground: th.warn.foreground, dim: true)
         }
         if state.search_error.len() == 0u64 && state.query.len() == 0u64 && state.tabs.len() == 0u64 {
             v.rich { mut v =>
@@ -478,106 +763,140 @@ priv fn key_hint(mut v: tui.View<Msg>, key: str, label: str, th: tui.Theme) {
     }
 }
 
-priv fn draw_footer_hints(mut v: tui.View<Msg>, hints: [KeyHint], th: tui.Theme) {
-    for hint in hints {
+priv fn draw_footer_hints_fit(
+    mut v: tui.View<Msg>,
+    hints: [KeyHint],
+    mut cursor: FooterCursor,
+    th: tui.Theme,
+) -> bool {
+    let all = for hint in hints {
+        if !footer_place_hint(mut cursor, hint) {
+            break false
+        }
         key_hint(mut v, hint.key, hint.label, th)
+    } else {
+        true
     }
+    all
+}
+
+priv fn draw_footer_hint_fit(
+    mut v: tui.View<Msg>,
+    hint: KeyHint,
+    mut cursor: FooterCursor,
+    th: tui.Theme,
+) -> bool {
+    if !footer_place_hint(mut cursor, hint) {
+        return false
+    }
+    key_hint(mut v, hint.key, hint.label, th)
+    true
+}
+
+priv fn draw_footer_fallback(mut v: tui.View<Msg>, text: str, th: tui.Theme) {
+    v.text(text, width: .Fill, height: .fixed(1), cut: .Right, foreground: th.quiet.foreground)
 }
 
 priv fn draw_footer(mut v: tui.View<Msg>, state: AppState) {
     let th = v.theme()
+    let width = v.width()
     v.row_keyed("shortcuts", width: .Fill, height: .fixed(1), background: th.sunken, padding: .x(1), gap: 1, clip: true) { mut v =>
-        if state.searching {
-            draw_footer_hints(mut v, search_footer_hints(), th)
+        let cursor = footer_cursor(width)
+        let fallback = if state.searching {
+            let _ = draw_footer_hints_fit(mut v, search_footer_hints(), mut cursor, th)
+            "Esc clear"
         } else if state.help_visible {
-            key_hint(mut v, "?", "close help", th)
-            key_hint(mut v, "Esc", "close help", th)
-            key_hint(mut v, "q", "quit", th)
+            let _ = draw_footer_hints_fit(mut v, help_footer_hints(), mut cursor, th)
+            "Esc close"
         } else if state.move_open {
-            key_hint(mut v, "j/k ↑↓", "choose", th)
-            key_hint(mut v, "Enter", "move", th)
-            key_hint(mut v, "Esc", "cancel", th)
-            key_hint(mut v, "q", "quit", th)
+            let _ = draw_footer_hints_fit(mut v, move_footer_hints(), mut cursor, th)
+            "Esc cancel"
         } else if state.confirm_open {
-            key_hint(mut v, "Enter", "confirm close", th)
-            key_hint(mut v, "Esc", "cancel", th)
-            key_hint(mut v, "q", "quit", th)
+            let _ = draw_footer_hints_fit(mut v, confirm_footer_hints(), mut cursor, th)
+            "Esc cancel"
         } else if native_group_overlay_active(state) {
             match state.group_overlay.kind {
                 .Create => {
-                    key_hint(mut v, "type", "optional title", th)
-                    key_hint(mut v, "Tab", "color", th)
-                    key_hint(mut v, "Enter", "create", th)
-                    key_hint(mut v, "Esc", "cancel", th)
+                    let _ = draw_footer_hints_fit(mut v, ng_create_footer_hints(), mut cursor, th)
                 }
                 .Rename => {
-                    key_hint(mut v, "type", "title", th)
-                    key_hint(mut v, "Enter", "rename", th)
-                    key_hint(mut v, "Esc", "cancel", th)
+                    let _ = draw_footer_hints_fit(mut v, ng_rename_footer_hints(), mut cursor, th)
                 }
                 .Color => {
-                    key_hint(mut v, "h/l ←→", "color", th)
-                    key_hint(mut v, "Enter", "apply", th)
-                    key_hint(mut v, "Esc", "cancel", th)
+                    let _ = draw_footer_hints_fit(mut v, ng_color_footer_hints(), mut cursor, th)
                 }
                 .AddPicker => {
-                    key_hint(mut v, "j/k", "choose group", th)
-                    key_hint(mut v, "Enter", "add", th)
-                    key_hint(mut v, "Esc", "cancel", th)
+                    let _ = draw_footer_hints_fit(mut v, ng_add_footer_hints(), mut cursor, th)
                 }
                 .RemoveConfirm => {
-                    key_hint(mut v, "Enter", "ungroup all", th)
-                    key_hint(mut v, "Esc", "cancel", th)
+                    let _ = draw_footer_hints_fit(mut v, ng_remove_footer_hints(), mut cursor, th)
                 }
                 .None => ()
             }
+            "Esc cancel"
         } else if state.resource_view {
-            draw_footer_hints(mut v, resource_footer_hints(), th)
+            let _ = draw_footer_hints_fit(mut v, resource_footer_hints(), mut cursor, th)
+            "? help"
         } else if state.view_mode is .DomainTree {
             if state.query.len() > 0u64 {
-                draw_footer_hints(mut v, tree_footer_hints_filtered(), th)
+                let _ = draw_footer_hints_fit(mut v, tree_footer_hints_filtered(), mut cursor, th)
             } else {
-                draw_footer_hints(mut v, tree_footer_hints_clear(), th)
+                let _ = draw_footer_hints_fit(mut v, tree_footer_hints_clear(), mut cursor, th)
             }
+            "? help"
         } else if state.view_mode is .NativeGroups {
-            draw_footer_hints(mut v, native_nav_footer_hints(), th)
-            let browser_id = native_groups_selected_browser_id(state)
-            let caps = browser_capabilities(state, browser_id)
-            let membership = match caps { .Some(value) => value.tab_group_membership, .None => false }
-            let connected = browser_id.len() > 0u64 && browser_is_connected(state, browser_id)
-            if connected && membership {
-                match caps {
-                    .Some(value) => {
-                        if value.tab_group_create { key_hint(mut v, "c", "create", th) }
-                        if value.tab_group_add_tabs { key_hint(mut v, "a", "add", th) }
-                        if value.tab_group_remove_tabs { key_hint(mut v, "d", "ungroup tab", th) }
-                        match native_groups_selected_group_index(state) {
-                            .Some(gi) => if gi < state.native_groups_view.groups.len() {
-                                let group = state.native_groups_view.groups[gi]
-                                if group.metadata_known && !group.ambiguous && value.tab_group_metadata {
-                                    if value.tab_group_update_title { key_hint(mut v, "R", "rename", th) }
-                                    if value.tab_group_update_color { key_hint(mut v, "C", "color", th) }
-                                    if value.tab_group_collapse || value.tab_group_expand { key_hint(mut v, "z", "native fold", th) }
-                                    if value.tab_group_remove && value.tab_group_membership { key_hint(mut v, "X", "ungroup all", th) }
+            let all = draw_footer_hints_fit(mut v, native_primary_footer_hints(), mut cursor, th)
+            if all {
+                all = draw_footer_hints_fit(mut v, native_secondary_footer_hints(), mut cursor, th)
+            }
+            if all {
+                let browser_id = native_groups_selected_browser_id(state)
+                let caps = browser_capabilities(state, browser_id)
+                let membership = match caps { .Some(value) => value.tab_group_membership, .None => false }
+                let connected = browser_id.len() > 0u64 && browser_is_connected(state, browser_id)
+                if connected && membership {
+                    match caps {
+                        .Some(value) => {
+                            if all && value.tab_group_create && !draw_footer_hint_fit(mut v, KeyHint { key: "c", label: "create" }, mut cursor, th) { all = false }
+                            if all && value.tab_group_add_tabs && !draw_footer_hint_fit(mut v, KeyHint { key: "a", label: "add" }, mut cursor, th) { all = false }
+                            if all && value.tab_group_remove_tabs && !draw_footer_hint_fit(mut v, KeyHint { key: "d", label: "ungroup tab" }, mut cursor, th) { all = false }
+                            if all {
+                                match native_groups_selected_group_index(state) {
+                                    .Some(gi) => if gi < state.native_groups_view.groups.len() {
+                                        let group = state.native_groups_view.groups[gi]
+                                        if group.metadata_known && !group.ambiguous && value.tab_group_metadata {
+                                            if all && value.tab_group_update_title && !draw_footer_hint_fit(mut v, KeyHint { key: "R", label: "rename" }, mut cursor, th) { all = false }
+                                            if all && value.tab_group_update_color && !draw_footer_hint_fit(mut v, KeyHint { key: "C", label: "color" }, mut cursor, th) { all = false }
+                                            if all && (value.tab_group_collapse || value.tab_group_expand) && !draw_footer_hint_fit(mut v, KeyHint { key: "z", label: "native fold" }, mut cursor, th) { all = false }
+                                            if all && value.tab_group_remove && value.tab_group_membership && !draw_footer_hint_fit(mut v, KeyHint { key: "X", label: "ungroup all" }, mut cursor, th) { all = false }
+                                        }
+                                    }
+                                    .None => ()
                                 }
                             }
-                            .None => ()
                         }
+                        .None => ()
                     }
-                    .None => ()
                 }
             }
-            draw_footer_hints(mut v, native_exit_footer_hints(), th)
+            "? help"
         } else if state.visual_active {
-            v.rich { mut v =>
-                v.span("VISUAL", tui.Style { foreground: th.danger.foreground, bold: true })
-                v.span(" selection", tui.Style { foreground: th.quiet.foreground })
+            if width >= 40u16 {
+                if footer_place_text(mut cursor, "VISUAL") {
+                    v.text("VISUAL", foreground: th.danger.foreground, bold: true)
+                }
             }
-            draw_footer_hints(mut v, visual_footer_hints(), th)
+            let _ = draw_footer_hints_fit(mut v, visual_footer_hints(), mut cursor, th)
+            "Esc cancel"
         } else if state.query.len() > 0 {
-            draw_footer_hints(mut v, filtered_footer_hints(), th)
+            let _ = draw_footer_hints_fit(mut v, filtered_footer_hints(), mut cursor, th)
+            "? help"
         } else {
-            draw_footer_hints(mut v, flat_footer_hints(), th)
+            let _ = draw_footer_hints_fit(mut v, flat_footer_hints(), mut cursor, th)
+            "? help"
+        }
+        if cursor.count == 0u64 {
+            draw_footer_fallback(mut v, fallback, th)
         }
     }
 }
@@ -595,7 +914,7 @@ priv fn draw_status(mut v: tui.View<Msg>, state: AppState) {
     v.row_keyed("status", width: .Fill, height: .fixed(1), background: th.raised, padding: .x(1), gap: 1) { mut v =>
         v.text(mark, width: .fixed(1), height: .fixed(1), foreground: fg, bold: true)
         v.text_untrusted(state.status_message, width: .Fill, height: .fixed(1), cut: .Right, foreground: fg, bold: state.status_kind is .Error || state.status_kind is .Pending)
-        if width >= 76u16 && state.pending.len() > 0u64 {
+        if width >= 44u16 && state.pending.len() > 0u64 {
             let pending_label = "pending ${state.pending.len()}"
             v.text(pending_label, width: .fixed(12), height: .fixed(1), foreground: th.quiet.foreground, align: .End)
         }
@@ -865,25 +1184,20 @@ pub fn draw(mut v: tui.View<Msg>, state: AppState) {
     let th = v.theme()
     let total_rows = v.height()
     let width = v.width()
+    let has_status = state.status_message.len() > 0u64
     if state.resource_view {
-        let show_header = total_rows >= 3u16
-        let show_footer = total_rows >= 4u16
-        let show_status = state.status_message.len() > 0u64 && total_rows >= 6u16
-        let fixed: u16 = (if show_header { 1u16 } else { 0u16 })
-            + (if show_status { 1u16 } else { 0u16 })
-            + (if show_footer { 1u16 } else { 0u16 })
-        let body_rows = if total_rows > fixed { (total_rows - fixed).to_u64() } else { 0u64 }
+        let layout = resource_layout(total_rows.to_u64(), has_status)
         v.col_keyed("root", width: .Fill, height: .Fill, background: th.base, padding: .x(1), gap: 0) { mut v =>
-            if show_header {
-                draw_header(mut v, state)
+            if layout.show_header {
+                draw_header(mut v, state, false)
             }
-            if body_rows > 0u64 {
-                draw_resource_dashboard(mut v, state, body_rows)
+            if layout.body_rows > 0u64 {
+                draw_resource_dashboard(mut v, state, layout.body_rows)
             }
-            if show_status {
+            if layout.show_status {
                 draw_status(mut v, state)
             }
-            if show_footer {
+            if layout.show_footer {
                 draw_footer(mut v, state)
             }
         }
@@ -892,122 +1206,40 @@ pub fn draw(mut v: tui.View<Msg>, state: AppState) {
         }
         return
     }
-    if state.view_mode is .NativeGroups {
-        let show_header = total_rows >= 3u16
-        let show_search = total_rows >= 4u16
-        let show_summary = total_rows >= 11u16
-        let show_table_header = total_rows >= 5u16
-        let show_footer = total_rows >= 6u16
-        let show_status = state.status_message.len() > 0u64 && total_rows >= 8u16
-        let body_rows = tab_list_body_rows(total_rows.to_u64(), state.status_message.len() > 0u64)
-        v.col_keyed("root", width: .Fill, height: .Fill, background: th.base, padding: .x(1), gap: 0) { mut v =>
-            if show_header {
-                draw_header(mut v, state)
-            }
-            if show_search {
-                draw_search(mut v, state)
-            }
-            if show_summary {
-                draw_summary(mut v, state)
-            }
-            if show_table_header {
-                draw_native_groups_header(mut v, state)
-            }
-            if body_rows > 0u64 {
-                draw_native_groups_body(mut v, state, body_rows)
-            }
-            if show_status {
-                draw_status(mut v, state)
-            }
-            if show_footer {
-                draw_footer(mut v, state)
-            }
-        }
-        if state.move_open && total_rows > 0u16 {
-            draw_move_overlay(mut v, state)
-        }
-        if state.confirm_open && total_rows > 0u16 {
-            draw_confirm_overlay(mut v, state)
-        }
-        if native_group_overlay_active(state) && total_rows > 0u16 {
-            draw_native_group_overlay(mut v, state)
-        }
-        if state.help_visible && total_rows > 0u16 {
-            draw_help(mut v, state)
-        }
-        return
-    }
-    if state.view_mode is .DomainTree {
-        let show_header = total_rows >= 3u16
-        let show_search = total_rows >= 4u16
-        let show_summary = total_rows >= 11u16
-        let show_table_header = total_rows >= 5u16
-        let show_footer = total_rows >= 6u16
-        let show_status = state.status_message.len() > 0u64 && total_rows >= 8u16
-        let body_rows = tab_list_body_rows(total_rows.to_u64(), state.status_message.len() > 0u64)
-        v.col_keyed("root", width: .Fill, height: .Fill, background: th.base, padding: .x(1), gap: 0) { mut v =>
-            if show_header {
-                draw_header(mut v, state)
-            }
-            if show_search {
-                draw_search(mut v, state)
-            }
-            if show_summary {
-                draw_summary(mut v, state)
-            }
-            if show_table_header {
-                draw_domain_tree_header(mut v, state)
-            }
-            if body_rows > 0u64 {
-                draw_domain_tree_body(mut v, state, body_rows)
-            }
-            if show_status {
-                draw_status(mut v, state)
-            }
-            if show_footer {
-                draw_footer(mut v, state)
-            }
-        }
-        if state.move_open && total_rows > 0u16 {
-            draw_move_overlay(mut v, state)
-        }
-        if state.confirm_open && total_rows > 0u16 {
-            draw_confirm_overlay(mut v, state)
-        }
-        if state.help_visible && total_rows > 0u16 {
-            draw_help(mut v, state)
-        }
-        return
-    }
-    let show_header = total_rows >= 3u16
-    let show_search = total_rows >= 4u16
-    let show_summary = total_rows >= 11u16
-    let show_table_header = total_rows >= 5u16
-    let show_footer = total_rows >= 6u16
-    let show_status = state.status_message.len() > 0u64 && total_rows >= 8u16
-    let body_rows = tab_list_body_rows(total_rows.to_u64(), state.status_message.len() > 0u64)
+    let layout = list_layout(total_rows.to_u64(), has_status)
     let cols = columns_for(width)
-
     v.col_keyed("root", width: .Fill, height: .Fill, background: th.base, padding: .x(1), gap: 0) { mut v =>
-        if show_header {
-            draw_header(mut v, state)
+        if layout.show_header {
+            draw_header(mut v, state, !layout.show_summary)
         }
-        if show_search {
+        if layout.show_search {
             draw_search(mut v, state)
         }
-        if show_summary {
+        if layout.show_summary {
             draw_summary(mut v, state)
         }
-        if show_table_header {
-            draw_table_header(mut v, state, cols)
+        if layout.show_table_header {
+            if state.view_mode is .NativeGroups {
+                draw_native_groups_header(mut v, state)
+            } else if state.view_mode is .DomainTree {
+                draw_domain_tree_header(mut v, state)
+            } else {
+                draw_table_header(mut v, state, cols)
+            }
         }
-        if body_rows > 0u64 {
-            draw_body(mut v, state, body_rows, cols)
+        if layout.body_rows > 0u64 {
+            if state.view_mode is .NativeGroups {
+                draw_native_groups_body(mut v, state, layout.body_rows)
+            } else if state.view_mode is .DomainTree {
+                draw_domain_tree_body(mut v, state, layout.body_rows)
+            } else {
+                draw_body(mut v, state, layout.body_rows, cols)
+            }
         }
-        if show_status {
+        if layout.show_status {
             draw_status(mut v, state)
         }
-        if show_footer {
+        if layout.show_footer {
             draw_footer(mut v, state)
         }
     }
@@ -1016,6 +1248,9 @@ pub fn draw(mut v: tui.View<Msg>, state: AppState) {
     }
     if state.confirm_open && total_rows > 0u16 {
         draw_confirm_overlay(mut v, state)
+    }
+    if native_group_overlay_active(state) && total_rows > 0u16 {
+        draw_native_group_overlay(mut v, state)
     }
     if state.help_visible && total_rows > 0u16 {
         draw_help(mut v, state)

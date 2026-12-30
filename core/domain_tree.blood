@@ -13,6 +13,7 @@ pub struct DomainGroup {
     pub pinned_tabs: u64
     pub discarded_tabs: u64
     pub active_tabs: u64
+    pub marked_tabs: u64
     pub counts_text: str
     pub meta_text: str
 }
@@ -325,6 +326,29 @@ priv fn node_key(state: AppState, groups: Vec<DomainGroup>, node: DomainTreeNode
     key
 }
 
+/// Recompute cached marked-descendant counts for domain groups from the
+/// authoritative selection list once per selection change (never scanning all
+/// marks per row/frame). No-op while the tree cache is dirty.
+pub fn refresh_domain_tree_mark_counts(mut state: AppState) {
+    if state.domain_tree.dirty || state.domain_tree.groups.len() == 0u64 {
+        return
+    }
+    for group in mut state.domain_tree.groups {
+        group.marked_tabs = 0u64
+    }
+    for id in state.marked {
+        match find_tab_index(state, id) {
+            .Some(index) => if index < state.domain_tree.tab_groups.len() {
+                let gi = state.domain_tree.tab_groups[index]
+                if gi < state.domain_tree.groups.len() {
+                    state.domain_tree.groups[gi].marked_tabs += 1u64
+                }
+            }
+            .None => ()
+        }
+    }
+}
+
 pub fn rebuild_domain_tree(mut state: AppState) {
     ensure_row_domain_identities(mut state)
     let previous_key = state.domain_tree.selected_key.clone()
@@ -356,6 +380,7 @@ pub fn rebuild_domain_tree(mut state: AppState) {
                     pinned_tabs: 0u64
                     discarded_tabs: 0u64
                     active_tabs: 0u64
+                    marked_tabs: 0u64
                     counts_text: ""
                     meta_text: ""
                 })
@@ -447,12 +472,12 @@ pub fn rebuild_domain_tree(mut state: AppState) {
     let return_key = previous_return
     let selected_node = 0u64
     if nodes.len() == 0u64 {
-        if state.query.len() > 0u64 && previous_key.len() > 0u64 && return_key.len() == 0u64 {
+        if filters_active(state) && previous_key.len() > 0u64 && return_key.len() == 0u64 {
             return_key = previous_key.clone()
         }
     } else {
         let restored = false
-        if state.query.len() == 0u64 && return_key.len() > 0u64 {
+        if !filters_active(state) && return_key.len() > 0u64 {
             match find_node_index_by_key(state, nodes, groups, return_key) {
                 .Some(idx) => {
                     selected_node = idx
@@ -468,19 +493,19 @@ pub fn rebuild_domain_tree(mut state: AppState) {
                 .Some(idx) => {
                     selected_node = idx
                     selected_key = previous_key.clone()
-                    if state.query.len() == 0u64 {
+                    if !filters_active(state) {
                         return_key = ""
                     }
                 }
                 .None => {
-                    if state.query.len() > 0u64 && previous_key.len() > 0u64 && return_key.len() == 0u64 {
+                    if filters_active(state) && previous_key.len() > 0u64 && return_key.len() == 0u64 {
                         return_key = previous_key.clone()
                     }
                     let fallback_index = std.num.min<u64>(previous_index, nodes.len() - 1u64)
                     let fallback_node = nodes[fallback_index]
                     selected_node = fallback_index
                     selected_key = node_key(state, groups, fallback_node)
-                    if state.query.len() > 0u64 {
+                    if filters_active(state) {
                         return_key = if return_key.len() > 0u64 { return_key.clone() } else if previous_key.len() > 0u64 { previous_key.clone() } else { "" }
                     }
                 }
@@ -497,6 +522,7 @@ pub fn rebuild_domain_tree(mut state: AppState) {
     state.domain_tree.visible_groups = visible_groups
     state.domain_tree.domains_label = format_domains_count(visible_groups, state.domain_tree.groups.len())
     state.domain_tree.dirty = false
+    refresh_domain_tree_mark_counts(mut state)
     state.domain_tree.rebuilds += 1u64
 }
 
@@ -638,7 +664,7 @@ priv fn set_tree_selection(mut state: AppState, node_index: u64, commit_filter: 
     let node = state.domain_tree.nodes[node_index]
     state.domain_tree.selected_node = node_index
     state.domain_tree.selected_key = node_key(state, state.domain_tree.groups, node)
-    if commit_filter && state.query.len() > 0u64 {
+    if commit_filter && filters_active(state) {
         state.domain_tree.return_key = ""
     }
 }
@@ -650,7 +676,7 @@ pub fn domain_tree_move_to_node(mut state: AppState, node_index: u64) -> bool {
     }
     let target = std.num.min<u64>(node_index, n - 1u64)
     if target == state.domain_tree.selected_node {
-        if state.query.len() > 0u64 {
+        if filters_active(state) {
             state.domain_tree.return_key = ""
         }
         return false
@@ -674,7 +700,7 @@ pub fn domain_tree_move(mut state: AppState, delta: i64) -> bool {
         wanted.to_u64()
     }
     if target == pos {
-        if state.query.len() > 0u64 {
+        if filters_active(state) {
             state.domain_tree.return_key = ""
         }
         return false
@@ -931,6 +957,7 @@ pub fn domain_tree_toggle_mark(mut state: AppState) -> bool {
         msg.push(label)
         set_status(mut state, .Info, msg)
     }
+    refresh_selection_visibility_counts(mut state)
     true
 }
 

@@ -39,6 +39,7 @@ python3 tests/integration/tui_window_sections_mock_pty_smoke.py
 python3 tests/integration/tui_move_picker_mock_pty_smoke.py
 python3 tests/integration/tui_short_terminal_modal_pty_smoke.py
 python3 tests/integration/tui_help_search_consistency_pty_smoke.py
+python3 tests/integration/tui_responsive_layout_selection_pty_smoke.py
 python3 tests/integration/tui_domain_tree_mock_pty_smoke.py
 python3 tests/integration/tui_native_groups_mock_pty_smoke.py
 python3 tests/integration/tui_native_groups_bridge_pty_smoke.py
@@ -165,6 +166,7 @@ runs all tiers by default for full validation.
 | `tests/unit/bridge_limits_tests.blood` | Bridge/lifecycle environment config defaults/clamps/overflow, connection-limit boundary, outgoing queue byte accounting, exact-limit admission/overflow rejection, partial writes, WouldBlock, compaction/recovery/cleanup and slow-vs-healthy peer isolation |
 | `tests/unit/metrics_tests.blood` | CPU deltas, metric freshness/units, `/proc` parsers, mock metrics, dashboard/sorting |
 | `tests/unit/app_tests.blood` | TUI rendering, key handling and layout |
+| `tests/unit/responsive_layout_selection_tests.blood` | M19 Phase 4 responsive width/height tiers, whole-hint footer packing/fallback, mode/capability footers, header/summary/status/Resource compact layout, selection identity across sort/filter/browser-filter/duplicate IDs, collapsed/visual/mark group markers, replacement/resize reconciliation |
 | `tests/protocol/protocol_tests.blood` | Protocol round-trips, validation, request tracker |
 | `tests/protocol/framing_tests.blood` | Native Messaging framing/limits |
 | `tests/mock/mock_adapter_tests.blood` | Deterministic mock transport/events/commands/metrics |

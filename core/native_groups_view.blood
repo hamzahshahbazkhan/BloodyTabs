@@ -38,7 +38,9 @@ pub struct NativeGroupsBrowser {
     pub total_tabs: u64
     pub visible_tabs: u64
     pub group_count: u64
-    pub visible_groups: u64,
+    pub visible_groups: u64
+    pub marked_tabs: u64
+    pub visual_tabs: u64,
 }
 
 pub struct NativeGroupsWindow {
@@ -57,7 +59,9 @@ pub struct NativeGroupsWindow {
     pub visible_tabs: u64
     pub group_count: u64
     pub visible_groups: u64
-    pub unknown_membership_tabs: u64,
+    pub unknown_membership_tabs: u64
+    pub marked_tabs: u64
+    pub visual_tabs: u64,
 }
 
 pub struct NativeGroupView {
@@ -82,7 +86,9 @@ pub struct NativeGroupView {
     pub pinned_tabs: u64
     pub discarded_tabs: u64
     pub member_indices: Vec<u64>
-    pub visible_indices: Vec<u64>,
+    pub visible_indices: Vec<u64>
+    pub marked_tabs: u64
+    pub visual_tabs: u64,
 }
 
 pub struct NativeGroupsCache {
@@ -493,6 +499,85 @@ priv fn ng_any_browser_membership_supported(state: AppState) -> bool {
     false
 }
 
+priv fn native_groups_note_selected_id(
+    mut state: AppState,
+    tab_index: u64,
+    visual: bool,
+) {
+    if tab_index >= state.tabs.len() {
+        return
+    }
+    let tab = state.tabs[tab_index]
+    if tab_index < state.native_groups_view.tab_group_map.len() {
+        let gi = state.native_groups_view.tab_group_map[tab_index]
+        if gi != std.u64.MAX && gi < state.native_groups_view.groups.len() {
+            if visual {
+                state.native_groups_view.groups[gi].visual_tabs += 1u64
+            } else {
+                state.native_groups_view.groups[gi].marked_tabs += 1u64
+            }
+        }
+    }
+    let owner_browser = tab.browser_id.clone()
+    let owner_window = tab.window_id.clone()
+    let window_key = native_group_view_key(owner_browser, owner_window, "")
+    match state.native_groups_view.window_map.lookup(window_key) {
+        .Some(wi) => if wi < state.native_groups_view.windows.len() {
+            if visual {
+                state.native_groups_view.windows[wi].visual_tabs += 1u64
+            } else {
+                state.native_groups_view.windows[wi].marked_tabs += 1u64
+            }
+        }
+        .None => ()
+    }
+    match state.native_groups_view.browser_map.lookup(owner_browser) {
+        .Some(bi) => if bi < state.native_groups_view.browsers.len() {
+            if visual {
+                state.native_groups_view.browsers[bi].visual_tabs += 1u64
+            } else {
+                state.native_groups_view.browsers[bi].marked_tabs += 1u64
+            }
+        }
+        .None => ()
+    }
+}
+
+/// Recompute cached marked/visual descendant counts for Native Groups from
+/// the authoritative selection lists once per selection change. No-op while
+/// the cache is dirty; bounded to selection size rather than per-row scans.
+pub fn refresh_native_groups_selection_counts(mut state: AppState) {
+    if state.native_groups_view.dirty {
+        return
+    }
+    for group in mut state.native_groups_view.groups {
+        group.marked_tabs = 0u64
+        group.visual_tabs = 0u64
+    }
+    for window in mut state.native_groups_view.windows {
+        window.marked_tabs = 0u64
+        window.visual_tabs = 0u64
+    }
+    for browser in mut state.native_groups_view.browsers {
+        browser.marked_tabs = 0u64
+        browser.visual_tabs = 0u64
+    }
+    for id in state.marked {
+        match find_tab_index(state, id) {
+            .Some(index) => native_groups_note_selected_id(mut state, index, false)
+            .None => ()
+        }
+    }
+    if state.visual_active {
+        for id in state.visual_selected {
+            match find_tab_index(state, id) {
+                .Some(index) => native_groups_note_selected_id(mut state, index, true)
+                .None => ()
+            }
+        }
+    }
+}
+
 pub fn rebuild_native_groups_view(mut state: AppState) {
     let previous_key = state.native_groups_view.selected_key.clone()
     let previous_index = state.native_groups_view.selected_node
@@ -563,6 +648,8 @@ pub fn rebuild_native_groups_view(mut state: AppState) {
             visible_tabs: 0u64
             group_count: 0u64
             visible_groups: 0u64
+            marked_tabs: 0u64
+            visual_tabs: 0u64
         })
     }
 
@@ -645,6 +732,8 @@ pub fn rebuild_native_groups_view(mut state: AppState) {
                 group_count: 0u64
                 visible_groups: 0u64
                 unknown_membership_tabs: 0u64
+                marked_tabs: 0u64
+                visual_tabs: 0u64
             })
             window_map.insert(native_group_view_key(browser_id, window_id, ""), wi)
         }
@@ -697,6 +786,8 @@ pub fn rebuild_native_groups_view(mut state: AppState) {
                     discarded_tabs: 0u64
                     member_indices: Vec.with_capacity<u64>(4u64)
                     visible_indices: Vec.with_capacity<u64>(4u64)
+                    marked_tabs: 0u64
+                    visual_tabs: 0u64
                 })
                 group_map.insert(key, gi)
                 if window_idx < windows.len() {
@@ -752,6 +843,8 @@ pub fn rebuild_native_groups_view(mut state: AppState) {
                         discarded_tabs: 0u64
                         member_indices: Vec.with_capacity<u64>(4u64)
                         visible_indices: Vec.with_capacity<u64>(4u64)
+                        marked_tabs: 0u64
+                        visual_tabs: 0u64
                     })
                     group_map.insert(key, index)
                     if wi < windows.len() {
@@ -959,6 +1052,7 @@ pub fn rebuild_native_groups_view(mut state: AppState) {
         previous_return,
     )
     state.native_groups_view.dirty = false
+    refresh_native_groups_selection_counts(mut state)
     state.native_groups_view.rebuilds += 1u64
 }
 
@@ -1089,12 +1183,12 @@ priv fn native_groups_restore_selection(
     let return_key = previous_return.clone()
     let selected_node = 0u64
     if nodes_len == 0u64 {
-        if state.query.len() > 0u64 && previous_key.len() > 0u64 && return_key.len() == 0u64 {
+        if filters_active(state) && previous_key.len() > 0u64 && return_key.len() == 0u64 {
             return_key = previous_key.clone()
         }
     } else {
         let restored = false
-        if state.query.len() == 0u64 && return_key.len() > 0u64 {
+        if !filters_active(state) && return_key.len() > 0u64 {
             match native_groups_find_node_by_key(state, return_key) {
                 .Some(idx) => {
                     selected_node = idx
@@ -1110,12 +1204,12 @@ priv fn native_groups_restore_selection(
                 .Some(idx) => {
                     selected_node = idx
                     selected_key = previous_key.clone()
-                    if state.query.len() == 0u64 {
+                    if !filters_active(state) {
                         return_key = ""
                     }
                 }
                 .None => {
-                    if state.query.len() > 0u64 && previous_key.len() > 0u64 && return_key.len() == 0u64 {
+                    if filters_active(state) && previous_key.len() > 0u64 && return_key.len() == 0u64 {
                         return_key = previous_key.clone()
                     }
                     let fallback = std.num.min<u64>(previous_index, nodes_len - 1u64)
@@ -1292,7 +1386,7 @@ priv fn native_groups_set_selection(mut state: AppState, node_index: u64, commit
     let node = state.native_groups_view.nodes[node_index]
     state.native_groups_view.selected_node = node_index
     state.native_groups_view.selected_key = native_groups_node_key(state, node)
-    if commit_filter && state.query.len() > 0u64 {
+    if commit_filter && filters_active(state) {
         state.native_groups_view.return_key = ""
     }
 }
@@ -1304,7 +1398,7 @@ pub fn native_groups_move_to_node(mut state: AppState, node_index: u64) -> bool 
     }
     let target = std.num.min<u64>(node_index, n - 1u64)
     if target == state.native_groups_view.selected_node {
-        if state.query.len() > 0u64 {
+        if filters_active(state) {
             state.native_groups_view.return_key = ""
         }
         return false
@@ -1493,6 +1587,7 @@ pub fn native_groups_toggle_mark(mut state: AppState) -> bool {
         msg
     }
     set_status(mut state, .Info, status)
+    refresh_selection_visibility_counts(mut state)
     true
 }
 
@@ -1514,6 +1609,7 @@ pub fn native_groups_start_visual(mut state: AppState) -> bool {
     state.visual_selected.push(tab_id)
     state.visual_session += 1u64
     set_status(mut state, .Info, "VISUAL · 1 selected · j/k extend · v keep · Esc cancel")
+    refresh_selection_visibility_counts(mut state)
     true
 }
 
@@ -1554,6 +1650,7 @@ pub fn native_groups_visual_cursor_moved(mut state: AppState) {
     let count = effective_selection_count(state)
     let msg = "VISUAL · ${count} selected · j/k extend · v keep · Esc cancel"
     set_status(mut state, .Info, msg)
+    refresh_selection_visibility_counts(mut state)
 }
 
 pub fn native_groups_selected_group_event_key(state: AppState) -> Option<(str, str)> {

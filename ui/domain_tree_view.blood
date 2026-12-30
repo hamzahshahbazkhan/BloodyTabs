@@ -37,9 +37,12 @@ pub fn draw_domain_tree_header(mut v: tui.View<Msg>, state: AppState) {
     let th = v.theme()
     let width = v.width()
     v.row_keyed("tree_header", width: .Fill, height: .fixed(1), background: th.raised, padding: .x(1), gap: 1) { mut v =>
-        v.text("DOMAIN TREE", foreground: th.accent.foreground, bold: true)
-        v.text_untrusted(state.domain_tree.domains_label, foreground: th.text.foreground)
-        v.spacer(.Fill, .fixed(1))
+        if width >= 40u16 {
+            v.text("DOMAIN TREE", foreground: th.accent.foreground, bold: true)
+        } else {
+            v.text("TREE", foreground: th.accent.foreground, bold: true)
+        }
+        v.text_untrusted(state.domain_tree.domains_label, width: .Fill, height: .fixed(1), cut: .Right, foreground: th.text.foreground)
         if width >= 70u16 {
             v.text("folders = domains · leaves = tabs", foreground: th.faint.foreground, dim: true)
         }
@@ -67,6 +70,11 @@ priv fn draw_tree_empty(mut v: tui.View<Msg>, state: AppState) {
         } else {
             v.text("No domains available", foreground: th.text.foreground, bold: true)
         }
+        if filters_active(state) && effective_selection_count(state) > 0u64 {
+            let kept = selection_summary_text(state, true)
+            kept.push(" kept · Esc clears filter")
+            v.text(kept, width: .Fill, height: .fixed(1), cut: .Right, foreground: th.warn.foreground, dim: true)
+        }
     }
 }
 
@@ -78,6 +86,7 @@ pub fn draw_domain_tree_body(mut v: tui.View<Msg>, state: AppState, body_rows: u
     }
     let th = v.theme()
     let width = v.width()
+    let show_markers = state.marked.len() > 0u64
     let start = tree_scroll_start(state, body_rows)
     let end = std.num.min<u64>(start + body_rows, total)
     v.col_keyed("tree_body", width: .Fill, height: .Fill, gap: 0) { mut v =>
@@ -87,10 +96,15 @@ pub fn draw_domain_tree_body(mut v: tui.View<Msg>, state: AppState, body_rows: u
             if node.kind is .Group {
                 let group = state.domain_tree.groups[node.group_index]
                 let collapsed = state.domain_tree.collapsed.contains(group.id)
+                let marker_w = tree_marker_cell_width(width)
+                let marker = if show_markers { selection_marker_text(group.marked_tabs, 0u64, marker_w) } else { "" }
                 v.indexed(pos) { mut v =>
                     v.row_keyed("tree_group", width: .Fill, height: .fixed(1), gap: 1, padding: .x(1), selected: chosen, hover_background: if chosen { tui.Color.default() } else { th.overlay }) { mut v =>
                         v.text(if chosen { "▸" } else { " " }, width: .fixed(1), height: .fixed(1), foreground: th.accent.foreground, bold: true)
                         v.text(if collapsed { "▸" } else { "▾" }, width: .fixed(1), height: .fixed(1), foreground: th.quiet.foreground, bold: true)
+                        if show_markers {
+                            v.text(marker, width: .fixed(marker_w.to_u16()), height: .fixed(1), cut: .Right, foreground: th.warn.foreground, bold: group.marked_tabs > 0u64)
+                        }
                         let group_label = if state.browsers.len() > 1u64 {
                             "[${browser_badge_code(state, group.browser_id)}] ${group.label}"
                         } else {

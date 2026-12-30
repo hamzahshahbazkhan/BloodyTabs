@@ -92,7 +92,8 @@ pub struct TabRow {
     pub memory_label: str
     pub cpu_label: str
     pub cpu_high: bool
-    pub status: TabStatus,
+    pub status: TabStatus
+    pub visible: bool,
 }
 
 @derive(Copy, Eq, Show)
@@ -499,6 +500,7 @@ priv fn build_row(
         cpu_label: format_cpu(tab)
         cpu_high: cpu_is_high(tab)
         status
+        visible: false
     }
 }
 
@@ -801,6 +803,7 @@ pub fn refresh_row_only(mut state: AppState, index: u64) {
         .None => if state.browsers.len() == 0u64 && tab.browser_id == state.browser_id { 0u64 } else { state.browsers.len() }
     }
     let browser_text_lower = std.text.lower(browser_search_text(state, tab.browser_id))
+    let was_visible = if index < state.rows.len() { state.rows[index].visible } else { false }
     let row = build_row(
         tab,
         index,
@@ -814,6 +817,7 @@ pub fn refresh_row_only(mut state: AppState, index: u64) {
     let group_fields = tab_row_group_fields(state, tab)
     row.group_membership = group_fields.0
     row.group_search_text = group_fields.1
+    row.visible = was_visible
     state.rows[index] = row
 }
 
@@ -1579,22 +1583,94 @@ pub fn display_line_of_slot(state: AppState, slot: u64) -> u64 {
     }
 }
 
-/// Usable tab-list height for the current terminal layout. Shared by the draw
-/// path and page navigation so page movement matches what is on screen.
-pub fn tab_list_body_rows(total_rows: u64, has_status: bool) -> u64 {
+/// Any active tab-list filter (text query and/or browser-instance filter).
+/// Filter-return cursor memory applies to both sources so clearing either
+/// filter restores the original stable tab identity instead of silently
+/// losing it.
+pub fn filters_active(state: AppState) -> bool {
+    state.query.len() > 0u64 || state.browser_filter_id.len() > 0u64
+}
+
+@derive(Copy, Eq, Show)
+pub enum HeightTier {
+    Full,
+    Compact,
+    Minimal,
+    TooSmall,
+}
+
+pub fn height_tier(total_rows: u64) -> HeightTier {
+    if total_rows >= 11u64 {
+        .Full
+    } else if total_rows >= 6u64 {
+        .Compact
+    } else if total_rows >= 3u64 {
+        .Minimal
+    } else {
+        .TooSmall
+    }
+}
+
+@derive(Copy)
+pub struct ListLayout {
+    pub show_header: bool,
+    pub show_search: bool,
+    pub show_summary: bool,
+    pub show_table_header: bool,
+    pub show_footer: bool,
+    pub show_status: bool,
+    pub body_rows: u64,
+}
+
+/// Deterministic tab-list height contract shared by draw and page navigation:
+/// - Full (>=11): header/search/summary/table/body/status/footer.
+/// - Compact (6..10): header/search/table/body/status/footer; summary state is
+///   folded into the header.
+/// - Minimal (3..5): header/search/table/body/status; footer hidden, status
+///   row preserved whenever feedback exists.
+/// - TooSmall (0..2): status-only fallback if feedback exists, otherwise the
+///   Phase 2 border-only/modal-safe layout behavior.
+pub fn list_layout(total_rows: u64, has_status: bool) -> ListLayout {
     let show_header = total_rows >= 3u64
     let show_search = total_rows >= 4u64
     let show_summary = total_rows >= 11u64
     let show_table_header = total_rows >= 5u64
     let show_footer = total_rows >= 6u64
-    let show_status = has_status && total_rows >= 8u64
+    let show_status = has_status && total_rows >= 1u64
     let fixed: u64 = (if show_header { 1u64 } else { 0u64 })
         + (if show_search { 1u64 } else { 0u64 })
         + (if show_summary { 1u64 } else { 0u64 })
         + (if show_table_header { 1u64 } else { 0u64 })
         + (if show_status { 1u64 } else { 0u64 })
         + (if show_footer { 1u64 } else { 0u64 })
-    if total_rows > fixed { total_rows - fixed } else { 0u64 }
+    let body_rows = if total_rows > fixed { total_rows - fixed } else { 0u64 }
+    ListLayout { show_header, show_search, show_summary, show_table_header, show_footer, show_status, body_rows }
+}
+
+pub fn tab_list_body_rows(total_rows: u64, has_status: bool) -> u64 {
+    list_layout(total_rows, has_status).body_rows
+}
+
+@derive(Copy)
+pub struct ResourceLayout {
+    pub show_header: bool,
+    pub show_status: bool,
+    pub show_footer: bool,
+    pub body_rows: u64,
+}
+
+/// Resource dashboard height contract: title/dashboard body is always kept
+/// when space allows; pending/error status feedback is preserved at every
+/// positive height rather than disappearing below six rows.
+pub fn resource_layout(total_rows: u64, has_status: bool) -> ResourceLayout {
+    let show_header = total_rows >= 3u64
+    let show_footer = total_rows >= 4u64
+    let show_status = has_status && total_rows >= 1u64
+    let fixed: u64 = (if show_header { 1u64 } else { 0u64 })
+        + (if show_status { 1u64 } else { 0u64 })
+        + (if show_footer { 1u64 } else { 0u64 })
+    let body_rows = if total_rows > fixed { total_rows - fixed } else { 0u64 }
+    ResourceLayout { show_header, show_status, show_footer, body_rows }
 }
 
 pub fn effective_terminal_rows(state: AppState) -> u64 {
@@ -1639,7 +1715,7 @@ pub fn sync_selection(mut state: AppState) {
         return
     }
     if state.visible.len() == 0 {
-        if state.query.len() > 0u64 && state.filter_return_id.len() == 0u64
+        if filters_active(state) && state.filter_return_id.len() == 0u64
             && find_tab_index(state, state.selected_id) is .Some(_) {
             state.filter_return_id = state.selected_id.clone()
         }
@@ -1656,8 +1732,9 @@ pub fn sync_selection(mut state: AppState) {
             .None => {
                 // The selected tab still exists but is filtered out: remember
                 // it so clearing the filter can restore the cursor, and focus
-                // the first ranked result meanwhile.
-                if state.query.len() > 0u64 && state.filter_return_id.len() == 0u64 {
+                // the first ranked result meanwhile. Applies to browser-filter
+                // clicks as well as text queries.
+                if filters_active(state) && state.filter_return_id.len() == 0u64 {
                     state.filter_return_id = state.selected_id.clone()
                 }
                 state.selected_slot = 0u64
@@ -1676,7 +1753,7 @@ pub fn sync_selection(mut state: AppState) {
 }
 
 priv fn restore_filter_cursor(mut state: AppState) {
-    if state.query.len() > 0u64 || state.filter_return_id.len() == 0u64 {
+    if filters_active(state) || state.filter_return_id.len() == 0u64 {
         return
     }
     let returning = state.filter_return_id.clone()
@@ -1732,6 +1809,24 @@ priv fn search_hits_are_sorted(
     true
 }
 
+pub fn update_visible_row_flags(mut state: AppState) {
+    for row in mut state.rows {
+        row.visible = false
+    }
+    for slot in 0..state.visible.len() {
+        let index = state.visible[slot]
+        if index < state.rows.len() {
+            state.rows[index].visible = true
+        }
+    }
+}
+
+pub fn sync_visible_row_flags_if_needed(mut state: AppState) {
+    if filters_active(state) && (state.marked.len() > 0u64 || state.visual_active) {
+        update_visible_row_flags(mut state)
+    }
+}
+
 pub fn rebuild_visible(mut state: AppState) {
     state.search_error = ""
     let plan = if state.cached_search_query == state.query {
@@ -1757,6 +1852,7 @@ pub fn rebuild_visible(mut state: AppState) {
     }
     if plan.error.len() > 0u64 {
         state.search_error = plan.error.clone()
+        sync_visible_row_flags_if_needed(mut state)
         sync_selection(mut state)
         sync_visual_after_rebuild(mut state)
         update_tabs_label(mut state)
@@ -1874,6 +1970,7 @@ pub fn rebuild_visible(mut state: AppState) {
             state.visible.push(hit.tab_index)
         }
     }
+    sync_visible_row_flags_if_needed(mut state)
     restore_filter_cursor(mut state)
     sync_selection(mut state)
     sync_visual_after_rebuild(mut state)
@@ -1900,8 +1997,8 @@ pub fn move_selection_to_slot(mut state: AppState, slot: u64) -> bool {
     let target = std.num.min<u64>(slot, n - 1u64)
     // Explicit list navigation (including a clamped boundary press) while
     // filtered commits the visible result instead of later restoring the
-    // pre-filter cursor when the query is cleared.
-    if state.query.len() > 0u64 {
+    // pre-filter cursor when filters clear.
+    if filters_active(state) {
         state.filter_return_id = ""
     }
     if target == pos && state.selected == state.visible[pos] {
@@ -2008,7 +2105,7 @@ pub fn set_terminal_rows(mut state: AppState, rows: u16) {
 pub fn select_row(mut state: AppState, tab_index: u64) -> bool {
     match find_slot(state.visible, tab_index) {
         .Some(slot) => {
-            if state.query.len() > 0u64 {
+            if filters_active(state) {
                 state.filter_return_id = ""
             }
             if state.selected == tab_index && state.selected_slot == slot {

@@ -1,0 +1,211 @@
+namespace bloodytabs
+
+/// Deliberate responsive width tiers shared by header, summary, footer and
+/// mode-specific compact copy. Keep these few tiers instead of scattering
+/// ad-hoc width thresholds through rendering code.
+@derive(Copy, Eq, Show)
+pub enum WidthTier {
+    Wide,
+    Standard,
+    Compact,
+    Tiny,
+}
+
+pub fn width_tier(width: u16) -> WidthTier {
+    if width >= 100u16 {
+        .Wide
+    } else if width >= 60u16 {
+        .Standard
+    } else if width >= 40u16 {
+        .Compact
+    } else {
+        .Tiny
+    }
+}
+
+/// Cell count for the UI's static/ASCII and single-cell glyph strings. Blood
+/// `str.len()` counts UTF-8 bytes, which over-counts arrows/dots/ellipsis.
+pub fn text_cells(text: str) -> u64 {
+    let cells = 0u64
+    for _ in text.chars() {
+        cells += 1u64
+    }
+    cells
+}
+
+/// Single-row footer packing cursor. Hints are offered in descending priority
+/// and whole hints are only placed when their full key+label fits; nothing is
+/// allowed to shrink into an ellipsis fragment.
+@derive(Copy)
+pub struct FooterCursor {
+    pub used: u64,
+    pub avail: u64,
+    pub count: u64,
+}
+
+pub fn footer_cursor(width: u16) -> FooterCursor {
+    let avail = if width > 4u16 { (width - 4u16).to_u64() } else { 0u64 }
+    FooterCursor {
+        used: 0u64
+        avail
+        count: 0u64
+    }
+}
+
+priv fn footer_take(mut cursor: FooterCursor, width: u64) -> bool {
+    if cursor.avail == 0u64 {
+        return false
+    }
+    let gap = if cursor.count > 0u64 { 1u64 } else { 0u64 }
+    if cursor.used + gap + width > cursor.avail {
+        return false
+    }
+    cursor.used += gap + width
+    cursor.count += 1u64
+    true
+}
+
+pub fn footer_place_hint(mut cursor: FooterCursor, hint: KeyHint) -> bool {
+    let width = text_cells(hint.key) + 1u64 + text_cells(hint.label)
+    footer_take(mut cursor, width)
+}
+
+pub fn footer_place_text(mut cursor: FooterCursor, text: str) -> bool {
+    footer_take(mut cursor, text_cells(text))
+}
+
+/// Compact connection label used in header/summary tiers. Full wording is
+/// preserved at Wide/Standard; narrow tiers keep connected/count/offline
+/// state explicit without clipping.
+pub fn link_badge_text(state: AppState, tier: WidthTier) -> str {
+    let text = "LINK "
+    if tier is .Wide || tier is .Standard {
+        text.push(state.connection_label)
+        return text
+    }
+    if state.browsers.len() > 1u64 {
+        std.text.push_u64(mut text, browser_connected_count(state))
+        text.push("/")
+        std.text.push_u64(mut text, state.browsers.len())
+        return text
+    }
+    if tier is .Compact {
+        if state.connected {
+            text.push("online")
+        } else {
+            text.push("offline")
+        }
+    } else if state.connected {
+        text.push("on")
+    } else {
+        text.push("off")
+    }
+    text
+}
+
+pub fn browser_filter_badge_text(state: AppState, compact: bool) -> str {
+    let text = "BROWSER "
+    if compact {
+        text.push(browser_badge_code(state, state.browser_filter_id))
+    } else {
+        text.push(browser_display_name(state, state.browser_filter_id))
+    }
+    text
+}
+
+pub fn selection_summary_text(state: AppState, include_hidden: bool) -> str {
+    let count = effective_selection_count(state)
+    if count == 0u64 {
+        return ""
+    }
+    let text = "SEL "
+    std.text.push_u64(mut text, count)
+    if include_hidden {
+        let hidden = selection_hidden_count(state)
+        if hidden > 0u64 {
+            text.push(" (")
+            std.text.push_u64(mut text, hidden)
+            text.push(" hidden)")
+        }
+    }
+    text
+}
+
+priv fn count_digits(count: u64) -> u64 {
+    if count < 10u64 {
+        1u64
+    } else if count < 100u64 {
+        2u64
+    } else if count < 1000u64 {
+        3u64
+    } else if count < 10000u64 {
+        4u64
+    } else {
+        5u64
+    }
+}
+
+priv fn marker_count_text(glyph: str, count: u64, cell_w: u64) -> str {
+    if cell_w <= 1u64 {
+        return glyph.clone()
+    }
+    let text = glyph.clone()
+    let digits = count_digits(count)
+    if digits <= cell_w - 1u64 {
+        std.text.push_u64(mut text, count)
+    } else {
+        text.push("+")
+    }
+    text.clone()
+}
+
+/// Fixed-width selection marker cell content for tree/native group rows.
+/// Independent Space marks use ● and visual-range membership uses ◉; returns
+/// blank for unselected nodes. At tiny widths only the primary glyph remains
+/// and the summary/header carries the exact count.
+pub fn selection_marker_text(marked: u64, visual: u64, cell_w: u64) -> str {
+    if marked == 0u64 && visual == 0u64 {
+        return ""
+    }
+    if cell_w <= 1u64 {
+        if marked > 0u64 { return "●" } else { return "◉" }
+    }
+    if marked > 0u64 && visual > 0u64 && cell_w >= 7u64 {
+        let marks = marker_count_text("●", marked, 4u64)
+        let visuals = marker_count_text("◉", visual, 2u64)
+        let combined = marks.clone()
+        combined.push(" ")
+        combined.push(visuals)
+        if text_cells(combined) <= cell_w {
+            return combined
+        }
+        return marker_count_text("●", marked, cell_w)
+    }
+    if marked > 0u64 {
+        marker_count_text("●", marked, cell_w)
+    } else {
+        marker_count_text("◉", visual, cell_w)
+    }
+}
+
+pub fn tree_marker_cell_width(width: u16) -> u64 {
+    if width >= 40u16 {
+        4u64
+    } else if width >= 28u16 {
+        3u64
+    } else {
+        1u64
+    }
+}
+
+pub fn native_marker_cell_width(width: u16) -> u64 {
+    if width >= 40u16 {
+        7u64
+    } else if width >= 32u16 {
+        4u64
+    } else if width >= 24u16 {
+        3u64
+    } else {
+        1u64
+    }
+}

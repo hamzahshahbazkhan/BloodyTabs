@@ -263,7 +263,8 @@ test "native groups unknown metadata orphan ambiguous duplicate IDs and multi-br
     }
     // Ambiguous group operations are rejected with explanation and no command.
     if mirror1 is .Some(g1) {
-        if ngv_select_node(mut state, state.native_groups_view.groups[g1].key) {
+        let mirror_key = state.native_groups_view.groups[g1].key.clone()
+        if ngv_select_node(mut state, mirror_key) {
             let _ = ngv_press(mut state, 'R')
             assert state.status_kind is .Error
             assert state.status_message.contains("ambiguous")
@@ -1362,7 +1363,8 @@ test "native groups node actions fall back to selected node tabs" {
 
 test "native groups cache prunes TUI collapsed keys for removed groups" {
     let state = ngv_overlay_state()
-    assert ngv_select_node(mut state, state.native_groups_view.groups[0u64].key)
+    let first_group_key = state.native_groups_view.groups[0u64].key.clone()
+    assert ngv_select_node(mut state, first_group_key)
     assert ngv_press(mut state, 'h') == .Redraw
     let gkey = state.native_groups_view.groups[0u64].key.clone()
     assert state.native_groups_view.collapsed.contains(gkey)

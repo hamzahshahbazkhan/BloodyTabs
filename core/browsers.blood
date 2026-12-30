@@ -361,13 +361,9 @@ pub fn cycle_browser_filter(mut state: AppState) -> bool {
         label.push("all")
     } else {
         label.push(browser_display_name(state, state.browser_filter_id))
-        label.push(" (")
-        if browser_is_connected(state, state.browser_filter_id) {
-            label.push("connected")
-        } else {
-            label.push("disconnected")
+        if !browser_is_connected(state, state.browser_filter_id) {
+            label.push(" (offline)")
         }
-        label.push(")")
     }
     set_status(mut state, .Info, label)
     true

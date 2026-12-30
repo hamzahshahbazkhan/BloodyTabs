@@ -290,8 +290,12 @@ priv fn search_active_hint_text(width: u16) -> str {
         "Filter title/domain · is:domain:window:group:"
     } else if width >= 48u16 {
         "Filter · is:domain:window:group:"
-    } else {
+    } else if width >= 40u16 {
         "is:domain:window:group:"
+    } else if width >= 28u16 {
+        "Type filter"
+    } else {
+        "Type"
     }
 }
 
@@ -302,17 +306,22 @@ priv fn search_idle_hint_text(width: u16) -> str {
         "Search tabs by title/URL/domain/window · is:domain:window:group:"
     } else if width >= 44u16 {
         "Search tabs · is:domain:window:group:"
+    } else if width >= 24u16 {
+        "Search tabs"
     } else {
-        "Search · is:domain:window:group:"
+        "Search"
     }
 }
 
+// Footer hint arrays are ordered by descending priority. The footer renderer
+// packs whole hints in this order and stops before the first hint that does
+// not fit, so lower-priority hints are dropped instead of clipped mid-label.
 priv fn search_footer_hints() -> [KeyHint; 5] {
     [
-        KeyHint { key: "type", label: "filter" }
-        KeyHint { key: "↑/↓", label: "move" }
         KeyHint { key: "Enter", label: "open" }
         KeyHint { key: "Esc", label: "clear" }
+        KeyHint { key: "type", label: "filter" }
+        KeyHint { key: "↑/↓", label: "move" }
         KeyHint { key: "^C", label: "quit" }
     ]
 }
@@ -322,16 +331,16 @@ priv fn flat_footer_hints() -> [KeyHint; 13] {
         KeyHint { key: "j/k", label: "move" }
         KeyHint { key: "/", label: "search" }
         KeyHint { key: "Enter", label: "open" }
+        KeyHint { key: "?", label: "help" }
+        KeyHint { key: "q", label: "quit" }
+        KeyHint { key: "Space", label: "mark" }
         KeyHint { key: "x", label: "close" }
         KeyHint { key: "p", label: "pin" }
+        KeyHint { key: "n", label: "sort" }
+        KeyHint { key: "r/t/T", label: "views" }
         KeyHint { key: "m", label: "move" }
         KeyHint { key: "s", label: "sleep" }
         KeyHint { key: "w", label: "wake" }
-        KeyHint { key: "Space", label: "mark" }
-        KeyHint { key: "n", label: "sort" }
-        KeyHint { key: "r/t/T", label: "views" }
-        KeyHint { key: "?", label: "help" }
-        KeyHint { key: "q", label: "quit" }
     ]
 }
 
@@ -340,20 +349,20 @@ priv fn filtered_footer_hints() -> [KeyHint; 6] {
         KeyHint { key: "j/k ↑↓", label: "move" }
         KeyHint { key: "/", label: "edit" }
         KeyHint { key: "Esc", label: "clear" }
-        KeyHint { key: "n", label: "sort" }
         KeyHint { key: "?", label: "help" }
         KeyHint { key: "q", label: "quit" }
+        KeyHint { key: "n", label: "sort" }
     ]
 }
 
 priv fn visual_footer_hints() -> [KeyHint; 8] {
     [
         KeyHint { key: "j/k ↑↓", label: "extend" }
+        KeyHint { key: "Esc", label: "cancel" }
+        KeyHint { key: "v", label: "keep" }
         KeyHint { key: "x p s m", label: "act" }
         KeyHint { key: "J/K", label: "reorder" }
         KeyHint { key: "u", label: "undo" }
-        KeyHint { key: "v", label: "keep" }
-        KeyHint { key: "Esc", label: "cancel" }
         KeyHint { key: "n", label: "sort" }
         KeyHint { key: "q", label: "quit" }
     ]
@@ -364,12 +373,12 @@ priv fn tree_footer_hints_clear() -> [KeyHint; 9] {
         KeyHint { key: "j/k", label: "move" }
         KeyHint { key: "h/l", label: "fold" }
         KeyHint { key: "Enter", label: "open" }
-        KeyHint { key: "x p s m", label: "domain act" }
-        KeyHint { key: "Space", label: "select" }
         KeyHint { key: "Esc/t", label: "tabs" }
         KeyHint { key: "T", label: "groups" }
         KeyHint { key: "?", label: "help" }
         KeyHint { key: "q", label: "quit" }
+        KeyHint { key: "Space", label: "select" }
+        KeyHint { key: "x p s m", label: "domain act" }
     ]
 }
 
@@ -378,31 +387,31 @@ priv fn tree_footer_hints_filtered() -> [KeyHint; 9] {
         KeyHint { key: "j/k", label: "move" }
         KeyHint { key: "h/l", label: "fold" }
         KeyHint { key: "Enter", label: "open" }
-        KeyHint { key: "x p s m", label: "domain act" }
-        KeyHint { key: "Space", label: "select" }
         KeyHint { key: "Esc", label: "clear" }
         KeyHint { key: "T", label: "groups" }
         KeyHint { key: "?", label: "help" }
         KeyHint { key: "q", label: "quit" }
+        KeyHint { key: "Space", label: "select" }
+        KeyHint { key: "x p s m", label: "domain act" }
     ]
 }
 
-priv fn native_nav_footer_hints() -> [KeyHint; 6] {
+priv fn native_primary_footer_hints() -> [KeyHint; 7] {
     [
         KeyHint { key: "j/k", label: "move" }
         KeyHint { key: "h/l", label: "fold" }
-        KeyHint { key: "Space", label: "select" }
+        KeyHint { key: "Esc/T", label: "tabs" }
+        KeyHint { key: "?", label: "help" }
+        KeyHint { key: "Space", label: "mark" }
         KeyHint { key: "v", label: "visual" }
-        KeyHint { key: "x p s m w", label: "act" }
-        KeyHint { key: "n/b", label: "sort/filter" }
+        KeyHint { key: "q", label: "quit" }
     ]
 }
 
-priv fn native_exit_footer_hints() -> [KeyHint; 3] {
+priv fn native_secondary_footer_hints() -> [KeyHint; 2] {
     [
-        KeyHint { key: "Esc/T", label: "tabs" }
-        KeyHint { key: "?", label: "help" }
-        KeyHint { key: "q", label: "quit" }
+        KeyHint { key: "x p s m w", label: "act" }
+        KeyHint { key: "n/b", label: "sort/filter" }
     ]
 }
 
@@ -410,11 +419,76 @@ priv fn resource_footer_hints() -> [KeyHint; 8] {
     [
         KeyHint { key: "r/Esc", label: "tabs" }
         KeyHint { key: "j/k", label: "select" }
-        KeyHint { key: "m", label: "memory" }
-        KeyHint { key: "c", label: "cpu" }
-        KeyHint { key: "t", label: "pid" }
         KeyHint { key: "b", label: "filter" }
         KeyHint { key: "?", label: "help" }
         KeyHint { key: "q", label: "quit" }
+        KeyHint { key: "m", label: "memory" }
+        KeyHint { key: "c", label: "cpu" }
+        KeyHint { key: "t", label: "pid" }
+    ]
+}
+
+priv fn help_footer_hints() -> [KeyHint; 3] {
+    [
+        KeyHint { key: "?", label: "close help" }
+        KeyHint { key: "Esc", label: "close help" }
+        KeyHint { key: "q", label: "quit" }
+    ]
+}
+
+priv fn move_footer_hints() -> [KeyHint; 4] {
+    [
+        KeyHint { key: "Enter", label: "move" }
+        KeyHint { key: "Esc", label: "cancel" }
+        KeyHint { key: "j/k ↑↓", label: "choose" }
+        KeyHint { key: "q", label: "quit" }
+    ]
+}
+
+priv fn confirm_footer_hints() -> [KeyHint; 3] {
+    [
+        KeyHint { key: "Enter", label: "confirm close" }
+        KeyHint { key: "Esc", label: "cancel" }
+        KeyHint { key: "q", label: "quit" }
+    ]
+}
+
+priv fn ng_create_footer_hints() -> [KeyHint; 4] {
+    [
+        KeyHint { key: "Enter", label: "create" }
+        KeyHint { key: "Esc", label: "cancel" }
+        KeyHint { key: "type", label: "optional title" }
+        KeyHint { key: "Tab", label: "color" }
+    ]
+}
+
+priv fn ng_rename_footer_hints() -> [KeyHint; 3] {
+    [
+        KeyHint { key: "Enter", label: "rename" }
+        KeyHint { key: "Esc", label: "cancel" }
+        KeyHint { key: "type", label: "title" }
+    ]
+}
+
+priv fn ng_color_footer_hints() -> [KeyHint; 3] {
+    [
+        KeyHint { key: "Enter", label: "apply" }
+        KeyHint { key: "Esc", label: "cancel" }
+        KeyHint { key: "h/l ←→", label: "color" }
+    ]
+}
+
+priv fn ng_add_footer_hints() -> [KeyHint; 3] {
+    [
+        KeyHint { key: "Enter", label: "add" }
+        KeyHint { key: "Esc", label: "cancel" }
+        KeyHint { key: "j/k", label: "choose group" }
+    ]
+}
+
+priv fn ng_remove_footer_hints() -> [KeyHint; 2] {
+    [
+        KeyHint { key: "Enter", label: "ungroup all" }
+        KeyHint { key: "Esc", label: "cancel" }
     ]
 }

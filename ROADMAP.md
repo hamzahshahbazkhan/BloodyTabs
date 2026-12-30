@@ -345,12 +345,12 @@ Original M18 proposal (kept for scope/reference):
 
 ## 6. M19 — TUI Usability and Visual Consistency
 
-**Status: PHASE 1 INVESTIGATION COMPLETE (documentation-only); PHASES 2 AND 3
+**Status: PHASE 1 INVESTIGATION COMPLETE (documentation-only); PHASES 2–4
 IMPLEMENTED AND VERIFIED (BUG-082 SHORT-TERMINAL MODAL SAFETY; HELP/FOOTER/KEY
-CONSISTENCY AND SEARCH GUIDANCE/COPY); REMAINING IMPLEMENTATION PHASES (4–7)
-PROPOSED — NOT STARTED; M19 OVERALL INCOMPLETE; not release-blocking once M18
-criteria pass.**
-Phases 1–3 are recorded in
+CONSISTENCY AND SEARCH GUIDANCE/COPY; RESPONSIVE LAYOUT/FOOTER/STATUS AND
+SELECTION VISIBILITY); REMAINING IMPLEMENTATION PHASES (5–7) PROPOSED — NOT
+STARTED; M19 OVERALL INCOMPLETE; not release-blocking once M18 criteria pass.**
+Phases 1–4 are recorded in
 [`docs/M19_TUI_USABILITY_INVESTIGATION.md`](docs/M19_TUI_USABILITY_INVESTIGATION.md).
 Phase 1 audited the actual Blood TUI architecture, all modes/overlays,
 keybinding consistency, visual/responsive behavior, discoverability,
@@ -372,12 +372,23 @@ scroll/close legend and compact fallback; Resource-specific help/footer with
 `b`; Domain Tree `T`; Native active-selection/sort/filter hints; corrected
 Search `Enter open` copy/README wording; shared concise search field/syntax
 hints across Flat/Tree/Native empty states and Help; 5 new unit tests plus
-`tui_help_search_consistency_pty_smoke.py`. The remaining confirmed findings
-are intentionally untouched UX/visual/discoverability gaps (clipped footer
-hints; responsive thresholds/status hiding; multi-browser filter/window
-identity discoverability; invisible collapsed-group mark state; hierarchy
-polish; accessibility/theme/mouse gaps). They are not inflated into bug
-entries and are not marked complete.
+`tui_help_search_consistency_pty_smoke.py`. **Phase 4 fixed M19-F05/F06/F08:**
+`ui/responsive.blood` width tiers and whole-hint `FooterCursor` packing (no
+clipped fragments; mode-appropriate compact fallback); shared
+`list_layout`/`resource_layout` height tiers with status/pending/error retained
+at every positive height; priority header/summary adaptation, active
+multi-browser filter indicator in the header under 110 cols, compact Resource
+title/metrics/process rows, deliberate Tiny column hiding and documented 20×5
+minimum target; cached `●N`/`◉N` Tree/Native descendant mark counts (collapsed
+and hidden), `SEL N (H hidden)` summary/header/filtered-empty cues, and
+browser-filter cursor-return memory with stable composite identity; 8 unit
+tests in `responsive_layout_selection_tests.blood` plus
+`tui_responsive_layout_selection_pty_smoke.py`. The remaining confirmed findings
+are intentionally untouched discoverability/visual gaps (persistent
+multi-browser filter/window identity and remaining `b` footer/help publicity;
+hierarchy connectors/group-header polish; accessibility/theme/mouse/legend
+gaps). PI-01..PI-11 remain separate open follow-ups unless individually
+resolved. They are not inflated into bug entries and are not marked complete.
 
 ### Phase 1 — Investigation (COMPLETE)
 
@@ -395,7 +406,7 @@ entries and are not marked complete.
 - Preserved all historical milestones, M1–M17 records, M18 blockers/status and
   pre-existing untracked user files. M19 overall is **not** complete.
 
-### M19 implementation phases (Phases 2–3 COMPLETE; Phases 4–7 NOT STARTED)
+### M19 implementation phases (Phases 2–4 COMPLETE; Phases 5–7 NOT STARTED)
 
 These phases are independently deliverable and preserve existing architecture,
 keybindings, view separation and performance guarantees unless a later explicit
@@ -439,13 +450,50 @@ maintainer decision changes behavior:
    full `blood test` 429 passed, all 9 mock/bridge PTY suites, and 5-run
    performance baseline post ranges overlapping pre-Phase-3 ranges (median avg
    ~2.20 ms; no consistent regression). M19 overall remains incomplete.
-3. **Phase 4 — Responsive layout and selection visibility (P2):** width-tiered
-   footer priorities instead of mid-label clipping; compact tiers preserving
-   mode/filter/selection/status/window identity; explicit minimum-size contract
-   and short-height status feedback; visible `SEL`/collapsed-group mark counts
-   and hidden-filter cue; content assertions at 100/80/60/44/24/20 cols and
-   24/12/8/6/5/4 rows; resize PTY checks. Layout/selection caching risk; keep
-   viewport-only/cached counts and benchmark after.
+3. **Phase 4 — Responsive layout and selection visibility (P2) — COMPLETE:**
+   added `ui/responsive.blood` with `WidthTier` (`Wide` ≥100, `Standard` 60–99,
+   `Compact` 40–59, `Tiny` <40), cell-width helper, whole-hint `FooterCursor`
+   packing/fallbacks, tiered link/browser-filter/selection labels and `●N`/`◉N`
+   marker text/cell widths. Added shared `HeightTier`/`list_layout`/
+   `resource_layout` (`Full` ≥11, `Compact` 6–10, `Minimal` 3–5, `TooSmall`
+   0–2) used by both draw and page navigation; status/pending/error feedback is
+   preserved at every height ≥1 (pending count from width 44), summary state
+   folds into the header below 11 rows, and Resource keeps title/status before
+   footer at short heights. Footer `KeyHint` arrays are ordered by individual
+   priority and drawn only as whole key+label hints (no mid-label ellipses),
+   with mode-specific compact fallbacks (`? help`, `Esc cancel`, etc.);
+   capability-gated Native hints remain gated and only appear when higher
+   priorities fit. Header/summary adopt width-tier priority fields (TABS, SEL
+   with hidden count, LINK connected/disconnected/online/offline/on/off, SORT,
+   active/multi BROWSER, windows, SOURCE; tagline reserved at ≥140); Search
+   syntax hints gain 40–47/28–39/tiny tiers; filtered bar reflects hidden
+   cursor restore; flat columns hide Idx below 28 and Status below 36 cols;
+   window ACTIVE text hides below 24 cols. Selection visibility adds cached
+   domain-group and Native browser/window/group `marked_tabs`/`visual_tabs`
+   counts refreshed from authoritative selections (not per-row scan/frame),
+   fixed marker cells for collapsed/hidden descendants, `SEL N (H hidden)`
+   summary/header/empty-state cues, hidden-selection retained copy, and
+   text-query + browser-filter shared `filter_return_id`/`return_key` cursor
+   memory with unchanged explicit-commit/lifecycle semantics. Resource view
+   gets compact title (`RESOURCE MONITOR`/`RESOURCE`/`RES`), `CPU/MEM`, `PROC`,
+   status header, shorter notes/empty text and compact process rows at <60 cols.
+   Added 8 deterministic unit tests in
+   `tests/unit/responsive_layout_selection_tests.blood` and
+   `tests/integration/tui_responsive_layout_selection_pty_smoke.py`
+   (150×30/100×24/80×24/60×20/44×12/20×24/20×5 + short 80×7/5/4/3 live resize
+   across Flat/Tree/Native/Resource/Search/Visual). Verified `blood check`,
+   `blood lint` (0 findings), `blood build`, fast `blood test --skip-tag bench`
+   405 passed (342 executed +63 cached), full `blood test` 437 passed (374
+   executed +63 cached), all 10 mock/bridge PTY suites, and
+   `release_tooling_smoke.py`. Performance baseline pre/post input-to-render
+   ranges overlapped/improved (pre 2.04–2.18 ms avg, post 2.01–2.16 ms; idle CPU
+   0.00%; RSS ~5.0 MB; startup 12.3–19.9 ms under host load avg ~1.6–2.0 vs
+   11.3–12.8 ms pre). Release 5k/10k render/navigation/search/selection
+   benchmarks were rerun with interleaved baseline/current runs on the loaded
+   host showing overlapping/noisy ranges and no consistent path-specific
+   regression after skipping selection flags/marker widgets during
+   no-selection rendering. F07/F09/F11, PI follow-ups and Phases 5–7 remain
+   open; M19 overall remains incomplete. See §10.3.
 4. **Phase 5 — Multi-browser identity/filter (P2):** persistent compact
    browser/filter indicator at all widths, remaining footer/help `b`
    discoverability, browser-qualified window headers/move context,
@@ -2829,11 +2877,12 @@ maintainer decisions below.
 
 Also completed since the M18 verification: **M19 Phase 1 TUI usability
 investigation** is complete as a documentation-only audit, **M19 Phase 2 fixed
-BUG-082** (short-terminal modal safety), and **M19 Phase 3 fixed
-help/footer/key/search consistency** (M19-F02/F03/F04/F10) with deterministic
-unit and mock PTY regression coverage; see
-`docs/M19_TUI_USABILITY_INVESTIGATION.md` §10.1–§10.2 and `BUGS.md` BUG-082
-(fixed — M19 Phase 2). Remaining M19 implementation phases 4–7 are proposed
+BUG-082** (short-terminal modal safety), **M19 Phase 3 fixed
+help/footer/key/search consistency** (M19-F02/F03/F04/F10), and **M19 Phase 4
+fixed responsive layout/footer/status consistency and selection visibility**
+(M19-F05/F06/F08) with deterministic unit and mock PTY regression coverage; see
+`docs/M19_TUI_USABILITY_INVESTIGATION.md` §10.1–§10.3 and `BUGS.md` BUG-082
+(fixed — M19 Phase 2). Remaining M19 implementation phases 5–7 are proposed
 and **not started**; M19 overall remains incomplete. This does not alter any
 M18 release blocker or approval requirement above.
 
