@@ -892,13 +892,20 @@ pub fn MockTransport.send_from_app(mut t: MockTransport, move envelope: Envelope
                 }
                 .None => ()
             }
+            // Restore in the background: never steal activation from an
+            // existing active tab or refocus another window.
             let has_active = false
+            let window_exists = false
             for tab in t.tabs {
-                if tab.window_id == restored_tab.window_id && tab.active == .Some(true) {
-                    has_active = true
+                if tab.window_id == restored_tab.window_id {
+                    window_exists = true
+                    if tab.active == .Some(true) {
+                        has_active = true
+                    }
                 }
             }
             restored_tab.active = .Some(!has_active)
+            let _ = window_exists
             let restored_ids: Vec<str> = Vec.with_capacity<str>(1u64)
             restored_ids.push(restored_tab.id.clone())
             let restored_result = RestoreResult {
@@ -1544,6 +1551,10 @@ priv fn MockTransport.emit_tab_closed(mut t: MockTransport, tab_id: str) -> bool
         .None => return false
     }
     let removed = t.tabs.remove(found) ?? Tab { id: "", browser_id: "", window_id: "" }
+    t.closed_tabs.push(removed.clone())
+    if t.closed_tabs.len() > 32u64 {
+        let _ = t.closed_tabs.remove(0u64) ?? Tab { id: "", browser_id: "", window_id: "" }
+    }
     match removed.index {
         .Some(closed_index) => {
             for i in 0..t.tabs.len() {

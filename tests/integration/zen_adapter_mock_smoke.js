@@ -44,7 +44,7 @@ function makeMock(options={}) {
   let activeIds = new Set(options.activeIds || []);
   const groups = options.groups || new Map();
   let nextGroupId = options.nextGroupId || 100;
-  const calls = { group: [], ungroup: [], move: [], update: [], remove: [], createWindow: [] };
+  const calls = { group: [], ungroup: [], move: [], update: [], remove: [], createWindow: [], restore: [] };
   const events = {
     tabs: { onCreated: makeEvent(), onUpdated: makeEvent(), onRemoved: makeEvent(), onActivated: makeEvent(), onReplaced: makeEvent(), onMoved: makeEvent(), onAttached: makeEvent(), onDetached: makeEvent() },
     tabGroups: { onCreated: makeEvent(), onUpdated: makeEvent(), onRemoved: makeEvent(), onMoved: makeEvent() },
@@ -89,6 +89,10 @@ function makeMock(options={}) {
       async query() { return [...groups.values()].map(clone); },
       async get(id) { if (!groups.has(id)) throw new Error(`Invalid group ID: ${id}`); return clone(groups.get(id)); },
       async update(id, props) { if (!groups.has(id)) throw new Error(`Invalid group ID: ${id}`); Object.assign(groups.get(id), props); return clone(groups.get(id)); },
+    },
+    sessions: {
+      async getRecentlyClosed() { return []; },
+      async restore(id) { calls.restore.push(id); throw new Error('restore must not be called on Zen'); },
     },
     windows: {
       onFocusChanged: events.windows.onFocusChanged,
@@ -216,6 +220,15 @@ const flush = (ms=30) => new Promise(r => setTimeout(r, ms));
   r = await cmd(24, {type:'add_tabs_to_group', group_id:`${bid4}:grp:77`, tab_ids:[`${bid4}:tab:1`]});
   assert.strictEqual(r.payload.ok, false); assert.strictEqual(r.error.code, 'command_failed');
   assert.strictEqual(m3.calls.group.length, 0, 'unsafe browser group call was not invoked');
+  // Zen workspace/window sync makes sessions.restore unsafe: capability is
+  // advertised unsupported and direct commands fail honestly without calling
+  // the browser sessions API.
+  assert.strictEqual(port4.sent[0].payload.capabilities.restore_closed, false, 'Zen must not advertise restore_closed');
+  r = await cmd(27, {type:'restore_closed_tab'});
+  assert.strictEqual(r.payload.ok, false, JSON.stringify(r));
+  assert.strictEqual(r.error.code, 'unsupported_capability', JSON.stringify(r));
+  assert(r.error.message.includes('Zen') && r.error.message.includes('workspace'), r.error.message);
+  assert.strictEqual(m3.calls.restore.length, 0, 'Zen restore API must not be called');
   r = await cmd(25, {type:'remove_tab_group', group_id:`${bid4}:grp:77`});
   assert.strictEqual(r.payload.ok, true, JSON.stringify(r));
   assert.deepStrictEqual(m3.calls.ungroup, [[10,11]], JSON.stringify(m3.calls.ungroup));

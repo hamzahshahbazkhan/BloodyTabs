@@ -85,7 +85,7 @@ real `bloodytabs-host`; no `geckodriver`/`web-ext` dependency. See
 - `chromium_lifecycle_smoke.py` — real Chromium service-worker target restart (same browser_id + fresh snapshot) and browser process restart (new browser_id + no old state)
 - `chromium_move_reliability_smoke.py` — real Chromium clamped pinned-boundary move rejection, grouped cross-window valid frame/ungrouped reconciliation and out-of-range clamped move success
 - `native_group_chromium_smoke.py` — real native groups: permission/no-permission capabilities, snapshots, event order, all five commands, cross-window/stale/closure/reconnect, multi-profile isolation
-- `stabilization_chromium_smoke.py` — discard/replacement/reorder/undo
+- `stabilization_chromium_smoke.py` — discard/replacement/reorder, background undo with focus/pinned/window checks, window restore metadata
 - `external_discard_wake_chromium_smoke.py` — external active/background discard wake
 - `sort_timestamps_chromium_smoke.py` — real `lastAccessed` snapshot/event/restore timestamps
 - `chromium_metrics_smoke.py` — real Linux `/proc` resource metrics + overhead
@@ -93,6 +93,7 @@ real `bloodytabs-host`; no `geckodriver`/`web-ext` dependency. See
 - `tui_search_sort_chromium_pty_smoke.py` — search/filter/sort PTY
 - `tui_operations_chromium_pty_smoke.py` — tab operations PTY
 - `tui_stabilization_chromium_pty_smoke.py` — visual/discard/reorder/undo PTY
+- `tui_stabilization_controls_pty_smoke.py` — mock PTY for `is:idle`, focus-first Search Enter, `✓`/`»` markers, bulk undo and recent-window cycling
 - `tui_multitab_chromium_pty_smoke.py` — visual bulk operations PTY
 - `tui_domain_tree_chromium_pty_smoke.py` — Domain Tree grouping/group ops PTY
 - `tui_metrics_chromium_pty_smoke.py` — resource dashboard PTY

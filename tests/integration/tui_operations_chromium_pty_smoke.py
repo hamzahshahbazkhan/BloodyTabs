@@ -172,7 +172,7 @@ def main():
         wait_for("TUI Beta")
         wait_for("TUI Gamma")
 
-        # Activate TUI Alpha through search + Enter.
+        # Focus TUI Alpha through search, then activate with Enter in the list.
         search_select("TUI Alpha")
         send(b"\r")
         wait_for("Activated TUI Alpha")

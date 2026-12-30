@@ -124,6 +124,54 @@ pub struct ReplacedTabAlias {
     pub new_tab_id: str
 }
 
+/// Close-history entry captured from authoritative tab state before a close.
+/// Undo uses it to preserve browser ownership and restore group membership
+/// after the browser's own recently-closed session restores the tab.
+@derive(Eq, Show)
+pub struct UndoEntry {
+    pub browser_id: str
+    pub tab_id: str
+    pub title: str
+    pub window_id: str
+    pub pinned: bool
+    pub group_id: Option<str>
+    pub group_title: Option<str>
+    pub group_color: Option<TabGroupColor>
+    pub group_collapsed: Option<bool>
+    pub restored_tab_ids: Vec<str>
+    pub repaired: bool
+}
+
+/// One bounded undo operation (single close, bulk close, or group close).
+@derive(Eq, Show)
+pub struct UndoBatch {
+    pub id: u64
+    pub entries: Vec<UndoEntry>
+    pub next_index: u64
+    pub processed_groups: Vec<str>
+    pub groups_restored: u64
+    pub groups_failed: u64,
+    pub groups_unsupported: u64,
+    pub group_error: str,
+    pub visual_session: u64,
+}
+
+/// Close operations still awaiting authoritative completion. Only entries whose
+/// closes actually succeed are moved into the bounded undo history.
+@derive(Eq, Show)
+pub struct PendingUndoBatch {
+    pub id: u64
+    pub entries: Vec<UndoEntry>
+    pub closed: Vec<bool>,
+    pub pending: u64,
+}
+
+@derive(Eq, Show)
+pub struct RecentWindow {
+    pub browser_id: str,
+    pub window_id: str,
+}
+
 /// UI state. `visible` stores indices into `tabs`; `selected_id` is the stable
 /// protocol tab identifier so sorting and adapter updates preserve selection.
 pub struct AppState {
@@ -219,6 +267,11 @@ pub struct AppState {
     pub deferred_discards: Vec<DeferredDiscard>,
     pub deferred_closures: Vec<DeferredClosure>,
     pub replaced_aliases: Vec<ReplacedTabAlias>,
+    pub undo_history: Vec<UndoBatch>,
+    pub active_undo: Option<UndoBatch>,
+    pub pending_undo_closes: Vec<PendingUndoBatch>,
+    pub next_undo_batch_id: u64,
+    pub recent_windows: Vec<RecentWindow>,
     pub move_selected_ids: Vec<str>,
     pub move_sequences: Vec<MoveSequence>,
     pub next_move_sequence_id: u64,
@@ -330,6 +383,11 @@ pub fn AppState.new() -> AppState {
         deferred_discards: Vec.with_capacity<DeferredDiscard>(4u64)
         deferred_closures: Vec.with_capacity<DeferredClosure>(4u64)
         replaced_aliases: Vec.with_capacity<ReplacedTabAlias>(8u64)
+        undo_history: Vec.with_capacity<UndoBatch>(16u64)
+        active_undo: .None
+        pending_undo_closes: Vec.with_capacity<PendingUndoBatch>(4u64)
+        next_undo_batch_id: 1u64
+        recent_windows: Vec.with_capacity<RecentWindow>(8u64)
         move_sequences: Vec.with_capacity<MoveSequence>(2u64)
         next_move_sequence_id: 1u64
         metrics: .None
@@ -1533,6 +1591,58 @@ pub fn browser_search_text(state: AppState, browser_id: str) -> str {
         text.push(resolved)
     }
     text
+}
+
+/// Record an authoritative focus/window activation as the most recent window.
+/// Recency is bounded and keyed by browser ownership plus window id.
+pub fn note_recent_window(mut state: AppState, browser_id: str, window_id: str) {
+    if browser_id.len() == 0u64 || window_id.len() == 0u64 {
+        return
+    }
+    let i = 0u64
+    while i < state.recent_windows.len() {
+        if state.recent_windows[i].browser_id == browser_id && state.recent_windows[i].window_id == window_id {
+            let _ = state.recent_windows.remove(i) ?? RecentWindow { browser_id: "", window_id: "" }
+        } else {
+            i += 1u64
+        }
+    }
+    state.recent_windows.push(RecentWindow {
+        browser_id: browser_id.clone()
+        window_id: window_id.clone()
+    })
+    if state.recent_windows.len() > 32u64 {
+        let _ = state.recent_windows.remove(0u64) ?? RecentWindow { browser_id: "", window_id: "" }
+    }
+}
+
+pub fn ensure_recent_window(mut state: AppState, browser_id: str, window_id: str) {
+    if browser_id.len() == 0u64 || window_id.len() == 0u64 {
+        return
+    }
+    for existing in state.recent_windows {
+        if existing.browser_id == browser_id && existing.window_id == window_id {
+            return
+        }
+    }
+    state.recent_windows.push(RecentWindow {
+        browser_id: browser_id.clone()
+        window_id: window_id.clone()
+    })
+    if state.recent_windows.len() > 32u64 {
+        let _ = state.recent_windows.remove(0u64) ?? RecentWindow { browser_id: "", window_id: "" }
+    }
+}
+
+pub fn prune_recent_windows_for_browser(mut state: AppState, browser_id: str) {
+    let i = 0u64
+    while i < state.recent_windows.len() {
+        if state.recent_windows[i].browser_id == browser_id {
+            let _ = state.recent_windows.remove(i) ?? RecentWindow { browser_id: "", window_id: "" }
+        } else {
+            i += 1u64
+        }
+    }
 }
 
 pub fn active_window_id(state: AppState) -> str {

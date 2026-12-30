@@ -15,6 +15,7 @@ pub enum OperationKind {
     NewWindow,
     Discard,
     Restore,
+    FocusWindow,
     CreateGroup,
     UpdateGroup,
     RemoveGroup,
@@ -73,6 +74,9 @@ pub struct PendingOp {
     pub group_collapsed: Option<bool>
     pub group_tab_ids: Vec<str>
     pub selection_ids: Vec<str>
+    pub undo_batch_id: u64
+    pub undo_entry_index: u64
+    pub undo_group_repair: bool
 }
 
 @derive(Eq, Show)
@@ -139,6 +143,9 @@ priv fn begin_group_pending(
         group_collapsed: spec.group_collapsed
         group_tab_ids: spec.group_tab_ids.clone()
         selection_ids: spec.selection_ids.clone()
+        undo_batch_id: 0u64
+        undo_entry_index: 0u64
+        undo_group_repair: false
     })
     enqueue_outbound(mut state, spec.browser_id, Envelope {
         version: PROTOCOL_VERSION
@@ -184,6 +191,9 @@ priv fn pending_dummy() -> PendingOp {
         group_collapsed: .None
         group_tab_ids: Vec.with_capacity<str>(0u64)
         selection_ids: Vec.with_capacity<str>(0u64)
+        undo_batch_id: 0u64
+        undo_entry_index: 0u64
+        undo_group_repair: false
     }
 }
 
@@ -224,6 +234,7 @@ priv fn op_verb(kind: OperationKind) -> str {
         .NewWindow => "New Window"
         .Discard => "Discard"
         .Restore => "Restore"
+        .FocusWindow => "Focus window"
         .CreateGroup => "Create group"
         .UpdateGroup => "Update group"
         .RemoveGroup => "Remove group"
@@ -242,6 +253,7 @@ priv fn op_past(kind: OperationKind, desired_bool: bool) -> str {
         .NewWindow => "Moved to new window"
         .Discard => "Discarded"
         .Restore => "Restored closed tab"
+        .FocusWindow => "Focused"
         .CreateGroup => "Created group"
         .UpdateGroup => "Updated group"
         .RemoveGroup => "Removed group"
@@ -292,6 +304,7 @@ priv fn capability_ok_for_browser(mut state: AppState, browser_id: str, kind: Op
         .NewWindow => caps.move_tab_to_new_window
         .Discard => caps.discard_tab
         .Restore => caps.restore_closed
+        .FocusWindow => caps.focus_window
         .CreateGroup => caps.tab_group_create
         .UpdateGroup => caps.tab_group_metadata && (caps.tab_group_update_title || caps.tab_group_update_color || caps.tab_group_collapse || caps.tab_group_expand)
         .RemoveGroup => caps.tab_group_remove && caps.tab_group_metadata && caps.tab_group_membership
@@ -308,6 +321,7 @@ priv fn capability_ok_for_browser(mut state: AppState, browser_id: str, kind: Op
             .NewWindow => "moving tabs to new windows"
             .Discard => "discarding tabs"
             .Restore => "restoring closed tabs"
+            .FocusWindow => "focusing windows"
             .CreateGroup => "creating tab groups"
             .UpdateGroup => "updating tab groups"
             .RemoveGroup => "removing tab groups"
@@ -334,6 +348,7 @@ pub fn operation_supported(state: AppState, kind: OperationKind) -> bool {
             .NewWindow => caps.move_tab_to_new_window
             .Discard => caps.discard_tab
             .Restore => caps.restore_closed
+            .FocusWindow => caps.focus_window
             .CreateGroup => caps.tab_group_create
             .UpdateGroup => caps.tab_group_metadata && (caps.tab_group_update_title || caps.tab_group_update_color || caps.tab_group_collapse || caps.tab_group_expand)
             .RemoveGroup => caps.tab_group_remove && caps.tab_group_metadata && caps.tab_group_membership
@@ -525,6 +540,9 @@ priv fn begin_pending_sequenced(
         group_collapsed: .None
         group_tab_ids: Vec.with_capacity<str>(0u64)
         selection_ids: Vec.with_capacity<str>(0u64)
+        undo_batch_id: 0u64
+        undo_entry_index: 0u64
+        undo_group_repair: false
     })
     enqueue_outbound(mut state, browser_id.clone(), Envelope {
         version: PROTOCOL_VERSION
@@ -820,6 +838,611 @@ priv fn group_success_message(state: AppState, op: PendingOp) -> str {
     msg
 }
 
+priv fn undo_batch_dummy() -> UndoBatch {
+    UndoBatch {
+        id: 0u64
+        entries: Vec.with_capacity<UndoEntry>(0u64)
+        next_index: 0u64
+        processed_groups: Vec.with_capacity<str>(0u64)
+        groups_restored: 0u64
+        groups_failed: 0u64
+        groups_unsupported: 0u64
+        group_error: ""
+        visual_session: 0u64
+    }
+}
+
+priv fn pending_undo_batch_dummy() -> PendingUndoBatch {
+    PendingUndoBatch {
+        id: 0u64
+        entries: Vec.with_capacity<UndoEntry>(0u64)
+        closed: Vec.with_capacity<bool>(0u64)
+        pending: 0u64
+    }
+}
+
+pub fn has_pending_close_for(state: AppState, browser_id: str, tab_id: str) -> bool {
+    for op in state.pending {
+        if op.kind is .Close && op.tab_id == tab_id
+            && (op.browser_id.len() == 0u64 || browser_id.len() == 0u64 || op.browser_id == browser_id) {
+            return true
+        }
+    }
+    false
+}
+
+pub fn clear_undo_history(mut state: AppState) {
+    state.undo_history.clear()
+}
+
+priv fn find_pending_undo_batch(state: AppState, batch_id: u64) -> Option<u64> {
+    for i in 0..state.pending_undo_closes.len() {
+        if state.pending_undo_closes[i].id == batch_id {
+            return .Some(i)
+        }
+    }
+    .None
+}
+
+priv fn snapshot_undo_entry(state: AppState, tab_index: u64) -> UndoEntry {
+    let tab = state.tabs[tab_index]
+    let title = if tab_index < state.rows.len() {
+        state.rows[tab_index].title.clone()
+    } else {
+        match tab.title {
+            .Some(value) => if value.len() > 0u64 { value.clone() } else { "Untitled" }
+            .None => "Untitled"
+        }
+    }
+    let group_id = tab.group_id.clone()
+    let group_title: Option<str> = .None
+    let group_color: Option<TabGroupColor> = .None
+    let group_collapsed: Option<bool> = .None
+    match group_id {
+        .Some(gid) => match find_native_group(state, tab.browser_id, gid) {
+            .Some(group) => {
+                group_title = group.title.clone()
+                group_color = group.color
+                group_collapsed = group.collapsed
+            }
+            .None => ()
+        }
+        .None => ()
+    }
+    UndoEntry {
+        browser_id: tab.browser_id.clone()
+        tab_id: tab.id.clone()
+        title
+        window_id: tab.window_id.clone()
+        pinned: tab.pinned == .Some(true)
+        group_id
+        group_title
+        group_color
+        group_collapsed
+        restored_tab_ids: Vec.with_capacity<str>(1u64)
+        repaired: false
+    }
+}
+
+priv fn note_pending_close_undo(
+    mut state: AppState,
+    request_id: u64,
+    tab_index: u64,
+    current_batch: u64,
+) -> u64 {
+    let batch_id = current_batch
+    let batch_index = if batch_id == 0u64 {
+        batch_id = state.next_undo_batch_id
+        state.next_undo_batch_id += 1u64
+        state.pending_undo_closes.push(PendingUndoBatch {
+            id: batch_id
+            entries: Vec.with_capacity<UndoEntry>(4u64)
+            closed: Vec.with_capacity<bool>(4u64)
+            pending: 0u64
+        })
+        state.pending_undo_closes.len() - 1u64
+    } else {
+        match find_pending_undo_batch(state, batch_id) {
+            .Some(index) => index
+            .None => return 0u64
+        }
+    }
+    let entry = snapshot_undo_entry(state, tab_index)
+    let entry_index = state.pending_undo_closes[batch_index].entries.len()
+    state.pending_undo_closes[batch_index].entries.push(entry)
+    state.pending_undo_closes[batch_index].closed.push(false)
+    state.pending_undo_closes[batch_index].pending += 1u64
+    match pending_index_by_request(state, request_id) {
+        .Some(op_index) => {
+            state.pending[op_index].undo_batch_id = batch_id
+            state.pending[op_index].undo_entry_index = entry_index
+        }
+        .None => ()
+    }
+    batch_id
+}
+
+priv fn bounded_push_undo_history(mut state: AppState, batch: UndoBatch) {
+    if batch.entries.len() == 0u64 {
+        return
+    }
+    state.undo_history.push(batch.clone())
+    if state.undo_history.len() > 32u64 {
+        let removed = state.undo_history.remove(0u64) ?? undo_batch_dummy()
+        let _ = removed
+    }
+}
+
+priv fn finish_close_undo_step(mut state: AppState, op: PendingOp, outcome: PendingOutcome) {
+    if op.undo_batch_id == 0u64 {
+        return
+    }
+    let index = match find_pending_undo_batch(state, op.undo_batch_id) {
+        .Some(value) => value
+        .None => return
+    }
+    if op.undo_entry_index < state.pending_undo_closes[index].closed.len() {
+        state.pending_undo_closes[index].closed[op.undo_entry_index] = outcome is .Success
+    }
+    if state.pending_undo_closes[index].pending > 0u64 {
+        state.pending_undo_closes[index].pending -= 1u64
+    }
+    if state.pending_undo_closes[index].pending > 0u64 {
+        return
+    }
+    let pending = state.pending_undo_closes.remove(index) ?? pending_undo_batch_dummy()
+    let entries: Vec<UndoEntry> = Vec.with_capacity<UndoEntry>(pending.entries.len())
+    for i in 0..pending.entries.len() {
+        if i < pending.closed.len() && pending.closed[i] {
+            entries.push(pending.entries[i].clone())
+        }
+    }
+    if entries.len() == 0u64 {
+        return
+    }
+    // Restore newest-first so repeated browser session restores reproduce the
+    // original relative order and positions.
+    entries.reverse()
+    bounded_push_undo_history(mut state, UndoBatch {
+        id: pending.id
+        entries
+        next_index: 0u64
+        processed_groups: Vec.with_capacity<str>(2u64)
+        groups_restored: 0u64
+        groups_failed: 0u64
+        groups_unsupported: 0u64
+        group_error: ""
+        visual_session: 0u64
+    })
+}
+
+priv fn undo_group_key(entry: UndoEntry) -> str {
+    let key = entry.browser_id.clone()
+    key.push("|")
+    match entry.group_id {
+        .Some(group_id) => key.push(group_id)
+        .None => ()
+    }
+    key
+}
+
+priv fn undo_group_metadata_for(state: AppState, entry: UndoEntry, caps: Capabilities) -> (Option<str>, Option<TabGroupColor>, Option<bool>) {
+    let title: Option<str> = .None
+    let color: Option<TabGroupColor> = .None
+    let collapsed: Option<bool> = .None
+    if caps.tab_group_metadata {
+        if caps.tab_group_update_title {
+            title = entry.group_title.clone()
+        }
+        if caps.tab_group_update_color {
+            color = entry.group_color
+        }
+        match entry.group_collapsed {
+            .Some(true) => if caps.tab_group_collapse { collapsed = .Some(true) }
+            .Some(false) => if caps.tab_group_expand { collapsed = .Some(false) }
+            .None => ()
+        }
+    }
+    let _ = state
+    (title, color, collapsed)
+}
+
+priv fn dispatch_undo_restore_entry(mut state: AppState) {
+    let active = match state.active_undo.clone() {
+        .Some(value) => value
+        .None => return
+    }
+    if active.next_index >= active.entries.len() {
+        advance_undo(mut state)
+        return
+    }
+    let entry = active.entries[active.next_index]
+    if !browser_is_connected(state, entry.browser_id) {
+        abort_undo_remaining(mut state, "browser is disconnected", .Error)
+        return
+    }
+    let supported = match browser_capabilities(state, entry.browser_id) {
+        .Some(caps) => caps.restore_closed
+        .None => false
+    }
+    if !supported {
+        abort_undo_remaining(mut state, "this browser does not support restoring closed tabs", .Error)
+        return
+    }
+    let total = active.entries.len()
+    if total > 1u64 {
+        let msg = "Restoring closed tabs… ("
+        std.text.push_u64(mut msg, active.next_index + 1u64)
+        msg.push(" of ")
+        std.text.push_u64(mut msg, total)
+        msg.push(")")
+        set_status(mut state, .Pending, msg)
+    } else {
+        let group_entry = entry.group_id is .Some(_)
+        if group_entry {
+            set_status(mut state, .Pending, "Restoring closed group…")
+        } else {
+            set_status(mut state, .Pending, "Restoring closed tab…")
+        }
+    }
+    let request_id = request_tracker_begin(mut state.tracker, state.now_ms)
+    state.pending.push(PendingOp {
+        request_id
+        browser_id: entry.browser_id.clone()
+        selection_id: ""
+        kind: .Restore
+        tab_id: ""
+        title: entry.title.clone()
+        desired_bool: false
+        desired_window: ""
+        desired_index: 0u64
+        response_received: false
+        event_confirmed: false
+        batch_id: 0u64
+        expected_window: ""
+        restore_is_window: false
+        restore_has_result: false
+        restore_expected_ids: Vec.with_capacity<str>(1u64)
+        restore_observed_ids: Vec.with_capacity<str>(1u64)
+        sequence_id: 0u64
+        visual_session: if state.visual_active { state.visual_session } else { 0u64 }
+        group_id: ""
+        group_title: .None
+        group_color: .None
+        group_collapsed: .None
+        group_tab_ids: Vec.with_capacity<str>(0u64)
+        selection_ids: Vec.with_capacity<str>(0u64)
+        undo_batch_id: active.id
+        undo_entry_index: active.next_index
+        undo_group_repair: false
+    })
+    enqueue_outbound(mut state, entry.browser_id, Envelope {
+        version: PROTOCOL_VERSION
+        payload: .RestoreClosedTab
+        request_id: .Some(request_id)
+    })
+}
+
+priv fn finish_undo_restore_step(
+    mut state: AppState,
+    op: PendingOp,
+    outcome: PendingOutcome,
+    detail: str,
+) {
+    if outcome is .Success {
+        let active = match state.active_undo.clone() {
+            .Some(value) => value
+            .None => return
+        }
+        let index = active.next_index
+        if index < active.entries.len() {
+            let updated = active.entries[index].clone()
+            updated.restored_tab_ids.clear()
+            for id in op.restore_expected_ids {
+                if !updated.restored_tab_ids.contains(id) {
+                    updated.restored_tab_ids.push(id.clone())
+                }
+            }
+            active.entries[index] = updated
+            active.next_index += 1u64
+            state.active_undo = .Some(active)
+        }
+        advance_undo(mut state)
+    } else {
+        let kind = if outcome is .Skipped { StatusKind.Warning } else { StatusKind.Error }
+        abort_undo_remaining(mut state, detail, kind)
+    }
+}
+
+priv fn abort_undo_remaining(mut state: AppState, detail: str, kind: StatusKind) {
+    let active = match state.active_undo {
+        .Some(value) => value
+        .None => return
+    }
+    let total = active.entries.len()
+    let restored = active.next_index
+    let remaining: Vec<UndoEntry> = Vec.with_capacity<UndoEntry>(1u64)
+    for i in restored..total {
+        remaining.push(active.entries[i].clone())
+    }
+    if remaining.len() > 0u64 {
+        bounded_push_undo_history(mut state, UndoBatch {
+            id: active.id
+            entries: remaining
+            next_index: 0u64
+            processed_groups: Vec.with_capacity<str>(0u64)
+            groups_restored: 0u64
+            groups_failed: 0u64
+            groups_unsupported: 0u64
+            group_error: ""
+            visual_session: 0u64
+        })
+    }
+    state.active_undo = .None
+    if restored == 0u64 {
+        set_status(mut state, kind, "Restore failed: ${detail}")
+    } else {
+        let msg = "Restored "
+        std.text.push_u64(mut msg, restored)
+        msg.push(" of ")
+        std.text.push_u64(mut msg, total)
+        msg.push(" closed tabs · retry remaining: ")
+        msg.push(detail)
+        set_status(mut state, kind, msg)
+    }
+}
+
+priv fn start_undo_group_repair(mut state: AppState) -> bool {
+    loop {
+        let active = match state.active_undo.clone() {
+            .Some(value) => value
+            .None => return false
+        }
+        let found_index: Option<u64> = .None
+        let found_key = ""
+        for i in 0..active.entries.len() {
+            let entry = active.entries[i]
+            if entry.group_id is .None || entry.restored_tab_ids.len() == 0u64 {
+                continue
+            }
+            let key = undo_group_key(entry)
+            if !active.processed_groups.contains(key) {
+                found_index = .Some(i)
+                found_key = key
+                break
+            }
+        }
+        let entry_index = match found_index {
+            .Some(value) => value
+            .None => return false
+        }
+        let entry = active.entries[entry_index]
+        let group_id = match entry.group_id {
+            .Some(value) => value
+            .None => return false
+        }
+        // Mark this group processed before attempting dispatch so failures do
+        // not loop permanently.
+        let updated = active.clone()
+        if !updated.processed_groups.contains(found_key) {
+            updated.processed_groups.push(found_key.clone())
+        }
+        state.active_undo = .Some(updated)
+        // Gather restored descendants of this group across every entry in the
+        // undo batch (a group close records one entry per member tab).
+        let candidate_ids: Vec<str> = Vec.with_capacity<str>(entry.restored_tab_ids.len())
+        for j in 0..active.entries.len() {
+            let related = active.entries[j]
+            if undo_group_key(related) != found_key {
+                continue
+            }
+            for restored_id in related.restored_tab_ids {
+                match find_tab_index_for_browser(state, related.browser_id, restored_id) {
+                    .Some(tab_index) => {
+                        let tab = state.tabs[tab_index]
+                        if tab.group_id != .Some(group_id.clone()) && !candidate_ids.contains(tab.id.clone()) {
+                            candidate_ids.push(tab.id.clone())
+                        }
+                    }
+                    .None => ()
+                }
+            }
+        }
+        if candidate_ids.len() == 0u64 {
+            continue
+        }
+        let caps = match browser_capabilities(state, entry.browser_id) {
+            .Some(value) => value
+            .None => {
+                mark_active_undo_group_result(mut state, false, true, "browser capabilities are unavailable")
+                continue
+            }
+        }
+        if !browser_is_connected(state, entry.browser_id) {
+            mark_active_undo_group_result(mut state, false, true, "browser is disconnected")
+            continue
+        }
+        let existing_group = find_native_group(state, entry.browser_id, group_id)
+        let can_add = existing_group is .Some(_) && caps.tab_group_add_tabs && caps.tab_group_membership
+        let can_create = existing_group is .None && caps.tab_group_create && caps.tab_group_membership
+        if !can_add && !can_create {
+            mark_active_undo_group_result(mut state, false, true, "group restoration is not supported by this browser")
+            continue
+        }
+        let display_title = match entry.group_title {
+            .Some(value) => if value.len() > 0u64 { value.clone() } else { "group" }
+            .None => "group"
+        }
+        let request = if can_add {
+            begin_group_pending(
+                mut state,
+                .AddTabsToGroup { group_id: group_id.clone(), tab_ids: candidate_ids.clone() },
+                .AddGroupTabs,
+                PendingGroupSpec {
+                    browser_id: entry.browser_id.clone()
+                    title: display_title.clone()
+                    group_id: group_id.clone()
+                    group_title: .None
+                    group_color: .None
+                    group_collapsed: .None
+                    group_tab_ids: candidate_ids.clone()
+                    selection_ids: Vec.with_capacity<str>(0u64)
+                },
+            )
+        } else {
+            let metadata = undo_group_metadata_for(state, entry, caps)
+            begin_group_pending(
+                mut state,
+                .CreateTabGroup {
+                    tab_ids: candidate_ids.clone()
+                    title: metadata.0.clone()
+                    color: metadata.1
+                    collapsed: metadata.2
+                },
+                .CreateGroup,
+                PendingGroupSpec {
+                    browser_id: entry.browser_id.clone()
+                    title: display_title.clone()
+                    group_id: ""
+                    group_title: metadata.0
+                    group_color: metadata.1
+                    group_collapsed: metadata.2
+                    group_tab_ids: candidate_ids.clone()
+                    selection_ids: Vec.with_capacity<str>(0u64)
+                },
+            )
+        }
+        match request {
+            .Some(request_id) => {
+                match pending_index_by_request(state, request_id) {
+                    .Some(op_index) => state.pending[op_index].undo_group_repair = true
+                    .None => ()
+                }
+                set_status(mut state, .Pending, "Restoring group membership…")
+                return true
+            }
+            .None => {
+                mark_active_undo_group_result(mut state, false, false, "too many pending operations")
+                continue
+            }
+        }
+    }
+}
+
+priv fn mark_active_undo_group_result(
+    mut state: AppState,
+    restored: bool,
+    unsupported: bool,
+    detail: str,
+) {
+    let active = match state.active_undo.clone() {
+        .Some(value) => value
+        .None => return
+    }
+    if restored {
+        active.groups_restored += 1u64
+    } else if unsupported {
+        active.groups_unsupported += 1u64
+        if active.group_error.len() == 0u64 {
+            active.group_error = detail.clone()
+        }
+    } else {
+        active.groups_failed += 1u64
+        if active.group_error.len() == 0u64 {
+            active.group_error = detail.clone()
+        }
+    }
+    state.active_undo = .Some(active)
+}
+
+priv fn finish_undo_group_repair(mut state: AppState, success: bool, detail: str) {
+    mark_active_undo_group_result(mut state, success, false, detail)
+    native_groups_after_pending_change(mut state)
+    advance_undo(mut state)
+}
+
+priv fn advance_undo(mut state: AppState) {
+    let active = match state.active_undo.clone() {
+        .Some(value) => value
+        .None => return
+    }
+    if active.next_index < active.entries.len() {
+        dispatch_undo_restore_entry(mut state)
+        return
+    }
+    if start_undo_group_repair(mut state) {
+        return
+    }
+    finalize_undo_success(mut state)
+}
+
+priv fn finalize_undo_success(mut state: AppState) {
+    let active = match state.active_undo.clone() {
+        .Some(value) => value
+        .None => return
+    }
+    state.active_undo = .None
+    let total = active.entries.len()
+    let group_involved = false
+    let all_same_group = total > 0u64
+    let first_group = ""
+    for i in 0..total {
+        match active.entries[i].group_id {
+            .Some(gid) => {
+                group_involved = true
+                if first_group.len() == 0u64 {
+                    first_group = undo_group_key(active.entries[i])
+                } else if undo_group_key(active.entries[i]) != first_group {
+                    all_same_group = false
+                }
+            }
+            .None => all_same_group = false
+        }
+    }
+    let groups_ok = active.groups_failed == 0u64 && active.groups_unsupported == 0u64
+    let msg = ""
+    if group_involved && all_same_group && groups_ok && total > 1u64 {
+        let label = match active.entries[0u64].group_title {
+            .Some(title) => if title.len() > 0u64 { title.clone() } else { "group" }
+            .None => "group"
+        }
+        msg.push("Restored closed group (")
+        std.text.push_u64(mut msg, total)
+        if total == 1u64 { msg.push(" tab)") } else { msg.push(" tabs)") }
+        msg.push(" · ")
+        msg.push(label)
+    } else if total == 1u64 {
+        msg.push("Restored closed tab")
+        if group_involved {
+            if groups_ok {
+                msg.push(" · group restored")
+            } else {
+                msg.push(" · group membership not restored")
+            }
+        }
+    } else {
+        msg.push("Restored ")
+        std.text.push_u64(mut msg, total)
+        msg.push(" closed tabs")
+        if group_involved {
+            if groups_ok {
+                msg.push(" · group restored")
+            } else {
+                msg.push(" · group membership not restored")
+            }
+        }
+    }
+    if group_involved && !groups_ok && active.group_error.len() > 0u64 {
+        msg.push(": ")
+        msg.push(active.group_error)
+    }
+    let kind = if group_involved && !groups_ok { StatusKind.Warning } else { StatusKind.Success }
+    set_status(mut state, kind, msg)
+    if state.visual_active && active.visual_session != 0u64 && active.visual_session == state.visual_session {
+        exit_visual_selection(mut state)
+    }
+}
+
 priv fn finish_pending_at(
     mut state: AppState,
     index: u64,
@@ -828,6 +1451,9 @@ priv fn finish_pending_at(
 ) {
     let op = state.pending.remove(index) ?? pending_dummy()
     let _ = request_tracker_complete(mut state.tracker, op.request_id)
+    if op.kind is .Close && op.undo_batch_id != 0u64 {
+        finish_close_undo_step(mut state, op, outcome)
+    }
     if op.sequence_id != 0u64 {
         handle_move_sequence_result(
             mut state,
@@ -862,6 +1488,14 @@ priv fn finish_pending_at(
         } else {
             refresh_batch_status(mut state, op.batch_id)
         }
+        return
+    }
+    if op.undo_group_repair {
+        finish_undo_group_repair(mut state, outcome is .Success, detail)
+        return
+    }
+    if op.kind is .Restore && state.active_undo is .Some(_) {
+        finish_undo_restore_step(mut state, op, outcome, detail)
         return
     }
     match outcome {
@@ -983,6 +1617,22 @@ priv fn state_confirms_op(state: AppState, op: PendingOp) -> bool {
                     }
                 }
                 ok
+            }
+        }
+        .FocusWindow => {
+            if op.browser_id.len() > 0u64 {
+                match browser_find_index(state, op.browser_id) {
+                    .Some(index) => match state.browsers[index].focused_window {
+                        .Some(window_id) => window_id == op.desired_window
+                        .None => false
+                    }
+                    .None => false
+                }
+            } else {
+                match state.focused_window {
+                    .Some(window_id) => window_id == op.desired_window
+                    .None => false
+                }
             }
         }
         .CreateGroup => {
@@ -1592,6 +2242,7 @@ pub fn dispatch_close_tabs(mut state: AppState, ids: Vec<str>) -> bool {
         return true
     }
     let batch_id = if ids.len() > 1u64 { new_batch(mut state, .Close, false, ids.len()) } else { 0u64 }
+    let undo_batch_id = 0u64
     for tab_id in ids {
         let index = find_tab_index(state, tab_id)
         if index is .None {
@@ -1629,7 +2280,14 @@ pub fn dispatch_close_tabs(mut state: AppState, ids: Vec<str>) -> bool {
             0u64,
             batch_id,
         ) {
-            .Some(_) => ()
+            .Some(request_id) => {
+                match index {
+                    .Some(tab_index) => {
+                        undo_batch_id = note_pending_close_undo(mut state, request_id, tab_index, undo_batch_id)
+                    }
+                    .None => ()
+                }
+            }
             .None => if batch_id != 0u64 {
                 batch_add_outcome(mut state, batch_id, tab_id, .Skipped)
             } else {
@@ -1857,8 +2515,121 @@ pub fn dispatch_discard_tabs(mut state: AppState, ids: Vec<str>) -> bool {
 }
 
 
+pub fn dispatch_focus_window(mut state: AppState, browser_id: str, window_id: str) -> bool {
+    if window_id.len() == 0u64 {
+        set_status(mut state, .Error, "No window to focus")
+        return false
+    }
+    if !require_ready_for_browser(mut state, browser_id, .FocusWindow) {
+        return true
+    }
+    let label = window_display_label(state, browser_id, window_id)
+    let request_id = request_tracker_begin(mut state.tracker, state.now_ms)
+    state.pending.push(PendingOp {
+        request_id
+        browser_id: browser_id.clone()
+        selection_id: ""
+        kind: .FocusWindow
+        tab_id: ""
+        title: label.clone()
+        desired_bool: false
+        desired_window: window_id.clone()
+        desired_index: 0u64
+        response_received: false
+        event_confirmed: false
+        batch_id: 0u64
+        expected_window: ""
+        restore_is_window: false
+        restore_has_result: false
+        restore_expected_ids: Vec.with_capacity<str>(0u64)
+        restore_observed_ids: Vec.with_capacity<str>(0u64)
+        sequence_id: 0u64
+        visual_session: if state.visual_active { state.visual_session } else { 0u64 }
+        group_id: ""
+        group_title: .None
+        group_color: .None
+        group_collapsed: .None
+        group_tab_ids: Vec.with_capacity<str>(0u64)
+        selection_ids: Vec.with_capacity<str>(0u64)
+        undo_batch_id: 0u64
+        undo_entry_index: 0u64
+        undo_group_repair: false
+    })
+    enqueue_outbound(mut state, browser_id, Envelope {
+        version: PROTOCOL_VERSION
+        payload: .FocusWindow { window_id: window_id.clone() }
+        request_id: .Some(request_id)
+    })
+    set_status(mut state, .Pending, "Focusing ${label}…")
+    true
+}
+
+pub fn cycle_recent_window(mut state: AppState, direction: i64) -> bool {
+    if direction == 0i64 {
+        return false
+    }
+    let valid_newest: Vec<RecentWindow> = Vec.with_capacity<RecentWindow>(state.recent_windows.len())
+    for i in 0..state.recent_windows.len() {
+        let index = state.recent_windows.len() - 1u64 - i
+        let candidate = state.recent_windows[index].clone()
+        let browser_ok = browser_is_connected(state, candidate.browser_id)
+        let window_ok = window_exists_for_browser(state, candidate.browser_id, candidate.window_id)
+        let caps_ok = match browser_capabilities(state, candidate.browser_id) {
+            .Some(caps) => caps.focus_window
+            .None => false
+        }
+        if browser_ok && window_ok && caps_ok {
+            valid_newest.push(candidate)
+        }
+    }
+    // Persist pruned order (oldest -> newest) and avoid stale refs.
+    let kept: Vec<RecentWindow> = Vec.with_capacity<RecentWindow>(valid_newest.len())
+    for i in 0..valid_newest.len() {
+        kept.push(valid_newest[valid_newest.len() - 1u64 - i].clone())
+    }
+    state.recent_windows = kept
+    if valid_newest.len() == 0u64 {
+        set_status(mut state, .Info, "No valid recent window to focus")
+        return true
+    }
+    if valid_newest.len() == 1u64 {
+        let only = valid_newest[0u64]
+        let current_browser = current_browser_id(state)
+        let current_window = active_window_id(state)
+        if only.browser_id == current_browser && only.window_id == current_window {
+            set_status(mut state, .Info, "Only one recent window")
+            return true
+        }
+        return dispatch_focus_window(mut state, only.browser_id, only.window_id)
+    }
+    let current_browser = current_browser_id(state)
+    let current_window = active_window_id(state)
+    let current_index: Option<u64> = .None
+    for i in 0..valid_newest.len() {
+        let candidate = valid_newest[i]
+        if candidate.browser_id == current_browser && candidate.window_id == current_window {
+            current_index = .Some(i)
+            break
+        }
+    }
+    let count = valid_newest.len()
+    let target_index = match current_index {
+        .Some(index) => {
+            if direction > 0i64 {
+                if index + 1u64 < count { index + 1u64 } else { 0u64 }
+            } else {
+                if index > 0u64 { index - 1u64 } else { count - 1u64 }
+            }
+        }
+        .None => 0u64
+    }
+    let target = valid_newest[target_index]
+    dispatch_focus_window(mut state, target.browser_id, target.window_id)
+}
+
 pub fn dispatch_restore_closed(mut state: AppState) -> bool {
-    if !require_ready(mut state, .Restore) {
+    if state.active_undo is .Some(_) {
+        set_status(mut state, .Info, "Restore already pending")
         return true
     }
     for op in state.pending {
@@ -1866,6 +2637,24 @@ pub fn dispatch_restore_closed(mut state: AppState) -> bool {
             set_status(mut state, .Info, "Restore already pending")
             return true
         }
+    }
+    if state.undo_history.len() > 0u64 {
+        let batch = state.undo_history.pop() ?? undo_batch_dummy()
+        if state.visual_active {
+            let updated = match state.active_undo.clone() {
+                .Some(value) => value
+                .None => batch
+            }
+            updated.visual_session = state.visual_session
+            state.active_undo = .Some(updated)
+        } else {
+            state.active_undo = .Some(batch)
+        }
+        advance_undo(mut state)
+        return true
+    }
+    if !require_ready(mut state, .Restore) {
+        return true
     }
     set_status(mut state, .Pending, "Restoring closed tab/window…")
     let _ = begin_pending(

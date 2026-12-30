@@ -137,12 +137,13 @@ pub fn draw_native_groups_body(mut v: tui.View<Msg>, state: AppState, body_rows:
                     let collapsed = !expanded
                     let fold = hierarchy_fold_glyph(collapsed)
                     let fold_fg = if collapsed { th.warn.foreground } else { th.accent.foreground }
-                    let marker = if show_markers { selection_marker_text(browser.marked_tabs, browser.visual_tabs, marker_w) } else { "" }
+                    let marker = if show_markers { selection_marker_text_total(browser.marked_tabs, browser.visual_tabs, browser.total_tabs, marker_w) } else { "" }
                     v.indexed(pos) { mut v =>
                         v.row_keyed("ng_browser", width: .Fill, height: .fixed(1), gap: 1, padding: .x(1), selected: chosen, background: parent_bg, hover_background: hover) { mut v =>
                             v.text(if chosen { "▸" } else { " " }, width: .fixed(1), height: .fixed(1), foreground: th.accent.foreground, bold: true)
                             v.text(fold, width: .fixed(1), height: .fixed(1), foreground: fold_fg, bold: true)
-                            v.text_untrusted(browser.label, width: .Fill, height: .fixed(1), cut: .Right, foreground: th.accent.foreground, bold: true)
+                            let browser_fg = browser_instance_color(state, browser.browser_id, th)
+                            v.text_untrusted(browser.label, width: .Fill, height: .fixed(1), cut: .Right, foreground: browser_fg, bold: true)
                             if show_markers {
                                 v.text(marker, width: .fixed(marker_w.to_u16()), height: .fixed(1), cut: .Right, foreground: if browser.visual_tabs > 0u64 { th.danger.foreground } else { th.warn.foreground }, bold: browser.marked_tabs > 0u64 || browser.visual_tabs > 0u64)
                             }
@@ -161,7 +162,7 @@ pub fn draw_native_groups_body(mut v: tui.View<Msg>, state: AppState, body_rows:
                     let collapsed = !expanded
                     let fold = hierarchy_fold_glyph(collapsed)
                     let fold_fg = if collapsed { th.warn.foreground } else { th.accent.foreground }
-                    let marker = if show_markers { selection_marker_text(window.marked_tabs, window.visual_tabs, marker_w) } else { "" }
+                    let marker = if show_markers { selection_marker_text_total(window.marked_tabs, window.visual_tabs, window.total_tabs, marker_w) } else { "" }
                     let prefix = hierarchy_prefix(node.branch, node.depth, compact_indent)
                     let prefix_w = text_cells(prefix).to_u16()
                     v.indexed(pos) { mut v =>
@@ -171,7 +172,8 @@ pub fn draw_native_groups_body(mut v: tui.View<Msg>, state: AppState, body_rows:
                                 v.text(prefix, width: .fixed(prefix_w), height: .fixed(1), foreground: th.faint.foreground, dim: true)
                             }
                             v.text(fold, width: .fixed(1), height: .fixed(1), foreground: fold_fg, bold: true)
-                            v.text_untrusted(window.label, width: .Fill, height: .fixed(1), cut: .Right, foreground: th.text.foreground, bold: true)
+                            let window_fg = browser_instance_color(state, window.browser_id, th)
+                            v.text_untrusted(window.label, width: .Fill, height: .fixed(1), cut: .Right, foreground: window_fg, bold: true)
                             if show_markers {
                                 v.text(marker, width: .fixed(marker_w.to_u16()), height: .fixed(1), cut: .Right, foreground: if window.visual_tabs > 0u64 { th.danger.foreground } else { th.warn.foreground }, bold: window.marked_tabs > 0u64 || window.visual_tabs > 0u64)
                             }
@@ -190,7 +192,7 @@ pub fn draw_native_groups_body(mut v: tui.View<Msg>, state: AppState, body_rows:
                     let collapsed = !expanded
                     let fold = hierarchy_fold_glyph(collapsed)
                     let fold_fg = if collapsed { th.warn.foreground } else { th.accent.foreground }
-                    let marker = if show_markers { selection_marker_text(group.marked_tabs, group.visual_tabs, marker_w) } else { "" }
+                    let marker = if show_markers { selection_marker_text_total(group.marked_tabs, group.visual_tabs, group.total_tabs, marker_w) } else { "" }
                     let prefix = hierarchy_prefix(node.branch, node.depth, compact_indent)
                     let prefix_w = text_cells(prefix).to_u16()
                     v.indexed(pos) { mut v =>

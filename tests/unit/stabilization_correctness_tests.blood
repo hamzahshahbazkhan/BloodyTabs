@@ -1,0 +1,682 @@
+namespace bloodytabs
+
+priv fn sc_press(mut state: AppState, code: u32) -> tui.Action {
+    handle_key(mut state, terminal.Event.Key { code, mods: 0u8, kind: terminal.KEY_PRESS })
+}
+
+priv fn sc_press_mods(mut state: AppState, code: u32, mods: u8) -> tui.Action {
+    handle_key(mut state, terminal.Event.Key { code, mods, kind: terminal.KEY_PRESS })
+}
+
+priv fn sc_type(mut state: AppState, text: str) {
+    let bytes: [u8] = text
+    for b in bytes {
+        let _ = sc_press(mut state, b.to_u32())
+    }
+}
+
+priv fn sc_pump(mut state: AppState, mut t: MockTransport) {
+    while true {
+        match t.poll_to_app() {
+            .Some(envelope) => {
+                let _ = apply_envelope(mut state, move envelope)
+            }
+            .None => break
+        }
+    }
+}
+
+priv fn sc_flush_all(mut state: AppState, mut t: MockTransport) {
+    while state.outbound.len() > 0u64 {
+        let envelope = state.outbound.remove(0u64) ?? Envelope {
+            version: PROTOCOL_VERSION
+            payload: .RequestSnapshot
+        }
+        let _ = state.outbound_targets.remove(0u64) ?? ""
+        let _ = t.send_from_app(move envelope)
+    }
+}
+
+priv fn sc_flush_one(mut state: AppState, mut t: MockTransport) {
+    if state.outbound.len() == 0u64 {
+        return
+    }
+    let envelope = state.outbound.remove(0u64) ?? Envelope {
+        version: PROTOCOL_VERSION
+        payload: .RequestSnapshot
+    }
+    let _ = state.outbound_targets.remove(0u64) ?? ""
+    let _ = t.send_from_app(move envelope)
+}
+
+priv fn sc_idle(mut state: AppState, mut t: MockTransport) {
+    let steps = 0u64
+    while (state.pending.len() > 0u64 || state.outbound.len() > 0u64 || state.batches.len() > 0u64 || state.move_sequences.len() > 0u64) && steps < 500u64 {
+        sc_flush_all(mut state, mut t)
+        sc_pump(mut state, mut t)
+        steps += 1u64
+    }
+    assert steps < 500u64
+}
+
+priv fn sc_state(options: MockOptions) -> (AppState, MockTransport) {
+    let t = MockTransport.new(options)
+    let _ = t.connect()
+    let state = AppState.new()
+    sc_pump(mut state, mut t)
+    (state, t)
+}
+
+priv fn sc_default_state() -> (AppState, MockTransport) {
+    sc_state(MockOptions.standard())
+}
+
+priv fn sc_tab_index_of(state: AppState, id: str) -> u64 {
+    match find_tab_index(state, id) {
+        .Some(index) => index
+        .None => 9999u64
+    }
+}
+
+priv fn sc_group_command(ids: Vec<str>, title: str, color: TabGroupColor, request_id: u64) -> Envelope {
+    Envelope {
+        version: PROTOCOL_VERSION
+        payload: .CreateTabGroup {
+            tab_ids: ids.clone()
+            title: .Some(title.clone())
+            color: .Some(color)
+            collapsed: .Some(false)
+        }
+        request_id: .Some(request_id)
+    }
+}
+
+priv fn sc_create_group(mut state: AppState, mut t: MockTransport, ids: Vec<str>, title: str) {
+    let request = sc_group_command(ids, title, .Blue, 9001u64)
+    assert t.send_from_app(move request) is .Ok(())
+    sc_pump(mut state, mut t)
+}
+
+priv fn sc_tab(id: str, window_id: str, index: u64, title: str, domain: str, active: Option<bool>, pinned: Option<bool>, discarded: Option<bool>, audible: Option<bool>, loading: Option<bool>) -> Tab {
+    Tab {
+        id: id.clone()
+        browser_id: MOCK_BROWSER_ID
+        window_id: window_id.clone()
+        index: .Some(index)
+        title: .Some(title.clone())
+        url: .Some("https://${domain}/${id}")
+        domain: .Some(domain.clone())
+        active
+        pinned
+        discarded
+        audible
+        loading
+        last_accessed_ms: .Some(1_700_000_000_000u64 + index)
+    }
+}
+
+priv fn sc_state_with_tabs(move tabs: Vec<Tab>) -> AppState {
+    let state = AppState.new()
+    state.connected = true
+    state.connection_label = "connected"
+    state.browser_id = MOCK_BROWSER_ID
+    state.browser_label = MOCK_BROWSER_NAME
+    state.adapter_label = MOCK_ADAPTER_NAME
+    state.capabilities = .Some(Capabilities.full())
+    state.tabs = tabs
+    refresh_rows(mut state)
+    rebuild_visible(mut state)
+    state
+}
+
+priv fn sc_connected(browser_id: str, name: str, family: str) -> Envelope {
+    Envelope {
+        version: PROTOCOL_VERSION
+        payload: .BrowserConnected {
+            browser_id: browser_id.clone()
+            browser_name: name.clone()
+            adapter_name: "sc-test-adapter"
+            browser_family: .Some(family.clone())
+            capabilities: Capabilities.full()
+        }
+    }
+}
+
+priv fn sc_native_node_index(state: AppState, key: str) -> Option<u64> {
+    for i in 0..state.native_groups_view.nodes.len() {
+        if native_groups_node_key(state, state.native_groups_view.nodes[i]) == key {
+            return .Some(i)
+        }
+    }
+    .None
+}
+
+priv fn sc_row_containing(app: tui.TestApp<Msg>, height: u16, needle: str) -> str {
+    for i in 0..height.to_u64() {
+        if app.row(i).contains(needle) {
+            return app.row(i)
+        }
+    }
+    ""
+}
+
+test "single close undo restores original window position pinned state in background and preserves focus" {
+    let (state, t) = sc_default_state()
+    mock_emit_window_focused(mut t, MOCK_WINDOW_SECONDARY)
+    sc_pump(mut state, mut t)
+    assert state.focused_window == .Some(MOCK_WINDOW_SECONDARY)
+    assert dispatch_close_tabs(mut state, ["tab-2"])
+    sc_idle(mut state, mut t)
+    assert sc_tab_index_of(state, "tab-2") == 9999u64
+    assert state.tabs[sc_tab_index_of(state, "tab-1")].active == .Some(true)
+    assert state.focused_window == .Some(MOCK_WINDOW_SECONDARY)
+    assert state.undo_history.len() == 1u64
+
+    assert sc_press(mut state, 'u') == .Redraw
+    assert state.active_undo is .Some(_)
+    sc_idle(mut state, mut t)
+    let restored = sc_tab_index_of(state, "tab-2")
+    assert restored < state.tabs.len()
+    assert state.tabs[restored].window_id == MOCK_WINDOW_PRIMARY
+    assert state.tabs[restored].index == .Some(1u64)
+    assert state.tabs[restored].pinned == .Some(true)
+    assert state.tabs[restored].active == .Some(false)
+    assert state.tabs[sc_tab_index_of(state, "tab-1")].active == .Some(true)
+    assert state.focused_window == .Some(MOCK_WINDOW_SECONDARY)
+    assert state.undo_history.len() == 0u64
+    assert state.active_undo is .None
+    assert state.status_kind == .Success
+    assert state.status_message == "Restored closed tab"
+}
+
+test "bulk undo restores all five closed tabs in original positions without activating them" {
+    let (state, t) = sc_default_state()
+    mock_emit_window_focused(mut t, MOCK_WINDOW_SECONDARY)
+    sc_pump(mut state, mut t)
+    let closed: Vec<str> = ["tab-3", "tab-4", "tab-5", "tab-6", "tab-7"]
+    assert dispatch_close_tabs(mut state, closed)
+    sc_idle(mut state, mut t)
+    assert state.tabs.len() == 7u64
+    assert state.undo_history.len() == 1u64
+    assert state.undo_history[0u64].entries.len() == 5u64
+    assert state.tabs[sc_tab_index_of(state, "tab-1")].active == .Some(true)
+
+    assert sc_press(mut state, 'u') == .Redraw
+    // Restores are dispatched one at a time; after the first step another
+    // pending command advances the same undo batch.
+    assert state.pending.len() == 1u64
+    assert state.pending[0u64].kind is .Restore
+    sc_idle(mut state, mut t)
+    assert state.tabs.len() == 12u64
+    let expected_indices: [u64; 5] = [2u64, 3u64, 4u64, 5u64, 6u64]
+    for i in 0..5u64 {
+        let index = sc_tab_index_of(state, closed[i])
+        assert index < state.tabs.len()
+        assert state.tabs[index].index == .Some(expected_indices[i])
+        assert state.tabs[index].active == .Some(false)
+    }
+    assert state.tabs[sc_tab_index_of(state, "tab-1")].active == .Some(true)
+    assert state.focused_window == .Some(MOCK_WINDOW_SECONDARY)
+    assert state.undo_history.len() == 0u64
+    assert state.status_kind == .Success
+    assert state.status_message == "Restored 5 closed tabs"
+}
+
+test "group close undo restores group membership metadata and reports group-level success" {
+    let (state, t) = sc_default_state()
+    let ids: Vec<str> = ["tab-3", "tab-4"]
+    sc_create_group(mut state, mut t, ids, "Work")
+    assert state.native_groups.len() == 1u64
+    let original_group = state.native_groups[0u64].id.clone()
+    assert state.tabs[sc_tab_index_of(state, "tab-3")].group_id == .Some(original_group.clone())
+    assert state.tabs[sc_tab_index_of(state, "tab-4")].group_id == .Some(original_group.clone())
+
+    assert dispatch_close_tabs(mut state, ids)
+    sc_idle(mut state, mut t)
+    assert sc_tab_index_of(state, "tab-3") == 9999u64
+    assert sc_tab_index_of(state, "tab-4") == 9999u64
+    assert state.native_groups.len() == 0u64
+    assert state.undo_history.len() == 1u64
+
+    assert sc_press(mut state, 'u') == .Redraw
+    sc_idle(mut state, mut t)
+    assert state.tabs.len() == 12u64
+    assert state.tabs[sc_tab_index_of(state, "tab-3")].active == .Some(false)
+    assert state.tabs[sc_tab_index_of(state, "tab-4")].active == .Some(false)
+    assert state.native_groups.len() == 1u64
+    let restored_group = state.native_groups[0u64]
+    assert restored_group.title == .Some("Work")
+    assert restored_group.color == .Some(.Blue)
+    assert restored_group.collapsed == .Some(false)
+    assert state.tabs[sc_tab_index_of(state, "tab-3")].group_id == .Some(restored_group.id.clone())
+    assert state.tabs[sc_tab_index_of(state, "tab-4")].group_id == .Some(restored_group.id.clone())
+    assert state.undo_history.len() == 0u64
+    assert state.status_kind == .Success
+    assert state.status_message == "Restored closed group (2 tabs) · Work"
+}
+
+test "partial undo failure restores completed entries and preserves remaining history for retry" {
+    let (state, t) = sc_default_state()
+    assert dispatch_close_tabs(mut state, ["tab-3", "tab-4"])
+    sc_idle(mut state, mut t)
+    assert state.undo_history.len() == 1u64
+    assert state.undo_history[0u64].entries.len() == 2u64
+
+    assert sc_press(mut state, 'u') == .Redraw
+    // First restore step (newest closed tab-4) succeeds and schedules tab-3.
+    sc_flush_one(mut state, mut t)
+    sc_pump(mut state, mut t)
+    assert state.active_undo is .Some(_)
+    assert state.pending.len() == 1u64
+    assert state.outbound.len() == 1u64
+    assert sc_tab_index_of(state, "tab-4") < state.tabs.len()
+    assert sc_tab_index_of(state, "tab-3") == 9999u64
+    let request_id = state.pending[0u64].request_id
+    // Simulate the second restore failing without restoring tab-3.
+    state.outbound.clear()
+    state.outbound_targets.clear()
+    let failure = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .CommandResponse { ok: false, message: .Some("second restore rejected") }
+        request_id: .Some(request_id)
+    }
+    assert apply_envelope(mut state, move failure)
+    assert state.pending.len() == 0u64
+    assert state.active_undo is .None
+    assert state.undo_history.len() == 1u64
+    assert state.undo_history[0u64].entries.len() == 1u64
+    assert state.undo_history[0u64].entries[0u64].tab_id == "tab-3"
+    assert state.status_kind == .Error
+    assert state.status_message.contains("Restored 1 of 2 closed tabs")
+    assert state.status_message.contains("retry remaining")
+    assert sc_tab_index_of(state, "tab-3") == 9999u64
+
+    assert sc_press(mut state, 'u') == .Redraw
+    sc_idle(mut state, mut t)
+    assert sc_tab_index_of(state, "tab-3") < state.tabs.len()
+    assert state.tabs[sc_tab_index_of(state, "tab-3")].index == .Some(2u64)
+    assert state.undo_history.len() == 0u64
+    assert state.status_message == "Restored closed tab"
+}
+
+test "undo preserves history when browser is disconnected before restore" {
+    let (state, t) = sc_default_state()
+    assert dispatch_close_tabs(mut state, ["tab-3"])
+    sc_idle(mut state, mut t)
+    assert state.undo_history.len() == 1u64
+    let disconnect = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .Disconnected { reason: .TransportClosed, detail: .None }
+    }
+    assert apply_envelope(mut state, move disconnect)
+    assert !state.connected
+    assert sc_press(mut state, 'u') == .Redraw
+    assert state.pending.len() == 0u64
+    assert state.outbound.len() == 0u64
+    assert state.active_undo is .None
+    assert state.undo_history.len() == 1u64
+    assert state.undo_history[0u64].entries.len() == 1u64
+    assert state.status_kind == .Error
+    assert state.status_message.contains("Restore failed")
+    assert state.status_message.contains("disconnected")
+}
+
+test "external close invalidates tracked history and falls back to authoritative browser stack" {
+    let (state, t) = sc_default_state()
+    assert dispatch_close_tabs(mut state, ["tab-3"])
+    sc_idle(mut state, mut t)
+    assert state.undo_history.len() == 1u64
+    // External closure not issued by core invalidates stale tracked history.
+    assert mock_emit_tab_closed(mut t, "tab-4")
+    sc_pump(mut state, mut t)
+    assert sc_tab_index_of(state, "tab-4") == 9999u64
+    assert state.undo_history.len() == 0u64
+    assert sc_press(mut state, 'u') == .Redraw
+    assert state.pending.len() == 1u64
+    sc_idle(mut state, mut t)
+    // The browser's newest closed session is tab-4, not the stale tracked tab-3.
+    assert sc_tab_index_of(state, "tab-4") < state.tabs.len()
+    assert sc_tab_index_of(state, "tab-3") == 9999u64
+    assert state.status_message == "Restored closed tab"
+}
+
+test "search Enter focuses the TUI result without activation across Flat Tree and Native views" {
+    // Flat: first Enter commits search/focus only; second Enter activates.
+    let (flat, _t1) = sc_default_state()
+    assert sc_press(mut flat, '/') == .Redraw
+    sc_type(mut flat, "github")
+    assert flat.visible.len() == 1u64
+    assert flat.selected_id == "tab-2"
+    assert sc_press(mut flat, terminal.KEY_ENTER) == .Redraw
+    assert !flat.searching && !flat.search_action_mode
+    assert flat.query == "github"
+    assert flat.selected_id == "tab-2"
+    assert flat.pending.len() == 0u64
+    assert flat.outbound.len() == 0u64
+    assert flat.status_message.contains("Search result focused")
+    assert sc_press(mut flat, terminal.KEY_ENTER) == .Redraw
+    assert flat.pending.len() == 1u64
+    assert flat.pending[0u64].kind is .Activate
+    assert flat.pending[0u64].tab_id == "tab-2"
+
+    // Domain Tree: Enter exits search with the result focused, without
+    // activating a tab or toggling a group; ACTIONS Enter behaves likewise.
+    let (tree, _t2) = sc_default_state()
+    assert set_view_mode(mut tree, .DomainTree)
+    assert sc_press(mut tree, '/') == .Redraw
+    sc_type(mut tree, "github")
+    assert sc_press(mut tree, terminal.KEY_ENTER) == .Redraw
+    assert !tree.searching && !tree.search_action_mode
+    assert tree.query == "github"
+    assert tree.pending.len() == 0u64
+    assert tree.outbound.len() == 0u64
+    assert tree.status_message.contains("Search result focused")
+    assert sc_press(mut tree, '/') == .Redraw
+    assert sc_press(mut tree, terminal.KEY_TAB) == .Redraw
+    assert tree.search_action_mode
+    assert sc_press(mut tree, terminal.KEY_ENTER) == .Redraw
+    assert !tree.searching && !tree.search_action_mode
+    assert tree.pending.len() == 0u64
+    assert tree.query == "github"
+
+    // Native Groups: same focus-only Enter semantics in search and ACTIONS.
+    let (native, _t3) = sc_default_state()
+    assert set_view_mode(mut native, .NativeGroups)
+    assert sc_press(mut native, '/') == .Redraw
+    sc_type(mut native, "github")
+    assert sc_press(mut native, terminal.KEY_ENTER) == .Redraw
+    assert !native.searching && !native.search_action_mode
+    assert native.query == "github"
+    assert native.pending.len() == 0u64
+    assert native.outbound.len() == 0u64
+    assert native.status_message.contains("Search result focused")
+    assert sc_press(mut native, '/') == .Redraw
+    assert sc_press(mut native, terminal.KEY_TAB) == .Redraw
+    assert native.search_action_mode
+    assert sc_press(mut native, terminal.KEY_ENTER) == .Redraw
+    assert !native.searching && !native.search_action_mode
+    assert native.pending.len() == 0u64
+    assert native.query == "github"
+}
+
+test "is:idle filters reliable inactive state and composes across views without inventing idle" {
+    let tabs: Vec<Tab> = Vec.with_capacity<Tab>(8u64)
+    tabs.push(sc_tab("idle-pinned", "window-1", 0u64, "Alpha Idle", "alpha.test", .Some(false), .Some(true), .Some(false), .Some(false), .Some(false)))
+    tabs.push(sc_tab("active-tab", "window-1", 1u64, "Alpha Active", "alpha.test", .Some(true), .Some(false), .Some(false), .Some(false), .Some(false)))
+    tabs.push(sc_tab("unknown-active", "window-1", 2u64, "Alpha Unknown", "alpha.test", .None, .Some(false), .Some(false), .Some(false), .Some(false)))
+    tabs.push(sc_tab("sleeping-tab", "window-1", 3u64, "Beta Sleeping", "beta.test", .Some(false), .Some(false), .Some(true), .Some(false), .Some(false)))
+    tabs.push(sc_tab("audible-tab", "window-1", 4u64, "Beta Audible", "beta.test", .Some(false), .Some(false), .Some(false), .Some(true), .Some(false)))
+    tabs.push(sc_tab("loading-tab", "window-1", 5u64, "Beta Loading", "beta.test", .Some(false), .Some(false), .Some(false), .Some(false), .Some(true)))
+    tabs.push(sc_tab("recent-idle", "window-2", 0u64, "Gamma Idle Recent", "gamma.test", .Some(false), .Some(false), .Some(false), .Some(false), .Some(false)))
+    let missing_time = sc_tab("idle-missing-time", "window-2", 1u64, "Gamma Idle No Time", "gamma.test", .Some(false), .Some(false), .Some(false), .Some(false), .Some(false))
+    missing_time.last_accessed_ms = .None
+    tabs.push(missing_time)
+    let state = sc_state_with_tabs(move tabs)
+
+    state.query = "is:idle"
+    rebuild_visible(mut state)
+    assert state.search_error == ""
+    assert state.visible.len() == 3u64
+    assert state.tabs[state.visible[0u64]].id == "idle-pinned"
+    assert state.tabs[state.visible[1u64]].id == "recent-idle"
+    assert state.tabs[state.visible[2u64]].id == "idle-missing-time"
+    // Composes with existing filters/text/domain.
+    state.query = "is:idle is:pinned"
+    rebuild_visible(mut state)
+    assert state.visible.len() == 1u64
+    assert state.tabs[state.visible[0u64]].id == "idle-pinned"
+    state.query = "is:idle gamma.test"
+    rebuild_visible(mut state)
+    assert state.visible.len() == 2u64
+    // Tree and Native views show the same filtered idle descendants.
+    assert set_view_mode(mut state, .DomainTree)
+    let _ = domain_tree_expand_all(mut state)
+    assert state.domain_tree.nodes.len() > 0u64
+    for node in state.domain_tree.nodes {
+        if node.kind is .Tab {
+            let tab = state.tabs[node.tab_index]
+            assert tab.id == "recent-idle" || tab.id == "idle-missing-time"
+        }
+    }
+    assert set_view_mode(mut state, .NativeGroups)
+    let _ = native_groups_expand_all(mut state)
+    assert state.native_groups_view.nodes.len() > 0u64
+    for node in state.native_groups_view.nodes {
+        if node.kind is .Tab {
+            let tab = state.tabs[node.tab_index]
+            assert tab.id == "recent-idle" || tab.id == "idle-missing-time"
+        }
+    }
+
+    // Authoritative status updates rebuild is:idle immediately; missing active
+    // remains not idle and discarded/audible/loading leave idle.
+    state.query = "is:idle"
+    rebuild_visible(mut state)
+    assert state.visible.len() == 3u64
+    let active_index = sc_tab_index_of(state, "active-tab")
+    let mut_active = state.tabs[active_index].clone()
+    mut_active.active = .Some(false)
+    assert apply_envelope(mut state, Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabUpdated { tab: mut_active }
+    })
+    assert state.visible.len() == 4u64
+    assert state.visible.contains(active_index)
+    let mut_discarded = state.tabs[active_index].clone()
+    mut_discarded.discarded = .Some(true)
+    assert apply_envelope(mut state, Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabUpdated { tab: mut_discarded }
+    })
+    assert !state.visible.contains(active_index)
+    assert state.visible.len() == 3u64
+}
+
+test "hierarchical selection shows partial parent markers and parent toggles dedupe and preserve unrelated marks" {
+    let (state, t) = sc_default_state()
+    sc_create_group(mut state, mut t, ["tab-3", "tab-4"], "Work")
+    assert set_view_mode(mut state, .NativeGroups)
+    let _ = native_groups_expand_all(mut state)
+
+    // Select one descendant leaf, then one unrelated tab outside the group.
+    assert toggle_mark_tab(mut state, "tab-1")
+    assert toggle_mark_tab(mut state, "tab-3")
+    assert state.marked.len() == 2u64
+    let partial = tui.TestApp.new<Msg>(150u16, 30u16)
+    let _ = partial.draw { mut v => draw(mut v, state) }
+    let group_row = sc_row_containing(partial, 30u16, "Work")
+    assert group_row.contains("✓1/2")
+    assert partial.contains("SEL 2")
+
+    // Parent group Space selects all descendants without duplicating the
+    // already-marked tab, then a second Space deselects only descendants.
+    let group_key = native_group_view_key(MOCK_BROWSER_ID, MOCK_WINDOW_PRIMARY, "group-1")
+    let node_index = match sc_native_node_index(state, group_key) {
+        .Some(index) => index
+        .None => 9999u64
+    }
+    assert node_index < state.native_groups_view.nodes.len()
+    assert native_groups_move_to_node(mut state, node_index)
+    assert sc_press(mut state, ' ') == .Redraw
+    assert state.marked.len() == 3u64
+    assert state.marked.contains("tab-1")
+    assert state.marked.contains("tab-3")
+    assert state.marked.contains("tab-4")
+    let full = tui.TestApp.new<Msg>(150u16, 30u16)
+    let _ = full.draw { mut v => draw(mut v, state) }
+    let full_row = sc_row_containing(full, 30u16, "Work")
+    assert full_row.contains("✓2")
+    assert !full_row.contains("✓1/2")
+    assert sc_press(mut state, ' ') == .Redraw
+    assert state.marked.len() == 1u64
+    assert state.marked == ["tab-1"]
+    assert toggle_mark_tab(mut state, "tab-3")
+    // Stable tab identity survives a title update/refresh.
+    let mut_tab = state.tabs[sc_tab_index_of(state, "tab-3")].clone()
+    mut_tab.title = .Some("Hacker News Updated")
+    assert apply_envelope(mut state, Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabUpdated { tab: mut_tab }
+    })
+    assert state.marked == ["tab-1", "tab-3"]
+
+    let (tree, _t2) = sc_default_state()
+    // Add a second tab in tab-1's domain so the domain group has two tabs.
+    let mut_created = tree.tabs[sc_tab_index_of(tree, "tab-1")].clone()
+    mut_created.id = "tab-13"
+    mut_created.index = .Some(8u64)
+    mut_created.title = .Some("Second Blood Guide")
+    mut_created.active = .Some(false)
+    mut_created.pinned = .Some(false)
+    assert apply_envelope(mut tree, Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabCreated { tab: mut_created }
+    })
+    assert set_view_mode(mut tree, .DomainTree)
+    let _ = domain_tree_expand_all(mut tree)
+    assert toggle_mark_tab(mut tree, "tab-1")
+    let tree_partial = tui.TestApp.new<Msg>(120u16, 30u16)
+    let _ = tree_partial.draw { mut v => draw(mut v, tree) }
+    assert tree_partial.contains("✓1/2")
+    let group_node: u64 = 9999u64
+    for i in 0..tree.domain_tree.nodes.len() {
+        let node = tree.domain_tree.nodes[i]
+        if node.kind is .Group && tree.domain_tree.groups[node.group_index].label == "blood-lang.org" {
+            group_node = i
+            break
+        }
+    }
+    assert group_node < tree.domain_tree.nodes.len()
+    let _ = domain_tree_move_to_node(mut tree, group_node)
+    assert sc_press(mut tree, ' ') == .Redraw
+    assert tree.marked.len() == 2u64
+    let tree_full = tui.TestApp.new<Msg>(120u16, 30u16)
+    let _ = tree_full.draw { mut v => draw(mut v, tree) }
+    assert tree_full.contains("✓2")
+    assert sc_press(mut tree, ' ') == .Redraw
+    assert tree.marked.len() == 0u64
+}
+
+test "browser instance colors are distinct stable text-supported and mono-neutral" {
+    let state = AppState.new()
+    assert apply_envelope_from(mut state, "chr-a", sc_connected("chr-a", "Chromium Profile A", "chromium"))
+    assert apply_envelope_from(mut state, "chr-b", sc_connected("chr-b", "Chromium Profile B", "chromium"))
+    assert state.browsers.len() == 2u64
+    let slot_a = state.browsers[0u64].color_slot
+    let slot_b = state.browsers[1u64].color_slot
+    assert slot_a != slot_b
+    assert state.browsers[0u64].identity_label.contains("[chr1] Chromium Profile A")
+    assert state.browsers[1u64].identity_label.contains("[chr2] Chromium Profile B")
+    refresh_browser_presentation(mut state)
+    assert state.browsers[0u64].color_slot == slot_a
+    assert state.browsers[1u64].color_slot == slot_b
+    let th = tui.Theme.dark(terminal.ColorDepth.Truecolor)
+    let color_a = browser_instance_color(state, "chr-a", th)
+    let color_b = browser_instance_color(state, "chr-b", th)
+    assert tui.Color.raw(color_a) != tui.Color.raw(color_b)
+    let mono = tui.Theme.dark(terminal.ColorDepth.Mono)
+    assert tui.Color.raw(browser_instance_color(state, "chr-a", mono)) == tui.Color.raw(mono.text.foreground)
+
+    // Disconnecting/retiring one browser does not recolor the survivor.
+    assert apply_envelope_from(mut state, "chr-a", Envelope {
+        version: PROTOCOL_VERSION
+        payload: .Disconnected { reason: .TransportClosed, detail: .None }
+    })
+    assert state.browsers[1u64].color_slot == slot_b
+    let _ = retire_browser_instance(mut state, "chr-a")
+    assert state.browsers.len() == 1u64
+    assert state.browsers[0u64].id == "chr-b"
+    assert state.browsers[0u64].color_slot == slot_b
+    // Single-browser rendering keeps ordinary accent rendering (no clutter).
+    assert tui.Color.raw(browser_instance_color(state, "chr-b", th)) == tui.Color.raw(th.accent.foreground)
+}
+
+test "Ctrl+Tab and bracket shortcuts cycle recent windows through authoritative focus events" {
+    let (state, t) = sc_default_state()
+    // Seed and then establish authoritative recency/focus: window-1 focused
+    // after window-2 was seen.
+    mock_emit_window_focused(mut t, MOCK_WINDOW_SECONDARY)
+    sc_pump(mut state, mut t)
+    mock_emit_window_focused(mut t, MOCK_WINDOW_PRIMARY)
+    sc_pump(mut state, mut t)
+    assert state.focused_window == .Some(MOCK_WINDOW_PRIMARY)
+    assert state.recent_windows.len() == 2u64
+
+    assert sc_press_mods(mut state, terminal.KEY_TAB, terminal.MOD_CTRL) == .Redraw
+    assert state.pending.len() == 1u64
+    assert state.pending[0u64].kind is .FocusWindow
+    assert state.outbound.len() == 1u64
+    match state.outbound[0u64].payload {
+        .FocusWindow { window_id } => assert window_id == MOCK_WINDOW_SECONDARY
+        _ => assert false
+    }
+    sc_idle(mut state, mut t)
+    assert state.focused_window == .Some(MOCK_WINDOW_SECONDARY)
+    assert state.status_message.contains("Focused")
+    assert state.pending.len() == 0u64
+
+    // Reverse with Ctrl+Shift+Tab.
+    assert sc_press_mods(mut state, terminal.KEY_TAB, terminal.MOD_CTRL | terminal.MOD_SHIFT) == .Redraw
+    sc_idle(mut state, mut t)
+    assert state.focused_window == .Some(MOCK_WINDOW_PRIMARY)
+    assert state.status_message.contains("Focused")
+
+    // Always-available bracket alternatives mirror forward/backward.
+    assert sc_press(mut state, ']') == .Redraw
+    sc_idle(mut state, mut t)
+    assert state.focused_window == .Some(MOCK_WINDOW_SECONDARY)
+    assert sc_press(mut state, '[') == .Redraw
+    sc_idle(mut state, mut t)
+    assert state.focused_window == .Some(MOCK_WINDOW_PRIMARY)
+
+    // Closed/stale window refs are pruned and never dispatched.
+    state.recent_windows.clear()
+    state.recent_windows.push(RecentWindow { browser_id: MOCK_BROWSER_ID, window_id: "window-gone" })
+    state.recent_windows.push(RecentWindow { browser_id: MOCK_BROWSER_ID, window_id: MOCK_WINDOW_PRIMARY })
+    state.focused_window = .Some(MOCK_WINDOW_PRIMARY)
+    assert sc_press_mods(mut state, terminal.KEY_TAB, terminal.MOD_CTRL) == .Redraw
+    assert state.pending.len() == 0u64
+    assert state.outbound.len() == 0u64
+    assert state.status_message == "Only one recent window"
+    assert state.recent_windows.len() == 1u64
+    assert state.recent_windows[0u64].window_id == MOCK_WINDOW_PRIMARY
+
+    // Disconnected browser/window refs are skipped honestly.
+    let disconnect = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .Disconnected { reason: .TransportClosed, detail: .None }
+    }
+    assert apply_envelope(mut state, move disconnect)
+    assert sc_press_mods(mut state, terminal.KEY_TAB, terminal.MOD_CTRL) == .Redraw
+    assert state.pending.len() == 0u64
+    assert state.outbound.len() == 0u64
+    assert state.status_message == "No valid recent window to focus"
+}
+
+test "group undo reports unsupported group restoration honestly while restoring tabs" {
+    let (state, t) = sc_default_state()
+    sc_create_group(mut state, mut t, ["tab-3", "tab-4"], "Work")
+    let caps = Capabilities.full()
+    caps.tab_group_create = false
+    state.capabilities = .Some(caps)
+    match browser_find_index(state, MOCK_BROWSER_ID) {
+        .Some(index) => state.browsers[index].capabilities = .Some(caps)
+        .None => ()
+    }
+    assert dispatch_close_tabs(mut state, ["tab-3", "tab-4"])
+    sc_idle(mut state, mut t)
+    assert state.native_groups.len() == 0u64
+    assert sc_press(mut state, 'u') == .Redraw
+    sc_idle(mut state, mut t)
+    assert state.tabs.len() == 12u64
+    assert sc_tab_index_of(state, "tab-3") < state.tabs.len()
+    assert sc_tab_index_of(state, "tab-4") < state.tabs.len()
+    assert state.tabs[sc_tab_index_of(state, "tab-3")].group_id is .None
+    assert state.tabs[sc_tab_index_of(state, "tab-4")].group_id is .None
+    assert state.status_kind == .Warning
+    assert state.status_message.contains("Restored 2 closed tabs")
+    assert state.status_message.contains("group membership not restored")
+    assert state.status_message.contains("group restoration is not supported by this browser")
+    assert state.undo_history.len() == 0u64
+    assert state.active_undo is .None
+}

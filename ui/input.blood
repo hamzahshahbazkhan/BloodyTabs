@@ -33,6 +33,22 @@ priv fn symbol_key_is(ev: terminal.Event, wanted: u32) -> bool {
     false
 }
 
+priv fn recent_window_action(mut state: AppState, ev: terminal.Event) -> Option<tui.Action> {
+    let forward = tui.matches_chord(tui.chord(terminal.KEY_TAB, terminal.MOD_CTRL), ev)
+        || key_is(ev, ']')
+    let backward = tui.matches_chord(tui.chord(terminal.KEY_TAB, terminal.MOD_CTRL | terminal.MOD_SHIFT), ev)
+        || key_is(ev, '[')
+    if forward {
+        let _ = cycle_recent_window(mut state, 1i64)
+        return .Some(.Redraw)
+    }
+    if backward {
+        let _ = cycle_recent_window(mut state, -1i64)
+        return .Some(.Redraw)
+    }
+    .None
+}
+
 priv fn handle_msg_inner(mut state: AppState, msg: Msg) -> tui.Action {
     match msg {
         .SelectRow(tab_index) => {
@@ -123,19 +139,34 @@ priv fn trigger_wake_ids(mut state: AppState, ids: Vec<str>) {
 }
 
 priv fn search_submit_result(mut state: AppState) -> tui.Action {
+    // Search Enter focuses/commits the matching TUI result without activating
+    // a browser tab (or toggling a tree/group node). Explicit activation is a
+    // separate Enter in the normal list/tree/native view.
     state.searching = false
     state.search_action_mode = false
     if state.view_mode is .DomainTree {
         domain_tree_commit_filter_selection(mut state)
-        let _ = tree_activate_selected(mut state)
+        if state.domain_tree.nodes.len() == 0u64 {
+            set_status(mut state, .Error, "No tab selected")
+        } else if !state.visual_active {
+            set_status(mut state, .Info, "Search result focused · Enter again to open/activate")
+        }
     } else if state.view_mode is .NativeGroups {
         native_groups_commit_filter_selection(mut state)
-        let _ = native_groups_activate_selected(mut state)
-    } else if !state.visual_active {
-        if state.visible.len() > 0u64 {
+        if state.native_groups_view.nodes.len() == 0u64 {
+            set_status(mut state, .Error, "No tab selected")
+        } else if !state.visual_active {
+            set_status(mut state, .Info, "Search result focused · Enter again to open/activate")
+        }
+    } else {
+        if !state.visual_active && state.visible.len() > 0u64 {
             commit_filter_selection(mut state)
         }
-        let _ = dispatch_activate(mut state, false)
+        if state.visible.len() == 0u64 {
+            set_status(mut state, .Error, "No tab selected")
+        } else if !state.visual_active {
+            set_status(mut state, .Info, "Search result focused · Enter again to activate")
+        }
     }
     .Redraw
 }
@@ -814,6 +845,9 @@ priv fn handle_key_inner(mut state: AppState, ev: terminal.Event) -> tui.Action 
         enter_search(mut state)
         .Redraw
     } else if state.view_mode is .DomainTree {
+        if recent_window_action(mut state, ev) is .Some(action) {
+            return action
+        }
         if key_is(ev, 'b') {
             let _ = cycle_browser_filter(mut state)
             .Redraw
@@ -905,6 +939,9 @@ priv fn handle_key_inner(mut state: AppState, ev: terminal.Event) -> tui.Action 
             .None
         }
     } else if state.view_mode is .NativeGroups {
+        if recent_window_action(mut state, ev) is .Some(action) {
+            return action
+        }
         if key_is(ev, terminal.KEY_ESCAPE) {
             if state.visual_active {
                 let _ = cancel_visual_selection(mut state)
@@ -991,6 +1028,9 @@ priv fn handle_key_inner(mut state: AppState, ev: terminal.Event) -> tui.Action 
             let ids = native_groups_action_selection_ids(state)
             trigger_wake_ids(mut state, ids)
             .Redraw
+        } else if key_is(ev, 'u') {
+            let _ = dispatch_restore_closed(mut state)
+            .Redraw
         } else if key_is(ev, 'x') {
             let ids = native_groups_action_selection_ids(state)
             trigger_close_ids_with_context(mut state, ids, native_groups_close_scope(state))
@@ -1014,6 +1054,9 @@ priv fn handle_key_inner(mut state: AppState, ev: terminal.Event) -> tui.Action 
             .None
         }
     } else if state.visual_active {
+        if recent_window_action(mut state, ev) is .Some(action) {
+            return action
+        }
         if key_is(ev, terminal.KEY_ESCAPE) {
             let _ = cancel_visual_selection(mut state)
             .Redraw
@@ -1073,6 +1116,8 @@ priv fn handle_key_inner(mut state: AppState, ev: terminal.Event) -> tui.Action 
         } else {
             .Quit
         }
+    } else if recent_window_action(mut state, ev) is .Some(action) {
+        action
     } else if key_is(ev, 'q') {
         .Quit
     } else if list_navigation_action(mut state, ev) is .Some(action) {

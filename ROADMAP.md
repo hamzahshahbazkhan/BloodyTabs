@@ -1,12 +1,19 @@
 # BloodyTabs — Development Roadmap
 
-> **Reconciled after M20 Phase 3 implementation (2026-12-31).** This document
+> **Reconciled after post-M20 stabilization (2026-12-31).** This document
 > preserves the detailed historical M1–M12 records and original deferred
 > planning records below. M19 is complete (Phases 1–7; commit `d163775`), the
 > M20 product-direction/UX/architecture investigation is complete
 > (`docs/M20_PRODUCT_DIRECTION_INVESTIGATION.md`, commit `75d7c86`), and
-> **M20 Phases 1–3 are complete and verified** (§7; report §9–§11). M21 and
-> M22+ remain not started. The canonical sequence is M18
+> **M20 Phases 1–3 are complete and verified** (§7; report §9–§11). The
+> **Post-M20 Stabilization — Correctness and Interaction Consistency** phase is
+> complete and documented in `docs/STABILIZATION.md` (safe bulk/group undo +
+> background focus-preserving restore, Search Enter focus-first semantics,
+> `✓`/`»` markers with partial parent selection, hierarchical toggle
+> hardening, stable browser-instance accents, `is:idle`, Ctrl+Tab/bracket
+> recent-window cycling, group/window capability matrix, Zen restore safety
+> refusal, expanded unit/PTY/mock/real-browser coverage). M21 and M22+ remain
+> not started. The canonical sequence is M18
 > (incomplete/release-gated, blockers unchanged) → M19 (complete) → M20
 > (complete, Phases 1–3) → M21 (not started) → M22+; see
 > `docs/ROADMAP_RECONCILIATION.md` for the earlier evidence-backed M17 audit
@@ -72,8 +79,8 @@ Verified against the repository, tests and M14–M17 reports at commit `ea1cf11`
 | Verified browsers | Chromium `159.0.8154.112`, Firefox `162.0.2`, Zen `1.28b` (Gecko `162.0.2`) on Linux x86-64; real headless temporary-profile integration suites |
 | Supported platform status | Linux x86-64 verified; macOS/Windows launchers, host installers and platform collectors are not implemented/verified |
 | Multi-browser | Multiple concurrent profiles/instances, source-attributed bridge transport, browser filter `b`, ownership badges, per-instance pending/metrics/errors, lifecycle grace/retirement, bounded bridge connections/queues |
-| Tab operations | Activate/focus window, close, pin/unpin, discard/sleep with safety guards, wake, move to existing/new window, undo closed tab/window (`u`), physical reorder (`J`/`K`), bulk/visual operations with authoritative confirmation and selection lifecycle |
-| Search/sort/navigation | Fuzzy title/URL/domain/browser/window/status search; operators `is:*`, `domain:`, `window:`, `group:`; sort modes Manual, Name A–Z/Z–A, Domain, Recent, Oldest, Pinned, Active; `j/k`, `gg/G`, Home/End, PageUp/PageDown; window section headers with `continued`/`ACTIVE` markers |
+| Tab operations | Activate/focus window, close, pin/unpin, discard/sleep with safety guards, background wake, move to existing/new window, batch/group undo (`u`) with background restore/focus and retryable history, recent-window cycling (`Ctrl+Tab`/`]`/`[`), physical reorder (`J`/`K`), bulk/visual operations with authoritative confirmation and selection lifecycle |
+| Search/sort/navigation | Fuzzy title/URL/domain/browser/window/status search; operators `is:*` (including `is:idle`), `domain:`, `window:`, `group:`; search Enter focuses TUI result without browser activation; sort modes Manual, Name A–Z/Z–A, Domain, Recent, Oldest, Pinned, Active; `j/k`, `gg/G`, Home/End, PageUp/PageDown; window section headers with `continued`/`ACTIVE` markers |
 | Views | Flat list, Domain Tree (`t`), Native Groups (`T`), Resource Monitor (`r`); view-specific help/overlays and state separation |
 | Native groups | Browser-scoped metadata/membership, Chromium/Gecko ordering/intermediate convergence, capability detection including permission-less membership-only flow; create/add/remove-tabs/rename/color/collapse/expand/remove-group with ambiguity blocking; Zen window-sync duplicate raw IDs remain unsafe/ambiguous and are blocked |
 | Resource monitoring | Linux native-host `/proc` process-tree CPU/RSS/process count with explicit estimated/shared/stale labels; per-tab CPU/memory unavailable and never fabricated; sampling only while resource view is active |
@@ -118,6 +125,7 @@ Post-M17 status (reconciled 2026-12-31):
 | M18 — Release readiness and production hardening | **INCOMPLETE — release still blocked/not release-ready** | Installers, diagnostics, deterministic packaging, notices and Linux temp-profile verification implemented; release tag/artifact approval, signed Firefox/Zen XPI distribution, notice-provenance limits and macOS/Windows support remain unresolved. All M18 blockers preserved in §5 and `docs/M18_RELEASE_READINESS_AUDIT.md`. |
 | M19 — TUI usability and visual consistency | **COMPLETE (Phases 1–7)** | Commit `d163775` (`feat(tui): improve accessibility consistency and terminal support`); Phases 1–7 completed from investigation through accessibility/terminal compatibility; BUG-082 fixed; `docs/M19_TUI_USABILITY_INVESTIGATION.md`; PI-01–PI-11 reconciliation in §6 below. |
 | M20 — Interaction, calm layout/hierarchy, wake and existing operations | **COMPLETE (Phases 1–3)** | Investigation/roadmap committed as `75d7c86`; Phase 1 implemented Backspace/Escape/search result `ACTIONS` mode/Domain Tree mark+visual action parity; Phase 2 implemented bottom-only Search/filter, no idle search row, footer browser roster, boundary browser identity/raw tab titles, metric-column visibility, non-manual `Win` ownership column/omitted repeated window headers, `WINDOW <id> (local)` local-ID wording, one-cell ASCII `+ New Window`, indentation-only hierarchy, default-collapsed Tree/Native branches, filter auto-reveal/manual restore and H/L all controls; Phase 3 implemented probed non-activating background wake (Chromium/Firefox/Zen `tabs.reload` via existing `set_discarded`), scope-labelled close confirmations, Native footer context gating (PI-04), and Flat same-window native-group/`+ New Group` move destinations with ownership/ambiguity/pending/retry guards, real-browser probes, unit/PTY/benchmark coverage and Help/docs. No protocol, config, benchmark directory, media/copy, mouse or packaging changes. M21/M22+ not started (§7; report §9–§11). |
+| Post-M20 Stabilization — Correctness and Interaction Consistency | **COMPLETE** | `docs/STABILIZATION.md`; bounded single/bulk/group undo history with background restore and group repair, preserved active tab/focus, explicit Zen restore refusal; Search Enter focus-first without activation; `✓`/`»` markers and partial `✓N/M`/`»N/M` hierarchy selection; browser-instance color slots stable/NO_COLOR-safe; `is:idle`; Ctrl+Tab/Ctrl+Shift+Tab with `]`/`[` fallback and authoritative focus recency; group/window capability matrix; new unit, deterministic PTY, adapter mock and real Chromium/Firefox/Zen tests; protocol unchanged; M21/M22+ not started. |
 
 M14–M19 are verified implementation/investigation milestones using the
 existing Blood test and integration architecture; no protocol v1 schema change
@@ -3255,8 +3263,17 @@ unit/PTY/benchmarks. New Phase 1–3 unit and mock/bridge PTY fixtures added;
 Help/README/DOMAIN_TREE/NATIVE_GROUPS/SEARCH/TESTING/M20 report/ROADMAP updated;
 benchmarks compared against prior baseline; `BUGS.md` unchanged; no protocol,
 config, benchmark directory, media/copy, mouse or release artifacts were
-added. **M20 is complete; M21 and M22+ have not started.** All existing
-M18/M19 records, blockers and BUGS.md entries are preserved.
+added. **M20 is complete; M21 and M22+ have not started.** The subsequent
+**Post-M20 Stabilization — Correctness and Interaction Consistency** phase is
+complete (`docs/STABILIZATION.md`): safe background single/bulk/group undo with
+partial-failure history retention, Search Enter focus vs activation, clearer
+`✓`/`»` markers + partial hierarchical selection + parent toggle dedupe,
+restrained stable browser-instance accents, `is:idle`, Ctrl+Tab/bracket recent
+windows, capability matrix, Zen restore safety refusal, and new unit/PTY/mock/
+real-browser regression coverage. Protocol v1 and all existing M18/M19 records,
+blockers, deferred workflows and `BUGS.md` entries are preserved; BUG-056/065
+remain open/experimental and whole-group move/close-window/action-history stay
+deferred.
 
 Release blocker reminders: project `LICENSE` is finalized MIT (Copyright (c)
 2026 Hamzah Shahbaz Khan) and `THIRD_PARTY_NOTICES.md` is present; keep packaging

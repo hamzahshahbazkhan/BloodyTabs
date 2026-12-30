@@ -3,7 +3,7 @@
 
 Verifies the real TUI binary:
 - keeps terminal mouse tracking off (keyboard-first, native text selection),
-- distinguishes Space marks (●) from visual ranges (◉) without color,
+- distinguishes Space marks (✓) from visual ranges (») without color,
 - exposes mark/visual and G/U/? membership legends in Help/Native header,
 - honors NO_COLOR (no color SGR) while retaining readable shape distinctions,
 - renders real CJK/emoji/combining browser titles/domains across widths.
@@ -175,7 +175,7 @@ def normal_accessibility_scenario():
 
         # Mark vs visual range shape distinction without relying on color.
         s.send(b" ")
-        s.wait_until(lambda t: "●" in s.row_containing("Blood Language Guide"), "Space mark glyph")
+        s.wait_until(lambda t: "✓" in s.row_containing("Blood Language Guide"), "Space mark glyph")
         s.send(b"j")
         s.send(b"v")
         s.wait_for("VISUAL")
@@ -185,16 +185,16 @@ def normal_accessibility_scenario():
         tab1 = s.row_containing("Blood Language Guide")
         tab2 = s.row_containing("GitHub")
         tab3 = s.row_containing("Hacker News")
-        assert "●" in tab1 and "◉" not in tab1, tab1
-        assert "◉" in tab2 and "●" not in tab2, tab2
-        assert "◉" in tab3 and "●" not in tab3, tab3
+        assert "✓" in tab1 and "»" not in tab1, tab1
+        assert "»" in tab2 and "✓" not in tab2, tab2
+        assert "»" in tab3 and "✓" not in tab3, tab3
 
         # Shape distinction survives converting visual mode back to marks.
         s.send(b"v")
         s.wait_for("Visual selection kept")
-        s.wait_until(lambda t: "◉" not in s.text() and "SEL 3" in t, "visual shapes cleared to marks")
-        assert "●" in s.row_containing("GitHub")
-        assert "●" in s.row_containing("Hacker News")
+        s.wait_until(lambda t: "»" not in s.text() and "SEL 3" in t, "visual shapes cleared to marks")
+        assert "✓" in s.row_containing("GitHub")
+        assert "✓" in s.row_containing("Hacker News")
         s.send(b"\x1b")
         s.wait_for("Selection cleared")
 
@@ -203,8 +203,8 @@ def normal_accessibility_scenario():
         s.wait_for("Keyboard shortcuts")
         s.send(b"\x1b[6~")
         s.wait_for("Marks and legend")
-        s.wait_for("● / ◉")
-        s.wait_for("Space mark / visual range (shape, not color-only)")
+        s.wait_for("✓ / »")
+        s.wait_for("Space mark / visual range (✓N/M partial; not color-only)")
         s.wait_for("▸ / ★")
         s.send(b"?")
 
@@ -236,15 +236,15 @@ def no_color_scenario():
         if has_color_sgr(s.output):
             raise AssertionError("NO_COLOR=1 emitted color SGR sequences")
         s.send(b" ")
-        s.wait_until(lambda t: "●" in s.row_containing("Blood Language Guide"), "mono mark glyph")
+        s.wait_until(lambda t: "✓" in s.row_containing("Blood Language Guide"), "mono mark glyph")
         s.send(b"j")
         s.send(b"v")
         s.send(b"j")
         s.wait_for("VISUAL · 3 selected")
         s.wait_for("SEL 3")
-        assert "●" in s.row_containing("Blood Language Guide")
-        assert "◉" in s.row_containing("GitHub")
-        assert "◉" in s.row_containing("Hacker News")
+        assert "✓" in s.row_containing("Blood Language Guide")
+        assert "»" in s.row_containing("GitHub")
+        assert "»" in s.row_containing("Hacker News")
         if has_color_sgr(s.output):
             raise AssertionError("NO_COLOR=1 emitted color SGR after selection")
         s.finish()

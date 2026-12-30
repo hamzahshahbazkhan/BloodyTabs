@@ -149,7 +149,13 @@ profiles.
   a still-discarded tab. Deactivation of the active tab is never relied upon.
 - `restore_closed_tab` uses `sessions.getRecentlyClosed`/`sessions.restore` with
   the captured `sessionId` and returns restore metadata (`tab`/`window` and
-  restored IDs) where Gecko exposes it.
+  restored IDs) where Gecko exposes it. It captures active tabs per window and
+  the focused window before restore, re-activates previous active tabs and
+  refocuses the prior window afterwards so restored content stays in the
+  background (verified real Firefox 162). On Zen, `restore_closed` is
+  advertised false and direct restore commands fail with a clear explanation
+  because workspace/window sync duplicates/placeholder-mirrors restored tabs
+  (BUG-056).
 - `tabs.onReplaced` is registered defensively but is a no-op in verified Gecko
   builds; the adapter does not depend on it.
 - Move validation and lifecycle (M16, verified on real Firefox 162.0.2 and Zen

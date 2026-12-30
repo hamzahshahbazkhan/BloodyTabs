@@ -162,7 +162,7 @@ def mode_footer_scenario():
         s.send(b"h")
         s.wait_absent("Blood Language Guide")
         s.wait_for("SEL 1")
-        s.wait_for("●1")
+        s.wait_for("✓1")
         assert "…" not in footer_line(s)
 
         s.resize(rows=24, cols=80)
@@ -170,12 +170,12 @@ def mode_footer_scenario():
         s.wait_for("T groups")
         footer = footer_line(s)
         assert "Esc/t tabs" in footer and "? help" in footer and "…" not in footer
-        assert "●1" in s.text()
+        assert "✓1" in s.text()
 
         s.resize(rows=12, cols=44)
         s.wait_for("LINK online")
         s.wait_for("SEL 1")
-        s.wait_for("●1")
+        s.wait_for("✓1")
         footer = footer_line(s)
         assert "j/k move" in footer and "h/l fold" in footer
         assert "Enter open" in footer and "Esc/t tabs" in footer
@@ -201,13 +201,13 @@ def mode_footer_scenario():
         s.send(b"j")
         s.send(b" ")
         s.wait_for("SEL 1")
-        s.wait_for("●1")
+        s.wait_for("✓1")
         s.send(b"v")
         s.wait_for("VISUAL")
         s.send(b"j")
         s.wait_for("VISUAL · 2 selected")
         s.wait_for("SEL 2")
-        s.wait_for("◉")
+        s.wait_for("»")
         s.send(b"\x1b")
         s.wait_for("Visual selection cancelled")
         s.wait_until(lambda t: "VISUAL" not in t, "visual mode cleared in Native Groups")

@@ -514,8 +514,9 @@ Browser instance
 | `/` | Existing search/filter editor over the same search/sort caches; filters groups/tabs together; `Tab` enters search result action mode (`ACTIONS`) |
 | `n` | Cycle existing sort mode for member/ungrouped tabs |
 | `b` | Cycle browser-instance filter (all / each instance) |
-| `Space` | Toggle marks for selected node's tabs/group members or selected member tab |
-| `v` | Start/end visual selection over visible member/ungrouped tab nodes |
+| `Space` | Toggle all descendant tabs for a Browser/Window/Group node (deduped; all-marked deselects only descendants; partial shown `✓N/M`) or toggle the selected member tab (`✓`) |
+| `v` | Start/end visual selection over visible member/ungrouped tab nodes (`»`; partial parent `»N/M`) |
+| `Ctrl+Tab` / `]` | Focus next older recent browser window (`Ctrl+Shift+Tab` / `[` reverse; brackets fallback for legacy terminals) |
 | `c` | Create a native group from selected/marked tabs (same browser/window required) |
 | `a` | Open add-to-group picker for selected/marked tabs and an existing same-window group |
 | `d` | Remove selected/marked tabs from their native groups (ungroup only; tabs stay open) |
@@ -523,15 +524,18 @@ Browser instance
 | `C` | Change selected group color (metadata + color capability required) |
 | `z` | Toggle browser-native collapsed state via `update_tab_group` (collapse/expand flags required) |
 | `X` | Remove group / ungroup all member tabs after explicit confirmation (never closes tabs) |
-| `x` `p` `s` `m` | Existing close/pin/discard/move actions for effective selection, falling back to selected node tabs |
+| `x` `p` `s` `m` `u` | Existing close/pin/discard/move/undo actions for effective selection, falling back to selected node tabs |
 | `w` | Wake one discarded target in the background (non-activating reload); bulk wake of multiple selected tabs is rejected explicitly |
 | `Esc` | Active overlay/search editor → visual range → independent marks → search/filter query → return to Flat mode |
 | `?` | Native Groups-specific help overlay |
 | `q` | Quit |
 
-Existing overlays (`move`, close confirmation) and global search/sort/selection
-behavior continue to work; overlay keys are modal and never leak to the
-underlying tree. Escape follows the shared priority contract (modal/active
+Leaf rows use `✓` independent marks and `»` visual-range markers; parent
+rows show `✓N/M`/`»N/M` for partial selection and `✓N`/`»N` when full. Marks
+and visual ranges retain stable composite tab IDs across refresh/sort/filter,
+and parent toggles never duplicate entries or remove unrelated marks. Existing
+overlays (`move`, close confirmation) and global search/sort/selection behavior
+continue to work; overlay keys are modal and never leak to the underlying tree. Escape follows the shared priority contract (modal/active
 search editor, visual range, marks, query, view return), so clearing marks no
 longer leaves Native Groups as a side effect. Search result action mode (`Tab`
 while searching) reuses the same effective selection, x/p/s/m/w and group
@@ -614,9 +618,10 @@ hierarchy:
   depth-2 ungrouped tabs), browser badges at the boundary, bold/raised parent
   headers vs plain leaf rows, and ASCII `-`/`+` TUI fold markers distinct from
   the `▸` cursor. Leaf rows use
-  distinct shape markers without relying on color: `●` independent Space mark
-  vs `◉` visual range (visual takes precedence when both; parent aggregate
-  counts remain `●N`/`◉M`). Help includes “Marks and legend” rows, and at ≥100
+  distinct shape markers without relying on color: `✓` independent Space mark
+  vs `»` visual range (visual takes precedence when both; parent aggregate
+  counts are `✓N`/`»M`, with `✓N/M`/`»N/M` when partial). Help includes
+  “Marks and legend” rows, and at ≥100
   columns the header shows `G grouped · U ungrouped · ? unknown` alongside the
   TUI fold note; both remain readable under `NO_COLOR`/monochrome terminals.
   Group/browser/window counts omit redundant `0 groups` when no groups exist;
@@ -630,9 +635,10 @@ hierarchy:
   when the selected tab row or an explicit mark/visual selection makes them
   actionable (`d` additionally requires a grouped selection/tab); browser,
   window and group rows do not advertise create/add/ungroup-tab actions that
-  would be rejected (PI-04). Search `is:grouped`, `is:ungrouped`
+  would be rejected (PI-04). Search `is:grouped`, `is:ungrouped`, `is:idle`
   and `group:<text>` operators apply to the Native Groups view through the same
-  flat caches, with unknown metadata intentionally not matching `group:`.
+  flat caches, with unknown metadata intentionally not matching `group:` and
+  missing active state never matching `is:idle`.
 
 ### Testing and performance (Phase 4)
 

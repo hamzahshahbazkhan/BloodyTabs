@@ -24,8 +24,11 @@ safe asynchronous operations and minimal runtime overhead.
   rows use raw titles without repeated per-tab `[chrN]` prefixes: browser
   boundaries carry `[chr1]`/`[ffx2]` badges, while window headers and
   move-picker source/targets are browser-qualified (`WINDOW chr1:10`) when
-  multiple browsers exist. Single-browser window labels are explicitly local
-  opaque IDs (`WINDOW 10 (local)`), not ordinals. Initial
+  multiple browsers exist. Browser boundaries also use a subtle stable
+  per-instance accent color (distinct slots for same-family profiles) that
+  never replaces text/badge identity, is stable across refreshes and is
+  neutral under `NO_COLOR`/monochrome. Single-browser window labels are
+  explicitly local opaque IDs (`WINDOW 10 (local)`), not ordinals. Initial
   snapshots, live lifecycle events, reconnects, and asynchronous commands are
   confirmed by browser events/snapshots. Disconnected instances keep cached
   state during a bounded configurable grace period (default 30 s), recover on
@@ -37,17 +40,30 @@ safe asynchronous operations and minimal runtime overhead.
   background wake (reloads a discarded tab in place without activation or
   focus change; bulk wake remains rejected), move to another window, move to a
   new window, move same-window tabs into existing native groups or a new
-  native group from Flat, undo closed tab/window, and physical tab reorder
-  (`J`/`K`). Skipped/unsupported/failed targets are reported and failed
+  native group from Flat, undo closed tab/bulk/group batches (`u`), and
+  physical tab reorder (`J`/`K`). `u` uses bounded session history for closes
+  issued through BloodyTabs: restores original window/index/pinned state,
+  preserves group membership where supported, runs in the background without
+  changing the active tab or focused window, keeps browser ownership, survives
+  partial failures with retryable remaining history and reports group/
+  unsupported/disconnected limits explicitly. Browser-native restore is
+  implemented on Chromium and Firefox; Zen advertises restore unsupported and
+  fails honestly because workspace/window sync duplicates restored entries
+  (BUG-056). Skipped/unsupported/failed targets are reported and failed
   selections remain retryable.
 - **Fuzzy search and filters:** title, URL, domain, browser/window metadata and
-  status, with `is:pinned`, `is:active`, `is:discarded`/`is:sleeping`,
+  status, with `is:pinned`, `is:active`, `is:idle`, `is:discarded`/`is:sleeping`,
   `is:audible`, `is:loading`, `is:grouped`, `is:ungrouped`, `group:`, `domain:`
-  and `window:` operators. Backspace edits the query and exits empty search;
-  Enter activates the highlighted result and keeps the filter; `Tab` enters
-  distinct `ACTIONS` mode so Space/`v`/`x p s m w` operate on search results
-  without activating them or editing the query; Esc returns from action mode
-  to search editing.
+  and `window:` operators. `is:idle` requires browser-reported inactive state
+  (`active: false`) that is not discarded, audible or loading; missing/unknown
+  active state is not idle, recently-used inactive tabs remain idle, and
+  disconnected lifecycle does not fabricate idle. Backspace edits the query and
+  exits empty search; first Enter in Search focuses the highlighted TUI result
+  (Flat/Tree/Native, including `ACTIONS`) without activating a browser tab and
+  keeps the filter; a separate second Enter in the normal list explicitly
+  activates/opens it. `Tab` enters distinct `ACTIONS` mode so
+  Space/`v`/`x p s m w` operate on search results without activating them or
+  editing the query; Esc returns from action mode to search editing.
 - **Deterministic Escape cascade:** modals/active search editor consume Esc
   first, then active visual range, independent Space marks, persistent
   search/filter query, current view return, and application quit; cancelling
@@ -74,10 +90,11 @@ safe asynchronous operations and minimal runtime overhead.
   selection and query. No new protocol command was needed (existing
   `add_tabs_to_group`/`create_tab_group` are reused).
 - **Visual selection and Space marks:** Vim-style `v` range selection with
-  distinct `◉` visual markers versus `●` Space marks (shape distinction without
-  relying on color), Help mark/visual legends, stable tab-ID tracking across
+  distinct `✓` Space marks versus `»` visual-range markers (shape distinction
+  without relying on color), Help marker legends, stable tab-ID tracking across
   sorting, filtering and tab replacement, plus direct visual actions and bulk
-  close/pin/discard/move/reorder.
+  close/pin/discard/move/reorder. Parent rows distinguish partial selection
+  (`✓N/M`, `»N/M`) from full selection (`✓N`, `»N`), including collapsed rows.
 - **Domain Tree Mode (`t`):** a separate file-explorer-style view grouping tabs
   by browser-scoped registrable domain, with `localhost`/IP/scheme/unknown
   handling, indentation-only hierarchy (no connector lines), bold group headers
@@ -85,10 +102,12 @@ safe asynchronous operations and minimal runtime overhead.
   boundary `[chrN]` browser badges in multi-browser mode, raw leaf titles,
   hierarchy navigation, search/filter-aware counts and collapsed-parent mark/
   visual descendant counts right-aligned without shifting labels, Space marks,
-  visual ranges (`v`) over visible tab leaves, and safe close/pin/unpin/
-  discard/move/wake/undo operations driven by explicit marks/visual selection
-  (or selected group/leaf when none) through the existing operation
-  batch/confirmation system. Domain groups start collapsed; `l`/`Enter`
+  visual ranges (`v`) over visible tab leaves, `✓`/`»` markers with partial
+  `✓N/M`/`»N/M` parent counts, hierarchical group Space toggle (all descendant
+  tabs, deselecting only descendants), and safe close/pin/unpin/discard/move/
+  wake/undo operations driven by explicit marks/visual selection (or selected
+  group/leaf when none) through the existing operation batch/confirmation
+  system. Domain groups start collapsed; `l`/`Enter`
   expand locally and `H`/`L` collapse/expand all branches for the session.
   Search/filter auto-reveals matching descendants without changing manual
   expansion preferences and clearing restores the prior state. Composite
@@ -110,8 +129,10 @@ safe asynchronous operations and minimal runtime overhead.
   (close confirms group/window/browser scope; `c`/`a`/`d` footer hints appear
   only for actionable tab/selection context), honest
   metadata-unavailable/membership-only and ambiguous-group states,
-  distinct leaf `●`/`◉` shapes plus Help/wide-header `G`/`U`/`?` membership
-  legends, and removal that always ungroups and keeps tabs open. See
+  distinct leaf `✓`/`»` shapes, partial `✓N/M`/`»N/M` parent selection,
+  hierarchical Browser/Window/Group Space toggles with dedupe and unrelated-mark
+  preservation, plus Help/wide-header `G`/`U`/`?` membership legends, and
+  removal that always ungroups and keeps tabs open. See
   [docs/NATIVE_GROUPS.md](docs/NATIVE_GROUPS.md).
 - **Resource monitor (`r`):** Linux browser-process-tree CPU/memory/process
   count via the native host and `/proc`, process sorting, freshness and explicit
@@ -130,7 +151,7 @@ safe asynchronous operations and minimal runtime overhead.
 | --- | --- |
 | Chromium 159, Linux x86-64 | Supported; verified with real headless Chromium integration tests (including multiple profiles/instances) |
 | Firefox 162.0.2, Linux x86-64 | Supported; verified with real headless Firefox through the shared Gecko adapter |
-| Zen Browser 1.28b, Linux x86-64 | Basic adapter path verified with real Zen; **experimental** for default window-sync/workspace cross-window moves (`docs/ZEN.md`) |
+| Zen Browser 1.28b, Linux x86-64 | Basic adapter path verified with real Zen; **experimental** for default window-sync/workspace cross-window moves (`docs/ZEN.md`); `u` restore disabled honestly because workspace/window sync duplicates restored entries (BUG-056) |
 | Chromium other versions/platforms | May work, but not currently verified; native-host installation automation is Linux-focused |
 | Mock adapter | Cross-platform development/testing mode |
 | Domain Tree Mode | Implemented in Milestone 10 (multi-browser aware in Milestone 11) |
@@ -247,9 +268,10 @@ all supported widths; `b` is listed in applicable footers and Help.
 | `j`/`k` or arrows | Move selection down/up; in visual mode extend/shrink range |
 | `gg` / `G` | Jump to first/last visible result (Home/End also work) |
 | `PageUp` / `PageDown` | Move one list viewport with overlap; extends visual range |
-| `/` | Search/filter with live syntax hints; Backspace edits and exits empty search; Enter opens/activates the highlighted result and keeps the filter; Esc clears and restores cursor |
-| `Tab` | In active Search: enter `ACTIONS` result mode (`Space`/`v`/`x p s m w` act on results without activation or query edits); `Tab`/Esc returns to search editing; Enter still opens the selected result |
-| `Enter` | Activate selected tab and focus its browser window |
+| `/` | Search/filter with live syntax hints; Backspace edits and exits empty search; first Enter in Search focuses the highlighted TUI result without browser activation and keeps the filter; explicit second Enter in the normal list activates; Esc clears and restores cursor |
+| `Tab` | In active Search: enter `ACTIONS` result mode (`Space`/`v`/`x p s m w` act on results without activation or query edits); `Tab`/Esc returns to search editing; Enter focuses the selected result without activation |
+| `Enter` | Activate selected tab and focus its browser window (explicit activation; Search Enter only focuses) |
+| `Ctrl+Tab` / `]` | Focus next older recent browser window (`Ctrl+Shift+Tab` / `[` reverse); Ctrl+Tab requires Kitty/modifyOtherKeys modified-Tab support, brackets always work |
 | `x` | Close selected tab(s); confirms multi-selection close and labels group/window/browser/domain scope when acting on a node |
 | `p` | Pin/unpin selected tab(s) |
 | `s` | Discard/sleep eligible selected tab(s) |
@@ -260,7 +282,7 @@ all supported widths; `b` is listed in applicable footers and Help.
 | `v` | Toggle visual selection mode; direct `x p s m w u J/K` act on range |
 | `n` | Cycle sort mode (manual/name/domain/recent ↓/oldest ↑/pinned/active) |
 | `b` | Cycle browser-instance filter (all / each connected/known instance; also in Tree/Resource views) |
-| `u` | Undo last closed tab/window (Chromium `sessions.restore`) |
+| `u` | Undo last closed tab/bulk/group batch (bounded BloodyTabs close history; background restore preserving active tab/focus, original placement and group membership where supported; Zen restore disabled honestly) |
 | `r` | Toggle resource monitor dashboard (`m`/`c`/`t` sort processes; `b` cycles browser-instance filter) |
 | `t` | Toggle Domain Tree Mode (tree: `j/k` move, `h/l` collapse/expand or parent/child, `Enter` toggle/open, `gg/G` first/last, `Space` mark leaf/domain, `v` visual range over tab leaves, `x/p/s/m` act on marks/visual (or selected group/leaf; close confirms domain scope), `w` background-wake one leaf, `u` undo restore, `n` sort, `Esc` cancel visual/marks/filter then return to flat) |
 | `T` | Toggle Native Groups Mode (native: `j/k` move, `h/l` TUI-only fold, `Enter`, `c` create, `a` add selected tabs, `d` ungroup selected tabs, `R` rename, `C` color, `z` native browser collapse/expand, `X` remove group/ungroup all keeping tabs open, `Space` mark, `v` visual, `x/p/s/m/w` active-selection actions (close confirms node scope; `c/a/d` hints follow tab/selection context), `n/b` sort/browser filter, `Esc` cancel visual/marks/filter or return flat; capability-gated) |
@@ -280,7 +302,7 @@ all supported widths; `b` is listed in applicable footers and Help.
 | `BLOODYTABS_MAX_BRIDGE_QUEUED_BYTES=<bytes>` | Hard maximum pending outgoing bytes per bridge connection (default 2 MiB, clamped 4 KiB–64 MiB; overflow disconnects only the slow peer) |
 | `BLOODYTABS_CHROMIUM_PROFILE=<profile>` | Profile directory used by `scripts/install-chromium-host.sh` for manifest placement |
 | `BLOODYTABS_FIREFOX_HOME=<home>` | Optional HOME root used by Firefox/Zen host install script (manifest at `<home>/.mozilla/native-messaging-hosts`) |
-| `NO_COLOR=1` | Standard hint honored by the terminal capability layer: selects monochrome output (no color SGR); `●`/`◉` shapes and text labels remain distinct |
+| `NO_COLOR=1` | Standard hint honored by the terminal capability layer: selects monochrome output (no color SGR); `✓`/`»` selection shapes, `●`/`○` roster status and text labels remain distinct |
 
 ### Terminal layout
 
@@ -303,11 +325,12 @@ when real values are present. The target
 compact-support floor is 20×5; widths below 20 are best-effort, and modal
 safety down to 0–2 rows follows the short-terminal contract. Selection is shown
 distinctly by shape as well as color: cursor (`▸`), independent `Space` marks
-(`●`), visual ranges (`◉`; visual range takes precedence when a leaf is both
+(`✓`), visual ranges (`»`; visual range takes precedence when a leaf is both
 marked and visually selected), and compact `SEL N (H hidden)` summaries;
-collapsed Tree/Native Groups rows retain descendant mark/visual counts
-(`●N`/`◉M`) on the right side of parent headers so hierarchy columns stay
-stable. Help includes mark/visual/cursor/fold legends and the wide Native
+parent rows retain descendant mark/visual counts (`✓N`/`»M`, with partial
+`✓N/M`/`»N/M` ratios) on the right side of parent headers so hierarchy columns
+stay stable. Browser boundary labels use restrained per-instance accents while
+retaining `[chrN]` badges/names; `NO_COLOR`/monochrome keeps all shapes/text. Help includes mark/visual/cursor/fold legends and the wide Native
 Groups header shows the `G`/`U`/`?` membership legend (`grouped`/`ungrouped`/
 `membership unknown`). Tree/Native hierarchy is indentation-only (no
 continuous connector lines) with ASCII `-`/`+` fold markers; both views start
@@ -345,7 +368,8 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the audit, module
 dependency direction and rationale. Protocol details are in
 [docs/PROTOCOL.md](docs/PROTOCOL.md); domain grouping and tree semantics in
 [docs/DOMAIN_TREE.md](docs/DOMAIN_TREE.md); search/sorting in
-[docs/SEARCH.md](docs/SEARCH.md); browser setup/compatibility in
+[docs/SEARCH.md](docs/SEARCH.md); stabilization decisions and capability
+matrix in [docs/STABILIZATION.md](docs/STABILIZATION.md); browser setup/compatibility in
 [docs/BROWSERS.md](docs/BROWSERS.md), [docs/CHROMIUM.md](docs/CHROMIUM.md),
 [docs/FIREFOX.md](docs/FIREFOX.md), [docs/ZEN.md](docs/ZEN.md); performance
 baseline in [docs/PERFORMANCE.md](docs/PERFORMANCE.md).

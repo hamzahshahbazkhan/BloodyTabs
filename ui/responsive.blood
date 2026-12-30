@@ -177,44 +177,88 @@ pub enum LeafMarker {
     Visual,
 }
 
-/// Single-cell leaf marker for Flat/Native tab rows. Independent Space marks
-/// and visual-range membership use different shapes (● vs ◉), so they remain
-/// distinguishable without relying on color. Visual range takes precedence on
-/// a leaf that is both marked and in the active visual range.
+/// Single-cell leaf marker for Flat/Tree/Native tab rows. Independent Space
+/// marks use a check mark and visual-range membership uses a diamond, so both
+/// remain distinguishable in monochrome/NO_COLOR terminals. Visual range takes
+/// precedence on a leaf that is both marked and in the active visual range.
 pub fn selection_leaf_marker(kind: LeafMarker) -> str {
     match kind {
         .None => " "
-        .Mark => "●"
-        .Visual => "◉"
+        .Mark => "✓"
+        .Visual => "»"
     }
 }
 
-/// Fixed-width selection marker cell content for tree/native group rows.
-/// Independent Space marks use ● and visual-range membership uses ◉; returns
-/// blank for unselected nodes. At tiny widths only the primary glyph remains
-/// and the summary/header carries the exact count.
-pub fn selection_marker_text(marked: u64, visual: u64, cell_w: u64) -> str {
+priv fn marker_count_with_partial(glyph: str, count: u64, total: u64, max_w: u64) -> str {
+    if max_w <= 1u64 {
+        return glyph.clone()
+    }
+    let partial = total > 0u64 && count > 0u64 && count < total
+    if partial {
+        // Prefer an explicit selected/total ratio when it fits; otherwise a
+        // compact '+' suffix still distinguishes partial from full selection.
+        let ratio_text = glyph.clone()
+        std.text.push_u64(mut ratio_text, count)
+        ratio_text.push("/")
+        std.text.push_u64(mut ratio_text, total)
+        if text_cells(ratio_text) <= max_w {
+            return ratio_text
+        }
+        let partial_text = glyph.clone()
+        std.text.push_u64(mut partial_text, count)
+        partial_text.push("+")
+        if text_cells(partial_text) <= max_w {
+            return partial_text
+        }
+        return glyph.clone()
+    }
+    let text = glyph.clone()
+    if count == 0u64 {
+        return text
+    }
+    let with_count = glyph.clone()
+    std.text.push_u64(mut with_count, count)
+    if text_cells(with_count) <= max_w {
+        return with_count
+    }
+    // At tight widths use '+' when the exact count is clipped for multiple
+    // selected descendants; one selected descendant still fits as a digit.
+    if count > 9u64 {
+        let clipped = glyph.clone()
+        clipped.push("+")
+        if text_cells(clipped) <= max_w {
+            return clipped
+        }
+    }
+    glyph.clone()
+}
+
+/// Fixed-width selection marker cell content for tree/native parent rows.
+/// Independent marks use ✓ and visual-range membership uses ». Partial parent
+/// selection is shown as selected/total (or selected+) so it is never confused
+/// with a fully selected parent. Returns blank for unselected nodes.
+pub fn selection_marker_text_total(marked: u64, visual: u64, total: u64, cell_w: u64) -> str {
     if marked == 0u64 && visual == 0u64 {
         return ""
     }
     if cell_w <= 1u64 {
-        if marked > 0u64 { return "●" } else { return "◉" }
+        if marked > 0u64 { return "✓" } else { return "»" }
     }
     if marked > 0u64 && visual > 0u64 && cell_w >= 7u64 {
-        let marks = marker_count_text("●", marked, 4u64)
-        let visuals = marker_count_text("◉", visual, 2u64)
+        let marks = marker_count_with_partial("✓", marked, total, 4u64)
+        let visuals = marker_count_with_partial("»", visual, total, 2u64)
         let combined = marks.clone()
         combined.push(" ")
         combined.push(visuals)
         if text_cells(combined) <= cell_w {
             return combined
         }
-        return marker_count_text("●", marked, cell_w)
+        return marker_count_with_partial("✓", marked, total, cell_w)
     }
     if marked > 0u64 {
-        marker_count_text("●", marked, cell_w)
+        marker_count_with_partial("✓", marked, total, cell_w)
     } else {
-        marker_count_text("◉", visual, cell_w)
+        marker_count_with_partial("»", visual, total, cell_w)
     }
 }
 
@@ -269,5 +313,24 @@ pub fn hierarchy_prefix(branch: u8, depth: u8, compact: bool) -> str {
             2u8 => "    "
             _ => "      "
         }
+    }
+}
+/// Restrained per-browser-instance accent chosen from a stable palette slot.
+/// Browser identity is always also present as badge/name text; monochrome and
+/// single-browser views return ordinary theme foreground colors.
+pub fn browser_instance_color(state: AppState, browser_id: str, th: tui.Theme) -> tui.Color {
+    if th.depth is .Mono {
+        return th.text.foreground
+    }
+    if state.browsers.len() <= 1u64 {
+        return th.accent.foreground
+    }
+    match browser_color_slot(state, browser_id) {
+        0u8 => tui.Color.rgb(122u8, 162u8, 247u8)
+        1u8 => tui.Color.rgb(158u8, 206u8, 106u8)
+        2u8 => tui.Color.rgb(224u8, 175u8, 104u8)
+        3u8 => tui.Color.rgb(187u8, 154u8, 247u8)
+        4u8 => tui.Color.rgb(86u8, 182u8, 194u8)
+        _ => tui.Color.rgb(230u8, 140u8, 170u8)
     }
 }

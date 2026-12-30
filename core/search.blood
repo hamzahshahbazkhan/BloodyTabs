@@ -23,6 +23,7 @@ pub struct SearchPlan {
     pub groups: Vec<str>,
     pub require_pinned: bool,
     pub require_active: bool,
+    pub require_idle: bool,
     pub require_discarded: bool,
     pub require_audible: bool,
     pub require_loading: bool,
@@ -39,6 +40,7 @@ pub fn SearchPlan.empty() -> SearchPlan {
         groups: Vec.new<str>()
         require_pinned: false
         require_active: false
+        require_idle: false
         require_discarded: false
         require_audible: false
         require_loading: false
@@ -59,6 +61,7 @@ pub fn plan_matches_everything(plan: SearchPlan) -> bool {
         && plan.groups.len() == 0u64
         && !plan.require_pinned
         && !plan.require_active
+        && !plan.require_idle
         && !plan.require_discarded
         && !plan.require_audible
         && !plan.require_loading
@@ -147,6 +150,8 @@ pub fn parse_search(query: str) -> SearchPlan {
                 plan.require_pinned = true
             } else if value == "active" {
                 plan.require_active = true
+            } else if value == "idle" {
+                plan.require_idle = true
             } else if value == "discarded" || value == "sleeping" {
                 plan.require_discarded = true
             } else if value == "audible" {
@@ -237,6 +242,9 @@ pub fn plan_matches_tab_prepared(
     if plan.require_active && tab.active != .Some(true) {
         return false
     }
+    if plan.require_idle && row.status != .Idle {
+        return false
+    }
     if plan.require_discarded && tab.discarded != .Some(true) {
         return false
     }
@@ -275,6 +283,9 @@ pub fn plan_matches_tab(plan: SearchPlan, tab: Tab, row: TabRow) -> bool {
         return false
     }
     if plan.require_active && tab.active != .Some(true) {
+        return false
+    }
+    if plan.require_idle && row.status != .Idle {
         return false
     }
     if plan.require_discarded && tab.discarded != .Some(true) {
@@ -758,6 +769,7 @@ priv fn query_relevant_for_changes(
     }
     if plan.require_pinned && pinned_changed { return true }
     if plan.require_active && active_changed { return true }
+    if plan.require_idle && status_changed { return true }
     if plan.require_discarded && discarded_changed { return true }
     if plan.require_audible && audible_changed { return true }
     if plan.require_loading && loading_changed { return true }

@@ -201,20 +201,21 @@ and awaits correlated responses plus authoritative events or snapshots:
 
 | Key | Operation |
 | --- | --- |
-| `Enter` | Activate selected tab and focus its window (`activate_tab`) |
+| `Enter` | Activate selected tab and focus its window (`activate_tab`); in Search/ACTIONS first Enter only focuses the TUI result, second Enter activates |
+| `Ctrl+Tab` / `]` | Focus next older recent window (`Ctrl+Shift+Tab` / `[` reverse; modified Tab requires Kitty/modifyOtherKeys support) |
 | `x` | Close selected tab, or close confirmed marked tabs (`close_tab`) |
 | `p` | Toggle pin state, or pin/unpin all marked tabs (`set_pinned`) |
 | `m` | Open destination-window picker (`move_tab` / `move_tab_to_new_window`) |
 | `s` | Discard selected or marked eligible tabs (`set_discarded: true`) |
-| `w` | Wake a discarded selected tab via activation (`activate_tab`) |
+| `w` | Background-wake a discarded selected tab via `tabs.reload` (`set_discarded: false`); active tab/focus preserved |
 | `gg` / `G` | Jump to first/last visible tab result (`Home`/`End` equivalent) |
 | `PageUp` / `PageDown` | Move one derived list viewport with overlap; extend visual range |
 | `Space` | Toggle independent stable-ID multi-selection |
-| `v` | Enter/exit Vim-style visual selection range (`◉` markers, distinct from `●` Space marks) |
+| `v` | Enter/exit Vim-style visual selection range (`»` markers, distinct from `✓` Space marks; partial parents `»N/M`/`✓N/M`) |
 | `Esc` | Cancel visual session, overlay/search, or clear selection |
 | `J` / `K` | Physically move selected tab down/up in Chromium order (`move_tab`) |
 | `m` → `New Window` | Create a Chromium window and move the tab (`move_tab_to_new_window`) |
-| `u` | Undo last closed tab/window (`restore_closed_tab` via `chrome.sessions`) |
+| `u` | Undo last closed tab/bulk/group batch from bounded close history (background `restore_closed_tab` via `chrome.sessions`, preserving active/focus and original window/index/pin; group membership restored where supported) |
 | `r` | Toggle resource monitor dashboard; `m`/`c`/`t` sort processes by memory/CPU/PID |
 
 - Multi-selection stores protocol tab IDs, so sorting and filtering cannot
@@ -284,7 +285,14 @@ and awaits correlated responses plus authoritative events or snapshots:
   Chromium's `sessions` API exposes tab/window-shaped entries; no separate
   reliable closed-tab-group kind is available in tested Chromium 159, so
   multi-tab group/window-shaped entries are reported as windows with tab count.
-  Legacy adapters omitting `restored` metadata fall back to their correlated
+  Before restoring, the adapter captures active tabs per window and the focused
+  window, then re-activates prior active tabs and attempts to refocus the prior
+  window after `sessions.restore`; original window/index/pinned state and
+  restored metadata are verified in real smoke coverage. (Headless Chromium
+  keeps a newly restored window focused even after `windows.update`, a headless
+  focus-reporting limitation; pre-existing active tabs remain intact and normal
+  headed Chromium uses the same refocus request.) Legacy adapters omitting
+  `restored` metadata fall back to their correlated
   success response (documented limitation in `BUGS.md`).
 - Discard verification checks `chrome.tabs.discard`'s result and, if Chromium
   replaces the tab ID or returns an ambiguous result, verifies the discarded
@@ -391,7 +399,7 @@ table presentation are implemented in Blood (`docs/SEARCH.md`). They operate on
 the same cached protocol tab snapshot/events as mock mode and do not add
 browser calls or snapshots. `tui_search_sort_chromium_pty_smoke.py` verifies
 fuzzy search, Backspace editing, `is:pinned` and `domain:` filters,
-Enter-to-activate, all sort modes (including `recent ↓` newest-first and
+focus-first Search Enter and explicit second-Enter activation, all sort modes (including `recent ↓` newest-first and
 `oldest ↑` oldest-first), selection stability, and terminal restoration against
 real Chromium tabs served from two local HTTP origins.
 

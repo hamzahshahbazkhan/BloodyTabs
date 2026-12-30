@@ -326,7 +326,7 @@ test "sorting handles deterministic ties and unavailable metadata honestly" {
     assert_visible_order(state, [0u64, 2u64, 1u64, 3u64])
 }
 
-test "search Enter activates highlighted result, Backspace edits live, and invalid/empty states recover" {
+test "search Enter focuses highlighted result without activation, second Enter activates" {
     let state = search_mock_state()
     assert state.selected_id == "tab-1"
     assert search_press(mut state, '/') == .Redraw
@@ -337,10 +337,18 @@ test "search Enter activates highlighted result, Backspace edits live, and inval
     assert state.query == "github"
     assert state.visible.len() == 1u64
     assert state.selected_id == "tab-2"
+    // First Enter focuses the TUI result, keeps the filter, and does not send
+    // any browser activation command.
     assert search_press(mut state, terminal.KEY_ENTER) == .Redraw
     assert !state.searching
     assert state.query == "github"
     assert state.visible.len() == 1u64
+    assert state.selected_id == "tab-2"
+    assert state.pending.len() == 0u64
+    assert state.outbound.len() == 0u64
+    assert state.status_message.contains("Search result focused")
+    // Explicit activation is the separate second Enter in the normal list.
+    assert search_press(mut state, terminal.KEY_ENTER) == .Redraw
     assert state.pending.len() == 1u64
     match state.outbound[0].payload {
         .ActivateTab { tab_id } => assert tab_id == "tab-2"
@@ -462,6 +470,8 @@ test "search navigation moves within live results and active filter can be edite
     assert search_press(mut state, terminal.KEY_ENTER) == .Redraw
     assert !state.searching
     assert state.selected_id == first_id
+    assert state.pending.len() == 0u64
+    assert search_press(mut state, terminal.KEY_ENTER) == .Redraw
     assert state.pending.len() == 1u64
     // Pressing / while a filter is active edits the existing query.
     assert search_press(mut state, '/') == .Redraw

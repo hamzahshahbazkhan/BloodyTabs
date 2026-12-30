@@ -326,11 +326,11 @@ priv fn draw_search(mut v: tui.View<Msg>, state: AppState) {
                 v.span(safe_text(state.query), tui.Style { foreground: th.text.foreground, bold: true })
             }
             if width >= 100u16 {
-                v.text("Enter open · Space mark · v visual · x p s m w act · Tab edit · Esc edit", foreground: th.quiet.foreground, dim: true)
+                v.text("Enter focus · Space mark · v visual · x p s m w act · Tab edit · Esc edit", foreground: th.quiet.foreground, dim: true)
             } else if width >= 76u16 {
-                v.text("Enter open · Space mark · x p s m act · Tab edit · Esc edit", foreground: th.quiet.foreground, dim: true)
+                v.text("Enter focus · Space mark · x p s m act · Tab edit · Esc edit", foreground: th.quiet.foreground, dim: true)
             } else if width >= 52u16 {
-                v.text("Enter open · Tab edit · Esc edit", foreground: th.quiet.foreground, dim: true)
+                v.text("Enter focus · Tab edit · Esc edit", foreground: th.quiet.foreground, dim: true)
             } else if width >= 28u16 {
                 v.text("Tab edit", foreground: th.quiet.foreground, dim: true)
             }
@@ -359,9 +359,9 @@ priv fn draw_search(mut v: tui.View<Msg>, state: AppState) {
                 }
             }
             if width >= 96u16 {
-                v.text("Enter open · Tab actions · Esc clear", foreground: th.quiet.foreground, dim: true)
+                v.text("Enter focus · Tab actions · Esc clear", foreground: th.quiet.foreground, dim: true)
             } else if width >= 72u16 {
-                v.text("Enter open · Tab · Esc", foreground: th.quiet.foreground, dim: true)
+                v.text("Enter focus · Tab · Esc", foreground: th.quiet.foreground, dim: true)
             } else if width >= 64u16 {
                 v.text("Esc clear", foreground: th.quiet.foreground, dim: true)
             }
@@ -673,7 +673,8 @@ priv fn draw_window_header(
     v.indexed(node_index) { mut v =>
         v.row_keyed("window_header", width: .Fill, height: .fixed(1), background: background, padding: .x(1), gap: 1) { mut v =>
             v.text("▌", width: .fixed(1), height: .fixed(1), foreground: bar_fg, bold: true)
-            v.text_untrusted(section.label, foreground: th.accent.foreground, bold: true)
+            let browser_fg = browser_instance_color(state, section.browser_id, th)
+            v.text_untrusted(section.label, foreground: browser_fg, bold: true)
             if section.active && width >= 24u16 {
                 v.text("ACTIVE", foreground: th.ok.foreground, bold: true)
             }

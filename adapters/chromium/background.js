@@ -417,6 +417,52 @@ function mapGroupError(err, groupId = null, tabId = null) {
   return commandError(code, message, tabId, null, groupId);
 }
 
+async function captureRestoreContext() {
+  const context = { activeTabs: [], focusedWindowId: null };
+  try {
+    const tabs = await chrome.tabs.query({});
+    if (Array.isArray(tabs)) {
+      for (const tab of tabs) {
+        if (tab && tab.active === true && typeof tab.id === 'number' && typeof tab.windowId === 'number') {
+          context.activeTabs.push({ tabId: tab.id, windowId: tab.windowId });
+        }
+      }
+    }
+  } catch (_) {
+    // Best-effort context; restore still succeeds if pre-state is unavailable.
+  }
+  try {
+    const focused = await chrome.windows.getLastFocused();
+    if (focused && typeof focused.id === 'number') {
+      context.focusedWindowId = focused.id;
+    }
+  } catch (_) {
+    // Focus API may be unavailable in unusual host configurations.
+  }
+  return context;
+}
+
+async function restoreBackgroundFocus(context) {
+  if (!context) return;
+  for (const entry of context.activeTabs) {
+    try {
+      const tab = await chrome.tabs.get(entry.tabId);
+      if (tab && tab.windowId === entry.windowId && tab.active !== true) {
+        await chrome.tabs.update(entry.tabId, { active: true });
+      }
+    } catch (_) {
+      // The original active tab or window may have been closed meanwhile.
+    }
+  }
+  if (typeof context.focusedWindowId === 'number') {
+    try {
+      await chrome.windows.update(context.focusedWindowId, { focused: true });
+    } catch (_) {
+      // Previous focused window no longer exists; leave browser focus intact.
+    }
+  }
+}
+
 function restoreSessionId(entry) {
   if (!entry || typeof entry !== 'object') return null;
   if (entry.tab && typeof entry.tab.sessionId === 'string' && entry.tab.sessionId.length > 0) {
@@ -1555,6 +1601,7 @@ async function handleCommand(conn, type, payload, requestId) {
       return;
     }
     try {
+      const restoreContext = await captureRestoreContext();
       const recentlyClosed = await chrome.sessions.getRecentlyClosed({ maxResults: 1 });
       if (!Array.isArray(recentlyClosed) || recentlyClosed.length === 0) {
         await commandFailure(conn, requestId, commandError('command_failed', 'No recently closed tab or window to restore'));
@@ -1571,6 +1618,7 @@ async function handleCommand(conn, type, payload, requestId) {
         return;
       }
       const restoredMeta = await restoreSummary(restored, browserId, fallbackKind);
+      await restoreBackgroundFocus(restoreContext);
       postCommandResponse(conn, requestId, true, null, null, restoredMeta);
     } catch (err) {
       await commandFailure(conn, requestId, commandError('command_failed', chromeErrorMessage(err)));
@@ -1678,7 +1726,27 @@ async function handleCommand(conn, type, payload, requestId) {
         await commandFailure(conn, requestId, commandError('command_failed', 'window no longer exists', null, 'window_id'));
         return;
       }
+      // Confirm the focus change through the authoritative getLastFocused
+      // query before emitting the focus event (headless environments may
+      // acknowledge windows.update without changing focus).
+      let focusConfirmed = true;
+      try {
+        const current = await chrome.windows.getLastFocused();
+        focusConfirmed = !!current && current.id === localWindow;
+      } catch (_) {
+        focusConfirmed = false;
+      }
+      if (!focusConfirmed) {
+        await commandFailure(conn, requestId, commandError(
+          'command_failed',
+          'window focus could not be confirmed by the browser',
+          null,
+          'window_id',
+        ));
+        return;
+      }
       postCommandResponse(conn, requestId, true);
+      postEnvelope(conn, { type: 'window_focused', window_id: payload.window_id });
     } catch (err) {
       await commandFailure(conn, requestId, commandError('command_failed', chromeErrorMessage(err), null, 'window_id'));
     }

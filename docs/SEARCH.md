@@ -11,9 +11,13 @@ Press `/` to enter search mode (or edit an active filter). Typing filters
 immediately; Up/Down (and `j`/`k` when not typing) navigate results. Backspace
 deletes one query character; Backspace on an empty active search editor exits
 search and restores the previous interaction/cursor state without closing
-modals or clearing a persistent browser filter. Enter activates the highlighted
-result and keeps the active filter; Esc clears the active search/query and
-restores the full list while preserving the selected tab ID and independent
+modals or clearing a persistent browser filter. The first Enter in Search
+(including `ACTIONS` mode) commits the filter and **focuses** the highlighted
+TUI result in Flat, Domain Tree or Native Groups without activating a browser
+tab or toggling a tree/group node; the persistent filter stays active. Explicit
+activation is the documented second Enter in the normal list/tree/native view
+(type → Enter focus → Enter activate/open). Esc clears the active search/query
+and restores the full list while preserving the selected tab ID and independent
 marks. `Tab` enters the distinct **search result action mode** described below.
 Selection is always associated with stable tab IDs, never row indices.
 
@@ -68,6 +72,7 @@ other using AND:
 | --- | --- |
 | `is:pinned` | Pinned tabs only |
 | `is:active` | Active tabs only |
+| `is:idle` | Reliably inactive, awake, non-audible, non-loading tabs only (see definition below) |
 | `is:discarded` (alias `is:sleeping`) | Discarded/sleeping tabs only |
 | `is:audible` | Audible tabs only |
 | `is:loading` | Loading tabs only |
@@ -84,6 +89,7 @@ github is:pinned
 domain:github.com
 window:2
 is:discarded
+is:idle is:pinned
 ghpr
 ```
 
@@ -96,6 +102,17 @@ does not report group membership) matches neither `is:grouped` nor
 window, status, and `is:` filters and preserve existing fuzzy scoring and sort
 tie-breaking.
 
+**`is:idle` definition:** idle is defined only from reliable browser-reported
+tab state: `active == Some(false)` and not discarded/sleeping, not audible, and
+not loading. Missing/unknown `active` state is not idle; discarded/sleeping,
+audible, loading and active tabs are excluded. A recently-used inactive tab is
+still idle — `last_accessed_ms` is not treated as an idle-duration threshold and
+missing timestamps do not block idle. Browser disconnect/lifecycle is a separate
+connection concept: cached tab flags keep their last authoritative values and
+disconnection does not manufacture idle. `is:idle` composes with every other
+operator/text term and applies identically in Flat, Domain Tree and Native
+Groups; authoritative status events rebuild active searches immediately.
+
 Unknown `is:` values and missing `domain:`/`window:`/`group:` values produce an inline
 `Invalid filter: ...` state with zero results instead of crashing or silently
 ignoring the filter. Tokens that do not start with a supported operator are
@@ -105,7 +122,7 @@ plain fuzzy text (including URLs and punctuation such as `c++` or `std::vec`).
 
 While Search is active, `Tab` moves focus from the query editor to the result
 list without leaving Search or activating a tab. The active row changes from
-`SEARCH` to `ACTIONS` and the footer advertises `Enter open · Tab edit · Esc
+`SEARCH` to `ACTIONS` and the footer advertises `Enter focus · Tab edit · Esc
 edit · j/k select · Space mark · v visual · x p s m w act`. The query stays
 visible and live as operations complete; operation keys never append
 characters to the query.
@@ -122,8 +139,10 @@ characters to the query.
   selection-consumption rules are unchanged. Non-activation actions never send
   `.ActivateTab`; active/already-discarded discard guards still reject with
   explicit status rather than bypassing safety.
-- Enter always keeps its documented meaning: open/activate the selected result
-  and retain the filter. Tab or Esc in action mode returns to ordinary Search
+- Enter keeps the focus-only contract: it commits/focuses the selected result
+  and retains the filter without activating a browser tab or toggling a
+  Tree/Native group; explicit activation is the separate Enter in the normal
+  view after Search closes. Tab or Esc in action mode returns to ordinary Search
   editing with the query/marks preserved; if a visual range is active, Esc
   cancels the visual range first (current Escape priority). Esc in ordinary
   Search editing clears the query/exits Search. Nested modals (Help, Move,
@@ -342,9 +361,11 @@ defaults were added without maintainer approval.
 - Rows show cursor (`▸`), marker, pinned `★`, index, title, domain (wide),
   window short id (very wide), available-only memory/CPU columns, and status.
   Window headers add a left `▌` marker, stable window label, optional `ACTIVE`
-  text, tab count, `continued` marker and pinned count. Visual-range markers
-  are red `●`; independent Space marks are amber `●` (red takes precedence
-  where both apply). No fake metrics or window titles are displayed.
+  text, tab count, `continued` marker and pinned count. Independent Space marks
+  use `✓` and visual-range membership uses `»` (visual takes precedence on a
+  leaf when both apply); parent rows show `✓N`/`»M` and partial `✓N/M`/`»N/M`.
+  Shapes and Help text remain distinguishable without color. No fake metrics
+  or window titles are displayed.
 
 ## Visual range, marks and multi-tab actions
 
@@ -362,8 +383,9 @@ defaults were added without maintainer approval.
   stay selected and the anchor moves to the cursor or first surviving selected
   tab; if every selected ID disappears, visual mode exits with a warning.
   Domain Tree implements the same stable-ID visual range over visible tab leaf
-  rows (including collapsed-parent `◉N` counts and shared x/p/s/m action
-  dispatch), while group actions cover all group tabs only when no explicit
+  rows (including collapsed-parent `✓N`/`»M` and partial `✓N/M`/`»N/M` counts
+  and shared x/p/s/m action dispatch), while group actions cover all group
+  tabs only when no explicit
   marks/visual selection exists; see `docs/DOMAIN_TREE.md`.
 - Visual actions work directly on the selected range: `x` close (confirmation
   for multiple tabs), `p` pin/unpin, `s` discard eligible tabs, `m` move,
@@ -427,7 +449,9 @@ filtered, and hidden selections are restored when the filter clears unless the
 user explicitly moves/commits while filtered. `is:grouped`, `is:ungrouped` and
 `group:<text>` apply without change; metadata-unavailable groups intentionally do
 not match `group:` because no title/color metadata exists to match. Pressing
-Enter in Native Groups search commits the filtered selection and activates the
-selected tab (or toggles a non-tab row). Group operations, marks (`Space`),
+Enter in Native Groups search commits the filtered selection and focuses the
+selected tab/non-tab row without activating a browser tab or toggling a group;
+explicit activation/toggle remains the separate Enter in the normal Native
+view. Group operations, marks (`Space`),
 visual selection (`v`), `x/p/s/m/w` and pending/selection lifecycle remain bound
 to stable tab/group keys across search, sort and event updates.

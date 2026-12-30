@@ -101,7 +101,7 @@ pub fn draw_domain_tree_body(mut v: tui.View<Msg>, state: AppState, body_rows: u
                 let collapsed = !expanded
                 let fold = hierarchy_fold_glyph(collapsed)
                 let fold_fg = if collapsed { th.warn.foreground } else { th.accent.foreground }
-                let marker = if show_markers { selection_marker_text(group.marked_tabs, group.visual_tabs, marker_w) } else { "" }
+                let marker = if show_markers { selection_marker_text_total(group.marked_tabs, group.visual_tabs, group.total_tabs, marker_w) } else { "" }
                 v.indexed(pos) { mut v =>
                     v.row_keyed("tree_group", width: .Fill, height: .fixed(1), gap: 1, padding: .x(1), selected: chosen, background: if chosen { tui.Color.default() } else { th.raised }, hover_background: if chosen { tui.Color.default() } else { th.overlay }) { mut v =>
                         v.text(if chosen { "▸" } else { " " }, width: .fixed(1), height: .fixed(1), foreground: th.accent.foreground, bold: true)
@@ -111,7 +111,12 @@ pub fn draw_domain_tree_body(mut v: tui.View<Msg>, state: AppState, body_rows: u
                         } else {
                             browser_prefixed_label(state, group.browser_id, group.label)
                         }
-                        v.text_untrusted(group_label, width: .Fill, height: .fixed(1), cut: .Right, foreground: th.text.foreground, bold: true)
+                        let group_fg = if state.browsers.len() > 1u64 {
+                            browser_instance_color(state, group.browser_id, th)
+                        } else {
+                            th.text.foreground
+                        }
+                        v.text_untrusted(group_label, width: .Fill, height: .fixed(1), cut: .Right, foreground: group_fg, bold: true)
                         if show_markers {
                             v.text_untrusted(marker, width: .fixed(marker_w.to_u16()), height: .fixed(1), cut: .Right, foreground: if group.visual_tabs > 0u64 { th.danger.foreground } else { th.warn.foreground }, bold: group.marked_tabs > 0u64 || group.visual_tabs > 0u64)
                         }

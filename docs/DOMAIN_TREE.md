@@ -43,11 +43,14 @@ selection, visual mode and operation behavior.
   `▸` selection cursor, and visible/total tab counts plus compact metadata
   (`ACTIVE`, pinned count, sleeping count). Leaf rows retain pin and display
   status (`Active`, `Idle`, `Sleeping`, `Audible`, `Loading`) plus independent
-  `●` mark / `◉` visual-range shape markers (Help explains the mark/visual/
-  cursor/fold legend). Marked/visual descendant counts (`●N`, `◉M`) stay on
-  the right side of the group row so hierarchy columns do not shift when
-  marking/visual selecting. CJK/emoji/combining browser text is measured by
-  terminal cell width for responsive layout.
+  `✓` mark / `»` visual-range shape markers (Help explains the mark/visual/
+  cursor/fold legend; shape distinction survives `NO_COLOR`). Marked/visual
+  descendant counts (`✓N`/`»M`, or partial `✓N/M`/`»N/M` when some descendants
+  are selected) stay on the right side of the group row so hierarchy columns do
+  not shift when marking/visual selecting. `Space` on a domain group toggles
+  all descendant tabs (select all without duplicates, or deselect only those
+  descendants); unrelated marks are preserved. CJK/emoji/combining browser
+  text is measured by terminal cell width for responsive layout.
 - **Default collapse and filtering:** all domain groups start collapsed for
   the session; `h/l`/`Enter` change local expansion, `H`/`L` collapse/expand
   all groups. Active search/filter auto-reveals matching domain descendants
@@ -99,19 +102,20 @@ sort/search order.
 | `l` / Right | Expand selected group (updates manual preference), or move from an expanded group to its first leaf |
 | `H` | Collapse all domain groups for the session (filter auto-reveal still applies while filtering) |
 | `L` | Expand all domain groups for the session |
-| `Enter` | Toggle selected domain group; activate selected tab leaf |
+| `Enter` | Normal view: toggle selected domain group; activate selected tab leaf. In Search: focus the result without activation/toggle; separate Enter activates after Search closes |
 | `gg` / `G` or Home / End | First / last visible tree node |
 | `PageUp` / `PageDown` | Move one tree viewport with overlap |
+| `Ctrl+Tab` / `]` | Focus next older recent window (`Ctrl+Shift+Tab` / `[` reverse; brackets fallback in legacy terminals) |
 | `/` | Existing search/filter editor; filters domains and tabs together; `Tab` enters search result action mode (`ACTIONS`) |
 | `n` | Cycle the existing sort mode for tabs inside domains |
 | `x` | Close explicit marks/visual tabs, otherwise all tabs in selected domain group (confirmation for multiple tabs) |
 | `p` | Pin/unpin explicit marks/visual tabs, otherwise all tabs in selected domain group |
 | `s` | Discard eligible explicit marks/visual tabs, otherwise all tabs in selected domain group (ineligible tabs skipped) |
 | `m` | Move explicit marks/visual tabs, otherwise all tabs in selected domain group, through the existing move picker |
-| `Space` | On a group: toggle marks for all tabs; on a leaf: toggle that tab's mark |
-| `v` | Start/end visual range over visible tab leaf rows (`◉`); `Esc` cancels visual and preserves independent marks |
+| `Space` | On a group: select all descendant tabs (deduped) or deselect all descendant tabs only; partial selection shown `✓N/M`; on a leaf: toggle that tab's mark (`✓`) |
+| `v` | Start/end visual range over visible tab leaf rows (`»`, partial `»N/M`); `Esc` cancels visual and preserves independent marks |
 | `w` | Wake one discarded tab/leaf in the background (non-activating reload); bulk wake of multiple targets is rejected explicitly |
-| `u` | Undo last closed tab/window through the shared restore dispatch |
+| `u` | Undo last closed tab/bulk/group batch through bounded shared restore history (background restore; group membership restored where supported; partial failures retryable) |
 | `Esc` | Active modal/search editor → visual range → independent marks → search/filter query → return to Flat Mode |
 | `t` | Toggle between Tree Mode and Flat Mode |
 | `?` | Tree-specific help overlay |
@@ -131,7 +135,9 @@ never overwrites that manual set.
 
 Search result action mode (`Tab` while searching) uses the same Tree target
 selection (`Space`/`v`/`x p s m w` dispatch as actions rather than query text)
-and keeps the query/search active while operations complete.
+and keeps the query/search active while operations complete. First Enter in
+Tree Search/ACTIONS commits/focuses the result without toggling a group or
+activating a tab; explicit Enter remains separate after Search closes.
 
 ## Group operations and safety
 

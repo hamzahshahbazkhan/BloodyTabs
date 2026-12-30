@@ -3,7 +3,7 @@
 
 Deterministic mock scenario: Backspace editing/exit, modal isolation, search
 result action mode (ACTIONS label/footer, non-activating discard, Enter
-activation), Escape visual->marks->filter priority and short-terminal Escape.
+focus then explicit second-Enter activation), Escape visual->marks->filter priority and short-terminal Escape.
 
 Bridge scenario: persistent browser filter survives search Backspace/Esc;
 Domain Tree visual range cancels without losing independent marks; mixed
@@ -118,12 +118,16 @@ def mock_scenario():
         assert "Active" in line_with(s, "Blood Language Guide")
         assert "Sleeping" in line_with(s, "GitHub")
 
-        # Enter outside action mode keeps documented activation behavior.
+        # First Enter in search focuses without activation; second Enter in
+        # the normal list explicitly activates the selected result.
         s.send(b"/")
         type_text(s, "github")
         s.wait_for("1 of 12 tabs")
         s.send(b"\r")
         s.wait_for("FILTER github")
+        s.wait_for("Search result focused")
+        assert "Activated GitHub" not in s.text()
+        s.send(b"\r")
         s.wait_for("Activated GitHub")
         s.send(b"\x1b")
         s.wait_for("12 tabs")
@@ -301,7 +305,7 @@ def bridge_scenario():
         wait_for("VISUAL")
         send(b"j")
         wait_for("VISUAL · 3 selected")
-        wait_for("◉2")
+        wait_for("✓1/3 »")
         send(b"\x1b")
         wait_for("Visual selection cancelled")
         wait_until(lambda t: "SEL 1" in t and "VISUAL" not in t and "DOMAIN TREE" in t, "visual cancel preserves mark in tree")

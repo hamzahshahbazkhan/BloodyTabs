@@ -398,6 +398,7 @@ priv fn clear_tabs(mut state: AppState) {
     state.tabs_label = "0 tabs"
     state.windows_label = "0 windows"
     state.window_order = Vec.with_capacity<str>(4u64)
+    state.recent_windows.clear()
     state.window_tab_counts = Vec.with_capacity<u64>(4u64)
     state.window_pinned_counts = Vec.with_capacity<u64>(4u64)
     state.active_tab_window_id = ""
@@ -549,6 +550,7 @@ pub fn retire_browser_instance(mut state: AppState, browser_id: str) -> bool {
         BrowserDescriptor { id: "", family: "unknown", name: "", adapter_name: "" },
         .None,
     )
+    prune_recent_windows_for_browser(mut state, browser_id)
     if state.browsers.len() == 0u64 {
         state.browser_id = ""
         state.browser_label = ""
@@ -1566,6 +1568,13 @@ priv fn apply_envelope_inner(
             }
             prune_marked(mut state)
             prune_confirm_ids(mut state)
+            for i in 0..state.tabs.len() {
+                if state.tabs[i].active == .Some(true) {
+                    let recent_browser = state.tabs[i].browser_id.clone()
+                    let recent_window = state.tabs[i].window_id.clone()
+                    ensure_recent_window(mut state, recent_browser, recent_window)
+                }
+            }
             if targeted {
                 reconcile_snapshot_pending_for(mut state, snapshot_browser)
             } else {
@@ -1759,6 +1768,7 @@ priv fn apply_envelope_inner(
             }
             state.focused_window = .Some(window_id.clone())
             if owner_browser.len() > 0u64 {
+                note_recent_window(mut state, owner_browser, window_id)
                 match browser_find_index(state, owner_browser) {
                     .Some(index) => state.browsers[index].focused_window = .Some(window_id.clone()),
                     .None => ()
@@ -1802,6 +1812,12 @@ priv fn apply_envelope_inner(
                     store_deferred_closure(mut state, owner, actual_id)
                     return true
                 }
+            }
+            // An externally closed tab changes the browser's own recently
+            // closed stack outside tracked undo history; invalidate tracked
+            // history so `u` falls back to the browser's authoritative stack.
+            if !has_pending_close_for(state, owner, actual_id) {
+                clear_undo_history(mut state)
             }
             apply_tab_closed_at(mut state, index, actual_id)
             true
@@ -1963,7 +1979,8 @@ priv fn apply_envelope_inner(
                     .None => ()
                 }
             }
-            state.focused_window = .Some(window_id)
+            state.focused_window = .Some(window_id.clone())
+            note_recent_window(mut state, target, window_id)
             refresh_window_section_activity(mut state)
             native_groups_refresh_active_windows(mut state)
             refresh_move_targets(mut state)

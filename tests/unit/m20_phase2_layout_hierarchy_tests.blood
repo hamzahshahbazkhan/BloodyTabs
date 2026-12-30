@@ -137,7 +137,7 @@ test "M20 phase 2 removes idle search row and docks active search/filter without
     let _ = active.draw { mut v => draw(mut v, state) }
     assert active.contains("SEARCH")
     assert active.contains("Type to filter")
-    assert active.contains("Enter open")
+    assert active.contains("Enter focus")
     assert active.contains("Esc clear")
     assert !active.contains("j/k move")
     assert tui.lint_layout(active.rt.view.decl, active.rt.laid).len() == 0u64
@@ -514,7 +514,7 @@ test "M20 phase 2 expansion preserves selection marks and ACTIONS query isolatio
     assert !state.domain_tree.expanded.contains(p2_group_id(state, .Registrable, "example.test"))
     assert state.marked.len() == 1u64
     assert state.domain_tree.groups[0u64].marked_tabs == 1u64
-    // Collapsed branch hides the marked leaf row while the group retains ●1;
+    // Collapsed branch hides the marked leaf row while the group retains ✓1;
     // the transient status still names the selected group/leaf explicitly.
     let hidden_leaf_nodes = state.domain_tree.nodes.len()
     for node in state.domain_tree.nodes {
@@ -526,7 +526,7 @@ test "M20 phase 2 expansion preserves selection marks and ACTIONS query isolatio
     let collapsed = tui.TestApp.new<Msg>(100u16, 24u16)
     let _ = collapsed.draw { mut v => draw(mut v, state) }
     assert collapsed.contains("▸ + example.test")
-    assert collapsed.contains("●1")
+    assert collapsed.contains("✓1")
     assert tui.lint_layout(collapsed.rt.view.decl, collapsed.rt.laid).len() == 0u64
 
     // Search result ACTIONS mode after expansion keeps query isolated while
@@ -561,6 +561,6 @@ test "M20 phase 2 expansion preserves selection marks and ACTIONS query isolatio
     let after = tui.TestApp.new<Msg>(100u16, 24u16)
     let _ = after.draw { mut v => draw(mut v, state) }
     assert after.contains("Example Alpha")
-    assert after.contains("●1")
+    assert after.contains("✓1")
     assert tui.lint_layout(after.rt.view.decl, after.rt.laid).len() == 0u64
 }

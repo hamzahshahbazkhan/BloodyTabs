@@ -256,6 +256,7 @@ def main():
 
         # Native Groups view shows both browser hierarchies during the grace window.
         os.write(fd, b"T")
+        os.write(fd, b"L")  # branches start collapsed by default; expand all
         wait_for("Alpha Group")
         wait_for("Bravo Group")
 
@@ -320,6 +321,7 @@ def main():
             tab("chr-c", "9", "30", 0, "Charlie Tab"),
         ], []))
         wait_for("2/2 connected")
+        os.write(fd, b"L")  # newly added browser branch starts collapsed
         wait_for("Charlie Tab")
         wait_for("Alpha Tab")
         assert "Bravo" not in screen.text(), screen.text()

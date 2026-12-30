@@ -3,7 +3,7 @@
 
 Runs the real BloodyTabs TUI with the unpacked Chromium extension and native
 host, creates real HTTP tabs across two local origins (different ports), and
-verifies fuzzy search, filter operators, Enter-to-activate, live Backspace
+verifies fuzzy search, filter operators, focus-then-activate Enter, live Backspace
 editing, sorting modes, selection preservation, and terminal restoration.
 """
 
@@ -217,11 +217,16 @@ def main():
         send(b"r")
         wait_for("ghpr")
 
-        # Enter activates the highlighted search result and keeps the filter.
+        # First Enter focuses the highlighted search result without activation
+        # and keeps the filter; second Enter explicitly activates it.
+        send(b"\r")
+        wait_for("Search result focused")
+        assert "FILTER" in screen.text()
+        assert "Activated GitHub Pull Requests" not in screen.text()
+        assert selected_line().find("GitHub Pull Requests") >= 0
         send(b"\r")
         wait_for("Activated GitHub Pull Requests")
         assert "FILTER" in screen.text()
-        assert selected_line().find("GitHub Pull Requests") >= 0
         send(b"\x1b")  # clear filter, keep selected tab
         wait_for("5 tabs")
 
@@ -326,7 +331,7 @@ def main():
         send(b"n")
         wait_for("SORT active")
         text = screen.text()
-        # GitHub Pull Requests was activated through search above.
+        # GitHub Pull Requests was activated through search focus + second Enter above.
         active_pos = text.find("GitHub Pull Requests")
         assert selected_line().find("YouTube Music") >= 0
         # Pinned YouTube Music is still selected even after sort change.

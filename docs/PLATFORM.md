@@ -29,8 +29,9 @@
 
 ## Historical Milestone 6 investigation: what works today
 
-`Enter` (and search-result `Enter`) sends the protocol `activate_tab` command.
-On Chromium the extension:
+Explicit `Enter` in the normal tab list sends the protocol `activate_tab`
+command (Search Enter first only focuses the TUI search result; a separate
+second Enter activates explicitly). On Chromium the extension:
 
 1. Activates the target tab with `chrome.tabs.update(id, { active: true })`.
 2. Focuses the tab's browser window with

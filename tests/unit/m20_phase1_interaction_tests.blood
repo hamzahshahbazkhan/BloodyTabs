@@ -371,21 +371,30 @@ test "M20 search result action mode honors active and already-discarded guards w
     assert state.search_action_mode
 }
 
-test "M20 search action mode Enter keeps activation behavior and action mode supports modal nesting" {
+test "M20 search action mode Enter focuses without activation and supports modal nesting" {
     let t = MockTransport.new_default()
     let _ = t.connect()
     let state = AppState.new()
     m20_pump(mut state, mut t)
-    // Normal Enter in search edits/activates and leaves search with persistent filter.
+    // First Enter in search focuses the TUI result and keeps the filter, with
+    // no browser activation; a second Enter in the list activates explicitly.
     assert m20_press(mut state, '/') == .Redraw
     m20_type(mut state, "github")
     assert m20_press(mut state, terminal.KEY_ENTER) == .Redraw
     assert !state.searching && !state.search_action_mode
     assert state.query == "github"
+    assert state.pending.len() == 0u64
+    assert state.selected_id == "tab-2"
+    assert state.status_message.contains("Search result focused")
+    assert !m20_has_outbound_activation(state)
+    assert m20_press(mut state, terminal.KEY_ENTER) == .Redraw
     assert state.pending.len() == 1u64
     assert state.pending[0u64].kind is .Activate
     assert state.pending[0u64].tab_id == "tab-2"
     assert m20_has_outbound_activation(state)
+    state.pending.clear()
+    state.outbound.clear()
+    state.outbound_targets.clear()
 
     // Fresh state for action-mode nesting: opening Move/Help inside action mode
     // keeps the query and action mode under the modal; Esc closes only the modal.
@@ -411,12 +420,12 @@ test "M20 search action mode Enter keeps activation behavior and action mode sup
     assert state2.help_visible && state2.search_action_mode
     assert m20_press(mut state2, terminal.KEY_ESCAPE) == .Redraw
     assert !state2.help_visible && state2.search_action_mode && state2.searching
-    // Enter in action mode still opens the selected result and keeps the filter.
+    // Enter in action mode also focuses the selected result without activation.
     assert m20_press(mut state2, terminal.KEY_ENTER) == .Redraw
     assert !state2.searching && !state2.search_action_mode
     assert state2.query == "github"
-    assert state2.pending.len() == 1u64
-    assert state2.pending[0u64].kind is .Activate
+    assert state2.pending.len() == 0u64
+    assert state2.selected_id == "tab-2"
 }
 
 test "M20 search result action mode handles multiple results, pending failures and retry" {

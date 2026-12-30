@@ -161,3 +161,18 @@ temporarily through Marionette. The shared manifest (version `0.2.0`) requests
 the extension so the new permission/API is visible—updating only the native
 host does not reload the extension. Without `tabGroups`, membership-based group
 commands still work while metadata/update/remove are reported unsupported.
+
+## Undo/restore safety (post-M20 stabilization)
+
+Real Zen 1.28b probing confirmed that `sessions.restore` interacts with Zen's
+workspace/window-sync mirroring: restoring an entry can mirror/duplicate tabs
+across synced windows and add placeholder/extra tabs, with different IDs and
+inconsistent window membership. Because supported WebExtension APIs expose no
+workspace/mirror identity to undo such effects safely, the shared Gecko adapter
+now reports `restore_closed: false` on Zen and rejects direct
+`restore_closed_tab` commands with `unsupported_capability` plus an explicit
+message directing users to browser-side undo. This avoids silently claiming
+success or mutating unrelated synced windows. Firefox restore behavior is
+unaffected. Focus/window cycling via `focus_window`, markers, search and
+`is:idle` work through the same core; Zen workspace mirror caveats in BUG-056
+and BUG-065 remain open/experimental.

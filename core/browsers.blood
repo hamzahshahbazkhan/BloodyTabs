@@ -24,6 +24,8 @@ pub struct BrowserInstance {
     pub badge_tag: str
     pub safe_name: str
     pub identity_label: str
+    /// Stable palette slot per browser instance (0..BROWSER_COLOR_SLOTS-1).
+    pub color_slot: u8,
     pub tab_count: u64,
 }
 
@@ -53,7 +55,21 @@ pub fn BrowserInstance.new(meta: BrowserDescriptor, capabilities: Option<Capabil
         badge_tag: ""
         safe_name: ""
         identity_label: ""
+        color_slot: 255u8
         tab_count: 0u64
+    }
+}
+
+pub const BROWSER_COLOR_SLOTS: u64 = 6u64
+
+pub fn browser_color_slot(state: AppState, browser_id: str) -> u8 {
+    match browser_find_index(state, browser_id) {
+        .Some(index) => if state.browsers[index].color_slot < BROWSER_COLOR_SLOTS.to_u8() {
+            state.browsers[index].color_slot
+        } else {
+            (index % BROWSER_COLOR_SLOTS).to_u8()
+        }
+        .None => 0u8
     }
 }
 
@@ -404,6 +420,7 @@ pub fn operation_supported_for_browser(
             .NewWindow => caps.move_tab_to_new_window
             .Discard => caps.discard_tab
             .Restore => caps.restore_closed
+            .FocusWindow => caps.focus_window
             .CreateGroup => caps.tab_group_create
             .UpdateGroup => caps.tab_group_metadata && (caps.tab_group_update_title || caps.tab_group_update_color || caps.tab_group_collapse || caps.tab_group_expand)
             .RemoveGroup => caps.tab_group_remove && caps.tab_group_metadata && caps.tab_group_membership
@@ -424,6 +441,7 @@ pub fn operation_unsupported_label(kind: OperationKind) -> str {
         .NewWindow => "moving tabs to new windows"
         .Discard => "discarding tabs"
         .Restore => "restoring closed tabs"
+        .FocusWindow => "focusing windows"
         .CreateGroup => "creating tab groups"
         .UpdateGroup => "updating tab groups"
         .RemoveGroup => "removing tab groups"
@@ -630,7 +648,26 @@ pub fn browser_filter_hidden_tab_count(state: AppState) -> u64 {
 /// or filter summary strings).
 pub fn refresh_browser_identity(mut state: AppState) {
     let multi = state.browsers.len() > 1u64
+    let used_slots = 0u64
     for i in 0..state.browsers.len() {
+        // Preserve an existing valid slot across refreshes/other disconnects.
+        let slot = state.browsers[i].color_slot
+        if slot >= BROWSER_COLOR_SLOTS.to_u8() || (used_slots & (1u64 << slot.to_u64())) != 0u64 {
+            let chosen = 0u8
+            let found = for candidate in 0..BROWSER_COLOR_SLOTS {
+                if (used_slots & (1u64 << candidate)) == 0u64 {
+                    chosen = candidate.to_u8()
+                    break true
+                }
+            } else {
+                false
+            }
+            if !found {
+                chosen = (i % BROWSER_COLOR_SLOTS).to_u8()
+            }
+            state.browsers[i].color_slot = chosen
+        }
+        used_slots |= 1u64 << state.browsers[i].color_slot.to_u64()
         let family = state.browsers[i].family.clone()
         let code = family_short_code(family)
         if multi {

@@ -57,6 +57,11 @@ function makeMock() {
     onActivated: makeEvent(), onReplaced: makeEvent(), onMoved: makeEvent(),
     onAttached: makeEvent(), onDetached: makeEvent(),
   };
+  const calls = { tabUpdate: [], windowUpdate: [], restore: [] };
+  let focusedWindowId = 1;
+  let recentlyClosed = [];
+  let restoreTab = null;
+  let restoreFocusWindow = null;
   const groupEvents = { onCreated: makeEvent(), onUpdated: makeEvent(), onRemoved: makeEvent(), onMoved: makeEvent() };
   let removeResolve = null;
   let moveMode = 'success-object';
@@ -84,6 +89,7 @@ function makeMock() {
       return clone(tabs.get(id));
     },
     async update(id, props) {
+      calls.tabUpdate.push({ id, props: clone(props) });
       if (!tabs.has(id)) throw new Error(`No tab with id ${id}`);
       Object.assign(tabs.get(id), props);
       return clone(tabs.get(id));
@@ -120,6 +126,7 @@ function makeMock() {
     WINDOW_ID_NONE: -1,
     onFocusChanged: makeEvent(),
     async get(id) { return { id }; },
+    async getLastFocused() { return { id: focusedWindowId }; },
     async create(props = {}) {
       if (typeof props.tabId === 'number' && tabs.has(props.tabId)) {
         const moved = tabs.get(props.tabId);
@@ -131,7 +138,28 @@ function makeMock() {
       }
       return { id: 2 };
     },
-    async update(id, props) { return { id, ...props }; },
+    async update(id, props) {
+      calls.windowUpdate.push({ id, props: clone(props) });
+      if (props && props.focused === true) focusedWindowId = id;
+      return { id, ...props };
+    },
+  };
+  const sessions = {
+    async getRecentlyClosed(options = {}) {
+      const max = typeof options.maxResults === 'number' ? options.maxResults : recentlyClosed.length;
+      return clone(recentlyClosed.slice(0, max));
+    },
+    async restore(sessionId) {
+      calls.restore.push(sessionId);
+      if (!restoreTab) throw new Error('No recently closed tab to restore');
+      const restored = clone(restoreTab);
+      tabs.set(restored.id, clone(restored));
+      for (const t of tabs.values()) {
+        if (t.windowId === restored.windowId) t.active = (t.id === restored.id);
+      }
+      if (typeof restoreFocusWindow === 'number') focusedWindowId = restoreFocusWindow;
+      return { tab: clone(restored) };
+    },
   };
   const mock = {
     browser: {
@@ -140,6 +168,8 @@ function makeMock() {
       permissions: { async contains() { return true; } },
       alarms: { create() {}, clear: async () => true, onAlarm: makeEvent() },
       tabs: tabsApi,
+      windows,
+      sessions,
       tabGroups: {
         onCreated: groupEvents.onCreated, onUpdated: groupEvents.onUpdated,
         onRemoved: groupEvents.onRemoved, onMoved: groupEvents.onMoved,
@@ -147,10 +177,15 @@ function makeMock() {
         async get() { throw new Error('no group'); },
         async update() {},
       },
-      windows,
     },
     tabs,
+    calls,
     events,
+    queueRestore(tabObj, focusWindow) {
+      recentlyClosed = [{ tab: Object.assign({ sessionId: `sid-${tabObj.id}` }, clone(tabObj)) }];
+      restoreTab = clone(tabObj);
+      restoreFocusWindow = focusWindow;
+    },
     port() { return port; },
     resolveRemove() { assert(removeResolve, 'no pending remove'); removeResolve(); removeResolve = null; },
     setMoveMode(mode) { moveMode = mode; },
@@ -298,6 +333,51 @@ const flush = (ms = 30) => new Promise((resolve) => setTimeout(resolve, ms));
     assert(frame, 'expected tab_updated for groupId change while detached');
     assert.strictEqual(frame.payload.tab.index, null,
       `negative index leaked into protocol: ${JSON.stringify(frame)}`);
+  }
+  // 5. Restore corrects activation/focus stolen by sessions.restore while
+  // returning authoritative restored metadata (and keeps pinned state).
+  {
+    const mock = makeMock();
+    loadAdapter(mock);
+    await flush();
+    const port = mock.port();
+    const browserId = port.sent[0].payload.browser_id;
+    mock.tabs.set(3, tab(3, 2, 0, 'Three', { active: true }));
+    mock.queueRestore(tab(4, 1, 1, 'Restored Four', { active: true, pinned: true }), 2);
+    port.deliver({ version: 1, request_id: 400, payload: { type: 'restore_closed_tab' } });
+    await flush(100);
+    const response = port.sent.find((m) => m.request_id === 400 && m.payload.type === 'command_response');
+    assert(response && response.payload.ok === true, JSON.stringify(port.sent));
+    assert.strictEqual(response.payload.restored.kind, 'tab');
+    assert.deepStrictEqual(response.payload.restored.tab_ids, [`${browserId}:tab:4`]);
+    assert.strictEqual(response.payload.restored.window_id, `${browserId}:win:1`);
+    assert(mock.calls.tabUpdate.some((c) => c.id === 1 && c.props.active === true),
+      `previous active tab was not reactivated: ${JSON.stringify(mock.calls.tabUpdate)}`);
+    assert(mock.calls.windowUpdate.some((c) => c.id === 1 && c.props.focused === true),
+      `previous focused window was not refocused: ${JSON.stringify(mock.calls.windowUpdate)}`);
+    assert.strictEqual(mock.tabs.get(1).active, true);
+    assert.strictEqual(mock.tabs.get(4).pinned, true);
+    assert.strictEqual(mock.tabs.get(4).windowId, 1);
+  }
+  // 6. focus_window confirms via getLastFocused and emits authoritative
+  // window_focused for recent-window cycling consumers.
+  {
+    const mock = makeMock();
+    loadAdapter(mock);
+    await flush();
+    const port = mock.port();
+    const browserId = port.sent[0].payload.browser_id;
+    port.deliver({
+      version: 1,
+      request_id: 500,
+      payload: { type: 'focus_window', window_id: `${browserId}:win:2` },
+    });
+    await flush(60);
+    const response = port.sent.find((m) => m.request_id === 500 && m.payload.type === 'command_response');
+    assert(response && response.payload.ok === true, JSON.stringify(port.sent));
+    const focusEvent = port.sent.find((m) => m.payload.type === 'window_focused'
+      && m.payload.window_id === `${browserId}:win:2`);
+    assert(focusEvent, `focus_window did not emit window_focused: ${JSON.stringify(port.sent)}`);
   }
   console.log(`adapter reliability mock (${isChromium ? 'chromium' : 'gecko'}): ok`);
 })().catch((err) => { console.error(err); process.exit(1); });

@@ -141,6 +141,12 @@ def main():
         send(b"Proton Mail")
         wait_for("1 of 12 tabs")
         wait_for("Proton Mail")
+        # First Enter focuses the search result without activation; second
+        # Enter in the normal list explicitly activates it.
+        send(b"\r")
+        wait_for("Search result focused")
+        assert "Activated Proton Mail" not in screen.text()
+        assert "ACTIVE" not in header_line("WINDOW 2")
         send(b"\r")
         wait_for("Activated Proton Mail")
         send(b"\x1b")

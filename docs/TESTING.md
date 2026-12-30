@@ -48,6 +48,8 @@ python3 tests/integration/tui_native_groups_mock_pty_smoke.py
 python3 tests/integration/tui_native_groups_bridge_pty_smoke.py
 python3 tests/integration/tui_m20_phase1_interaction_pty_smoke.py
 python3 tests/integration/tui_m20_phase2_layout_hierarchy_pty_smoke.py
+python3 tests/integration/tui_m20_phase3_operations_pty_smoke.py
+python3 tests/integration/tui_stabilization_controls_pty_smoke.py
 ```
 
 `release_tooling_smoke.py` validates shell syntax, manifest/JS metadata,
@@ -157,6 +159,7 @@ runs all tiers by default for full validation.
 | `tests/unit/reliability_state_machine_tests.blood` | M17 seeded tab/group state-machine models with independent invariants plus mixed MockTransport operation load |
 | `tests/unit/move_picker_tests.blood` | Move picker presentation/navigation, destination refresh/fallback, skips, bulk lifecycle, disconnect and 5000-tab cases |
 | `tests/unit/stabilization_tests.blood` | Visual mode, discard/wake, layout and lifecycle regressions |
+| `tests/unit/stabilization_correctness_tests.blood` | Post-M20 stabilization: single/bulk/group undo background restore and focus, partial-failure history/retry, disconnected/external-close fallback, Search Enter focus vs activation in all views, `is:idle` definition/composition/views/events, hierarchical partial markers/dedupe, browser color slots/stability/mono, Ctrl+Tab/Shift+Tab/bracket recent windows and stale/disconnected refs |
 | `tests/unit/reconciliation_tests.blood` | Replacement/out-of-order events, snapshots, restore confirmation |
 | `tests/unit/native_groups_tests.blood` | Native group identity, membership unknown/ungrouped/grouped, snapshot/metadata semantics, orphan/stale events, group search filters and cache invalidation |
 | `tests/unit/native_group_operations_tests.blood` | Group create/update/remove/add/remove-tabs pending lifecycle, Chromium/Gecko intermediate updates, capability gating, cross-window/browser rejection, timeouts/disconnect, closures and selection retention |
@@ -174,8 +177,8 @@ runs all tiers by default for full validation.
 | `tests/unit/responsive_layout_selection_tests.blood` | M19 Phase 4 responsive width/height tiers, whole-hint footer packing/fallback, mode/capability footers, header/summary/status/Resource compact layout, selection identity across sort/filter/browser-filter/duplicate IDs, collapsed/visual/mark group markers, replacement/resize reconciliation |
 | `tests/unit/multi_browser_identity_tests.blood` | M19 Phase 5 cached browser identity/badges/filter/all indicators/hidden other-browser counts, non-clipping full/compact/badge roster with long names, browser-qualified window headers/Native/Tree/move targets/source/skip status, single-browser label preservation, disconnect/retire/reconnect refresh, marks/selection/visual/footers/overlays across Flat/Tree/Native/Resource at narrow/short sizes |
 | `tests/unit/hierarchy_clarity_tests.blood` | M20 Phase 2 fold/cursor separation (`-`/`+` vs `▸`), indentation-only `hierarchy_prefix` wide/compact (no connector glyphs), Domain Tree indentation/right-side counts, Native multi-browser/window/group/empty/single-child hierarchy without repeated browser prefixes, boundary labels, omitted `0 groups` metadata, collapse/expand/mark/visual/filter/duplicate-identity preservation, all target responsive sizes/modes lint-clean |
-| `tests/unit/accessibility_consistency_tests.blood` | M19 Phase 7 distinct leaf `●`/`◉` mark/visual shapes across Flat/Native/monochrome (both-precedence), Help/Tree/Native mark/visual/cursor/fold/`G/U/?` legends and wide Native header membership legend, cell-width `text_cells` for CJK/emoji/combining labels and multi-browser responsive lint |
-| `tests/unit/m20_phase1_interaction_tests.blood` | M20 Phase 1 Backspace edit/empty exit/cursor restore/persistent browser filter/modal isolation, Flat/Tree/Native Escape priority transition matrices, search action mode (`Tab` ACTIONS) non-activating actions/query isolation/Enter activation/modal nesting/active-discarded guards/multiple results/failure-retry/selection cleanup, Domain Tree visual range/marks/visual counts/composite duplicate-ID ownership/collapsed-filtered scope/close confirmation/pin/discard/move/wake rejection/undo/partial-failure-selection retention |
+| `tests/unit/accessibility_consistency_tests.blood` | M19 Phase 7 distinct leaf `✓`/`»` mark/visual shapes across Flat/Native/monochrome (both-precedence), Help/Tree/Native mark/visual/cursor/fold/`G/U/?` legends and wide Native header membership legend, cell-width `text_cells` for CJK/emoji/combining labels and multi-browser responsive lint |
+| `tests/unit/m20_phase1_interaction_tests.blood` | M20 Phase 1 Backspace edit/empty exit/cursor restore/persistent browser filter/modal isolation, Flat/Tree/Native Escape priority transition matrices, search action mode (`Tab` ACTIONS) non-activating actions/query isolation/Enter focus (no activation)/modal nesting/active-discarded guards/multiple results/failure-retry/selection cleanup, Domain Tree visual range/marks/visual counts/composite duplicate-ID ownership/collapsed-filtered scope/close confirmation/pin/discard/move/wake rejection/undo/partial-failure-selection retention |
 | `tests/unit/m20_phase2_layout_hierarchy_tests.blood` | M20 Phase 2 no-idle-search/bottom Search+filter layout at wide/compact/tiny + status, boundary browser identity/raw titles/footer roster, metric-column hide/show/filter/selection stability with real tab metrics, `(local)`/scoped window labels + Manual headers vs non-manual `Win` column + ASCII `+ New Window` picker alignment, Tree/Native default collapse/manual/filter reveal+restore/H-L/no-dispatch, collapsed hidden counts, selection/ACTIONS query isolation after expansion |
 | `tests/unit/m20_phase3_operations_tests.blood` | M20 Phase 3 non-activating background wake (`SetDiscarded false`, active/focus preservation, no `TabActivated`, response-before-event authoritative wait, failure preservation, capability/bulk rejection), Native footer `c/a/d` tab/selection context gating (PI-04), close-confirmation scope wording for Native group/window/browser and Domain Tree domain + safe clearing, Flat move same-window group/`New Group` targets with browser ownership/capability/pending/ambiguous/orphan/mixed-window/mixed-browser guards, reused group commands with partial-failure atomic retention and retry, rename/removal target refresh/fallback identity |
 | `tests/protocol/protocol_tests.blood` | Protocol round-trips, validation, request tracker |
@@ -208,6 +211,19 @@ Native Groups updates and independent new profiles through the real bridge PTY;
 `bridge_limits_smoke.py` covers the live connection cap, slot release, rapid
 connect/disconnect churn, oversized header rejection before payload allocation,
 truncated frame cleanup, slow-peer isolation and healthy-peer updates.
+
+Post-M20 stabilization coverage additionally includes:
+`tests/unit/stabilization_correctness_tests.blood`,
+`tests/integration/tui_stabilization_controls_pty_smoke.py` (mock PTY:
+`is:idle` composition, focus-first Search Enter, `✓`/`»` markers, bulk undo
+background restore, Ctrl+Tab/Shift+Tab/bracket recent-window cycling),
+updated marker/Search-Enter/help/footer expectations in M20/accessibility/
+responsive/hierarchy/search PTY fixtures, mocked adapter restore/focus/Zen
+refusal checks in `adapter_reliability_mock_smoke.py` and
+`zen_adapter_mock_smoke.py`, and real-browser background restore/focus checks
+in `stabilization_chromium_smoke.py` and `gecko_adapter_smoke.py`. Decisions,
+root causes, marker semantics, `is:idle`, Ctrl+Tab terminal limitations and the
+group/window capability matrix are documented in `docs/STABILIZATION.md`.
 
 M17 stress benchmarks live in `tests/bench/reliability_stress_tests.blood`
 (`@tag("bench")`) and print `BENCH m17_stress ...`; run with
@@ -367,7 +383,7 @@ browser/title/domain data, wide active-filter label, responsive 150/100/80/60/
 44/20-column and 30/24/20/12/5-row resize sweep and clean terminal restore.
 `tui_m20_phase1_interaction_pty_smoke.py` is the M20 Phase 1 deterministic PTY
 fixture: mock scenarios exercise Backspace editing/empty exit/modal isolation,
-`ACTIONS` search result mode with non-activating discard and Enter activation,
+`ACTIONS` search result mode with non-activating discard and focus-first Enter,
 visual→marks→filter Escape priority and short-terminal search Escape; a
 two-browser fake-bridge `--multi` scenario exercises persistent browser filter
 across search dismissal, Domain Tree visual range/cancel preserving marks,

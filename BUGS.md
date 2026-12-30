@@ -1511,8 +1511,18 @@ general bug-fixing pass.
   not define canonical/mirror identity or operation semantics. No heuristic
   dedupe or internal-API dependency was added. See
   `docs/M14_CROSS_INSTANCE_AND_WORKSPACE_INVESTIGATION.md`.
+- **Revalidated (post-M20 stabilization restore probe):** real Zen 1.28b
+  probing shows `sessions.restore` also mirrors/duplicates restored entries
+  across synced windows and can add placeholder/extra tabs. The shared Gecko
+  adapter therefore advertises `restore_closed: false` on Zen and rejects direct
+  `restore_closed_tab` commands with an explicit `unsupported_capability`
+  explanation rather than mutating unrelated windows or claiming success.
+  Firefox restore remains supported with background active/focus correction;
+  no workspace/mirror identity or internal Zen API was invented. See
+  `docs/STABILIZATION.md`.
 - **Status:** open — documented compatibility limitation (Milestone 11,
-  revalidated Milestone 12 Phases 3–4, post-M12 audit and M14 investigation)
+  revalidated Milestone 12 Phases 3–4, post-M12 audit, M14 investigation and
+  post-M20 stabilization restore safety probe)
 
 ### BUG-057 — Cross-instance move/reorder targets skip tabs in other browsers
 
