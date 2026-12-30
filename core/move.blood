@@ -175,6 +175,31 @@ priv fn count_tabs_in_window_for(state: AppState, browser_id: str, window_id: st
     count
 }
 
+priv fn count_pinned_tabs_in_window_for(state: AppState, browser_id: str, window_id: str) -> u64 {
+    let count = 0u64
+    for tab in state.tabs {
+        if tab.browser_id == browser_id && tab.window_id == window_id && tab.pinned == .Some(true) {
+            count += 1u64
+        }
+    }
+    count
+}
+
+/// Destination insertion index for a cross-window move. Pinned tabs must stay
+/// at the front of their window; appending a pinned tab at the window's full
+/// tab count places it after unpinned tabs, which Firefox rejects as a no-op.
+priv fn move_append_index_for(state: AppState, browser_id: str, tab_id: str, window_id: str) -> u64 {
+    let pinned = match find_tab_index_for_browser(state, browser_id, tab_id) {
+        .Some(index) => state.tabs[index].pinned == .Some(true)
+        .None => false
+    }
+    if pinned {
+        count_pinned_tabs_in_window_for(state, browser_id, window_id)
+    } else {
+        count_tabs_in_window_for(state, browser_id, window_id)
+    }
+}
+
 priv fn compare_selection_physical(
     rows: [TabRow],
     tabs: [Tab],
@@ -599,17 +624,17 @@ priv fn advance_move_sequence(mut state: AppState, sequence_id: u64) {
             let _ = mark_sequence_skipped(mut state, idx)
             continue
         }
-        let dest_count = count_tabs_in_window_for(state, seq_browser_for_window, destination)
+        let dest_index = move_append_index_for(state, seq_browser_for_window, tab_id, destination)
         let title = tab_title(state, tab_id)
         let request = begin_pending_sequenced(
             mut state,
-            .MoveTab { tab_id: tab_id.clone(), window_id: destination.clone(), index: dest_count },
+            .MoveTab { tab_id: tab_id.clone(), window_id: destination.clone(), index: dest_index },
             .Move,
             tab_id.clone(),
             title,
             false,
             destination,
-            dest_count,
+            dest_index,
             0u64,
             sequence_id,
         )
@@ -752,8 +777,8 @@ pub fn dispatch_move_tabs_existing_for_browser(
             }
             .None => ()
         }
-        let dest_count = count_tabs_in_window_for(state, first_browser, window_id)
-        return dispatch_move(mut state, eligible[0u64].clone(), window_id, dest_count)
+        let dest_index = move_append_index_for(state, first_browser, eligible[0u64], window_id)
+        return dispatch_move(mut state, eligible[0u64].clone(), window_id, dest_index)
     }
     start_move_sequence(mut state, .ExistingWindow, eligible, window_id, 0i64, skipped)
 }
@@ -1295,11 +1320,11 @@ pub fn confirm_move_overlay(mut state: AppState) -> bool {
             dispatch_move_to_new_window(mut state, fallback_id)
             return true
         }
-        let dest_count = match find_tab_index(state, fallback_id) {
-            .Some(index) => count_tabs_in_window_for(state, browser_id_for_tab_index(state, index), window_id),
+        let dest_index = match find_tab_index(state, fallback_id) {
+            .Some(index) => move_append_index_for(state, browser_id_for_tab_index(state, index), fallback_id, window_id),
             .None => count_tabs_in_window(state, window_id)
         }
-        dispatch_move(mut state, fallback_id, window_id, dest_count)
+        dispatch_move(mut state, fallback_id, window_id, dest_index)
         return true
     }
     if is_new_window {

@@ -214,7 +214,10 @@ function toProtocolTab(tab, browserId) {
     id: tabIdFor(browserId, tab.id),
     browser_id: browserId,
     window_id: windowIdFor(browserId, tab.windowId),
-    index: typeof tab.index === 'number' ? tab.index : null,
+    // Chromium/GECKO can report index -1 (TAB_INDEX_NONE) while a tab is
+    // detached mid cross-window move. Protocol index is optional u64; null
+    // means "no known index yet" and avoids emitting invalid negative indices.
+    index: typeof tab.index === 'number' && Number.isSafeInteger(tab.index) && tab.index >= 0 ? tab.index : null,
     title: typeof tab.title === 'string' ? tab.title : null,
     url: typeof tab.url === 'string' ? tab.url : null,
     domain: domainFromUrl(tab.url),
@@ -628,9 +631,13 @@ function ensureConnected() {
 
 function withConnection(task) {
   ensureConnected();
+  const conn = activeConnection;
+  if (!conn) return;
   enqueue(async () => {
-    const conn = activeConnection;
-    if (!conn) return;
+    // A queued event belongs to the connection that observed it. If that
+    // connection was replaced before this task runs, drop the stale event;
+    // the replacement connection's fresh snapshot is authoritative.
+    if (activeConnection !== conn) return;
     await task(conn);
   });
 }
@@ -1011,6 +1018,43 @@ async function activateAndWakeTab(localId, windowId) {
   if (current && current.discarded === true) {
     await chrome.tabs.reload(localId);
   }
+}
+
+function movedTabsFromResult(result) {
+  if (Array.isArray(result)) return result;
+  if (result && typeof result === 'object' && typeof result.id === 'number') return [result];
+  return [];
+}
+
+async function validateMoveResult(conn, requestId, tabId, result, localWindow, expectedIndex) {
+  const moved = movedTabsFromResult(result);
+  if (moved.length === 0) {
+    await commandFailure(conn, requestId, commandError(
+      'command_failed',
+      'browser did not move tab',
+      tabId,
+    ));
+    return false;
+  }
+  for (const tab of moved) {
+    if (tab && typeof tab.windowId === 'number' && tab.windowId !== localWindow) {
+      await commandFailure(conn, requestId, commandError(
+        'command_failed',
+        'browser moved tab to an unexpected window',
+        tabId,
+      ));
+      return false;
+    }
+    if (tab && typeof tab.index === 'number' && tab.index !== expectedIndex) {
+      await commandFailure(conn, requestId, commandError(
+        'command_failed',
+        `browser placed tab at index ${tab.index} instead of ${expectedIndex}`,
+        tabId,
+      ));
+      return false;
+    }
+  }
+  return true;
 }
 
 function commandError(code, message, tabId = null, field = null, groupId = null) {
@@ -1462,7 +1506,10 @@ async function handleCommand(conn, type, payload, requestId) {
         ? Math.max(0, destinationTabs.length - 1)
         : destinationTabs.length;
       const clampedIndex = Math.min(payload.index, maxIndex);
-      await chrome.tabs.move(resolved.localId, { windowId: localWindow, index: clampedIndex });
+      const moved = await chrome.tabs.move(resolved.localId, { windowId: localWindow, index: clampedIndex });
+      if (!(await validateMoveResult(conn, requestId, payload.tab_id, moved, localWindow, clampedIndex))) {
+        return;
+      }
       postCommandResponse(conn, requestId, true);
     } catch (err) {
       const message = chromeErrorMessage(err);

@@ -257,7 +257,9 @@ test "move overlay lists other windows, navigates, confirms and preserves select
         .MoveTab { tab_id, window_id, index } => {
             assert tab_id == "tab-1"
             assert window_id == MOCK_WINDOW_SECONDARY
-            assert index == 4u64
+            // tab-1 is pinned, so it targets the destination pinned block
+            // (before window-2's unpinned tabs), not the appended tab count.
+            assert index == 0u64
         }
         _ => assert false
     }
@@ -265,7 +267,8 @@ test "move overlay lists other windows, navigates, confirms and preserves select
     ops_pump_to_state(mut state, mut t)
     assert state.pending.len() == 0u64
     assert state.tabs[0].window_id == MOCK_WINDOW_SECONDARY
-    assert state.tabs[0].index == .Some(4u64)
+    assert state.tabs[0].index == .Some(0u64)
+    assert state.tabs[0].pinned == .Some(true)
     assert state.selected_id == "tab-1"
     assert state.status_message == "Moved Blood Language Guide"
 }
