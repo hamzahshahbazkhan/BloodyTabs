@@ -39,7 +39,7 @@ def help_scroll_scenario():
         s.wait_for("fields")
         s.wait_for("group:title · untitled · color")
         s.wait_for("Marks and legend")
-        s.wait_for("✓ / »")
+        s.wait_for("Marked tab/group/window")
         assert "Quit BloodyTabs" not in s.text()
         s.send(b"\x1b[6~")
         s.wait_for("Toggle this help")

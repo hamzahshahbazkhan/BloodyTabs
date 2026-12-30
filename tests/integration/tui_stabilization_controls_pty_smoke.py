@@ -3,7 +3,7 @@
 
 Covers is:idle filtering and filter composition, Search Enter focus (first
 Enter, no browser activation) versus explicit second-Enter activation, mark vs
-visual markers (✓/»), bulk close+undo restoration while keeping the active tab,
+one marked/unmarked marker (●), toggleable visual marks, bulk close+undo restoration while keeping the active tab,
 and Ctrl+Tab / Ctrl+Shift+Tab plus bracket recent-window cycling.
 """
 
@@ -67,7 +67,7 @@ def markers_and_bulk_undo_scenario():
         s.wait_for("12 tabs")
         s.send(b" ")
         s.wait_for("SEL 1")
-        assert "✓" in line_containing(s, "Blood Language Guide"), s.text()
+        assert "●" in line_containing(s, "Blood Language Guide"), s.text()
         s.send(b"\x1b")
         s.wait_for("Selection cleared")
 
@@ -78,14 +78,18 @@ def markers_and_bulk_undo_scenario():
         s.wait_for("VISUAL · 2 selected")
         for title in ("Blood Language Guide", "GitHub · anomalyco/blood"):
             row = line_containing(s, title)
-            assert "»" in row, row
+            assert "●" in row, row
         s.send(b"v")
         s.wait_for("Visual selection kept")
-        s.wait_until(lambda _t: "»" not in s.text(), "visual markers cleared to checkmarks")
-        assert "✓" in line_containing(s, "Blood Language Guide")
-        assert "✓" in line_containing(s, "GitHub · anomalyco/blood")
-        s.send(b"\x1b")
-        s.wait_for("Selection cleared")
+        assert "●" in line_containing(s, "Blood Language Guide")
+        assert "●" in line_containing(s, "GitHub · anomalyco/blood")
+        # A second visual pass over the already-marked range unmarks it.
+        s.send(b"v")
+        s.send(b"k")
+        s.send(b"v")
+        s.wait_for("Visual selection unmarked")
+        assert "●" not in line_containing(s, "Blood Language Guide")
+        assert "●" not in line_containing(s, "GitHub · anomalyco/blood")
 
         # Close two marked tabs, then bulk undo restores both in the background.
         s.send(b"gg")
@@ -105,7 +109,7 @@ def markers_and_bulk_undo_scenario():
         s.wait_for("GitHub · anomalyco/blood")
         s.wait_for("Hacker News")
         active_row = line_containing(s, "Blood Language Guide")
-        assert "✓" not in active_row, active_row
+        assert "●" not in active_row, active_row
         assert "Active" in line_containing(s, "Blood Language Guide"), s.text()
         s.finish()
     finally:

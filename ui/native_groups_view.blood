@@ -137,7 +137,7 @@ pub fn draw_native_groups_body(mut v: tui.View<Msg>, state: AppState, body_rows:
                     let collapsed = !expanded
                     let fold = hierarchy_fold_glyph(collapsed)
                     let fold_fg = if collapsed { th.warn.foreground } else { th.accent.foreground }
-                    let marker = if show_markers { selection_marker_text_total(browser.marked_tabs, browser.visual_tabs, browser.total_tabs, marker_w) } else { "" }
+                    let marker = if show_markers { selection_marker_text(browser.marked_tabs, browser.visual_tabs, marker_w) } else { "" }
                     v.indexed(pos) { mut v =>
                         v.row_keyed("ng_browser", width: .Fill, height: .fixed(1), gap: 1, padding: .x(1), selected: chosen, background: parent_bg, hover_background: hover) { mut v =>
                             v.text(if chosen { "▸" } else { " " }, width: .fixed(1), height: .fixed(1), foreground: th.accent.foreground, bold: true)
@@ -162,7 +162,7 @@ pub fn draw_native_groups_body(mut v: tui.View<Msg>, state: AppState, body_rows:
                     let collapsed = !expanded
                     let fold = hierarchy_fold_glyph(collapsed)
                     let fold_fg = if collapsed { th.warn.foreground } else { th.accent.foreground }
-                    let marker = if show_markers { selection_marker_text_total(window.marked_tabs, window.visual_tabs, window.total_tabs, marker_w) } else { "" }
+                    let marker = if show_markers { selection_marker_text(window.marked_tabs, window.visual_tabs, marker_w) } else { "" }
                     let prefix = hierarchy_prefix(node.branch, node.depth, compact_indent)
                     let prefix_w = text_cells(prefix).to_u16()
                     v.indexed(pos) { mut v =>
@@ -192,7 +192,7 @@ pub fn draw_native_groups_body(mut v: tui.View<Msg>, state: AppState, body_rows:
                     let collapsed = !expanded
                     let fold = hierarchy_fold_glyph(collapsed)
                     let fold_fg = if collapsed { th.warn.foreground } else { th.accent.foreground }
-                    let marker = if show_markers { selection_marker_text_total(group.marked_tabs, group.visual_tabs, group.total_tabs, marker_w) } else { "" }
+                    let marker = if show_markers { selection_marker_text(group.marked_tabs, group.visual_tabs, marker_w) } else { "" }
                     let prefix = hierarchy_prefix(node.branch, node.depth, compact_indent)
                     let prefix_w = text_cells(prefix).to_u16()
                     v.indexed(pos) { mut v =>

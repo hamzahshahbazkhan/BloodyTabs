@@ -98,8 +98,8 @@ priv fn flat_help_rows() -> [HelpEntry; 44] {
         HelpEntry { key: "s", description: "Discard eligible selected tabs" }
         HelpEntry { key: "w", description: "Wake discarded tab in background (one tab)" }
         HelpEntry { key: "u", description: "Undo last closed tab/window" }
-        HelpEntry { key: "Space", description: "Toggle multi-selection mark (✓)" }
-        HelpEntry { key: "v", description: "Visual range (»); x p s m u J/K" }
+        HelpEntry { key: "Space", description: "Toggle mark on tab/group/window (● marked)" }
+        HelpEntry { key: "v", description: "Visual range marks tabs (●); repeat unmarks range" }
         HelpEntry { key: "", description: "Search and sort" }
         HelpEntry { key: "/", description: "Search title, domain, or status" }
         HelpEntry { key: "Enter", description: "In search: focus result (no browser activation); filter kept; Enter again activates" }
@@ -118,7 +118,7 @@ priv fn flat_help_rows() -> [HelpEntry; 44] {
         HelpEntry { key: "group:", description: "group:title · untitled · color" }
         HelpEntry { key: "AND", description: "Multiple terms/operators are ANDed" }
         HelpEntry { key: "", description: "Marks and legend" }
-        HelpEntry { key: "✓ / »", description: "Space mark / visual range (✓N/M partial; not color-only)" }
+        HelpEntry { key: "●", description: "Marked tab/group/window (Space/visual toggle; blank unmarked)" }
         HelpEntry { key: "▸ / ★", description: "Current cursor / pinned tab" }
         HelpEntry { key: "", description: "Views and help" }
         HelpEntry { key: "t / T", description: "Domain Tree / Native Groups views" }
@@ -146,8 +146,8 @@ priv fn tree_help_rows() -> [HelpEntry; 39] {
         HelpEntry { key: "p", description: "Pin/unpin marked/visual tabs, or domain" }
         HelpEntry { key: "s", description: "Discard eligible marked/visual/domain tabs" }
         HelpEntry { key: "m", description: "Move marked/visual tabs, or selected domain" }
-        HelpEntry { key: "v", description: "Visual select visible tab rows (»)" }
-        HelpEntry { key: "Space", description: "Mark domain tabs / toggle leaf mark (✓)" }
+        HelpEntry { key: "v", description: "Visual mark visible tab rows (●); repeat unmarks" }
+        HelpEntry { key: "Space", description: "Mark/unmark whole domain group or leaf (●)" }
         HelpEntry { key: "w", description: "Wake one discarded tab in background (bulk rejected)" }
         HelpEntry { key: "u", description: "Undo last closed tab/window" }
         HelpEntry { key: "", description: "Search, sort and views" }
@@ -162,7 +162,7 @@ priv fn tree_help_rows() -> [HelpEntry; 39] {
         HelpEntry { key: "?", description: "Toggle this help" }
         HelpEntry { key: "q / ^C", description: "Quit BloodyTabs" }
         HelpEntry { key: "", description: "Marks and legend" }
-        HelpEntry { key: "✓ / ✓N/M", description: "Leaf mark / marked tabs in domain (partial vs full)" }
+        HelpEntry { key: "●", description: "Marked leaf or domain group (Space toggles whole group)" }
         HelpEntry { key: "- / +", description: "Expanded / collapsed branch (indentation-only)" }
         HelpEntry { key: "▸", description: "Current cursor, distinct from fold controls" }
         HelpEntry { key: "", description: "Domain Tree notes" }
@@ -192,8 +192,8 @@ priv fn native_help_rows() -> [HelpEntry; 42] {
         HelpEntry { key: "R / C", description: "Rename group / change group color" }
         HelpEntry { key: "z", description: "Toggle native browser collapsed state" }
         HelpEntry { key: "X", description: "Remove group / ungroup all tabs" }
-        HelpEntry { key: "Space", description: "Mark node tabs / toggle member mark (✓)" }
-        HelpEntry { key: "v", description: "Visual select visible member tabs (»)" }
+        HelpEntry { key: "Space", description: "Mark/unmark whole group/window/browser or tab (●)" }
+        HelpEntry { key: "v", description: "Visual mark visible member tabs (●); repeat unmarks" }
         HelpEntry { key: "x p s m w", description: "Close (scope shown)/pin/discard/move/wake" }
         HelpEntry { key: "u", description: "Undo last closed tab/bulk/group (background restore)" }
         HelpEntry { key: "n / b", description: "Cycle sort / browser-instance filter" }
@@ -209,7 +209,7 @@ priv fn native_help_rows() -> [HelpEntry; 42] {
         HelpEntry { key: "is:", description: "audible · loading" }
         HelpEntry { key: "group:", description: "group:title · untitled · color" }
         HelpEntry { key: "", description: "Marks and legend" }
-        HelpEntry { key: "✓ / »", description: "Space mark / visual range (✓N/M, »N/M on parents)" }
+        HelpEntry { key: "●", description: "Marked tab or group/window/browser parent (blank unmarked)" }
         HelpEntry { key: "G / U / ?", description: "Grouped / ungrouped / membership unknown" }
         HelpEntry { key: "▸ / ★", description: "Current cursor / pinned tab" }
         HelpEntry { key: "- / +", description: "Expanded / collapsed TUI branch" }

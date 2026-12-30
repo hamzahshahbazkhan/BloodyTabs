@@ -472,7 +472,7 @@ test "is:idle filters reliable inactive state and composes across views without 
     assert state.visible.len() == 3u64
 }
 
-test "hierarchical selection shows partial parent markers and parent toggles dedupe and preserve unrelated marks" {
+test "hierarchical selection uses one marked state and parent toggles dedupe and preserve unrelated marks" {
     let (state, t) = sc_default_state()
     sc_create_group(mut state, mut t, ["tab-3", "tab-4"], "Work")
     assert set_view_mode(mut state, .NativeGroups)
@@ -485,7 +485,8 @@ test "hierarchical selection shows partial parent markers and parent toggles ded
     let partial = tui.TestApp.new<Msg>(150u16, 30u16)
     let _ = partial.draw { mut v => draw(mut v, state) }
     let group_row = sc_row_containing(partial, 30u16, "Work")
-    assert group_row.contains("✓1/2")
+    assert group_row.contains("●")
+    assert !group_row.contains("✓") && !group_row.contains("»")
     assert partial.contains("SEL 2")
 
     // Parent group Space selects all descendants without duplicating the
@@ -505,8 +506,8 @@ test "hierarchical selection shows partial parent markers and parent toggles ded
     let full = tui.TestApp.new<Msg>(150u16, 30u16)
     let _ = full.draw { mut v => draw(mut v, state) }
     let full_row = sc_row_containing(full, 30u16, "Work")
-    assert full_row.contains("✓2")
-    assert !full_row.contains("✓1/2")
+    assert full_row.contains("●")
+    assert !full_row.contains("✓") && !full_row.contains("»")
     assert sc_press(mut state, ' ') == .Redraw
     assert state.marked.len() == 1u64
     assert state.marked == ["tab-1"]
@@ -537,7 +538,8 @@ test "hierarchical selection shows partial parent markers and parent toggles ded
     assert toggle_mark_tab(mut tree, "tab-1")
     let tree_partial = tui.TestApp.new<Msg>(120u16, 30u16)
     let _ = tree_partial.draw { mut v => draw(mut v, tree) }
-    assert tree_partial.contains("✓1/2")
+    assert tree_partial.contains("●")
+    assert !tree_partial.contains("✓") && !tree_partial.contains("»")
     let group_node: u64 = 9999u64
     for i in 0..tree.domain_tree.nodes.len() {
         let node = tree.domain_tree.nodes[i]
@@ -552,7 +554,8 @@ test "hierarchical selection shows partial parent markers and parent toggles ded
     assert tree.marked.len() == 2u64
     let tree_full = tui.TestApp.new<Msg>(120u16, 30u16)
     let _ = tree_full.draw { mut v => draw(mut v, tree) }
-    assert tree_full.contains("✓2")
+    assert tree_full.contains("●")
+    assert !tree_full.contains("✓") && !tree_full.contains("»")
     assert sc_press(mut tree, ' ') == .Redraw
     assert tree.marked.len() == 0u64
 }
@@ -679,4 +682,54 @@ test "group undo reports unsupported group restoration honestly while restoring 
     assert state.status_message.contains("group restoration is not supported by this browser")
     assert state.undo_history.len() == 0u64
     assert state.active_undo is .None
+}
+
+test "whole window and whole group marking toggle all descendants with one marked state" {
+    let (state, t) = sc_default_state()
+    sc_create_group(mut state, mut t, ["tab-3", "tab-4"], "Work")
+    assert set_view_mode(mut state, .NativeGroups)
+    let _ = native_groups_expand_all(mut state)
+    // Select the primary window node and Space marks every descendant tab in
+    // that window (grouped and ungrouped), excluding other windows.
+    let window_node: u64 = 9999u64
+    for i in 0..state.native_groups_view.nodes.len() {
+        let node = state.native_groups_view.nodes[i]
+        if node.kind is .Window {
+            let window = state.native_groups_view.windows[node.window_index]
+            if window.window_id == MOCK_WINDOW_PRIMARY {
+                window_node = i
+                break
+            }
+        }
+    }
+    assert window_node < state.native_groups_view.nodes.len()
+    let _ = native_groups_move_to_node(mut state, window_node)
+    assert sc_press(mut state, ' ') == .Redraw
+    assert state.marked.len() == 8u64
+    assert state.marked.contains("tab-1")
+    assert state.marked.contains("tab-3")
+    assert state.marked.contains("tab-4")
+    assert state.marked.contains("tab-8")
+    assert !state.marked.contains("tab-9")
+    assert sc_press(mut state, ' ') == .Redraw
+    assert state.marked.len() == 0u64
+
+    // A marked visual range toggles off on the second visual pass; an
+    // unmarked range marks on exit. Both use the same ● marker.
+    let (flat, _t2) = sc_default_state()
+    assert sc_press(mut flat, ' ') == .Redraw
+    assert flat.marked == ["tab-1"]
+    assert sc_press(mut flat, 'v') == .Redraw
+    assert flat.visual_active
+    assert sc_press(mut flat, 'v') == .Redraw
+    assert !flat.visual_active
+    assert flat.marked.len() == 0u64
+    assert flat.status_message.contains("Visual selection unmarked")
+    assert sc_press(mut flat, 'j') == .Redraw
+    assert sc_press(mut flat, 'v') == .Redraw
+    assert sc_press(mut flat, 'j') == .Redraw
+    assert sc_press(mut flat, 'v') == .Redraw
+    assert !flat.visual_active
+    assert flat.marked == ["tab-2", "tab-3"]
+    assert flat.status_message.contains("Visual selection kept")
 }

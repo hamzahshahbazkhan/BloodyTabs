@@ -305,7 +305,7 @@ def bridge_scenario():
         wait_for("VISUAL")
         send(b"j")
         wait_for("VISUAL · 3 selected")
-        wait_for("✓1/3 »")
+        wait_until(lambda _t: "●" in selected_line_helper(screen), "marked visual leaf row")
         send(b"\x1b")
         wait_for("Visual selection cancelled")
         wait_until(lambda t: "SEL 1" in t and "VISUAL" not in t and "DOMAIN TREE" in t, "visual cancel preserves mark in tree")

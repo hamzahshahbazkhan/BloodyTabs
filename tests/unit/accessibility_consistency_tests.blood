@@ -127,14 +127,13 @@ priv fn act_has_desc(rows: [HelpEntry], needle: str) -> bool {
     false
 }
 
-test "leaf marks and visual ranges use distinct shapes without color" {
+test "leaf marks and visual ranges share one marked/unmarked shape without color" {
     let state = act_mock_state()
     assert act_press(mut state, ' ') == .Redraw
     let marked = tui.TestApp.new<Msg>(100u16, 30u16)
     let _ = marked.draw { mut v => draw(mut v, state) }
     let first_mark = act_row_containing(marked, 30u16, "Blood Language Guide")
-    assert first_mark.contains("✓")
-    assert !first_mark.contains("»")
+    assert first_mark.contains("●")
     assert tui.lint_layout(marked.rt.view.decl, marked.rt.laid).len() == 0u64
 
     assert act_press(mut state, 'j') == .Redraw
@@ -150,11 +149,9 @@ test "leaf marks and visual ranges use distinct shapes without color" {
     let flat_tab1 = act_row_containing(flat, 30u16, "Blood Language Guide")
     let flat_tab2 = act_row_containing(flat, 30u16, "GitHub")
     let flat_tab3 = act_row_containing(flat, 30u16, "Hacker News")
-    assert flat_tab1.contains("✓")
-    assert !flat_tab1.contains("»")
-    assert flat_tab2.contains("»")
-    assert flat_tab3.contains("»")
-    assert !flat_tab3.contains("✓")
+    assert flat_tab1.contains("●")
+    assert flat_tab2.contains("●")
+    assert flat_tab3.contains("●")
     assert tui.lint_layout(flat.rt.view.decl, flat.rt.laid).len() == 0u64
 
     // Monochrome capability keeps the same shape distinction (no color cue).
@@ -162,9 +159,9 @@ test "leaf marks and visual ranges use distinct shapes without color" {
     let _ = mono.draw { mut v => draw(mut v, state) }
     assert mono.contains("VISUAL")
     assert mono.contains("SEL 3")
-    assert act_row_containing(mono, 30u16, "Blood Language Guide").contains("✓")
-    assert act_row_containing(mono, 30u16, "GitHub").contains("»")
-    assert act_row_containing(mono, 30u16, "Hacker News").contains("»")
+    assert act_row_containing(mono, 30u16, "Blood Language Guide").contains("●")
+    assert act_row_containing(mono, 30u16, "GitHub").contains("●")
+    assert act_row_containing(mono, 30u16, "Hacker News").contains("●")
     assert !mono.ansi_str().contains("\u{1b}[38;")
     assert !mono.ansi_str().contains("\u{1b}[48;")
     assert tui.lint_layout(mono.rt.view.decl, mono.rt.laid).len() == 0u64
@@ -182,28 +179,26 @@ test "leaf marks and visual ranges use distinct shapes without color" {
     let _ = native.draw { mut v => draw(mut v, native_state) }
     let native_tab1 = act_row_containing(native, 30u16, "Blood Language Guide")
     let native_tab2 = act_row_containing(native, 30u16, "GitHub")
-    assert native_tab1.contains("✓")
-    assert !native_tab1.contains("»")
-    assert native_tab2.contains("»")
-    assert !native_tab2.contains("✓")
+    assert native_tab1.contains("●")
+    assert native_tab2.contains("●")
     assert tui.lint_layout(native.rt.view.decl, native.rt.laid).len() == 0u64
 }
 
 test "help legends and native header explain marks visuals and membership" {
     let flat = flat_help_rows()
-    assert act_has_key(flat, "✓ / »")
-    assert act_has_desc(flat, "Space mark / visual range (✓N/M partial; not color-only)")
+    assert act_has_key(flat, "●")
+    assert act_has_desc(flat, "Marked tab/group/window (Space/visual toggle; blank unmarked)")
     assert act_has_key(flat, "▸ / ★")
-    assert act_has_desc(flat, "Visual range (»)")
+    assert act_has_desc(flat, "Visual range marks tabs")
 
     let tree = tree_help_rows()
-    assert act_has_key(tree, "✓ / ✓N/M")
+    assert act_has_key(tree, "●")
     assert act_has_key(tree, "- / +")
     assert act_has_key(tree, "▸")
-    assert act_has_desc(tree, "Leaf mark / marked tabs in domain (partial vs full)")
+    assert act_has_desc(tree, "Marked leaf or domain group")
 
     let native_rows = native_help_rows()
-    assert act_has_key(native_rows, "✓ / »")
+    assert act_has_key(native_rows, "●")
     assert act_has_key(native_rows, "G / U / ?")
     assert act_has_key(native_rows, "▸ / ★")
     assert act_has_key(native_rows, "- / +")

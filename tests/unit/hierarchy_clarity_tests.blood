@@ -202,7 +202,7 @@ test "domain tree renders indentation markers stable right markers and long labe
     let _ = marked.draw { mut v => draw(mut v, state) }
     let group_line = hct_row_containing(marked, 30u16, "▸ - ")
     assert group_line.contains("example.test")
-    assert marked.contains("✓2")
+    assert marked.contains("●")
     assert !marked.text().contains("▸ ▾")
     assert !marked.text().contains("▸ ▸")
 
@@ -213,7 +213,7 @@ test "domain tree renders indentation markers stable right markers and long labe
     let collapsed = tui.TestApp.new<Msg>(100u16, 30u16)
     let _ = collapsed.draw { mut v => draw(mut v, state) }
     assert collapsed.contains("▸ + [chr1] example.test")
-    assert collapsed.contains("✓2")
+    assert collapsed.contains("●")
     assert !collapsed.contains("Alpha Docs Long Title")
     assert tui.lint_layout(collapsed.rt.view.decl, collapsed.rt.laid).len() == 0u64
     assert hct_press(mut state, 'l') == .Redraw
@@ -338,7 +338,7 @@ test "native groups hierarchy depth connectors group headers metadata and empty/
     assert group_line.contains("▸      - Long Work Group Name")
     assert !group_line.contains("[chr1] Long Work Group Name")
     assert !group_line.contains("├")
-    assert group_line.contains("✓2")
+    assert group_line.contains("●")
     assert tui.lint_layout(marked.rt.view.decl, marked.rt.laid).len() == 0u64
     assert hct_press(mut state, 'h') == .Redraw
     assert state.native_groups_view.selected_key == native_group_view_key("chr-a", "w10", "g1")
@@ -346,7 +346,7 @@ test "native groups hierarchy depth connectors group headers metadata and empty/
     let _ = collapsed.draw { mut v => draw(mut v, state) }
     assert collapsed.contains("▸      + Long Work Group Name")
     assert !collapsed.contains("[chr1] Long Work Group Name")
-    assert collapsed.contains("✓2")
+    assert collapsed.contains("●")
     assert !collapsed.contains("Alpha Shared Group Tab One")
     assert tui.lint_layout(collapsed.rt.view.decl, collapsed.rt.laid).len() == 0u64
     assert hct_press(mut state, 'l') == .Redraw
@@ -373,7 +373,7 @@ test "native groups hierarchy depth connectors group headers metadata and empty/
     let visual_collapsed = tui.TestApp.new<Msg>(150u16, 30u16)
     let _ = visual_collapsed.draw { mut v => draw(mut v, state) }
     assert visual_collapsed.contains("▸      + Long Work Group Name")
-    assert visual_collapsed.contains("✓2 »")
+    assert visual_collapsed.contains("●")
     assert !visual_collapsed.contains("Alpha Shared Group Tab One")
     assert tui.lint_layout(visual_collapsed.rt.view.decl, visual_collapsed.rt.laid).len() == 0u64
     assert hct_press(mut state, terminal.KEY_ESCAPE) == .Redraw

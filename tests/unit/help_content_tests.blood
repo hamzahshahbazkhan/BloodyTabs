@@ -198,7 +198,7 @@ test "help overlay scrolls with internal legend and clamps across resizes" {
     assert bottom.contains("domain:")
     assert bottom.contains("group:")
     assert bottom.contains("Marks and legend")
-    assert bottom.contains("✓ / »")
+    assert bottom.contains("Marked tab/group/window")
     assert bottom.contains("▸ / ★")
     assert !bottom.contains("Toggle this help")
     assert !bottom.contains("Quit BloodyTabs")
@@ -209,7 +209,7 @@ test "help overlay scrolls with internal legend and clamps across resizes" {
     let _ = last.draw { mut v => draw(mut v, state) }
     assert last.contains("Toggle this help")
     assert last.contains("Quit BloodyTabs")
-    assert last.contains("✓ / »")
+    assert last.contains("Marked tab/group/window")
     assert hc_press(mut state, terminal.KEY_PAGE_DOWN) == .None
     assert hc_press(mut state, 'j') == .None
     assert hc_press(mut state, 'k') == .Redraw
@@ -276,7 +276,7 @@ test "help renders mode-specific content and responsive compact fallbacks" {
     assert tree_end.contains("Switch to Native Groups view")
     assert tree_end.contains("Return to the flat tab list")
     assert tree_end.contains("Marks and legend")
-    assert tree_end.contains("✓ / ✓N/M")
+    assert tree_end.contains("Marked leaf or domain group")
     assert tree_end.contains("- / +")
     assert tui.lint_layout(tree_end.rt.view.decl, tree_end.rt.laid).len() == 0u64
     assert hc_press(mut tree, terminal.KEY_ESCAPE) == .Redraw

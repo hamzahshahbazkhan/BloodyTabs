@@ -198,17 +198,15 @@ test "responsive layout tiers footer cursor and selection markers are determinis
     assert !footer_place_hint(mut cursor, KeyHint { key: "q", label: "quit" })
     assert cursor.count == 4u64
 
-    assert selection_marker_text_total(0u64, 0u64, 0u64, 4u64) == ""
-    assert selection_marker_text_total(2u64, 0u64, 0u64, 4u64) == "✓2"
-    assert selection_marker_text_total(0u64, 3u64, 0u64, 7u64) == "»3"
-    assert selection_marker_text_total(2u64, 3u64, 0u64, 7u64) == "✓2 »3"
-    assert selection_marker_text_total(2u64, 3u64, 0u64, 3u64) == "✓2"
-    assert selection_marker_text_total(2u64, 0u64, 0u64, 1u64) == "✓"
-    // Partial parent selection is visually distinct from a full selection.
-    assert selection_marker_text_total(1u64, 0u64, 3u64, 7u64) == "✓1/3"
-    assert selection_marker_text_total(3u64, 0u64, 3u64, 7u64) == "✓3"
-    assert selection_marker_text_total(1u64, 0u64, 3u64, 4u64) == "✓1/3"
-    assert selection_marker_text_total(1u64, 1u64, 3u64, 7u64) == "✓1/3 »"
+    assert selection_marker_text(0u64, 0u64, 4u64) == ""
+    assert selection_marker_text(2u64, 0u64, 4u64) == "●"
+    assert selection_marker_text(0u64, 3u64, 7u64) == "●"
+    assert selection_marker_text(2u64, 3u64, 7u64) == "●"
+    assert selection_marker_text(2u64, 3u64, 3u64) == "●"
+    assert selection_marker_text(2u64, 0u64, 1u64) == "●"
+    assert selection_leaf_marker(.Mark) == "●"
+    assert selection_leaf_marker(.Visual) == "●"
+    assert selection_leaf_marker(.None) == " "
 }
 
 test "footer adapts by whole-hint priority across widths and modal states" {
@@ -693,7 +691,7 @@ test "tree and native group markers surface collapsed and visual selections" {
     let tree80 = tui.TestApp.new<Msg>(80u16, 24u16)
     let _ = tree80.draw { mut v => draw(mut v, tree) }
     assert tree80.contains("SEL 1")
-    assert tree80.contains("✓1")
+    assert tree80.contains("●")
     assert tui.lint_layout(tree80.rt.view.decl, tree80.rt.laid).len() == 0u64
 
     // Filtering the marked group away keeps the group count and shows hidden
@@ -724,7 +722,7 @@ test "tree and native group markers surface collapsed and visual selections" {
     let native60 = tui.TestApp.new<Msg>(60u16, 20u16)
     let _ = native60.draw { mut v => draw(mut v, native) }
     assert native60.contains("SEL 2")
-    assert native60.contains("✓2")
+    assert native60.contains("●")
     assert tui.lint_layout(native60.rt.view.decl, native60.rt.laid).len() == 0u64
 
     let mixed = rls_native_state()
@@ -740,7 +738,7 @@ test "tree and native group markers surface collapsed and visual selections" {
     assert mixed.native_groups_view.groups[0u64].visual_tabs == 1u64
     let mixed_app = tui.TestApp.new<Msg>(60u16, 20u16)
     let _ = mixed_app.draw { mut v => draw(mut v, mixed) }
-    assert mixed_app.contains("✓1/2 »")
+    assert mixed_app.contains("●")
     assert mixed_app.contains("SEL 2")
     assert mixed.marked.len() == 1u64
     assert mixed.visual_selected.len() == 1u64
@@ -763,7 +761,7 @@ test "selection lifecycle reconciliation and resize keep visible identity consis
     let app = tui.TestApp.new<Msg>(80u16, 24u16)
     let _ = app.draw { mut v => draw(mut v, state) }
     assert app.contains("SEL 1")
-    assert app.contains("✓")
+    assert app.contains("●")
     assert tui.lint_layout(app.rt.view.decl, app.rt.laid).len() == 0u64
 
     // Closing the selected/marked tab prunes the mark and keeps a valid
@@ -793,14 +791,14 @@ test "selection lifecycle reconciliation and resize keep visible identity consis
     let r60 = tui.TestApp.new<Msg>(60u16, 20u16)
     let _ = r60.draw { mut v => draw(mut v, resizing) }
     assert r60.contains("SEL 1")
-    assert r60.contains("✓")
+    assert r60.contains("●")
     assert resizing.selected_id == chosen_id
     assert tui.lint_layout(r60.rt.view.decl, r60.rt.laid).len() == 0u64
     assert rls_resize(mut resizing, 44u32, 12u32) == .Redraw
     let r44 = tui.TestApp.new<Msg>(44u16, 12u16)
     let _ = r44.draw { mut v => draw(mut v, resizing) }
     assert r44.contains("SEL 1")
-    assert r44.contains("✓")
+    assert r44.contains("●")
     assert resizing.selected_id == chosen_id
     assert tui.lint_layout(r44.rt.view.decl, r44.rt.laid).len() == 0u64
     assert rls_resize(mut resizing, 120u32, 30u32) == .Redraw

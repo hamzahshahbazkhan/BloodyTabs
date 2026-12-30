@@ -252,16 +252,16 @@ def main():
         assert_no_double_arrows()
         send(b" ")
         wait_for("SEL 2")
-        wait_for("✓2")
+        wait_for("●")
         wait_until(
-            lambda _t: "▸      - Long Work Group Name" in selected_line() and "✓2" in selected_line(),
+            lambda _t: "▸      - Long Work Group Name" in selected_line() and "●" in selected_line(),
             "group row with descendant mark count",
         )
         send(b"h")
         wait_for("Alpha Shared Group Tab One", present=False)
         wait_for("SEL 2")
         wait_until(
-            lambda _t: "▸      + Long Work Group Name" in selected_line() and "✓2" in selected_line(),
+            lambda _t: "▸      + Long Work Group Name" in selected_line() and "●" in selected_line(),
             "collapsed group marker and count",
         )
         assert_no_double_arrows()
@@ -280,7 +280,7 @@ def main():
         wait_for("VISUAL")
         send(b"j")
         wait_for("VISUAL · 2 selected")
-        wait_for("»2")
+        wait_for("●")
         send(b"\x1b")
         wait_for("Visual selection cancelled")
         wait_for("SEL 2")
@@ -305,17 +305,17 @@ def main():
         wait_for("b filter")
         send(b" ")
         wait_for("SEL 1")
-        wait_for("✓1")
+        wait_for("●")
         wait_until(lambda _t: "▸ + [ffx2] bravo.test" in selected_line(), "first collapsed tree group selected")
         send(b"l")
         wait_for("Bravo Window Twenty Loose")
         wait_until(lambda _t: "▸ - [ffx2] bravo.test" in selected_line(), "first tree group expanded")
         send(b"h")
         wait_for("Bravo Window Twenty Loose", present=False)
-        wait_until(lambda _t: "▸ + [ffx2] bravo.test" in selected_line() and "✓1" in selected_line(), "collapsed tree group")
+        wait_until(lambda _t: "▸ + [ffx2] bravo.test" in selected_line() and "●" in selected_line(), "collapsed tree group")
         send(b"l")
         wait_for("Bravo Window Twenty Loose")
-        wait_for("✓1")
+        wait_for("●")
         send(b"l")
         wait_until(lambda _t: "Bravo Window Twenty Loose" in selected_line(), "tree leaf selected")
         send(b"h")

@@ -152,7 +152,7 @@ test "visual partial success exits to base mode and keeps failed tabs as marks" 
     let _ = app.draw { mut v => draw(mut v, state) }
     assert !app.contains("VISUAL")
     assert app.contains("SEL")
-    assert app.contains("✓")
+    assert app.contains("●")
     assert tui.lint_layout(app.rt.view.decl, app.rt.laid).len() == 0u64
 }
 

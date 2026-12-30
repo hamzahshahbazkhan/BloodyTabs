@@ -514,8 +514,8 @@ Browser instance
 | `/` | Existing search/filter editor over the same search/sort caches; filters groups/tabs together; `Tab` enters search result action mode (`ACTIONS`) |
 | `n` | Cycle existing sort mode for member/ungrouped tabs |
 | `b` | Cycle browser-instance filter (all / each instance) |
-| `Space` | Toggle all descendant tabs for a Browser/Window/Group node (deduped; all-marked deselects only descendants; partial shown `✓N/M`) or toggle the selected member tab (`✓`) |
-| `v` | Start/end visual selection over visible member/ungrouped tab nodes (`»`; partial parent `»N/M`) |
+| `Space` | Mark/unmark all descendant tabs for a Browser/Window/Group node (deduped; second pass unmarks only descendants) or toggle the selected member tab (`●` marked / blank unmarked) |
+| `v` | Start/end visual selection over visible member/ungrouped tab nodes using the same `●` mark; repeat pass over a marked range unmarks it |
 | `Ctrl+Tab` / `]` | Focus next older recent browser window (`Ctrl+Shift+Tab` / `[` reverse; brackets fallback for legacy terminals) |
 | `c` | Create a native group from selected/marked tabs (same browser/window required) |
 | `a` | Open add-to-group picker for selected/marked tabs and an existing same-window group |
@@ -530,10 +530,12 @@ Browser instance
 | `?` | Native Groups-specific help overlay |
 | `q` | Quit |
 
-Leaf rows use `✓` independent marks and `»` visual-range markers; parent
-rows show `✓N/M`/`»N/M` for partial selection and `✓N`/`»N` when full. Marks
-and visual ranges retain stable composite tab IDs across refresh/sort/filter,
-and parent toggles never duplicate entries or remove unrelated marks. Existing
+Leaf rows use one marked/unmarked marker (`●` when marked, blank unmarked) for
+both Space marks and visual ranges; parent rows show `●` when any descendant
+is marked. Whole-window Space marking covers all grouped and ungrouped tabs in
+the window; second-pass Space unmarks them. Marks and visual ranges retain
+stable composite tab IDs across refresh/sort/filter, and parent toggles never
+duplicate entries or remove unrelated marks. Existing
 overlays (`move`, close confirmation) and global search/sort/selection behavior
 continue to work; overlay keys are modal and never leak to the underlying tree. Escape follows the shared priority contract (modal/active
 search editor, visual range, marks, query, view return), so clearing marks no
@@ -618,9 +620,8 @@ hierarchy:
   depth-2 ungrouped tabs), browser badges at the boundary, bold/raised parent
   headers vs plain leaf rows, and ASCII `-`/`+` TUI fold markers distinct from
   the `▸` cursor. Leaf rows use
-  distinct shape markers without relying on color: `✓` independent Space mark
-  vs `»` visual range (visual takes precedence when both; parent aggregate
-  counts are `✓N`/`»M`, with `✓N/M`/`»N/M` when partial). Help includes
+  one marked/unmarked marker (`●` for Space marks and visual range; blank when
+  unmarked; parent rows show `●` when any descendant is marked). Help includes
   “Marks and legend” rows, and at ≥100
   columns the header shows `G grouped · U ungrouped · ? unknown` alongside the
   TUI fold note; both remain readable under `NO_COLOR`/monochrome terminals.

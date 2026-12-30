@@ -464,13 +464,50 @@ pub fn visual_cursor_moved(mut state: AppState) {
 
 pub fn start_or_exit_visual(mut state: AppState) -> bool {
     if state.visual_active {
-        add_visual_selection_to_marks(mut state)
+        // Visual selection uses the same marked/unmarked state: one pass marks
+        // the range, another pass over already-marked tabs unmarks them.
+        let all_marked = state.visual_selected.len() > 0u64
+        for id in state.visual_selected {
+            if !state.marked.contains(id) {
+                all_marked = false
+                break
+            }
+        }
+        let unmarked_all = all_marked
+        if all_marked {
+            let remove: Set<str> = Set.new<str>()
+            for id in state.visual_selected {
+                remove.insert(id.clone())
+            }
+            let write = 0u64
+            for read in 0..state.marked.len() {
+                let id = state.marked[read].clone()
+                if !remove.contains(id) {
+                    if write != read {
+                        state.marked[write] = id
+                    }
+                    write += 1u64
+                }
+            }
+            while state.marked.len() > write {
+                let _ = state.marked.pop() ?? ""
+            }
+        } else {
+            add_visual_selection_to_marks(mut state)
+        }
         state.visual_active = false
         state.visual_anchor_id = ""
         clear_selection_vec(mut state.visual_selected, 8u64)
         state.visual_session += 1u64
         let count = state.marked.len()
-        if count == 0u64 {
+        if unmarked_all {
+            if count == 0u64 {
+                set_status(mut state, .Info, "Visual selection unmarked · selection cleared")
+            } else {
+                let msg = "Visual selection unmarked · ${count} selected"
+                set_status(mut state, .Info, msg)
+            }
+        } else if count == 0u64 {
             set_status(mut state, .Info, "Visual selection ended")
         } else {
             let msg = "Visual selection kept · ${count} selected"

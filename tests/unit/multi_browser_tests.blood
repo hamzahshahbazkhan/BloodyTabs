@@ -664,7 +664,14 @@ test "duplicate raw ids use scoped marks and actions in Domain Tree and Flat vie
     assert action_ids[0u64] == "chr-b|shared-tab"
     let app = tui.TestApp.new<Msg>(120u16, 34u16)
     let _ = app.draw { mut v => draw(mut v, state) }
-    assert app.contains("✓")
+    let marked_row = ""
+    for i in 0..34u64 {
+        if app.row(i).contains("Bravo One") {
+            marked_row = app.row(i)
+            break
+        }
+    }
+    assert marked_row.contains("●")
     assert tui.lint_layout(app.rt.view.decl, app.rt.laid).len() == 0u64
     // Enter activates the selected tree leaf's owning browser tab.
     let enter = terminal.Event.Key { code: terminal.KEY_ENTER, mods: 0u8, kind: terminal.KEY_PRESS }
@@ -679,7 +686,14 @@ test "duplicate raw ids use scoped marks and actions in Domain Tree and Flat vie
     let _ = set_view_mode(mut state, .Flat)
     let flat = tui.TestApp.new<Msg>(120u16, 34u16)
     let _ = flat.draw { mut v => draw(mut v, state) }
-    assert flat.contains("✓")
+    let flat_marked_row = ""
+    for i in 0..34u64 {
+        if flat.row(i).contains("Bravo One") {
+            flat_marked_row = flat.row(i)
+            break
+        }
+    }
+    assert flat_marked_row.contains("●")
     assert tui.lint_layout(flat.rt.view.decl, flat.rt.laid).len() == 0u64
 }
 

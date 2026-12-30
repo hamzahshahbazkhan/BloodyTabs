@@ -121,14 +121,16 @@ clipboard features, packaging changes or M21 work were started.
 - Search footer/help copy now reads `Enter focus`; normal footer `Enter open`
   remains explicit activation wording.
 
-## 4. Marker semantics (shape + text, NO_COLOR-safe)
+## 4. Marker semantics (single marked/unmarked state, NO_COLOR-safe)
+
+Per user feedback the two marker languages (`✓` mark vs `»` visual range and
+partial ratios) were reverted to one simple marked/unmarked state:
 
 | Marker | Meaning |
 | --- | --- |
-| `✓` | Independent Space mark on a leaf row; full parent selection when all descendants are marked. |
-| `»` | Visual-range membership on a leaf (takes precedence on a leaf that is both marked and visual). |
-| `✓N` / `»N` | Parent count when all/known selection is shown; combined as `✓N »M` when both exist. |
-| `✓N/M` / `»N/M` | Partial parent selection: N selected out of M descendant tabs. Compact widths use `✓N+`/`»N+` or the glyph when counts do not fit. |
+| `●` | Marked tab (Space mark or visual range) or parent row with any marked descendant. |
+| blank | Unmarked tab/parent row. |
+| `●N` | No longer used for selection; selection totals stay in the summary (`SEL N`). |
 | `▸` | Current cursor (distinct from fold controls). |
 | `★` | Pinned tab. |
 | `-` / `+` | Expanded / collapsed TUI branch (indentation-only hierarchy, no connector lines). |
@@ -136,23 +138,29 @@ clipboard features, packaging changes or M21 work were started.
 | `●` / `○` | Browser roster connection status (connected / offline) — separate from selection marks. |
 | `▌` / `◆` | Active window/section bar; `BLOODYTABS` brand diamond (not selection). |
 
-- Leaf markers use `✓` vs `»`; parent rows show explicit partial ratios where
-  space permits. Colored/bold emphasis is secondary only; all distinctions
-  survive `NO_COLOR=1` and monochrome rendering.
+- Leaf rows show `●` when marked and blank when unmarked; Space marks/unmarks a
+  leaf, a visual pass marks the range, and another visual pass over an
+  already-marked range unmarks it. Parent rows show `●` when any descendant is
+  marked. Colored/bold emphasis is secondary only; the marker remains readable
+  under `NO_COLOR=1` and monochrome rendering.
+- Whole group/window/browser marking: Space on Native Browser/Window/Group rows
+  or Domain Tree group rows marks all descendant tabs; pressing Space again
+  unmarks only those descendants (unrelated marks remain). Whole-window marking
+  covers grouped and ungrouped tabs in that window.
 - Consistent across Flat, Domain Tree and Native Groups; Help legends updated
-  to document every selection marker.
+  to document the single marker.
 
 ## 5. Hierarchical selection
 
 - Native Groups parent rows (Browser/Window/Group) and Domain Tree domain groups
   toggle all descendant tab IDs through the existing stable selection refs:
-  - all-descendants-marked → deselects all descendants only (unrelated marks
+  - all-descendants-marked → unmarks all descendants only (unrelated marks
     remain);
-  - partial/none → selects all descendants without duplicates (partial parent
-    then becomes full).
-- Parent rows show partial `✓N/M` vs full `✓N` for marks and `»` equivalents for
-  visual ranges. Selection remains keyed by stable composite tab IDs across
-  title/status events, sorting, filtering and refresh.
+  - partial/none → marks all descendants without duplicates.
+- Parent rows show one `●` marker when any descendant is marked (blank when
+  none); the summary carries the exact selection count. Selection remains keyed
+  by stable composite tab IDs across title/status events, sorting, filtering
+  and refresh. Whole-window marking includes grouped and ungrouped tabs.
 - Actions still use effective selection union; close confirmations and bulk
   safety (`x` confirmation/scope, partial-failure selection retention) are
   unchanged.
@@ -245,16 +253,17 @@ capability/ambiguity design.
   background active/focus preservation, partial failure history/retry,
   disconnected browser, external-close invalidation, Search Enter focus across
   Flat/Tree/Native and ACTIONS, `is:idle` definitions/composition/views/events,
-  hierarchical partial markers and dedupe, browser color slots/stability/mono,
+  hierarchical single-marker parent toggles/dedupe/whole-window marking, browser color slots/stability/mono,
   Ctrl+Tab/Shift+Tab/bracket recency and stale/disconnected refs.
-- Existing unit suites updated for marker glyphs/partial ratios, help legends,
-  Search Enter focus copy/semantics and help scroll positions.
+- Existing unit suites updated for the single `●`/blank marker, visual
+  unmark toggle, whole group/window toggles, help legends, Search Enter focus
+  copy/semantics and help scroll positions.
 - Deterministic PTY: updated marker/Search Enter expectations across
   accessibility, responsive, hierarchy, M20 Phase 1/2, search and stabilization
   fixtures; new `tests/integration/tui_stabilization_controls_pty_smoke.py`
-  covers `is:idle`, filter composition, focus-then-activate Enter, `✓`/`»`
-  markers, bulk undo background restore and Ctrl+Tab/Shift+Tab/bracket
-  cycling.
+  covers `is:idle`, filter composition, focus-then-activate Enter, `●`/blank
+  markers with visual unmark toggle, bulk undo background restore and
+  Ctrl+Tab/Shift+Tab/bracket cycling.
 - Adapter mocked Node tests (`adapter_reliability_mock_smoke.py`,
   `zen_adapter_mock_smoke.py`) cover Chromium/Firefox background restore
   active/focus correction and Zen capability/refusal.
@@ -283,8 +292,8 @@ capability/ambiguity design.
 
 - `blood check`: passed; `blood lint`: 0 findings; `blood build` and
   `blood build bloodytabs.host.main -o bloodytabs-host`: passed.
-- `blood test`: 491 picked, 427 executed, 64 cached, 0 failed; `blood test
-  --skip-tag bench`: 458 picked, 395 executed, 63 cached, 0 failed.
+- `blood test`: 492 picked, 428 executed, 64 cached, 0 failed; `blood test
+  --skip-tag bench`: 459 picked, 395 executed, 64 cached, 0 failed.
 - Deterministic TUI mock/bridge PTY suites (17 files) passed, including the
   new `tui_stabilization_controls_pty_smoke.py` plus updated accessibility,
   help/search, hierarchy, responsive, window-sections, M20 Phase 1–3 and

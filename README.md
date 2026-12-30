@@ -90,11 +90,13 @@ safe asynchronous operations and minimal runtime overhead.
   selection and query. No new protocol command was needed (existing
   `add_tabs_to_group`/`create_tab_group` are reused).
 - **Visual selection and Space marks:** Vim-style `v` range selection with
-  distinct `✓` Space marks versus `»` visual-range markers (shape distinction
-  without relying on color), Help marker legends, stable tab-ID tracking across
-  sorting, filtering and tab replacement, plus direct visual actions and bulk
-  close/pin/discard/move/reorder. Parent rows distinguish partial selection
-  (`✓N/M`, `»N/M`) from full selection (`✓N`, `»N`), including collapsed rows.
+  one marked/unmarked marker (`●` when marked, blank when unmarked; no separate
+  mark vs visual glyph, shape visible without color), Help marker legends,
+  stable tab-ID tracking across sorting, filtering and tab replacement, plus
+  direct visual actions and bulk close/pin/discard/move/reorder. One visual pass
+  marks the selected range; another pass over an already-marked range unmarks
+  it. Parent group/window/browser rows toggle all descendants on Space and show
+  the same `●` when any descendant is marked.
 - **Domain Tree Mode (`t`):** a separate file-explorer-style view grouping tabs
   by browser-scoped registrable domain, with `localhost`/IP/scheme/unknown
   handling, indentation-only hierarchy (no connector lines), bold group headers
@@ -102,9 +104,9 @@ safe asynchronous operations and minimal runtime overhead.
   boundary `[chrN]` browser badges in multi-browser mode, raw leaf titles,
   hierarchy navigation, search/filter-aware counts and collapsed-parent mark/
   visual descendant counts right-aligned without shifting labels, Space marks,
-  visual ranges (`v`) over visible tab leaves, `✓`/`»` markers with partial
-  `✓N/M`/`»N/M` parent counts, hierarchical group Space toggle (all descendant
-  tabs, deselecting only descendants), and safe close/pin/unpin/discard/move/
+  visual ranges (`v`) over visible tab leaves, one `●`/blank marked language,
+  hierarchical group Space toggle (marks/unmarks all descendant tabs), and safe
+  close/pin/unpin/discard/move/
   wake/undo operations driven by explicit marks/visual selection (or selected
   group/leaf when none) through the existing operation batch/confirmation
   system. Domain groups start collapsed; `l`/`Enter`
@@ -129,9 +131,10 @@ safe asynchronous operations and minimal runtime overhead.
   (close confirms group/window/browser scope; `c`/`a`/`d` footer hints appear
   only for actionable tab/selection context), honest
   metadata-unavailable/membership-only and ambiguous-group states,
-  distinct leaf `✓`/`»` shapes, partial `✓N/M`/`»N/M` parent selection,
-  hierarchical Browser/Window/Group Space toggles with dedupe and unrelated-mark
-  preservation, plus Help/wide-header `G`/`U`/`?` membership legends, and
+  one `●`/blank marked language, hierarchical Browser/Window/Group Space
+  toggles (whole group/window marking and second-pass unmarking) with dedupe
+  and unrelated-mark preservation, plus Help/wide-header `G`/`U`/`?` membership
+  legends, and
   removal that always ungroups and keeps tabs open. See
   [docs/NATIVE_GROUPS.md](docs/NATIVE_GROUPS.md).
 - **Resource monitor (`r`):** Linux browser-process-tree CPU/memory/process
@@ -302,7 +305,7 @@ all supported widths; `b` is listed in applicable footers and Help.
 | `BLOODYTABS_MAX_BRIDGE_QUEUED_BYTES=<bytes>` | Hard maximum pending outgoing bytes per bridge connection (default 2 MiB, clamped 4 KiB–64 MiB; overflow disconnects only the slow peer) |
 | `BLOODYTABS_CHROMIUM_PROFILE=<profile>` | Profile directory used by `scripts/install-chromium-host.sh` for manifest placement |
 | `BLOODYTABS_FIREFOX_HOME=<home>` | Optional HOME root used by Firefox/Zen host install script (manifest at `<home>/.mozilla/native-messaging-hosts`) |
-| `NO_COLOR=1` | Standard hint honored by the terminal capability layer: selects monochrome output (no color SGR); `✓`/`»` selection shapes, `●`/`○` roster status and text labels remain distinct |
+| `NO_COLOR=1` | Standard hint honored by the terminal capability layer: selects monochrome output (no color SGR); `●` marked selection, `●`/`○` roster status and text labels remain distinct |
 
 ### Terminal layout
 
@@ -325,11 +328,11 @@ when real values are present. The target
 compact-support floor is 20×5; widths below 20 are best-effort, and modal
 safety down to 0–2 rows follows the short-terminal contract. Selection is shown
 distinctly by shape as well as color: cursor (`▸`), independent `Space` marks
-(`✓`), visual ranges (`»`; visual range takes precedence when a leaf is both
-marked and visually selected), and compact `SEL N (H hidden)` summaries;
-parent rows retain descendant mark/visual counts (`✓N`/`»M`, with partial
-`✓N/M`/`»N/M` ratios) on the right side of parent headers so hierarchy columns
-stay stable. Browser boundary labels use restrained per-instance accents while
+(`●`), visual ranges also use the same `●` marked state (blank when unmarked),
+and compact `SEL N (H hidden)` summaries; parent rows show `●` when any
+descendant is marked so hierarchy columns stay stable. Pressing Space on a
+whole group/window/browser row marks all descendants, and pressing it again
+unmarks them. Browser boundary labels use restrained per-instance accents while
 retaining `[chrN]` badges/names; `NO_COLOR`/monochrome keeps all shapes/text. Help includes mark/visual/cursor/fold legends and the wide Native
 Groups header shows the `G`/`U`/`?` membership legend (`grouped`/`ungrouped`/
 `membership unknown`). Tree/Native hierarchy is indentation-only (no

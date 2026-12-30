@@ -361,11 +361,12 @@ defaults were added without maintainer approval.
 - Rows show cursor (`▸`), marker, pinned `★`, index, title, domain (wide),
   window short id (very wide), available-only memory/CPU columns, and status.
   Window headers add a left `▌` marker, stable window label, optional `ACTIVE`
-  text, tab count, `continued` marker and pinned count. Independent Space marks
-  use `✓` and visual-range membership uses `»` (visual takes precedence on a
-  leaf when both apply); parent rows show `✓N`/`»M` and partial `✓N/M`/`»N/M`.
-  Shapes and Help text remain distinguishable without color. No fake metrics
-  or window titles are displayed.
+  text, tab count, `continued` marker and pinned count. Selection uses one
+  marked/unmarked marker: `●` for marked tabs (Space mark or visual range) and
+  blank for unmarked; parent rows show `●` when any descendant is marked. One
+  visual pass marks the range and another pass over a marked range unmarks it.
+  The marker remains readable without color. No fake metrics or window titles
+  are displayed.
 
 ## Visual range, marks and multi-tab actions
 
@@ -383,9 +384,8 @@ defaults were added without maintainer approval.
   stay selected and the anchor moves to the cursor or first surviving selected
   tab; if every selected ID disappears, visual mode exits with a warning.
   Domain Tree implements the same stable-ID visual range over visible tab leaf
-  rows (including collapsed-parent `✓N`/`»M` and partial `✓N/M`/`»N/M` counts
-  and shared x/p/s/m action dispatch), while group actions cover all group
-  tabs only when no explicit
+  rows (including collapsed-parent `●` markers and shared x/p/s/m action
+  dispatch), while group actions cover all group tabs only when no explicit
   marks/visual selection exists; see `docs/DOMAIN_TREE.md`.
 - Visual actions work directly on the selected range: `x` close (confirmation
   for multiple tabs), `p` pin/unpin, `s` discard eligible tabs, `m` move,

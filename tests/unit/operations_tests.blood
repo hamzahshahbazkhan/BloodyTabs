@@ -907,11 +907,11 @@ test "help overlay documents every implemented shortcut" {
     assert app.contains("Move tab to window or native group")
     assert app.contains("Discard eligible selected tab")
     assert app.contains("Wake discarded tab in background")
-    assert app.contains("Toggle multi-selection")
+    assert app.contains("Toggle mark on tab/group/window")
     assert app.contains("Cancel modal/visual/marks/filter or exit view")
     assert app.contains("In search: act on results")
-    assert app.contains("Visual range (»); x p s m u J/K")
-    assert app.contains("Toggle multi-selection mark (✓)")
+    assert app.contains("Visual range marks tabs (●); repeat unmarks range")
+    assert app.contains("Toggle mark on tab/group/window (● marked)")
     assert tui.lint_layout(app.rt.view.decl, app.rt.laid).len() == 0u64
 }
 

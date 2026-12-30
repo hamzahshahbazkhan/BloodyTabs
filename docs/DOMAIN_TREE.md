@@ -42,12 +42,12 @@ selection, visual mode and operation behavior.
   when unselected, ASCII `-`/`+` expanded/collapsed markers distinct from the
   `▸` selection cursor, and visible/total tab counts plus compact metadata
   (`ACTIVE`, pinned count, sleeping count). Leaf rows retain pin and display
-  status (`Active`, `Idle`, `Sleeping`, `Audible`, `Loading`) plus independent
-  `✓` mark / `»` visual-range shape markers (Help explains the mark/visual/
-  cursor/fold legend; shape distinction survives `NO_COLOR`). Marked/visual
-  descendant counts (`✓N`/`»M`, or partial `✓N/M`/`»N/M` when some descendants
-  are selected) stay on the right side of the group row so hierarchy columns do
-  not shift when marking/visual selecting. `Space` on a domain group toggles
+  status (`Active`, `Idle`, `Sleeping`, `Audible`, `Loading`) plus one
+  marked/unmarked marker (`●` when marked, blank unmarked; Help explains
+  mark/visual/cursor/fold legend; survives `NO_COLOR`). Parent rows show `●`
+  when any descendant is marked, staying on the right side of the group row so
+  hierarchy columns do not shift. One visual pass marks the range; another pass
+  over a marked range unmarks it. `Space` on a domain group toggles
   all descendant tabs (select all without duplicates, or deselect only those
   descendants); unrelated marks are preserved. CJK/emoji/combining browser
   text is measured by terminal cell width for responsive layout.
@@ -112,8 +112,8 @@ sort/search order.
 | `p` | Pin/unpin explicit marks/visual tabs, otherwise all tabs in selected domain group |
 | `s` | Discard eligible explicit marks/visual tabs, otherwise all tabs in selected domain group (ineligible tabs skipped) |
 | `m` | Move explicit marks/visual tabs, otherwise all tabs in selected domain group, through the existing move picker |
-| `Space` | On a group: select all descendant tabs (deduped) or deselect all descendant tabs only; partial selection shown `✓N/M`; on a leaf: toggle that tab's mark (`✓`) |
-| `v` | Start/end visual range over visible tab leaf rows (`»`, partial `»N/M`); `Esc` cancels visual and preserves independent marks |
+| `Space` | On a group: mark all descendant tabs (deduped) or unmark all descendant tabs only; on a leaf: toggle that tab's mark (`●` marked / blank unmarked) |
+| `v` | Start/end visual range over visible tab leaf rows using the same `●` mark; repeat pass over a marked range unmarks it; `Esc` cancels visual and preserves pre-existing marks |
 | `w` | Wake one discarded tab/leaf in the background (non-activating reload); bulk wake of multiple targets is rejected explicitly |
 | `u` | Undo last closed tab/bulk/group batch through bounded shared restore history (background restore; group membership restored where supported; partial failures retryable) |
 | `Esc` | Active modal/search editor → visual range → independent marks → search/filter query → return to Flat Mode |
