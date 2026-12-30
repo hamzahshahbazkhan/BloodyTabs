@@ -190,6 +190,35 @@ finalized. Source redistribution currently requires no bundled third-party
 notice file; binary-release notice requirements are documented in
 `docs/LICENSING.md`.
 
+## Milestone 18 release tooling (implemented)
+
+Release-readiness work is confined to Linux installation, diagnostics,
+packaging, CI validation and documentation; it does not change the Blood
+runtime, protocol v1, adapters, state ownership, or lifecycle/resource bounds
+from M9–M17.
+
+- `scripts/lib/host-install-common.sh` owns shared parent-path resolution,
+  JSON escaping, manifest ownership recognition, atomic mode-`0644` writes,
+  safe upgrade/check/uninstall behavior, and refusal of symlink/directory/
+  unrelated-file targets.
+- `scripts/install-chromium-host.sh`, `scripts/install-firefox-host.sh` and
+  `scripts/install-zen-host.sh` handle Linux user-level native-host manifest
+  registration with `--help`, `--check`/`--status`, `--host`, and `--uninstall`.
+  `scripts/check-installation.sh` aggregates read-only diagnostics.
+- `scripts/package-extensions.sh` builds deterministic unsigned extension ZIPs
+  from explicit adapter allowlists; `scripts/package-release.sh` builds a
+  reproducible local Linux bundle plus `SHA256SUMS` only after version
+  validation, built binaries, and a resolved `LICENSE` copyright-holder line
+  exist. It never tags, publishes, or uploads; Firefox/Zen signing remains
+  external.
+- CI adds shell syntax, JS syntax, manifest/metadata, installer/package
+  smoke-test and local documentation-link checks. `docs/TROUBLESHOOTING.md`
+  documents install recovery, missing manifests/permissions, bridge socket
+  issues, stale extensions, safe uninstall, and unsupported platforms.
+- Unsolved legal/platform/release blockers stay explicit: `LICENSE` placeholder,
+  no tag/artifacts, no macOS/Windows support, no signed XPI fabrication, and no
+  release-readiness claim.
+
 ## Milestone 10 Domain Tree (implemented)
 
 Domain Tree Mode is a separate `ViewMode` derived from the existing tab model;

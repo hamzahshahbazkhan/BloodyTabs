@@ -6,6 +6,7 @@ profile and unpacked extension; never use a personal profile.
 ## CI-safe (Blood build + host binary + mock PTY)
 
 - `protocol_compat_smoke.py` — protocol/capability and strict extension-validator compatibility
+- `release_tooling_smoke.py` — shell/JS/manifest metadata checks, isolated Linux installer/check/uninstall/upgrade safety (symlink/unrelated-file refusal), deterministic unsigned extension packaging, reproducible release-bundle fixture/checksum/content exclusions, and local documentation links; never touches personal config or the repository LICENSE
 - `native_host_pipe_smoke.py` — native host framing/bridge + metrics control, malformed TUI frame and TUI write-failure reconnect without host exit
 - `transport_resilience_smoke.py` — socket path safety, replaced-socket shutdown preservation, invalid-UTF-8 close/reaccept and worker reconnect after malformed frame
 - `browser_lifecycle_smoke.py` — bridge PTY disconnect grace/reconnect/retirement, stale duplicate close suppression, Native Groups updates and new-profile independence

@@ -1,0 +1,498 @@
+#!/usr/bin/env python3
+"""Release/install/package tooling tests (CI-safe, no browser required).
+
+Exercises native-host install/check/uninstall/upgrade safety in isolated
+temporary directories, deterministic unsigned extension packaging, release
+bundle reproducibility in a temporary fixture (never modifying repository
+LICENSE), shell syntax, manifest metadata and local documentation links.
+"""
+
+import hashlib
+import json
+import os
+import re
+import shutil
+import stat
+import subprocess
+import sys
+import tarfile
+import tempfile
+import zipfile
+from pathlib import Path
+
+SCRIPT_DIR = Path(__file__).resolve().parent
+REPO = SCRIPT_DIR.parents[1]
+SCRIPTS = REPO / "scripts"
+PLACEHOLDER = "[COPYRIGHT HOLDER — MAINTAINER CONFIRMATION REQUIRED]"
+
+
+def fail(message):
+    raise AssertionError(message)
+
+
+def run(args, *, env=None, cwd=None, expect=0):
+    result = subprocess.run(
+        [str(a) for a in args],
+        cwd=str(cwd or REPO),
+        env=env,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    if expect is not None and result.returncode != expect:
+        fail(
+            f"command failed (expected {expect}, got {result.returncode}): {args}\n"
+            f"stdout:\n{result.stdout}\nstderr:\n{result.stderr}"
+        )
+    return result
+
+
+def clean_env(home):
+    env = {
+        "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
+        "HOME": str(home),
+        "LC_ALL": "C",
+    }
+    if "TMPDIR" in os.environ:
+        env["TMPDIR"] = os.environ["TMPDIR"]
+    return env
+
+
+def sha256(path):
+    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+
+
+def read_text_json(path):
+    return json.loads(Path(path).read_text(encoding="utf-8"))
+
+
+def make_fake_host(path):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+    path.chmod(0o755)
+    return path
+
+
+def test_shell_and_metadata():
+    scripts = sorted(SCRIPTS.glob("*.sh")) + sorted((SCRIPTS / "lib").glob("*.sh"))
+    assert scripts, "no shell scripts found"
+    for script in scripts:
+        run(["sh", "-n", script], expect=0)
+    for name in (
+        "check-installation.sh",
+        "install-chromium-host.sh",
+        "install-firefox-host.sh",
+        "install-zen-host.sh",
+        "package-extensions.sh",
+        "package-release.sh",
+    ):
+        path = SCRIPTS / name
+        assert path.exists(), path
+        assert os.access(path, os.X_OK), f"script not executable: {path}"
+
+    package = (REPO / "package.blood").read_text(encoding="utf-8")
+    app_version = re.search(r'^\s*version: "([^"]+)"', package, re.M).group(1)
+    toolchain = re.search(r'^\s*toolchain: "([^"]+)"', package, re.M).group(1)
+    protocol = (REPO / "protocol" / "protocol.blood").read_text(encoding="utf-8")
+    protocol_version = re.search(r"pub const PROTOCOL_VERSION: u16 = (\d+)u16", protocol).group(1)
+
+    chromium_manifest = read_text_json(REPO / "adapters/chromium/manifest.json")
+    gecko_manifest = read_text_json(REPO / "adapters/firefox/manifest.json")
+    expected_permissions = [
+        "tabs",
+        "tabGroups",
+        "nativeMessaging",
+        "storage",
+        "alarms",
+        "sessions",
+    ]
+    for label, manifest in (("Chromium", chromium_manifest), ("Firefox/Zen", gecko_manifest)):
+        assert manifest["manifest_version"] == 3, label
+        assert manifest["permissions"] == expected_permissions, (label, manifest["permissions"])
+        assert "host_permissions" not in manifest, label
+        assert "content_scripts" not in manifest, label
+        assert "optional_permissions" not in manifest, label
+        assert re.fullmatch(r"\d+\.\d+\.\d+", manifest["version"]), label
+    assert chromium_manifest["background"] == {"service_worker": "background.js"}
+    assert len(chromium_manifest.get("key", "")) > 100
+    assert gecko_manifest["background"] == {"scripts": ["background.js"]}
+    assert "service_worker" not in gecko_manifest["background"]
+    assert gecko_manifest["browser_specific_settings"]["gecko"]["id"] == "bloodytabs@bloodytabs.dev"
+    for folder in ("chromium", "firefox"):
+        background = (REPO / "adapters" / folder / "background.js").read_text(encoding="utf-8")
+        manifest = read_text_json(REPO / "adapters" / folder / "manifest.json")
+        extension_version = re.search(r"const EXTENSION_VERSION = '([^']+)';", background).group(1)
+        assert extension_version == manifest["version"], folder
+    assert protocol_version == "1"
+    run([REPO / "scripts/check-version.sh", "--toolchain", toolchain], expect=0)
+
+    node = shutil.which("node")
+    if node:
+        for js in (
+            REPO / "adapters/chromium/background.js",
+            REPO / "adapters/firefox/background.js",
+            REPO / "tests/integration/adapter_reliability_mock_smoke.js",
+            REPO / "tests/integration/zen_adapter_mock_smoke.js",
+        ):
+            run([node, "--check", js], expect=0)
+    return {
+        "app": app_version,
+        "chromium": chromium_manifest["version"],
+        "gecko": gecko_manifest["version"],
+        "protocol": protocol_version,
+        "toolchain": toolchain,
+    }
+
+
+def exercise_installer(script, wrapper_script, manifest_path, env, work, allowed_key, allowed_value, host_name):
+    created = manifest_path.parent / "unrelated-user-file.txt"
+    manifest_path.parent.mkdir(parents=True, exist_ok=True)
+    created.write_text("keep me\n", encoding="utf-8")
+
+    run([script, "--help"], env=env, cwd=work, expect=0)
+    if wrapper_script is not None:
+        run([wrapper_script, "--help"], env=env, cwd=work, expect=0)
+
+    missing_host = work / "does-not-exist-host"
+    result = run([script, missing_host], env=env, cwd=work, expect=None)
+    assert result.returncode != 0
+    assert "not found" in result.stderr
+    assert not manifest_path.exists()
+
+    host1 = make_fake_host(work / host_name / 'host "quoted" with space')
+    host2 = make_fake_host(work / host_name / "host-two")
+    result = run([script, host1], env=env, cwd=work, expect=0)
+    assert "Registered BloodyTabs native host" in result.stdout
+    assert manifest_path.is_file() and not manifest_path.is_symlink()
+    assert stat.S_IMODE(manifest_path.stat().st_mode) == 0o644
+    manifest = read_text_json(manifest_path)
+    assert manifest["name"] == "com.bloodytabs.host"
+    assert manifest["type"] == "stdio"
+    assert manifest["path"] == str(host1.resolve())
+    assert manifest[allowed_key] == [allowed_value]
+
+    result = run([script, host1], env=env, cwd=work, expect=0)
+    assert "already up to date" in result.stdout
+    assert read_text_json(manifest_path)["path"] == str(host1.resolve())
+    run([script, "--check"], env=env, cwd=work, expect=0)
+    if wrapper_script is not None:
+        run([wrapper_script, "--check"], env=env, cwd=work, expect=0)
+
+    result = run([script, "--host", host2], env=env, cwd=work, expect=0)
+    assert "Registered BloodyTabs native host" in result.stdout
+    assert read_text_json(manifest_path)["path"] == str(host2.resolve())
+    assert created.read_text(encoding="utf-8") == "keep me\n"
+
+    host2.chmod(0o644)
+    result = run([script, "--check"], env=env, cwd=work, expect=None)
+    assert result.returncode != 0
+    assert "not executable" in result.stderr
+    host2.chmod(0o755)
+
+    manifest_path.chmod(0o666)
+    result = run([script, "--check"], env=env, cwd=work, expect=None)
+    assert result.returncode != 0
+    assert "group/world writable" in result.stderr
+    manifest_path.chmod(0o644)
+
+    # Never overwrite an unrelated existing file.
+    manifest_path.write_text('{"name": "someone-else"}\n', encoding="utf-8")
+    unrelated_bytes = manifest_path.read_bytes()
+    result = run([script, host1], env=env, cwd=work, expect=None)
+    assert result.returncode != 0
+    assert "not a recognized BloodyTabs" in result.stderr
+    assert manifest_path.read_bytes() == unrelated_bytes
+    result = run([script, "--uninstall"], env=env, cwd=work, expect=None)
+    assert result.returncode != 0
+    assert "not a recognized BloodyTabs" in result.stderr
+    assert manifest_path.read_bytes() == unrelated_bytes
+    result = run([script, "--check"], env=env, cwd=work, expect=None)
+    assert result.returncode != 0
+    assert "not a recognized BloodyTabs" in result.stderr
+
+    # Never follow or remove a symlink at the manifest path.
+    outside = work / "outside-sentinel.json"
+    outside.write_text("DO NOT TOUCH\n", encoding="utf-8")
+    manifest_path.unlink()
+    manifest_path.symlink_to(outside)
+    result = run([script, host1], env=env, cwd=work, expect=None)
+    assert result.returncode != 0
+    assert "symlink" in result.stderr
+    assert manifest_path.is_symlink()
+    assert outside.read_text(encoding="utf-8") == "DO NOT TOUCH\n"
+    result = run([script, "--uninstall"], env=env, cwd=work, expect=None)
+    assert result.returncode != 0
+    assert "symlink" in result.stderr
+    assert manifest_path.is_symlink()
+    assert outside.read_text(encoding="utf-8") == "DO NOT TOUCH\n"
+    result = run([script, "--check"], env=env, cwd=work, expect=None)
+    assert result.returncode != 0
+    assert "symlink" in result.stderr
+    manifest_path.unlink()
+
+    # Reinstall, uninstall, and verify idempotent missing-file uninstall.
+    run([script, host1], env=env, cwd=work, expect=0)
+    result = run([script, "--uninstall"], env=env, cwd=work, expect=0)
+    assert "Removed BloodyTabs native host manifest" in result.stdout
+    assert not manifest_path.exists()
+    assert created.read_text(encoding="utf-8") == "keep me\n"
+    assert host1.exists()
+    result = run([script, "--uninstall"], env=env, cwd=work, expect=0)
+    assert "nothing to remove" in result.stdout
+
+    # Invalid combinations/options fail clearly without writing.
+    run([script, "--unknown-option"], env=env, cwd=work, expect=2)
+    run([script, "--uninstall", host1], env=env, cwd=work, expect=1)
+    run([script, "--host"], env=env, cwd=work, expect=2)
+
+
+def test_installers():
+    with tempfile.TemporaryDirectory(prefix="m18-install-tests-") as temp:
+        work = Path(temp)
+        home = work / "home"
+        home.mkdir()
+        env = clean_env(home)
+        profile = work / "custom chromium profile"
+        env["BLOODTABS_CHROMIUM_PROFILE"] = str(profile)
+        chromium_manifest = profile / "NativeMessagingHosts" / "com.bloodytabs.host.json"
+        exercise_installer(
+            SCRIPTS / "install-chromium-host.sh",
+            None,
+            chromium_manifest,
+            env,
+            work,
+            "allowed_origins",
+            "chrome-extension://hbifdeolpkkkidgfmiolfhppbjnjjbeb/",
+            "chromium-host",
+        )
+        env["BLOODTABS_FIREFOX_HOME"] = str(home)
+        gecko_manifest = home / ".mozilla" / "native-messaging-hosts" / "com.bloodytabs.host.json"
+        exercise_installer(
+            SCRIPTS / "install-firefox-host.sh",
+            SCRIPTS / "install-zen-host.sh",
+            gecko_manifest,
+            env,
+            work,
+            "allowed_extensions",
+            "bloodytabs@bloodytabs.dev",
+            "gecko-host",
+        )
+
+        # Check both registrations through the aggregate diagnostics command.
+        host = make_fake_host(work / "shared-host")
+        run([SCRIPTS / "install-chromium-host.sh", host], env=env, cwd=work, expect=0)
+        run([SCRIPTS / "install-firefox-host.sh", host], env=env, cwd=work, expect=0)
+        result = run(
+            [SCRIPTS / "check-installation.sh", "--chromium"],
+            env=env,
+            cwd=work,
+            expect=0,
+        )
+        assert "installation check ok" in result.stdout
+        result = run(
+            [SCRIPTS / "check-installation.sh", "--all"],
+            env=env,
+            cwd=work,
+            expect=0,
+        )
+        assert "Chromium" in result.stdout and "Firefox/Zen" in result.stdout
+
+        # Relative configured paths resolve from the caller's working directory.
+        relative_env = clean_env(home)
+        relative_env["BLOODTABS_CHROMIUM_PROFILE"] = "relative-profile"
+        host_rel = make_fake_host(work / "relative-host")
+        run([SCRIPTS / "install-chromium-host.sh", host_rel], env=relative_env, cwd=work, expect=0)
+        assert (work / "relative-profile" / "NativeMessagingHosts" / "com.bloodytabs.host.json").is_file()
+
+
+def test_packaging(versions):
+    with tempfile.TemporaryDirectory(prefix="m18-package-tests-") as temp:
+        work = Path(temp)
+        out1 = work / "pkg-a"
+        out2 = work / "pkg-b"
+        run([SCRIPTS / "package-extensions.sh", "--out", out1], cwd=work, expect=0)
+        run([SCRIPTS / "package-extensions.sh", "--out", out2], cwd=work, expect=0)
+        chromium_zip = f"bloodytabs-chromium-extension-{versions['chromium']}.zip"
+        gecko_zip = f"bloodytabs-firefox-zen-extension-{versions['gecko']}.zip"
+        assert sorted(p.name for p in out1.iterdir()) == sorted([chromium_zip, gecko_zip])
+        for name in (chromium_zip, gecko_zip):
+            a = out1 / name
+            b = out2 / name
+            assert a.read_bytes() == b.read_bytes(), f"non-deterministic package: {name}"
+            assert sha256(a) == sha256(b)
+            with zipfile.ZipFile(a) as archive:
+                assert archive.namelist() == ["background.js", "manifest.json"]
+                for info in archive.infolist():
+                    assert info.date_time == (1980, 1, 1, 0, 0, 0)
+                    assert info.compress_type == zipfile.ZIP_STORED
+                    assert (info.external_attr >> 16) == 0o100644
+                    source_folder = "chromium" if "chromium" in name else "firefox"
+                    assert archive.read(info.filename) == (
+                        REPO / "adapters" / source_folder / info.filename
+                    ).read_bytes()
+                assert archive.comment == b""
+
+        # The real repository LICENSE is intentionally unresolved; release
+        # packaging must refuse before creating output or claiming readiness.
+        blocked_out = work / "blocked-release"
+        result = run(
+            [SCRIPTS / "package-release.sh", "--out", blocked_out],
+            cwd=work,
+            expect=None,
+        )
+        assert result.returncode != 0
+        assert "placeholder" in result.stderr
+        assert not blocked_out.exists()
+
+        # Test the complete release bundle in an isolated fixture with a
+        # fixture-only finalized LICENSE; never alter the repository LICENSE.
+        fixture = work / "fixture-repo"
+        (fixture / "adapters").mkdir(parents=True)
+        shutil.copytree(SCRIPTS, fixture / "scripts")
+        shutil.copy2(REPO / "package.blood", fixture / "package.blood")
+        shutil.copytree(REPO / "adapters" / "chromium", fixture / "adapters" / "chromium")
+        shutil.copytree(REPO / "adapters" / "firefox", fixture / "adapters" / "firefox")
+        shutil.copytree(REPO / "docs", fixture / "docs")
+        for name in ("README.md", "CHANGELOG.md", "SECURITY.md", "ROADMAP.md", "BUGS.md"):
+            shutil.copy2(REPO / name, fixture / name)
+        license_text = (REPO / "LICENSE").read_text(encoding="utf-8")
+        assert PLACEHOLDER in license_text
+        (fixture / "LICENSE").write_text(
+            license_text.replace(PLACEHOLDER, "M18 Packaging Test Fixture"),
+            encoding="utf-8",
+        )
+        make_fake_host(fixture / "bloodytabs")
+        make_fake_host(fixture / "bloodytabs-host")
+
+        rel1 = work / "release-a"
+        rel2 = work / "release-b"
+        run([fixture / "scripts/package-release.sh", "--out", rel1], cwd=work, expect=0)
+        run([fixture / "scripts/package-release.sh", "--out", rel2], cwd=work, expect=0)
+        arch = os.uname().machine
+        tar_name = f"bloodytabs-{versions['app']}-linux-{arch}.tar.gz"
+        expected_names = sorted(["SHA256SUMS", tar_name, chromium_zip, gecko_zip])
+        assert sorted(p.name for p in rel1.iterdir()) == expected_names
+        for name in expected_names:
+            assert (rel1 / name).read_bytes() == (rel2 / name).read_bytes(), f"non-deterministic artifact: {name}"
+
+        checksum_lines = (rel1 / "SHA256SUMS").read_text(encoding="utf-8").splitlines()
+        assert len(checksum_lines) == 3
+        for line in checksum_lines:
+            digest, name = line.split("  ", 1)
+            assert digest == sha256(rel1 / name), line
+
+        bundle_root = f"bloodytabs-{versions['app']}-linux-{arch}"
+        with tarfile.open(rel1 / tar_name, "r:gz") as archive:
+            members = archive.getmembers()
+            names = [m.name for m in members]
+            assert names[0] == bundle_root
+            for member in members:
+                assert not member.name.startswith("/")
+                assert ".." not in Path(member.name).parts
+                assert member.mtime == 0
+                assert member.uid == 0 and member.gid == 0
+                assert member.uname == "" and member.gname == ""
+                assert "bugs.md" not in member.name
+                assert ".gitattributes" not in member.name
+                assert ".git/" not in member.name
+                assert "/tests/" not in member.name
+                assert "__pycache__" not in member.name
+                assert not member.name.endswith(".pyc")
+            for required in (
+                f"{bundle_root}/bloodytabs",
+                f"{bundle_root}/bloodytabs-host",
+                f"{bundle_root}/LICENSE",
+                f"{bundle_root}/README.md",
+                f"{bundle_root}/CHANGELOG.md",
+                f"{bundle_root}/SECURITY.md",
+                f"{bundle_root}/docs/TROUBLESHOOTING.md",
+                f"{bundle_root}/docs/PERFORMANCE.md",
+                f"{bundle_root}/docs/ROADMAP_RECONCILIATION.md",
+                f"{bundle_root}/docs/M18_RELEASE_READINESS_AUDIT.md",
+                f"{bundle_root}/adapters/chromium/manifest.json",
+                f"{bundle_root}/adapters/firefox/manifest.json",
+                f"{bundle_root}/scripts/install-chromium-host.sh",
+                f"{bundle_root}/scripts/lib/host-install-common.sh",
+                f"{bundle_root}/extensions/{chromium_zip}",
+                f"{bundle_root}/extensions/{gecko_zip}",
+            ):
+                assert required in names, f"missing from release tar: {required}"
+            archive.extractall(work / "extracted")
+        extracted_bundle = work / "extracted" / bundle_root
+        assert os.access(extracted_bundle / "scripts/install-chromium-host.sh", os.X_OK)
+        run([extracted_bundle / "scripts/install-chromium-host.sh", "--help"], expect=0)
+        bundle_env = clean_env(work / "bundle-home")
+        bundle_env["BLOODTABS_CHROMIUM_PROFILE"] = str(work / "bundle-profile")
+        run(
+            [
+                extracted_bundle / "scripts/install-chromium-host.sh",
+                extracted_bundle / "bloodytabs-host",
+            ],
+            env=bundle_env,
+            cwd=work,
+            expect=0,
+        )
+        installed = read_text_json(
+            work / "bundle-profile/NativeMessagingHosts/com.bloodytabs.host.json"
+        )
+        assert installed["path"] == str((extracted_bundle / "bloodytabs-host").resolve())
+
+
+def iter_local_links(text):
+    for match in re.finditer(r"!?\[[^\]]*\]\(([^)]+)\)", text):
+        target = match.group(1).strip().split("#", 1)[0]
+        if not target or target.startswith(("http://", "https://", "mailto:")):
+            continue
+        yield target
+
+
+def test_docs(versions):
+    markdown_files = [
+        REPO / "README.md",
+        REPO / "CONTRIBUTING.md",
+        REPO / "ROADMAP.md",
+        REPO / "BUGS.md",
+        REPO / "CHANGELOG.md",
+        REPO / "SECURITY.md",
+        *sorted((REPO / "docs").glob("*.md")),
+    ]
+    for path in markdown_files:
+        text = path.read_text(encoding="utf-8")
+        for target in iter_local_links(text):
+            if not ((REPO / target).exists() or (path.parent / target).exists()):
+                fail(f"broken local Markdown link in {path}: {target}")
+
+    versioning = (REPO / "docs/VERSIONING.md").read_text(encoding="utf-8")
+    security = (REPO / "SECURITY.md").read_text(encoding="utf-8")
+    readme = (REPO / "README.md").read_text(encoding="utf-8")
+    for value in (
+        versions["app"],
+        versions["chromium"],
+        versions["gecko"],
+        versions["toolchain"],
+    ):
+        assert value in versioning, f"version {value} missing from docs/VERSIONING.md"
+    assert f"Chromium extension:** `{versions['chromium']}`" in versioning
+    assert f"Firefox/Zen adapter:** `{versions['gecko']}`" in versioning
+    assert versions["chromium"] in security
+    assert versions["gecko"] in security
+    assert "extension 0.4.1" not in security
+    assert "Planned in Milestone 13" not in readme
+    assert "docs/TROUBLESHOOTING.md" in readme
+
+
+def main():
+    versions = test_shell_and_metadata()
+    test_installers()
+    test_packaging(versions)
+    test_docs(versions)
+    print(
+        "release tooling smoke test: ok "
+        f"(app {versions['app']}, Chromium {versions['chromium']}, "
+        f"Firefox/Zen {versions['gecko']}, protocol {versions['protocol']}, "
+        f"Blood {versions['toolchain']})"
+    )
+
+
+if __name__ == "__main__":
+    main()

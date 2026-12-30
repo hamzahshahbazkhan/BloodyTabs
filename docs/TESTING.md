@@ -17,6 +17,12 @@ blood lint
 blood build
 blood build bloodytabs.host.main -o bloodytabs-host
 
+# Release/install/package documentation checks
+python3 tests/integration/release_tooling_smoke.py
+for f in scripts/*.sh scripts/lib/*.sh; do sh -n "$f"; done
+node --check adapters/chromium/background.js
+node --check adapters/firefox/background.js
+
 python3 tests/integration/protocol_compat_smoke.py
 python3 tests/integration/native_host_pipe_smoke.py ./bloodytabs-host
 python3 tests/integration/transport_resilience_smoke.py
@@ -36,9 +42,37 @@ python3 tests/integration/tui_native_groups_mock_pty_smoke.py
 python3 tests/integration/tui_native_groups_bridge_pty_smoke.py
 ```
 
+`release_tooling_smoke.py` validates shell syntax, manifest/JS metadata,
+installer/check/uninstall/upgrade safety in isolated temp directories,
+deterministic extension packaging, deterministic release-bundle fixture output
+and checksum/content exclusions, and local Markdown links. It never writes to
+real browser configuration or modifies the repository `LICENSE`; the full
+release-bundle fixture uses a temporary fixture-only finalized license while
+the real placeholder remains untouched. It does not substitute for real-browser
+installation verification.
+
 CI also runs `scripts/check-version.sh --toolchain "$BLOOD_VERSION"`, both
-builds, and the release search/sort benchmark smoke command below. Real
-Chromium tests remain local/manual checks as described later in this guide.
+builds, shell/JS/manifest checks, the release search/sort benchmark smoke
+command below, and the CI-safe integration suites. Real Chromium/Firefox/Zen
+tests remain local/manual checks as described later in this guide; CI results
+must not be described as real-browser coverage.
+
+## Installer/package checks without a browser
+
+```sh
+# Isolated temp-directory installer/check/uninstall and packaging tests
+python3 tests/integration/release_tooling_smoke.py
+
+# Diagnostic view of current user manifests (does not modify files)
+./scripts/check-installation.sh --all
+
+# Deterministic unsigned local extension archives
+./scripts/package-extensions.sh --out /tmp/bloodytabs-packages
+
+# Release bundle packaging refuses while LICENSE placeholder remains;
+# complete license confirmation and build binaries before an explicit release.
+./scripts/package-release.sh --out /tmp/bloodytabs-release
+```
 
 ### Reliability test tiers (M17)
 

@@ -81,7 +81,17 @@ safe asynchronous operations and minimal runtime overhead.
 | Mock adapter | Cross-platform development/testing mode |
 | Domain Tree Mode | Implemented in Milestone 10 (multi-browser aware in Milestone 11) |
 | Native browser tab groups | Implemented in Milestone 12 Phases 1–4 (Chromium/Firefox/Zen + mock, separate Native Groups view `T`); Zen window-sync mirroring remains experimental (BUG-056) |
-| Action-history popup | Planned in Milestone 13 — not implemented yet |
+| Action-history popup | Deferred product feature (originally planned Milestone 13; M20 candidate per `ROADMAP.md`) — not implemented yet |
+
+**Release status:** BloodyTabs is pre-release development software at
+application version `0.1.0`. No release tag or artifact has been published, and
+`LICENSE` still contains the unresolved copyright-holder placeholder
+`[COPYRIGHT HOLDER — MAINTAINER CONFIRMATION REQUIRED]`. M18 provides installer,
+diagnostic and deterministic packaging tooling, but **it does not make the
+project release-ready**; see [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md)
+for installation recovery and [docs/VERSIONING.md](docs/VERSIONING.md) for
+release gates. Verified browser/platform support is Linux x86-64 only;
+macOS and Windows are not supported.
 
 ## Installation
 
@@ -89,8 +99,9 @@ safe asynchronous operations and minimal runtime overhead.
 
 - Linux x86-64 (current verified platform)
 - Blood compiler **0.0.23** and Clang 16+ (required by Blood)
-- Chromium for real browser mode; Python 3 standard library for integration
-  harnesses
+- Chromium, Firefox and/or Zen Browser for real browser mode
+- Python 3 standard library for integration harnesses and local release
+  packaging/validation tooling (not a runtime dependency of the Blood binaries)
 
 Install Blood 0.0.23 using the official installer:
 
@@ -132,6 +143,19 @@ overview.
   [docs/ZEN.md](docs/ZEN.md), and native group capability/limitations in
   [docs/NATIVE_GROUPS.md](docs/NATIVE_GROUPS.md); native groups use the separate
   Native Groups view (`T`).
+- Native-host scripts are Linux-only and accept `--help`, `--host PATH`,
+  `--check`/`--status`, and `--uninstall`. Re-running is idempotent; an
+  unrelated file or symlink at the manifest path is never overwritten/removed.
+  Diagnose registration with `./scripts/check-installation.sh --all`, and see
+  [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) for missing manifests,
+  permission/socket problems, stale extensions, and safe uninstall/upgrade.
+- Firefox permanent extension installation requires a signed XPI; the shared
+  adapter is loaded temporarily for development. Zen's unsigned-XPI workaround
+  is not the default-safe distribution path. Local deterministic unsigned
+  extension archives can be built with `./scripts/package-extensions.sh`; local
+  release bundles require a finalized `LICENSE` and built binaries via
+  `./scripts/package-release.sh` (which refuses while the legal placeholder
+  remains). Neither script tags, publishes, or uploads anything.
 
 ## Usage
 
@@ -226,7 +250,7 @@ baseline in [docs/PERFORMANCE.md](docs/PERFORMANCE.md).
 
 ## Testing
 
-CI-safe checks and local real-Chromium integration tests are documented in
+CI-safe checks and local real-browser integration tests are documented in
 [docs/TESTING.md](docs/TESTING.md). Basic checks:
 
 ```sh
@@ -237,6 +261,7 @@ blood build
 blood build bloodytabs.host.main -o bloodytabs-host
 python3 tests/integration/protocol_compat_smoke.py
 python3 tests/integration/native_host_pipe_smoke.py ./bloodytabs-host
+python3 tests/integration/release_tooling_smoke.py
 python3 tests/integration/transport_resilience_smoke.py
 python3 tests/integration/multi_browser_worker_smoke.py
 python3 tests/integration/startup_reconnect_smoke.py
@@ -246,6 +271,12 @@ python3 tests/integration/tui_native_groups_mock_pty_smoke.py
 python3 tests/integration/tui_native_groups_bridge_pty_smoke.py
 python3 tests/integration/tui_move_picker_mock_pty_smoke.py
 ```
+
+`release_tooling_smoke.py` validates shell syntax, manifests/JS metadata,
+isolated installer/check/uninstall/upgrade safety, deterministic extension
+archives, release-bundle reproducibility in a temporary fixture, and local
+documentation links. It needs no browser and never touches personal profiles or
+the repository's unresolved `LICENSE`.
 
 Real Chromium/Firefox/Zen tests use temporary profiles and headless browsers;
 they never touch a personal browser profile. `multi_chromium_profiles_smoke.py`

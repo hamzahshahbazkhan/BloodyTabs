@@ -57,6 +57,27 @@ library only.
 source repository, so **no `THIRD_PARTY_NOTICES` file is required for the
 source distribution today**.
 
+### Current packaging audit (Milestone 18)
+
+- `scripts/package-extensions.sh` packages only the project-authored
+  `manifest.json` and `background.js` files from `adapters/chromium` and
+  `adapters/firefox` into deterministic unsigned ZIP archives. It rejects
+  unexpected files in adapter source directories and contains no third-party
+  JavaScript libraries or vendored code; no extension third-party notice is
+  required for those archives today. The archives are not signed XPIs.
+- `scripts/package-release.sh` refuses to run while `LICENSE` contains the
+  unresolved placeholder `[COPYRIGHT HOLDER — MAINTAINER CONFIRMATION REQUIRED]`.
+  Once the maintainer confirms the legal copyright holder, the local bundle
+  includes the root `LICENSE`, browser/platform/versioning/licensing docs and
+  the unsigned extension archives. It never tags, publishes, or uploads.
+- Compiled `bloodytabs` and `bloodytabs-host` binaries still statically link
+  the Blood runtime/standard library and locked Blood packages; the upstream
+  Blood/third-party notice work below must be completed for the exact artifact
+  before public binary redistribution. Source and extension packaging alone do
+  not satisfy binary redistribution obligations.
+- macOS/Windows artifacts are not produced or supported; Linux packaging does
+  not claim verification beyond the documented Linux x86-64 browser paths.
+
 ### Future binary/extension release redistribution
 
 When BloodyTabs publishes compiled `bloodytabs`/`bloodytabs-host` artifacts or

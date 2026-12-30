@@ -80,7 +80,22 @@ Linux setup. The manifest schema uses `allowed_extensions`:
 ./scripts/install-zen-host.sh
 # custom HOME/profile identity/testing environment:
 BLOODYTABS_FIREFOX_HOME=/path/to/home ./scripts/install-firefox-host.sh ./bloodytabs-host
+# validate, safely uninstall, or show options:
+./scripts/install-firefox-host.sh --check
+./scripts/install-firefox-host.sh --uninstall
+./scripts/check-installation.sh --firefox
+./scripts/install-firefox-host.sh --help
 ```
+
+Installers atomically write JSON-escaped manifests with mode `0644`, refuse
+symlinks/directories/unrecognized files, and leave unrelated files untouched.
+`--uninstall` removes only a recognized shared Gecko manifest; a missing
+manifest is a successful no-op. Host binary, extension, profile, and directory
+are retained. See [TROUBLESHOOTING.md](TROUBLESHOOTING.md) for missing
+manifests, permissions, stale extensions, signed-XPI limits, and socket
+diagnostics. `scripts/package-extensions.sh` produces deterministic unsigned
+ZIPs for local testing; permanent Firefox/Zen distribution still requires an
+appropriate signed XPI path and is not fabricated by this project.
 
 Generated manifest:
 

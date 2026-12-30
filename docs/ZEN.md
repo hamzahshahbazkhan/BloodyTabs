@@ -137,7 +137,20 @@ installer), then load/install the shared extension:
 ```sh
 ./scripts/install-firefox-host.sh
 # or ./scripts/install-zen-host.sh
+# then validate or safely remove the shared Gecko manifest:
+./scripts/install-zen-host.sh --check
+./scripts/install-zen-host.sh --uninstall
+./scripts/check-installation.sh --zen
 ```
+
+Zen and Firefox share the same Linux user-level Gecko manifest path and
+`safe install/check/uninstall` behavior described in
+[FIREFOX.md](FIREFOX.md). `--uninstall` removes only the recognized
+BloodyTabs manifest and retains browser/extension configuration. See
+[TROUBLESHOOTING.md](TROUBLESHOOTING.md) for Zen workspace/window-sync
+limitations (BUG-056/BUG-065), unsupported platforms, and recovery steps; no
+undocumented Zen APIs are used. Local extension ZIPs from
+`scripts/package-extensions.sh` are unsigned and are not a signed XPI.
 
 For Firefox release builds, extension installation requires a signed XPI.
 Zen accepts unsigned permanent XPI only when `xpinstall.signatures.required` is

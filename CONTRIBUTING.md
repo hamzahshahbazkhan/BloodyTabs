@@ -50,8 +50,9 @@ tests/protocol/       Blood protocol and framing tests
 tests/mock/           Mock adapter tests
 tests/bench/          Search/sort + snapshot/event benchmarks
 tests/integration/    Python host/browser/mock PTY/real Chromium harnesses and baseline script
-docs/                 Architecture, protocol, Chromium, search, performance, testing, versioning/licensing
-scripts/              Host installation and version validation helpers
+docs/                 Architecture, protocol, browser setup, troubleshooting, search, performance, testing, versioning/licensing
+scripts/              Safe Linux host install/check/uninstall, version validation and local packaging helpers
+scripts/lib/          Shared native-host manifest safety helpers
 ```
 
 See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for module ownership and
@@ -76,13 +77,21 @@ Useful focused checks:
 blood test -k "some test title substring"
 python3 tests/integration/protocol_compat_smoke.py
 python3 tests/integration/native_host_pipe_smoke.py ./bloodytabs-host
+python3 tests/integration/release_tooling_smoke.py
 python3 tests/integration/tui_mock_pty_smoke.py
+for f in scripts/*.sh scripts/lib/*.sh; do sh -n "$f"; done
 ```
 
-Real Chromium tests require `chromium` on `PATH` (or `CHROMIUM_BIN`) and are
-run locally/CI with browser support; see [docs/TESTING.md](docs/TESTING.md) and
-[docs/CHROMIUM.md](docs/CHROMIUM.md). Never point tests at a personal browser
-profile or commit generated profiles/cache/log files.
+Real Chromium/Firefox/Zen tests require installed browsers or overrides
+(`CHROMIUM_BIN`, `FIREFOX_BIN`, `ZEN_BIN`) and are run locally/manual with
+browser support; see [docs/TESTING.md](docs/TESTING.md),
+[docs/CHROMIUM.md](docs/CHROMIUM.md), [docs/FIREFOX.md](docs/FIREFOX.md) and
+[docs/ZEN.md](docs/ZEN.md). Never point tests at a personal browser profile or
+commit generated profiles/cache/log files. Installer/package tests use only
+temporary directories and must never be aimed at real `HOME`/browser config.
+Local packaging scripts intentionally refuse to create release bundles while
+the `LICENSE` copyright-holder placeholder remains unresolved; do not invent a
+copyright holder or claim release readiness.
 
 ## Coding conventions
 

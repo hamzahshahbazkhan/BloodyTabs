@@ -71,29 +71,54 @@ Use `MAJOR.MINOR.PATCH`:
 - When requested, create an annotated tag from `main` after the release
   checklist passes: `vMAJOR.MINOR.PATCH` (for example `v0.2.0`) for the
   application release, with extension version recorded in release notes.
-- Release artifacts should be reproducible from a clean checkout using the
-  documented commands (`blood build`, `blood build bloodytabs.host.main -o
-  bloodytabs-host`), include the MIT `LICENSE` after replacing its
-  copyright-holder placeholder, include required upstream/third-party notices
-  for redistributed components per `docs/LICENSING.md`, and record checksums.
+- Release artifacts are built only from a clean checkout using the documented
+  commands (`blood pkg lock`, `blood check`, `blood test`, `blood lint`,
+  `blood build`, `blood build bloodytabs.host.main -o bloodytabs-host`). The
+  `LICENSE` copyright-holder placeholder MUST be resolved by the maintainer
+  before release packaging; required upstream/third-party notices for
+  redistributed components per `docs/LICENSING.md` must be included.
+- Deterministic local packaging tooling is provided:
+  - `scripts/package-extensions.sh --out DIR` creates reproducible unsigned
+    extension ZIP archives containing only `manifest.json` and `background.js`
+    for Chromium and shared Firefox/Zen. These archives are not signed XPIs.
+  - `scripts/package-release.sh --out DIR` requires built `bloodytabs` and
+    `bloodytabs-host`, validates versions, refuses to run while the `LICENSE`
+    placeholder remains, and builds a reproducible Linux bundle plus
+    `SHA256SUMS`. The generated extension ZIPs remain unsigned; Firefox/Zen
+    permanent installation still requires a signed XPI from an appropriate
+    distribution channel.
+  - Neither script creates Git tags, publishes, or uploads artifacts. Release
+    packaging currently targets Linux; macOS and Windows are unsupported and
+    unverified.
+- Packaging excludes Git metadata, tests, profiles, caches, secrets, and
+  unrelated/user files. Verify package contents and checksums before any
+  explicit publication decision.
 
-## Release checklist / future workflow
+## Release checklist / workflow
 
 1. Confirm `LICENSE` copyright holder is filled in and required third-party
    notices for the redistributed artifact type are present (see
-   `docs/LICENSING.md`).
+   `docs/LICENSING.md`). Until then, release packaging is blocked by design.
 2. Update application/extension/changelog versions deliberately (no arbitrary
    bumps); run `scripts/check-version.sh` with expected `--app`, `--extension`
    and `--toolchain` values where appropriate.
 3. Run `blood pkg lock`, `blood check`, `blood test`, `blood lint`, both builds,
-   protocol compatibility, native host pipe, mock PTY and relevant real Chromium
-   tests.
-4. Review `docs/PERFORMANCE.md` baseline/regression results where applicable.
-5. Review `ROADMAP.md`/`BUGS.md` status and known limitations.
-6. Verify clean Git working tree except approved release commits; create
-   annotated tag and release notes only after maintainer approval.
-7. Publish only after explicit request; do not force-push or rewrite tags.
+   protocol compatibility, native host pipe, mock PTY, release tooling smoke,
+   shell/JS/JSON validation, documentation link checks, and relevant real
+   browser tests (Chromium, Firefox, Zen as applicable).
+4. Validate installation, check, upgrade/reinstall, and uninstall in isolated
+   temporary profiles/HOME directories for Chromium, Firefox and Zen using the
+   scripts and troubleshooting workflow; never test against personal profiles.
+5. Review `docs/PERFORMANCE.md` baseline/regression results where applicable.
+6. Review `ROADMAP.md`/`BUGS.md` status and known limitations, including
+   BUG-056/BUG-057/BUG-065 and unsupported platforms.
+7. Build local artifacts with `scripts/package-release.sh --out DIR`, inspect
+   archive contents/checksums, and verify no generated artifacts are staged.
+8. Verify clean Git working tree except approved release commits; create
+   annotated tag and release notes only after maintainer approval. Release
+   checklist pass is not implied by passing M18 tests.
+9. Publish only after explicit request; do not force-push or rewrite tags.
 
-Automation currently supports application/extension/toolchain version
-consistency with `scripts/check-version.sh`; full automated tagging/publishing
-is intentionally not enabled in this milestone.
+Automation supports application/extension/toolchain version consistency with
+`scripts/check-version.sh` and local deterministic packaging; full automated
+tagging/publishing is intentionally not enabled in Milestone 18.

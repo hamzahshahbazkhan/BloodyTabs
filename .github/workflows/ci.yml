@@ -17,7 +17,7 @@ jobs:
       - name: Install build prerequisites
         run: |
           sudo apt-get update
-          sudo apt-get install -y ca-certificates curl git python3 tar clang lld
+          sudo apt-get install -y ca-certificates curl git python3 nodejs tar clang lld
 
       - name: Install Blood toolchain
         run: |
@@ -27,6 +27,17 @@ jobs:
 
       - name: Validate versions and toolchain pin
         run: ./scripts/check-version.sh --toolchain "$BLOOD_VERSION"
+
+      - name: Validate shell and extension JavaScript syntax
+        run: |
+          for script in scripts/*.sh scripts/lib/*.sh; do
+            sh -n "$script"
+          done
+          node --check adapters/chromium/background.js
+          node --check adapters/firefox/background.js
+
+      - name: Installer, packaging and documentation checks
+        run: python3 tests/integration/release_tooling_smoke.py
 
       - name: Resolve locked Blood dependencies
         run: blood pkg lock

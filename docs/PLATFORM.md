@@ -1,6 +1,33 @@
-# Platform Focus and Workspace Investigation (Milestone 6)
+# Platform Focus, Installation, and Workspace Status
 
-## What works today
+## Current supported platform status (Milestone 18)
+
+- **Verified platform:** Linux x86-64 only, with the browser versions recorded
+  in [BROWSERS.md](BROWSERS.md) (Chromium 159.0.8154.112, Firefox 162.0.2, Zen
+  Browser 1.28b experimental). Platform claims are limited to behavior exercised
+  in this environment.
+- **Native-host installation:** Linux user-level manifest registration scripts
+  are provided under `scripts/` with atomic writes, safe check/uninstall
+  behavior, and temporary-directory tests. They register only the browser
+  native-messaging manifest; they do not install browsers, extensions, or
+  system packages, and they do not discover arbitrary distro-specific browser
+  paths.
+- **Unsupported platforms:** macOS and Windows launchers, native-host
+  installers, platform collectors, and verification do not exist. Do not
+  assume support or create speculative installers for them.
+- **Desktop/window-manager integration:** browser-window focus works where the
+  browser API supports it; OS/compositor workspace switching remains deferred
+  (BUG-008). The core does not call compositor CLIs directly and remains
+  window-manager/terminal agnostic.
+- **Desktop frontend:** optional Raycast-like frontend remains a future
+  direction after M18–M21, not part of current release scope. No Quickshell or
+  Electron integration is present.
+- **Troubleshooting/install recovery:** see
+  [TROUBLESHOOTING.md](TROUBLESHOOTING.md) for missing manifests, permissions,
+  bridge socket errors, stale extensions, safe uninstall, and unsupported
+  platform limits.
+
+## Historical Milestone 6 investigation: what works today
 
 `Enter` (and search-result `Enter`) sends the protocol `activate_tab` command.
 On Chromium the extension:
@@ -35,7 +62,8 @@ window ID. A future platform adapter will need a mapping strategy (window title,
 process/PID, or platform window metadata) without leaking compositor-specific
 commands into `core/state.blood`/`core/events.blood`/`ui/app.blood`.
 
-Implementation options for Milestone 14 (platform integration):
+Historical options for the deferred platform integration (originally planned
+Milestone 14; BUG-008 remains open/deferred; not implemented in M18):
 
 - Linux: compositor-specific adapters (Hyprland IPC, KDE KWin, GNOME Shell,
   wlroots-dependent tools) behind one Blood interface, with a no-op fallback.
@@ -56,5 +84,6 @@ integration belongs in a platform adapter/service layer.
    unavailable)" honestly.
 4. Ensure failure to switch workspace does not report tab activation failure.
 
-Milestone 6 does not claim workspace switching works; only browser-level window
-focus is implemented and verified.
+Workspace switching is not claimed to work; only browser-level window focus is
+implemented and verified. This limitation remains unchanged after M18 and is
+tracked as BUG-008. macOS/Windows support remains unimplemented and unverified.

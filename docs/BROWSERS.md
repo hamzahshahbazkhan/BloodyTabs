@@ -13,14 +13,33 @@ multiplexes concurrent native-host connections with independent source identity.
 
 ## Native host registration
 
+Linux x86-64 is the only verified platform. Registration helpers write only
+the per-user manifest path, using an atomic temporary file and mode `0644`;
+they refuse symlinks, directories, and unrecognized existing files. Re-running
+is idempotent and upgrades a recognized manifest. `--check` validates the
+manifest and registered executable, and `--uninstall` removes only a
+recognized BloodyTabs manifest while retaining binaries, extensions, profiles,
+and directories.
+
 - Chromium: `${XDG_CONFIG_HOME:-$HOME/.config}/chromium/NativeMessagingHosts/com.bloodytabs.host.json`
   via `scripts/install-chromium-host.sh`
 - Firefox and Zen: `$HOME/.mozilla/native-messaging-hosts/com.bloodytabs.host.json`
   via `scripts/install-firefox-host.sh` or `scripts/install-zen-host.sh`
+- Aggregate diagnostic: `scripts/check-installation.sh --all`
 
-The host executable is `bloodytabs-host` for all browsers. The Chromium
+The host executable is `bloodytabs-host` for all browsers (pass `--host PATH`
+or a positional path when it is not at the repository root). The Chromium
 manifest uses `allowed_origins`; the Gecko manifest uses
 `allowed_extensions: ["bloodytabs@bloodytabs.dev"]`.
+
+Extension packaging is local and unsigned: `scripts/package-extensions.sh`
+creates deterministic extension ZIPs for Chromium and shared Firefox/Zen.
+Firefox permanent installation still requires a signed XPI; unsigned packs
+are for development/testing and Zen's non-default signature-disabled path.
+`scripts/package-release.sh` refuses to build a release bundle while `LICENSE`
+contains the unresolved copyright-holder placeholder. See
+[TROUBLESHOOTING.md](TROUBLESHOOTING.md) for missing manifests, permissions,
+socket errors, stale extensions, upgrades, and safe uninstall.
 
 ## Launching and multi-instance operation
 

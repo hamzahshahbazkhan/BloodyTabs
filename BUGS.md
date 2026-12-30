@@ -2198,6 +2198,39 @@ general bug-fixing pass.
   Native Groups overlay tests pass.
 - **Status:** fixed — Milestone 17
 
+### BUG-080 — Native-host installers followed manifest symlinks and overwrote unrecognized files
+
+- **Severity:** P0 — Security/filesystem safety (unexpected overwrite outside the intended manifest file)
+- **Affected component:** `scripts/install-chromium-host.sh`,
+  `scripts/install-firefox-host.sh`, `scripts/install-zen-host.sh`
+- **Description:** The Linux native-host installers opened the target
+  `com.bloodytabs.host.json` path with direct shell redirection and did not
+  check for symlinks or existing unrelated manifest content. A symlink at the
+  manifest path caused the target file outside the browser configuration
+  directory to be overwritten; an unrelated regular file at that path was also
+  replaced without confirmation. Writes were non-atomic and lacked safe
+  uninstall/check behavior.
+- **Reproduction:** On the pre-M18 `install-chromium-host.sh`, a temporary
+  profile had `NativeMessagingHosts/com.bloodytabs.host.json` symlinked to a
+  separate sentinel file. Running the installer with a fake executable host
+  returned success, left the symlink in place, and replaced the sentinel with
+  the generated manifest instead of refusing. Code inspection showed the same
+  unconditional overwrite for a regular unrelated file.
+- **Fix (M18):** Shared `scripts/lib/host-install-common.sh` safety helpers now
+  refuse symlinks, directories, non-regular files, and files that are not a
+  recognized BloodyTabs manifest for the target browser; validate absolute
+  executable host paths; JSON-escape paths; write a temporary file in the same
+  directory, set mode `0644`, and atomically rename; make reinstall/upgrade
+  idempotent; and add `--help`, `--check`/`--status`, and `--uninstall` with
+  ownership verification. Uninstall removes only a recognized manifest and
+  preserves unrelated files, directories, binaries, extensions, and profiles.
+- **Regression tests:** `tests/integration/release_tooling_smoke.py`
+  (isolated temp-directory install, idempotent reinstall, upgrade, check,
+  permission failure, unrelated-file refusal, symlink refusal for
+  install/check/uninstall with outside-sentinel preservation, and safe
+  uninstall for both Chromium and shared Firefox/Zen paths).
+- **Status:** fixed — Milestone 18
+
 ## Known limitations observed in code and tests
 
 These are not confirmed defects; they are honest current limitations recorded

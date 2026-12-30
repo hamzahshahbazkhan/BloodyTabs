@@ -11,6 +11,35 @@ No tagged releases have been published yet. The application package is currently
 
 ### Fixed
 
+- M18 native-host installer hardening (BUG-080): Linux Chromium/Firefox/Zen
+  installers now refuse symlinks, directories, and unrecognized existing
+  manifests instead of overwriting them, write JSON-escaped manifests atomically
+  with mode `0644`, support `--help`, `--check`/`--status`, `--host`, and safe
+  `--uninstall`, and treat missing manifests as an idempotent uninstall no-op.
+  Added aggregate installation diagnostics and isolated installer/package
+  tests covering idempotency, upgrades, permission failures, symlinks, and
+  unrelated-file preservation.
+- M17 end-to-end reliability audit (BUG-075..079): core now enforces
+  source-attributed ownership for snapshots/events and rejects unknown,
+  disconnected/grace, or retired sources; prevents replacement aliases and
+  deferred caches from capturing reused raw tab IDs; scopes selection/marks/
+  visual/overlay references to their owning browser; and remaps Native Groups
+  overlay targets on tab replacement. Added deterministic adversarial/seeded
+  state-machine/stress tests, transport fault-injection coverage, and recorded
+  real Chromium/Firefox/Zen lifecycle/multi-profile runs. BUG-056/057/065 were
+  preserved unchanged.
+- M16 cross-browser adapter reliability (BUG-070..074): both adapters validate
+  `tabs.move` results and reject no-op/clamped placements; core targets valid
+  destination pinned-block indices; stale queued events from replaced native
+  ports are dropped; Gecko republishes actual unpinned state after new-window
+  moves; Chromium normalizes transient negative indices to protocol `null`.
+  Protocol v1 and browser-specific move semantics remain unchanged.
+- M15 Zen snapshot/state reconciliation (BUG-066..069): the shared Gecko adapter
+  tracks observed browser-session tab IDs and uses supported `tabs.get` checks
+  so reconnect/snapshots retain known inactive-workspace tabs; browser identity
+  moved to browser-session storage; unsafe inactive-workspace mutations are
+  rejected with `command_failed`; inactive group removal uses verified tracked
+  members. BUG-065 remains open; no undocumented Zen APIs were used.
 - Milestone 13 lifecycle and resource-bound reliability (BUG-063/BUG-064):
   browser instances now use explicit Connected → Disconnected grace → Retired
   lifecycle with deterministic monotonic deadlines (default 30 s, env
@@ -53,6 +82,19 @@ No tagged releases have been published yet. The application package is currently
 
 ### Added
 
+- M18 release-readiness tooling and documentation: aggregate Linux registration
+  diagnostics (`scripts/check-installation.sh`), deterministic unsigned
+  extension packaging (`scripts/package-extensions.sh`), deterministic local
+  release-bundle packaging with SHA-256 checksums that refuses to run while the
+  `LICENSE` copyright-holder placeholder remains unresolved
+  (`scripts/package-release.sh`), `docs/TROUBLESHOOTING.md`, and
+  `tests/integration/release_tooling_smoke.py`. CI now validates shell syntax,
+  extension JavaScript/manifest metadata, installer/package behavior, and local
+  documentation links. No protocol or Blood core runtime behavior changed.
+- M17 reliability regression and stress coverage: deterministic adversarial
+  identity/source/alias/ambiguity scenarios, seeded tab/group model state
+  machines, stress benchmarks, transport/resource fault injection, and new
+  real-browser lifecycle/multi-profile smoke harnesses.
 - Milestone 12 Phase 4 Native Groups TUI: separate Native Groups view (`T`)
   preserving Flat/Domain Tree behavior and shared search/sort/query state,
   Browser → Window → Native group → member tabs plus ungrouped-tab hierarchy,
@@ -266,6 +308,16 @@ No tagged releases have been published yet. The application package is currently
 
 ### Changed
 
+- M18 release documentation and CI consistency: corrected `SECURITY.md`
+  verified versions and extension permissions (`tabGroups` included),
+  backfilled M14–M17 changelog history, reconciled README release/install/
+  unsupported-platform statements, and updated browser/versioning/licensing/
+  platform/testing/troubleshooting docs without claiming release readiness.
+- M14 cross-instance and workspace investigation (report only): verified that
+  WebExtension move/reorder is same-instance/profile only, documented
+  URL-recreation copy limitations and Design C explicit Copy-to-browser as a
+  separate future feature, and confirmed Zen window-sync/workspace identity
+  limits (BUG-056/057/065). No production or protocol changes were made.
 - Extracted mock adapter tests from production sources into
   `tests/mock/mock_adapter_tests.blood`; organized Blood tests into
   `tests/unit/`, `tests/protocol/`, `tests/mock/` and `tests/bench/`.
@@ -349,6 +401,13 @@ No tagged releases have been published yet. The application package is currently
 
 ### Licensing
 
+- M18 packaging/licensing audit: extension archives contain only
+  project-authored `manifest.json`/`background.js`; local release bundles
+  include `LICENSE` and documented release notices, and release-bundle
+  packaging refuses to run while the copyright-holder placeholder remains.
+  Compiled binary distribution still requires the upstream Blood/third-party
+  notice audit documented in `docs/LICENSING.md`; no third-party components are
+  currently redistributed by the source repository.
 - Selected the MIT License and added `LICENSE` (copyright-holder line remains a
   placeholder pending maintainer confirmation). Documented dependency/artifact
   licensing and future binary-notice policy in `docs/LICENSING.md`; no

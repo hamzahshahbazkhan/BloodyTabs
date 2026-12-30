@@ -8,6 +8,7 @@
 *.obj
 /bloodytabs
 /bloodytabs-host
+/dist/
 __pycache__/
 *.pyc
 *.log

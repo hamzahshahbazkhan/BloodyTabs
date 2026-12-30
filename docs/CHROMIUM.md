@@ -74,9 +74,29 @@ ${XDG_CONFIG_HOME:-$HOME/.config}/chromium/NativeMessagingHosts/com.bloodytabs.h
 with `path` pointing at the absolute `bloodytabs-host` binary and
 `allowed_origins` restricted to `chrome-extension://hbifdeolpkkkidgfmiolfhppbjnjjbeb/`.
 The script requires an executable `bloodytabs-host`; pass a path as the first
-argument or set `BLOODYTABS_CHROMIUM_PROFILE=/path/to/profile` when using a
-custom Chromium `--user-data-dir`. For a custom profile directory, Chromium
-looks for `<user-data-dir>/NativeMessagingHosts/com.bloodytabs.host.json`.
+argument or `--host PATH`, or set
+`BLOODYTABS_CHROMIUM_PROFILE=/path/to/profile` when using a custom Chromium
+`--user-data-dir`. For a custom profile directory, Chromium looks for
+`<user-data-dir>/NativeMessagingHosts/com.bloodytabs.host.json`.
+
+The installer writes JSON-escaped paths atomically with mode `0644`, refuses
+symlinks/directories/unrecognized existing files, and is idempotent on repeat
+or upgrade. Check, uninstall, and help:
+
+```sh
+./scripts/install-chromium-host.sh --check
+./scripts/install-chromium-host.sh --uninstall
+./scripts/check-installation.sh --chromium
+./scripts/install-chromium-host.sh --help
+```
+
+`--uninstall` removes only a recognized BloodyTabs manifest (missing manifest
+is a successful no-op) and retains the host binary, extension, profile, and
+directory. See [TROUBLESHOOTING.md](TROUBLESHOOTING.md) for registration,
+permission, stale-extension, and bridge-socket diagnostics. Local deterministic
+unsigned extension packages can be built with `scripts/package-extensions.sh`;
+they are not signed store packages, and release bundling is blocked until the
+maintainer resolves the `LICENSE` placeholder.
 
 Equivalently, create the manifest manually:
 
