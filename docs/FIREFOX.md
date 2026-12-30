@@ -137,6 +137,22 @@ profiles.
   restored IDs) where Gecko exposes it.
 - `tabs.onReplaced` is registered defensively but is a no-op in verified Gecko
   builds; the adapter does not depend on it.
+- Move validation and lifecycle (M16, verified on real Firefox 162.0.2 and Zen
+  1.28b): `browser.tabs.move` returns an array for a single tab and returns an
+  empty array `[]` when a pinned/unpinned ordering request is invalid (for
+  example moving an unpinned tab before a pinned tab or moving a pinned tab
+  behind destination unpinned tabs) without moving the tab or emitting events.
+  The adapter now validates the returned tab array, destination window and
+  index and reports empty/mismatched results as `command_failed` rather than
+  false success. Core cross-window moves target the destination pinned count for
+  pinned source tabs and the full destination count for unpinned source tabs.
+  `windows.create({tabId})` on Gecko can move a pinned tab to a new window and
+  silently clear its pinned flag without emitting pinned-change events; the
+  adapter reads `tabs.get` after success and publishes a refreshed `tab_updated`
+  so core does not retain stale pin/group/window state. Transient negative
+  indices are normalized to `null` like Chromium, and queued events from a
+  replaced native port are dropped instead of being posted before the new
+  connection's `browser_connected`/snapshot. See BUG-070..074.
 - Resource metrics: Gecko extension APIs do not provide reliable per-tab/per-
   process attribution, so the extension reports `resource_metrics: false`; on
   Linux the native host injects `host_metrics: true` and collects `/proc`
@@ -171,6 +187,11 @@ profiles.
   `background.scripts`.
 - Firefox `sessions` entries can be tab- or window-shaped; no separate reliable
   closed-tab-group shape is claimed.
+- Cross-window pinned move semantics differ legitimately by browser: Chromium
+  unpins a cross-window moved pinned tab (events reflect this), while Gecko
+  preserves pin only when the destination index is inside the pinned block.
+  The core computes a valid pinned-block destination index rather than forcing
+  identical browser behavior.
 - Headless Gecko focus flags are not fully trustworthy for testing window focus;
   the protocol path is implemented and the adapter calls `windows.update({focused:true})`.
 - Zen default window-sync/workspace behavior introduces additional differences;
@@ -188,6 +209,9 @@ python3 tests/integration/gecko_adapter_smoke.py firefox
 python3 tests/integration/gecko_adapter_smoke.py zen
 python3 tests/integration/native_group_gecko_smoke.py firefox
 python3 tests/integration/native_group_gecko_smoke.py zen
+python3 tests/integration/gecko_move_reliability_smoke.py firefox
+python3 tests/integration/gecko_move_reliability_smoke.py zen
+python3 tests/integration/adapter_reliability_mock_smoke.py
 python3 tests/integration/multi_browser_worker_smoke.py
 ```
 

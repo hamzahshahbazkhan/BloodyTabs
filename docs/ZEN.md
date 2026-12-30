@@ -103,6 +103,19 @@ window-sync/workspace model:
   active workspace (BUG-065 remains open). A browser restart clears
   `storage.session`, generates a new `browser_id` (BUG-067), and replaces old
   session state rather than reusing recycled tab IDs.
+- **M16 move/lifecycle findings (verified on Zen 1.28b):** the shared Gecko
+  adapter now validates `tabs.move` results, so Zen's silent `[]` no-op for an
+  invalid unpinned/pinned boundary move is reported honestly as
+  `command_failed` instead of false success, and `windows.create({tabId})` of a
+  pinned tab publishes the actual refreshed (unpinned) tab state via
+  `tabs.get`/`tab_updated`. Cross-window move destination indices now respect
+  the destination pinned block. Zen default window-sync mirroring still has
+  separate semantics: cross-window moves can act on mirror tab IDs and return
+  the mirror's record (BUG-056); this remains experimental and is not made
+  identical to Firefox. Stale queued events from a replaced connection are
+  dropped before the new connection's `browser_connected`/snapshot, and
+  negative native indices normalize to `null`. See BUG-070..074 and
+  `docs/M16_CROSS_BROWSER_RELIABILITY_AUDIT.md`.
 - **Supported inactive-workspace operations (verified on Zen 1.28b):**
   activation switches to the tab's workspace and succeeds; close emits
   `onRemoved`; discard and wake work; updating group metadata and ungrouping

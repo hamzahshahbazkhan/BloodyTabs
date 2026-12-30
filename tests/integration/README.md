@@ -11,6 +11,7 @@ profile and unpacked extension; never use a personal profile.
 - `browser_lifecycle_smoke.py` — bridge PTY disconnect grace/reconnect/retirement, stale duplicate close suppression, Native Groups updates and new-profile independence
 - `bridge_limits_smoke.py` — deterministic connection cap, rapid connect/disconnect churn, oversized/truncated frame cleanup and slow-peer isolation
 - `zen_adapter_mock_smoke.py` — deterministic Node mock of the shared Gecko adapter: Zen tracked-tab snapshot union, reconnect/background reload, browser-session ID rotation, explicit close removal and inactive-workspace operation guards (skips if `node` is unavailable)
+- `adapter_reliability_mock_smoke.py` / `.js` — deterministic Node VM tests for both adapters: move result validation (empty/object/array/index/window), stale queued events across connection replacement, transient negative index normalization and Gecko silent-unpin tab update (skips if `node` is unavailable)
 - `tui_mock_pty_smoke.py` — mock TUI operations through a real PTY
 - `tui_domain_tree_mock_pty_smoke.py` — Domain Tree mode navigation/collapse/filter/group ops PTY
 - `tui_native_groups_mock_pty_smoke.py` — Native Groups mode view switching/navigation/folds/search/overlays/group actions/narrow PTY
@@ -57,6 +58,8 @@ python3 tests/integration/gecko_adapter_smoke.py zen
 python3 tests/integration/native_group_gecko_smoke.py firefox
 python3 tests/integration/native_group_gecko_smoke.py zen
 python3 tests/integration/zen_workspace_smoke.py
+python3 tests/integration/gecko_move_reliability_smoke.py firefox
+python3 tests/integration/gecko_move_reliability_smoke.py zen
 ```
 
 `zen_workspace_smoke.py` verifies Zen workspace snapshot retention, inactive
@@ -71,6 +74,7 @@ real `bloodytabs-host`; no `geckodriver`/`web-ext` dependency. See
 ## Local Linux + Chromium (requires `chromium` or `CHROMIUM_BIN`)
 
 - `chromium_adapter_smoke.py` — adapter commands/events/reconnect
+- `chromium_move_reliability_smoke.py` — real Chromium clamped pinned-boundary move rejection, grouped cross-window valid frame/ungrouped reconciliation and out-of-range clamped move success
 - `native_group_chromium_smoke.py` — real native groups: permission/no-permission capabilities, snapshots, event order, all five commands, cross-window/stale/closure/reconnect, multi-profile isolation
 - `stabilization_chromium_smoke.py` — discard/replacement/reorder/undo
 - `external_discard_wake_chromium_smoke.py` — external active/background discard wake

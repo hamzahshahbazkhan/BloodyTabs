@@ -478,7 +478,7 @@ Simulated failures and ordering:
 - **Response/event ordering:** `response_before_event` emits the response before the event; the default emits the event first. `event_delay_ms` delays events independently.
 - **Discard safety:** the mock rejects discarding active, audible, or loading tabs with `command_failed`.
 - **Activation wake:** activating a discarded tab clears its discarded state and emits `tab_discarded: false` alongside `tab_activated`.
-- **Move validation:** moving to an unknown window returns `command_failed`; indices are clamped and shifted consistently.
+- **Move validation:** moving to an unknown window returns `command_failed`; indices are clamped and shifted consistently. Adapters additionally validate the browser move result (Chromium single Tab object, Gecko array): a no-op/empty result, unexpected destination window, or clamped placement that differs from the requested index returns `command_failed` instead of false `ok:true`. Cross-window core moves target the destination pinned block for pinned source tabs and the full destination tab count for unpinned source tabs. Legitimate browser differences (Chromium unpinning on cross-window move; Gecko preserving pin only at a valid pinned index) remain reflected by authoritative events/snapshots.
 - **New window / undo:** `move_tab_to_new_window` creates a mock window and moves the tab; `restore_closed_tab` restores the mock closed-tab stack, returns `restored` metadata, or fails clearly when empty.
 - **Pin ordering:** mock `set_pinned` physically moves pinned tabs into the front pinned block and unpinned tabs after the remaining pinned block, emitting `tab_pinned` then `tab_moved` when indices change, matching Chromium probe behavior.
 - **Disconnection:** `disconnect(...)` emits `disconnected`; later sends return `disconnected`.
@@ -653,7 +653,8 @@ for Firefox and Zen.
 | Per-tab metrics | `resource_metrics: false` | `resource_metrics: false`; Linux host `host_metrics: true` |
 | Native groups | `tabGroups` permission; runtime-detected 10 flags; membership updates before create event; group remove via `tabs.ungroup` | Same shared manifest permission/runtime detection; create event before membership; intermediate metadata updates; group remove via `tabs.ungroup` |
 | Group caveats | cross-window create/add rejected before browser APIs; create thread uses validated `windowId` | Same cross-window rejection; Zen default window-sync can mirror groups/tabs into new windows with same raw group ID (unsupported/experimental, BUG-056) |
-| Known family caveat | discard can replace local tab ID | Zen default window-sync mirrors windows/tabs; documented experimental gap |
+| Known family caveat | discard can replace local tab ID; cross-window move unpins pinned tabs | Zen default window-sync mirrors windows/tabs; documented experimental gap; Gecko cross-window pinned move preserves pin only at a valid pinned index |
+| Lifecycle/event reliability | Queued events bound to observing connection are dropped after replacement; transient `index:-1` normalized to `null` | Same shared Gecko adapter safeguards; validated move results reject empty/mismatched browser results |
 
 
 ## Post-M12 validation hardening

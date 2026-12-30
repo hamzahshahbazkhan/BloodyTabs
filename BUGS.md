@@ -1915,6 +1915,155 @@ general bug-fixing pass.
   group smokes confirm active group behavior unchanged.
 - **Status:** fixed — Milestone 15
 
+### BUG-070 — Adapter accepted browser move no-ops and clamped placements as success
+
+- **Severity:** P1 — False success / stuck pending operations (Chromium 159, Firefox 162, Zen 1.28b)
+- **Affected component:** `adapters/chromium/background.js` and
+  `adapters/firefox/background.js` `handleCommand` `move_tab`
+- **Description:** Both adapters called `tabs.move` and posted
+  `command_response ok:true` without verifying the returned moved-tab record.
+  Chromium returns a single Tab object for a single-tab move and can clamp an
+  unpinned destination index before the pinned block (for example request
+  index 0, return index 1). Gecko returns an array and returns `[]` for an
+  invalid pinned ordering move without moving the tab or emitting events.
+  Treating these results as success left core waiting for a move event/timeout
+  or reporting success for a different index.
+- **Reproduction:** real headless Chromium 159 with a pinned tab at index 0 and
+  an unpinned tab: `move_tab` requesting index 0 returned `ok:true` pre-fix while
+  the tab stayed at or clamped to index 1 and core waited 5 s. Real Firefox 162
+  and Zen 1.28b pinned/unpinned ordering: invalid cross-pinned-block move
+  returned `ok:true` with no movement/events pre-fix.
+- **Fix (M16):** Added shared move-result validation in both adapters accepting
+  either a single Tab object with numeric `id` or a non-empty array, and
+  rejecting empty/null results, unexpected destination windows, and unexpected
+  returned indices with `command_failed` instead of `ok:true`. Out-of-range
+  indices that clamp to the adapter's computed destination maximum are accepted
+  at the clamped index; impossible pinned-boundary placements fail honestly.
+- **Regression tests:** `tests/integration/adapter_reliability_mock_smoke.js`
+  (both adapters: empty/object/array/wrong-index/wrong-window move results),
+  `tests/integration/chromium_move_reliability_smoke.py` (real Chromium clamped
+  pinned-boundary rejection and out-of-range clamped success),
+  `tests/integration/gecko_move_reliability_smoke.py` (real Firefox/Zen silent
+  `[]` no-op rejected as `command_failed`).
+- **Status:** fixed — Milestone 16
+
+### BUG-071 — Cross-window pinned moves targeted an index after destination unpinned tabs
+
+- **Severity:** P1 — Core/browser move mismatch (Firefox 162, Zen 1.28b; also affects Chromium semantics)
+- **Affected component:** `core/move.blood` cross-window move destination index
+  in `dispatch_move_tabs_existing_for_browser`, `confirm_move_overlay` fallback,
+  and `advance_move_sequence` (including New Window follow-up tabs)
+- **Description:** Cross-window moves always appended at the destination's full
+  tab count (`dest_count`). For a pinned source tab moving into a destination
+  that already has unpinned tabs (or only unpinned tabs), that index is after
+  the unpinned block. Firefox/Zen require pinned tabs to stay in the front
+  pinned block and silently reject such a move with `[]`; Chromium clamps
+  unpinned moves differently and cross-window moves unpin, so the target index
+  must still be valid in the destination pinned contract.
+- **Reproduction:** mock/real state with pinned `tab-1` in window-1 and only
+  unpinned tabs in window-2: pre-fix core sent `MoveTab index = 4` (full
+  destination count) instead of index 0 (destination pinned count), producing
+  the Gecko silent no-op now detected by BUG-070; bulk New Window follow-up
+  pinned tabs similarly appended after an already-moved unpinned tab.
+- **Fix (M16):** Added `move_append_index_for` to choose destination pinned
+  count for pinned source tabs and destination tab count for unpinned source
+  tabs, used by existing-window single/bulk/fallback paths and New Window
+  sequence follow-up moves. Chromium's cross-window unpin behavior remains
+  reflected by its events/snapshot; Gecko pinned moves preserve pin at the valid
+  index.
+- **Regression tests:** `tests/unit/move_operations_tests.blood`
+  (pinned single move, existing pinned destination plus pinned/unpinned source,
+  move-overlay source fallback, mixed pinned/unpinned bulk New Window sequence),
+  `tests/integration/gecko_move_reliability_smoke.py` (real Firefox pinned
+  cross-window move into destination pinned block).
+- **Status:** fixed — Milestone 16
+
+### BUG-072 — Queued events from a replaced adapter connection could precede the new connection's `browser_connected`
+
+- **Severity:** P1 — Lifecycle/event ordering corruption on reconnect
+- **Affected component:** `adapters/chromium/background.js` and
+  `adapters/firefox/background.js` `withConnection`
+- **Description:** `withConnection` resolved `activeConnection` only when the
+  queued task executed. Browser events queued while a native port was being
+  replaced could therefore execute after the replacement connection was
+  installed, posting stale `tab_updated` (or other) frames to the new port
+  before `sendConnected` posted `browser_connected` and before the fresh
+  snapshot. Core could receive events from the old browser connection before
+  the replacement's connection/snapshot baseline.
+- **Reproduction:** deterministic Node VM probe with a slow native command
+  holding the adapter queue, an `onUpdated` event queued behind it, forced port
+  disconnect/reconnect, and resolution of the slow command: pre-fix the new port
+  received `tab_updated` before `browser_connected` in both adapters; fixed
+  builds receive only the new connection's `browser_connected` followed by
+  events after reconnect.
+- **Fix (M16):** `withConnection` now captures the observing connection before
+  enqueueing and drops the task if `activeConnection` no longer matches when it
+  runs. Queued `handleNativeMessage` already has the same stale-connection guard
+  and post paths already verify the target connection, preserving ordering on a
+  live connection and authoritative replacement snapshots.
+- **Regression tests:** `tests/integration/adapter_reliability_mock_smoke.py` /
+  `.js` (both adapters: stale queued event dropped across reconnect, first frame
+  on replacement is `browser_connected`, later new-connection events still flow).
+- **Status:** fixed — Milestone 16
+
+### BUG-073 — Gecko new-window move silently unpinned a pinned tab without publishing updated state
+
+- **Severity:** P2 — Stale core pin/window state after move (Firefox 162, Zen 1.28b)
+- **Affected component:** `adapters/firefox/background.js` `move_tab_to_new_window`
+- **Description:** `browser.windows.create({ tabId })` on Gecko 162/Zen 1.28b
+  moves a pinned tab to the new window and silently clears its pinned flag,
+  emitting `tab_moved`/focus/activation events but no `tab_pinned` or
+  `tab_updated` pinned change. Core retained `pinned=true` and could show wrong
+  pinned ordering/counts until a later snapshot; Zen also reported the moved
+  tab at a mirror/window-sync-dependent index.
+- **Reproduction:** real Firefox 162 and Zen 1.28b adapter harness: pin a tab,
+  send `move_tab_to_new_window`; pre-fix response `ok:true`, events contained
+  `tab_moved` without any pinned/tab update, and the next snapshot showed
+  `pinned:false`. Raw `windows.create` probe confirmed Chromium instead emits
+  `onUpdated pinned:false`, so the Chromium adapter did not need this
+  compensation.
+- **Fix (M16):** After successful Gecko `windows.create({tabId})`, the adapter
+  reads `tabs.get` and posts a full `tab_updated` with refreshed state (pin,
+  group, window/index) in addition to the command response. This lets core
+  confirm the pending new-window operation from authoritative state while
+  preserving Gecko/Zen browser semantics rather than inventing a pin-preservation
+  operation.
+- **Regression tests:** `tests/integration/adapter_reliability_mock_smoke.js`
+  (Gecko adapter publishes refreshed unpinned/new-window tab record),
+  `tests/integration/gecko_move_reliability_smoke.py firefox` and `zen` (real
+  new-window silent unpin reconciled by `tab_updated`).
+- **Status:** fixed — Milestone 16
+
+### BUG-074 — Chromium adapter emitted invalid `tab_updated` with `index: -1` during grouped cross-window moves
+
+- **Severity:** P2 — Protocol frame rejected by host/validator (Chromium 159)
+- **Affected component:** `adapters/chromium/background.js` (also normalized in
+  `adapters/firefox/background.js` for safety) `toProtocolTab`
+- **Description:** During a grouped-tab cross-window move Chromium emits an
+  intermediate `tabs.onUpdated` (`groupId` change) whose tab record still has
+  the old `windowId` and transient `index: -1` (detached/no index yet). The
+  adapter forwarded `index: -1` in `tab_updated`; protocol `Tab.index` is an
+  optional `u64`, so `bloodytabs-host` rejected the frame as `invalid_message`
+  (`expected u64`) and forwarded an error to the TUI, dropping the membership
+  update until the snapshot. Chromium pinned/group transitions can also expose
+  similar transient negative indices.
+- **Reproduction:** real headless Chromium 159 adapter harness: create a native
+  group, move a grouped tab into another window; pre-fix TUI received protocol
+  error `field index: expected u64` from the host and host logged rejected
+  browser protocol message. Fixed adapter sends `tab_updated` with `index:null`
+  and `tab_moved` with the final valid index, with no protocol errors.
+- **Fix (M16):** `toProtocolTab` normalizes numeric indices to `null` unless
+  they are safe non-negative integers. `index:null` already means unknown/no
+  index in protocol v1 and core's `TabUpdated` structural reconciliation handles
+  it, so the interim update is valid and the final move/follow-up snapshot
+  remains authoritative. Protocol schema unchanged.
+- **Regression tests:** `tests/integration/adapter_reliability_mock_smoke.js`
+  (both adapters normalize transient index `-1` to `null`),
+  `tests/integration/chromium_move_reliability_smoke.py` (real Chromium grouped
+  cross-window move produces no protocol error frames, valid frames, and
+  ungrouped destination placement).
+- **Status:** fixed — Milestone 16
+
 ## Known limitations observed in code and tests
 
 These are not confirmed defects; they are honest current limitations recorded
@@ -1965,10 +2114,12 @@ for follow-up planning.
 Previously listed BUG-024, BUG-025 and BUG-026 were reproduced with controlled
 deterministic event ordering and fixed in Milestone 6.3; full entries are above.
 No uninvestigated potential bug remains from that inventory. Remaining edge
-limitations are noted inside the fixed entries and Known limitations (strict
-clamped-move timeout, New Window concurrent unrelated-new-window correlation,
-unknown pre-replacement `tab_updated`, legacy restore metadata fallback, and
-tab-group vs window shape in Chromium `sessions`).
+limitations are noted inside the fixed entries and Known limitations (New Window
+concurrent unrelated-new-window correlation, unknown pre-replacement
+`tab_updated`, legacy restore metadata fallback, tab-group vs window shape in
+Chromium `sessions`, and legitimate browser-specific move pinning differences:
+Chromium unpins cross-window moved tabs while Gecko preserves pin only at valid
+pinned-block indices and Zen window-sync may mirror moves).
 
 ## Audit inventory — missing product features / gaps (not bugs)
 

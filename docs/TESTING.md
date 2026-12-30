@@ -24,6 +24,8 @@ python3 tests/integration/multi_browser_worker_smoke.py
 python3 tests/integration/browser_lifecycle_smoke.py
 python3 tests/integration/bridge_limits_smoke.py
 python3 tests/integration/startup_reconnect_smoke.py
+python3 tests/integration/adapter_reliability_mock_smoke.py
+python3 tests/integration/zen_adapter_mock_smoke.py
 python3 tests/integration/tui_mock_pty_smoke.py
 python3 tests/integration/tui_navigation_mock_pty_smoke.py
 python3 tests/integration/tui_window_sections_mock_pty_smoke.py
@@ -48,7 +50,7 @@ Chromium tests remain local/manual checks as described later in this guide.
 | `tests/unit/sort_tests.blood` | Chronological directions, timestamps, ties/missing values, pinned boundaries, event updates and 5000-tab sorting |
 | `tests/unit/window_sections_tests.blood` | Window headers/counts/active markers, global-sort continuation, filtered/event updates, navigation and responsive rendering |
 | `tests/unit/operations_tests.blood` | Async commands, bulk operations, overlays, protocol confirmations |
-| `tests/unit/move_operations_tests.blood` | Bulk move/reorder, visual actions, move sequences |
+| `tests/unit/move_operations_tests.blood` | Bulk move/reorder, visual actions, move sequences, pinned cross-window destination block and New Window/fallback indices |
 | `tests/unit/move_picker_tests.blood` | Move picker presentation/navigation, destination refresh/fallback, skips, bulk lifecycle, disconnect and 5000-tab cases |
 | `tests/unit/stabilization_tests.blood` | Visual mode, discard/wake, layout and lifecycle regressions |
 | `tests/unit/reconciliation_tests.blood` | Replacement/out-of-order events, snapshots, restore confirmation |
@@ -140,6 +142,7 @@ personal browser profile.
 
 ```sh
 python3 tests/integration/chromium_adapter_smoke.py ./bloodytabs-host
+python3 tests/integration/chromium_move_reliability_smoke.py ./bloodytabs-host
 python3 tests/integration/native_group_chromium_smoke.py ./bloodytabs-host
 python3 tests/integration/multi_chromium_profiles_smoke.py
 python3 tests/integration/stabilization_chromium_smoke.py ./bloodytabs-host
@@ -191,6 +194,8 @@ They never touch personal browser profiles or `~/.mozilla`.
 ```sh
 python3 tests/integration/gecko_adapter_smoke.py firefox
 python3 tests/integration/gecko_adapter_smoke.py zen
+python3 tests/integration/gecko_move_reliability_smoke.py firefox
+python3 tests/integration/gecko_move_reliability_smoke.py zen
 python3 tests/integration/native_group_gecko_smoke.py firefox
 python3 tests/integration/native_group_gecko_smoke.py zen
 python3 tests/integration/multi_browser_worker_smoke.py

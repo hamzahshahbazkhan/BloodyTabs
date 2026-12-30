@@ -23,6 +23,8 @@ Run integration harnesses:
 python3 tests/integration/native_host_pipe_smoke.py ./bloodytabs-host
 python3 tests/integration/protocol_compat_smoke.py
 python3 tests/integration/chromium_adapter_smoke.py ./bloodytabs-host
+python3 tests/integration/chromium_move_reliability_smoke.py ./bloodytabs-host
+python3 tests/integration/adapter_reliability_mock_smoke.py
 python3 tests/integration/native_group_chromium_smoke.py ./bloodytabs-host
 python3 tests/integration/native_group_performance_smoke.py
 python3 tests/integration/external_discard_wake_chromium_smoke.py ./bloodytabs-host
@@ -290,6 +292,32 @@ and awaits correlated responses plus authoritative events or snapshots:
   a bare "unknown payload type".
 - BUG-008 workspace focus: only Chromium window focus is implemented; workspace
   switching is deferred to a platform adapter. See `docs/PLATFORM.md`.
+
+### Move validation and lifecycle reliability (M16)
+
+Verified on real headless Chromium 159.0.8154.112:
+
+- `chrome.tabs.move` for a single tab returns a single `Tab` object (not an
+  array). The adapter accepts either a single object or a non-empty array and
+  validates the returned destination `windowId` and `index`. A clamped request
+  (for example moving an unpinned tab to index 0 past a pinned tab, which
+  Chromium clamps to index 1) is reported as `command_failed` with the actual
+  mismatch instead of a false `command_response ok:true`; valid out-of-range
+  indices clamped to the adapter's computed destination maximum are accepted at
+  the clamped index.
+- Chromium can expose a transient `tab.index = -1` with the old `windowId`
+  during cross-window detach/group-membership updates (`onUpdated`). The
+  adapter normalizes negative indices to protocol `index: null` (unknown
+  index) rather than emitting an invalid negative `u64` that the host rejects;
+  the final `tab_moved`/snapshot supplies the new window and index.
+- Browser events are bound to the native-messaging connection that observed
+  them. If a connection is replaced before a queued event task runs, the stale
+  event is dropped rather than posted to the replacement connection ahead of
+  its `browser_connected`/fresh snapshot.
+- Cross-window pinned moves follow Chromium's native behavior: Chromium unpins
+  a pinned tab when it moves to another window and emits the corresponding
+  update; BloodyTabs reflects that authoritative state rather than forcing
+  Firefox-style pin preservation. See BUG-070, BUG-071, BUG-072 and BUG-074.
 
 ## Troubleshooting stale extension or protocol failures
 

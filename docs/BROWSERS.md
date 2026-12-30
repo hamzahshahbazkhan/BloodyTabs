@@ -49,6 +49,18 @@ caps live connections (default 16; `BLOODYTABS_MAX_BRIDGE_CONNECTIONS`, clamped
 stalled peers without evicting healthy browsers. See `docs/ARCHITECTURE.md`,
 `docs/PROTOCOL.md`, and BUGS.md BUG-063/BUG-064.
 
+## Cross-browser reliability notes (M16)
+
+Move validation, pinned-boundary destination targeting, transient negative-index
+normalization and stale-connection event ordering are covered across Chromium,
+Firefox and Zen by `tests/integration/adapter_reliability_mock_smoke.py`,
+`chromium_move_reliability_smoke.py`, `gecko_move_reliability_smoke.py` and the
+architecture report `docs/M16_CROSS_BROWSER_RELIABILITY_AUDIT.md`. Browsers are
+not forced to identical move-pinning semantics: Chromium unpins cross-window
+moved pinned tabs, while Firefox/Zen preserve pin only at a valid pinned-block
+index; Zen window-sync mirroring remains the documented experimental gap
+(BUG-056).
+
 ## Compatibility docs
 
 - `docs/CHROMIUM.md` — Chromium extension, extension ID, host registration and verification
