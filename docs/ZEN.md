@@ -77,6 +77,16 @@ window-sync/workspace model:
   group path and the reproduced window-sync mirroring behavior above were not
   exhaustively verified in this environment. They remain an explicit
   compatibility gap rather than claimed support.
+- **M14 workspace findings (verified on Zen 1.28b):** `browser.tabs.query({})`
+  returns only tabs in the currently active workspace; inactive-workspace tabs
+  are omitted from enumeration, although a known numeric tab ID can be resolved
+  with `tabs.get(id)`. No WebExtension API exposes a workspace list or workspace
+  ID (`runtime.getBrowserInfo().zen` is the only Zen-specific extension
+  surface), and `tabs.Tab`/`tabGroups.TabGroup` have no workspace field. The
+  internal `gZenWorkspaces` UUIDs/`zen-workspace-id` DOM attributes are not a
+  supported extension contract. See
+  `docs/M14_CROSS_INSTANCE_AND_WORKSPACE_INVESTIGATION.md` and BUG-056/BUG-065
+  for details and recommendations.
 
 ## Installation
 

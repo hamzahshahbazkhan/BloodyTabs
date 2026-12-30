@@ -1500,8 +1500,19 @@ general bug-fixing pass.
   unsafely (BUG-060), but mirrored Zen workspace state itself is not deduplicated
   or represented as a distinct logical-tab model. `zen.window-sync.enabled=false`
   remains the deterministic-workflow recommendation.
+- **Revalidated (M14 investigation):** real Zen 1.28b experiments reproduce
+  duplicate raw group IDs across synced windows, mirror tab ID/removal
+  propagation, and `tabs.move` returning the destination mirror ID without
+  detach/attach events. Zen exposes no WebExtension workspace/mirror identity
+  API (only `runtime.getBrowserInfo().zen`); workspace UUIDs exist only in
+  internal `gZenWorkspaces`/DOM state. A tuple
+  `(browser_instance_id, workspace_id, window_id, group_id)` is therefore not
+  constructible reliably from supported APIs, and even an internal UUID would
+  not define canonical/mirror identity or operation semantics. No heuristic
+  dedupe or internal-API dependency was added. See
+  `docs/M14_CROSS_INSTANCE_AND_WORKSPACE_INVESTIGATION.md`.
 - **Status:** open — documented compatibility limitation (Milestone 11,
-  revalidated Milestone 12 Phases 3–4 and post-M12 audit)
+  revalidated Milestone 12 Phases 3–4, post-M12 audit and M14 investigation)
 
 ### BUG-057 — Cross-instance move/reorder targets skip tabs in other browsers
 
@@ -1520,7 +1531,16 @@ general bug-fixing pass.
   historical move/reorder skip semantics are unchanged. Native group
   same-window/browser validation is a separate group-operation contract, not a
   restatement of this bug.
-- **Status:** limitation — by design (Milestone 11)
+- **Revalidated (M14 investigation):** real Chromium 159/Firefox 162/Zen 1.28b
+  experiments confirm WebExtension tab APIs are profile/process scoped and
+  `tabs.move` cannot address another browser instance, profile or family.
+  Cross-instance transfer can only be URL recreation plus optional source
+  closure (not an equivalent native move and not atomic). Recommendation is to
+  keep this move/reorder skip limitation and consider a separately named,
+  capability-gated copy-to-browser action only as future design; do not
+  repurpose BUG-057 or silently turn moves into recreation. See
+  `docs/M14_CROSS_INSTANCE_AND_WORKSPACE_INVESTIGATION.md`.
+- **Status:** limitation — by design (Milestone 11, revalidated M14 investigation)
 
 ### BUG-058 — Browser-scoped identity and pending reconciliation could mutate wrong state
 
@@ -1720,6 +1740,26 @@ general bug-fixing pass.
   frame cleanup, slow non-reading peer with healthy peer updates, clean
   shutdown).
 - **Status:** fixed — Milestone 13
+
+### BUG-065 — Zen WebExtension `tabs.query` exposes only the active workspace and no workspace identity
+
+- **Severity:** P2 — Browser compatibility limitation (Zen Browser 1.28b)
+- **Affected component:** `adapters/firefox/background.js` shared Gecko adapter; Zen Browser workspaces
+- **Description:** M14 experiments on real Zen 1.28b verified that
+  `browser.tabs.query({})` returns only tabs in the currently active workspace,
+  while tabs in inactive workspaces are omitted from enumeration (though
+  `tabs.get(id)` can resolve an already-known numeric ID). `tabs.Tab` and
+  `tabs.TabGroup` expose no workspace ID, and no public WebExtension workspace
+  API exists in Zen 1.28b; internal `gZenWorkspaces`/`zen-workspace-id` state is
+  not a supported extension contract. Snapshot/search/group views therefore
+  cannot reliably enumerate inactive-workspace tabs through standard APIs.
+- **Mitigation/documentation:** adapter passes through the browser's actual
+  query results and does not probe IDs or scrape internal state; documented in
+  `docs/ZEN.md` and the M14 investigation report. Track upstream Zen for a
+  supported workspace API before attempting cross-workspace enumeration or
+  workspace-aware group identity.
+- **Status:** open — discovered by M14 investigation; confirmed by real Zen
+  1.28b experiment and installed source/runtime inspection
 
 ## Known limitations observed in code and tests
 
