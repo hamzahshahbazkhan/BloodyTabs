@@ -345,7 +345,86 @@ Original M18 proposal (kept for scope/reference):
 
 ## 6. M19 — TUI Usability and Visual Consistency
 
-**Status: PROPOSED — not release-blocking once M18 criteria pass.**
+**Status: PHASE 1 INVESTIGATION COMPLETE (documentation-only); IMPLEMENTATION
+PHASES PROPOSED — NOT STARTED; not release-blocking once M18 criteria pass.**
+Phase 1 is recorded in
+[`docs/M19_TUI_USABILITY_INVESTIGATION.md`](docs/M19_TUI_USABILITY_INVESTIGATION.md).
+It audited the actual Blood TUI architecture, all modes/overlays, keybinding
+consistency, visual/responsive behavior, discoverability, accessibility,
+performance constraints, and existing mock PTY/unit coverage. No production UI,
+protocol, adapter, keybinding, script or test code was changed in Phase 1.
+
+Phase 1 confirmed one functional defect: **BUG-082** (short-terminal modal
+shortcuts can confirm an invisible move/AddPicker target or trap help input;
+see `BUGS.md` and M19-F01 in the report). The remaining confirmed findings are
+UX/visual/discoverability gaps (help height truncation/no scroll and hidden
+close hints; Resource/Tree/Native help/footer inaccuracies; `Enter apply`
+search wording; clipped footer hints; responsive thresholds/status hiding;
+multi-browser filter/window identity discoverability; invisible collapsed-group
+mark state; hierarchy polish; search operator exposure; accessibility/theme/
+mouse gaps). They are not inflated into bug entries.
+
+### Phase 1 — Investigation (COMPLETE)
+
+- Audited `main.blood`, `ui/app.blood`, `ui/input.blood`,
+  `ui/domain_tree_view.blood`, `ui/native_groups_view.blood`,
+  `ui/resource_view.blood`, relevant core state/view/operation helpers, unit
+  tests, TUI PTY suites and related docs.
+- Ran controlled mock PTY probes at 140×30, 100×24, 80×24, 60×24, 44×8/12,
+  40×24/12, 30×8/6, 24×5, 20×4, 80×5/4/6, 90×6 and live 100×24→60×15→100×24
+  resize, plus existing mock PTY suites; detailed evidence and exact file/line
+  references are in the report.
+- Recorded BUG-082 (`open`, P1 functional) in `BUGS.md`; documented all other
+  findings as M19-F02..F11 and unverified follow-ups PI-01..PI-11 without
+  overstating them as defects.
+- Preserved all historical milestones, M1–M17 records, M18 blockers/status and
+  pre-existing untracked user files. M19 overall is **not** complete.
+
+### Proposed M19 implementation phases (NOT STARTED)
+
+These phases are independently deliverable and preserve existing architecture,
+keybindings, view separation and performance guarantees unless a later explicit
+maintainer decision changes behavior:
+
+1. **Phase 2 — Short-terminal modal safety (P1, BUG-082):** shared modal
+   draw/input visibility guard; refuse/compact modal entry or block confirmation
+   when overlay/target rows cannot be displayed; fix hidden help capture; add
+   4/5/6-row unit + mock PTY regression tests. Low regression and performance
+   risk; independent.
+2. **Phase 3 — Help/footer/key consistency (P2):** one mode key metadata source
+   for help/footer/docs; resource-specific help/footer with `b`; Domain Tree `T`;
+   Native footer omissions; correct Search `Enter` wording; scrollable/compact
+   help with internal close legend; consistent search syntax hints; content
+   tests at 24/30/40 rows and 100/80/60/44 cols. Medium string/test churn risk;
+   low render cost (slice visible help rows).
+3. **Phase 4 — Responsive layout and selection visibility (P2):** width-tiered
+   footer priorities instead of mid-label clipping; compact tiers preserving
+   mode/filter/selection/status/window identity; explicit minimum-size contract
+   and short-height status feedback; visible `SEL`/collapsed-group mark counts
+   and hidden-filter cue; content assertions at 100/80/60/44/24/20 cols and
+   24/12/8/6/5/4 rows; resize PTY checks. Layout/selection caching risk; keep
+   viewport-only/cached counts and benchmark after.
+4. **Phase 5 — Multi-browser identity/filter (P2):** persistent compact
+   browser/filter indicator at all widths, `b` in applicable footers/help,
+   browser-qualified window headers/move context, non-clipping browser list;
+   dedicated multi-browser mock/bridge PTY fixture (header/filter/window-ID
+   collision/move). Display-only; preserve filter/identity semantics.
+5. **Phase 6 — Domain Tree/Native Groups hierarchy polish (P2,
+   decision-gated):** evaluate connectors/group-header treatment/double-arrow
+   clarity/count summaries and explicit default-collapse policy only after
+   maintainer/user decision; preserve TUI-only folds, filtered/hidden semantics,
+   independent view concepts and viewport rendering; width/layout lint and
+   Domain Tree/Native Groups benchmarks. Medium visual risk; persist defaults
+   only later in M21.
+6. **Phase 7 — Accessibility/mouse/sort evaluation (P3, optional):** distinct
+   mark/visual glyph or highlight, `G/U/?` and mark legend, documented
+   Unicode/font/min-size assumptions, wide/locale/limited-color checks; evaluate
+   theme/`NO_COLOR`/ASCII in M21 scope; optional mouse feasibility only if
+   prioritized (keyboard remains complete); context-aware view-sort
+   investigation only if separately approved. No mandatory config/mouse/new
+   dependencies.
+
+### Original M19 scope/reference (preserved)
 
 - **Objective:** Make the terminal UI clearer, more consistent and more
   discoverable for daily keyboard use while preserving all existing behavior,
@@ -2704,6 +2783,13 @@ publication approval, and final notice-scope limitations remain (see
 `docs/M18_RELEASE_READINESS_AUDIT.md` §18–§19). Do not mark M18 complete or
 start M19–M21 release feature work without resolving the blockers and
 maintainer decisions below.
+
+Also completed since the M18 verification: **M19 Phase 1 TUI usability
+investigation** is complete as a documentation-only audit
+(`docs/M19_TUI_USABILITY_INVESTIGATION.md`), with BUG-082 recorded as an open
+P1 short-terminal modal defect for M19 Phase 2. M19 implementation phases are
+proposed and **not started**; M19 overall is not complete. This does not alter
+any M18 release blocker or approval requirement above.
 
 Release blocker reminders: project `LICENSE` is finalized MIT (Copyright (c)
 2026 Hamzah Shahbaz Khan) and `THIRD_PARTY_NOTICES.md` is present; keep packaging

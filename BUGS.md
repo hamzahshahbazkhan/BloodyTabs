@@ -2263,6 +2263,46 @@ general bug-fixing pass.
   exits nonzero.
 - **Status:** fixed — Milestone 18 Phase 2
 
+### BUG-082 — Short-terminal modal shortcuts act without visible overlay or targets
+
+- **Severity:** P1 — Functional (modal input acts on invisible/undisclosed targets and traps keys)
+- **Affected component:** `ui/app.blood` (`draw` overlay gating),
+  `ui/input.blood` (`handle_key_inner` modal branches), `core/move.blood`
+  (`move_overlay_layout`), `ui/native_groups_view.blood`
+  (`draw_native_group_overlay` AddPicker layout)
+- **Description:** Modal draw is gated on `total_rows >= 5ui16`, and target rows
+  can collapse to zero at small content heights while modal key handling stays
+  active. The move picker layout computes target rows only when
+  `content_rows > 3`; the Native Groups add picker renders its target list only
+  when `content_rows > 4` but still renders its footer and accepts Enter. Help
+  mode can also be entered below the overlay draw threshold, leaving input
+  trapped with no visible help or footer.
+- **Reproduction (mock PTY):** Launch `./bloodytabs --mock` at 80×5, press `m`,
+  then `Enter`: the picker shows only its heading/source/divider (no
+  destination) yet the selected tab moves from `WINDOW 1` to `WINDOW 2`. At
+  80×4, `m` followed by `Enter` moves the tab with no overlay drawn at all; `?`
+  followed by `j`/Home leaves the screen unchanged and navigation keys are
+  ignored with no visible help state. At 90×6 Native Groups, create a group,
+  open the add picker for another tab, resize to 6 rows, and press `Enter`: the
+  overlay shows no target group row yet the tab is added to the hidden selected
+  group.
+- **Expected behavior:** Modal confirmation must not execute unless the overlay
+  and selected target are visibly rendered; hidden overlays must not capture
+  keys. Short terminals should show an explicit compact/blocked state or refuse
+  modal entry with feedback.
+- **Impact:** Unintended tab move/add-group to an undisclosed destination, or a
+  trapped keyboard state on short terminal panes. No crash or data loss, but
+  live browser state can change without visible confirmation.
+- **Fix:** Pending M19 Phase 2 (not fixed in Phase 1 investigation). Share one
+  modal visibility/height predicate between draw and input, block confirmation
+  when no target row is visible, provide a compact fallback or visible refusal,
+  and prevent hidden help state.
+- **Regression tests to add:** deterministic unit/render and mock PTY tests for
+  move picker, close confirm, Native Groups AddPicker/Create and help at
+  4/5/6-row terminal heights.
+- **Status:** open — M19 Phase 1 investigation (see
+  `docs/M19_TUI_USABILITY_INVESTIGATION.md` M19-F01)
+
 ## Known limitations observed in code and tests
 
 These are not confirmed defects; they are honest current limitations recorded

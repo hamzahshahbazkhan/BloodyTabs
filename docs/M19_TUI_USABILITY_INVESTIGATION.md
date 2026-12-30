@@ -1,0 +1,1613 @@
+# M19 — TUI Usability and Visual Consistency Investigation (Phase 1)
+
+**Date:** 2026-12-30
+**Status:** **PHASE 1 INVESTIGATION COMPLETE — documentation-only.** No production
+UI code, protocol, adapters, keybindings, tests, scripts or persistent
+configuration were changed in Phase 1. M19 implementation phases are proposed
+and not started; M19 is **not** complete.
+**Repository baseline:** `2b2549c` (`docs(licensing): finalize MIT license and
+third-party notices`)
+**Scope:** evidence-backed audit of the current Blood TUI: architecture,
+mode-by-mode interaction, keybinding consistency, visual layout, terminal
+responsiveness, discoverability, accessibility/compatibility, performance
+constraints, confirmed defects/findings, investigation follow-ups, prioritized
+recommendations, proposed implementation phases, regression/test strategy,
+non-goals, unresolved questions and final M19 recommendation.
+**Related records:** `ROADMAP.md` §6 (M19 status and proposed phases),
+`BUGS.md` BUG-082 (new confirmed P1 defect from this audit),
+`docs/M18_RELEASE_READINESS_AUDIT.md` (unchanged M18 blockers),
+`docs/SEARCH.md`, `docs/DOMAIN_TREE.md`, `docs/NATIVE_GROUPS.md`,
+`docs/ARCHITECTURE.md`, `docs/TESTING.md`, `docs/PERFORMANCE.md`.
+
+Evidence labels used below:
+
+- **CONFIRMED (PTY/unit):** reproduced against the built `bloodytabs --mock`
+  binary in a PTY and/or asserted by a deterministic existing test.
+- **CONFIRMED (source):** deterministic from inspected source lines (including
+  conditions and thresholds), even where no dedicated PTY fixture exists.
+- **UNVERIFIED / NEEDS INVESTIGATION:** plausible issue or design question not
+  reproduced in this audit; explicitly not counted as a confirmed defect.
+
+The M18 release blockers are unchanged: no release tag/artifact/publication
+approval; Firefox/Zen signed-XPI distribution path unresolved; third-party
+notice scope limitations remain; macOS/Windows unsupported/unverified.
+M19 Phase 1 does not claim M18 or M19 completion.
+
+---
+
+## 1. Executive Summary
+
+Phase 1 audited the TUI as implemented at `2b2549c`. The application is a
+single retained-frame Blood TUI with four primary views (Flat, Domain Tree,
+Native Groups, Resource Monitor), modal editing (search, help, move picker,
+close confirmation, Native Group create/rename/color/add/remove overlays),
+shared derived state caches and viewport-only rendering. Existing behavior is
+broadly coherent: modes and selection semantics are separated, overlays isolate
+their keys once open, terminal sanitization is applied to browser-derived
+text, `Ctrl-C` quits from every mode, and actual PTY resize preserves selection
+and redraws cleanly.
+
+The audit also reproduced one **confirmed functional defect** and a set of
+confirmed **usability/visual/discoverability gaps**:
+
+- **Highest priority (P1):** **M19-F01 / BUG-082** — on very short terminals,
+  modal overlays are hidden, missing target rows, or missing their selected
+  target while modal keys remain active. Pressing `m`, then `Enter` at 5 rows
+  moved the selected tab to `WINDOW 2` although the picker showed only its
+  heading/source/divider; at 4 rows no picker was drawn at all and the same
+  sequence still moved the tab. At 6 rows a Native Groups add picker showed no
+  target group yet `Enter` added the tab to that group. At 4 rows `?` put input
+  into help mode while no help overlay or footer was visible, swallowing
+  navigation keys. This is recorded as BUG-082 in `BUGS.md`.
+- **Help/discoverability (P2):** at a standard 100×24 terminal the help overlay
+  stops at the `Search filters` heading; filter syntax, resource/tree/native
+  key sections and close hints are unreachable. Help does not scroll, clips
+  descriptions, and is partly covered by an overlay that hides its own footer
+  hints. Resource view opens the Flat help instead of resource-specific help
+  and advertises keys that do nothing there; Domain Tree help omits `T`;
+  Native Groups footer omits several supported keys.
+- **Search wording (P2):** while searching, the footer says `Enter apply`, but
+  `Enter` activates the selected tab/group and closes search editing (keeping
+  the filter). PTY reproduction showed `✓ Activated GitHub · anomalyco/blood`.
+- **Responsive layout/footer (P2):** at 80 columns every footer hint is clipped
+  mid-label (`j/k m…/ sea…Enter o…x cl…`); at 44/40 columns labels are barely
+  readable. Summary/column/status thresholds hide context; status is entirely
+  absent below 8 rows. Existing tiny-terminal tests mostly assert layout lint,
+  not content legibility.
+- **Selection visibility (P2):** at 80×24, marking a Domain Tree group,
+  collapsing it, and receiving an unrelated status message left no visible
+  mark indicator anywhere; the `SEL 1` summary only appears at width ≥100.
+- **Multi-browser identity (P2, source-confirmed):** `b` works in all relevant
+  modes but is absent from every footer, and the persistent `BROWSER` filter
+  label appears only at width ≥110; window headers are not browser-qualified.
+- **Search/hierarchy/accessibility polish (P2/P3):** search syntax is
+  under-exposed in placeholders/empty states; Domain Tree/Native Groups
+  hierarchy cues remain mostly indentation/arrows without connectors or
+  distinct group treatments; fixed Dark theme, hard-coded Unicode glyphs and
+  color-only mark-vs-visual dot differentiation are accessibility limitations.
+
+No P0/crash/data-loss/security defect was found. No production or test code was
+modified in Phase 1. The recommended path is a small set of independently
+testable M19 phases: fix the P1 short-terminal modality defect first, then
+help/footer/key consistency, responsive layout and selection visibility,
+multi-browser identity, hierarchy polish after maintainer decisions, and
+optional accessibility/mouse/sort evaluation.
+
+### 1.1 Evidence and checks performed
+
+Source inspection covered `main.blood`, `ui/*.blood`, relevant `core/*.blood`
+functions, existing unit tests and all TUI PTY suites, plus documentation
+(`docs/SEARCH.md`, `docs/DOMAIN_TREE.md`, `docs/NATIVE_GROUPS.md`,
+`docs/ARCHITECTURE.md`, `docs/PERFORMANCE.md`, `docs/TESTING.md`, `README.md`).
+
+Controlled ad-hoc PTY probes used the existing repository `TerminalScreen`
+model and built `bloodytabs --mock` binary at sizes 140×30, 100×24, 80×24,
+60×24, 44×8/12, 40×24, 40×12, 30×8/6, 24×5, 20×4, plus targeted 80×5, 80×4,
+80×6, 90×6 and live resizes 100×24 → 60×15 → 100×24. They exercised Flat,
+Domain Tree, Native Groups, Resource Monitor, search, help, move picker,
+confirm/overlay behavior, mark/collapse, status visibility, and a Native Groups
+create/add flow. Existing CI-safe mock PTY suites were run and passed:
+
+```sh
+python3 tests/integration/tui_mock_pty_smoke.py
+python3 tests/integration/tui_navigation_mock_pty_smoke.py
+python3 tests/integration/tui_window_sections_mock_pty_smoke.py
+python3 tests/integration/tui_move_picker_mock_pty_smoke.py
+python3 tests/integration/tui_domain_tree_mock_pty_smoke.py
+python3 tests/integration/tui_native_groups_mock_pty_smoke.py
+python3 tests/integration/tui_native_groups_bridge_pty_smoke.py
+```
+
+Results: all seven passed, including terminal restoration, navigation/overlay
+isolation, narrow move-picker and Native Groups layouts, mock operation flow,
+domain tree flow, Native Group overlay/create/add/remove flow, and the
+deterministic bridge PTY smoke. `blood check` passed, `blood lint` reported 0
+findings, and `blood test` passed all 415 tests (355 executed + 60 cached, 0
+failed/skipped/refused). A fresh `python3
+tests/integration/performance_baseline.py` sanity run reported startup 11.6 ms,
+idle CPU 0.00%, idle RSS 5.04 MB, input-to-render avg 2.08 ms/p95 2.25 ms
+(22 samples), consistent with the recorded baseline range. No real browser or
+multi-browser bridge PTY (beyond the deterministic bridge smoke) was re-run for
+this Phase 1 report; source and existing unit/PTY test references are cited
+where applicable, and those limits are recorded in §16.
+
+---
+
+## 2. Actual UI Architecture
+
+### 2.1 Runtime and module boundaries
+
+- **Entry point:** `main.blood::run_app()` constructs the TUI runtime at
+  `main.blood:126` with `tui.Runtime.new<Msg>(80u16, 24u16,
+  ui.tokens.Theme.Dark, caps, config)`; `tui.run` is called at `main.blood:146`
+  for mock mode and `main.blood:261` for multi-browser bridge mode. Both submit
+  `set_terminal_rows(mut s, v.height())` in the draw callback
+  (`main.blood:153`, `main.blood:268`) and route events through
+  `handle_key(mut s, ev)` (`main.blood:202`, `main.blood:337`) and messages
+  through `handle_msg`/`apply_envelope*`.
+- **Render composition:** `ui/app.blood::draw()` (`ui/app.blood:1010-1169`) is
+  the screen composer. It dispatches in order: Resource view
+  (`state.resource_view`, lines 1014-1040), Native Groups (`state.view_mode is
+  .NativeGroups`, lines 1041-1085), Domain Tree (`state.view_mode is
+  .DomainTree`, lines 1086-1127), then Flat (lines 1128-1169). Each branch
+  composes header, search, summary, view header, body, status and footer, then
+  draws active overlays after the root content.
+- **Input dispatch:** `ui/input.blood::handle_key_inner()`
+  (`ui/input.blood:222-757`) has one explicit precedence chain:
+  `Ctrl-C` → `Event.Resize` → `suppress_enter_until_event` →
+  active `g_prefix` → help → search → move picker → close confirm → Native
+  Group overlay → resource view → global `?`/`/` → Domain Tree → Native Groups
+  → visual → Flat. `handle_msg_inner()` (`ui/input.blood:36-70`) handles
+  adapter frames/messages/tick; `handle_key` and `handle_msg` finish by calling
+  `sync_native_groups_view_after_state_change` (`ui/input.blood:759-768`).
+  Key releases return `.None` before any dispatch (`ui/input.blood:223-227`).
+  `Ctrl-C` is matched in `is_ctrl_c()` (`ui/input.blood:3-20`).
+- **View renderers:** `ui/domain_tree_view.blood` (header/body/empty states),
+  `ui/native_groups_view.blood` (header/body/empty states, input overlays and all
+  Native Group overlay variants), `ui/resource_view.blood` (dashboard rows and
+  formatting). Shared base pieces (header/search/summary/table/row/window
+  header/footer/status/help/move/confirm) live in `ui/app.blood`.
+- **Core state and caches:** `core/state.blood::AppState` owns tabs, rows,
+  visible indices, selection/marks/visual state, window sections/display rows,
+  domain tree cache, native-groups view cache, move/confirm/group overlays,
+  search input/query, status, browsers, pending/outbound/batch/move sequence
+  state and resource metrics/process order. Derived caches are rebuilt
+  incrementally by core modules (`core/state.blood`,
+  `core/domain_tree.blood`, `core/native_groups_view.blood`,
+  `core/move.blood`, `core/selection.blood`).
+- **Retained terminal model:** the TUI renders through the locked Blood `tui`
+  retained view/widget library; browser-derived strings are sanitized with
+  `safe_text()` (`ui/app.blood:3-8`) or rendered with `text_untrusted` with
+  `cut: .Right` where appropriate. The UI uses the fixed `ui.tokens.Theme.Dark`
+  theme; no theme/`NO_COLOR`/ASCII selection is implemented in the app.
+- **Input surface:** only keyboard and `Event.Resize` are handled in
+  `handle_key_inner`. `on_click(.SelectRow(tab_index))` is attached only to
+  Flat tab rows (`ui/app.blood:303`). There is no mouse capture or click
+  handling for Domain Tree, Native Groups, Resource view, headers or overlays.
+
+### 2.2 Shared layout contract
+
+- `columns_for(width)` (`ui/app.blood:21-31`) controls Flat columns with fixed
+  width thresholds: pin `≥48`, CPU `≥54`, memory `≥62`, domain `≥74`, window
+  `≥108`; domain width 22, window width 6.
+- `tab_list_body_rows(total_rows, has_status)` (`core/state.blood:1582-1596`)
+  is the shared body-height calculation used by Flat, Domain Tree and Native
+  Groups draw and page navigation (`core/state.blood:1598-1607`). It accounts
+  for header (`rows ≥3`), search (`≥4`), summary (`≥11`), table header (`≥5`),
+  status (`has_status && rows ≥8`) and footer (`≥6`).
+- Resource view computes its own fixed rows (`ui/app.blood:1014-1021`):
+  header `≥3`, status `≥6` (when a message exists), footer `≥4`.
+- Overlays are drawn only when `total_rows ≥5` in Native Groups/Domain Tree/
+  Flat (`ui/app.blood:1072-1083`, `1117-1125`, `1160-1168`) and resource help
+  (`1036-1038`), **but** input modal branches are not height-gated. This split
+  is the root of BUG-082 / M19-F01.
+- Help panel geometry (`ui/app.blood:664-686`) caps panel height at 40 rows
+  (Flat/resource), 30 (Domain Tree) or 38 (Native Groups) and height to
+  `total_rows`; content rows are only drawn at fixed thresholds inside
+  `draw_help` (`ui/app.blood:697-864`).
+- `draw_footer()` (`ui/app.blood:489-635`) is a single `height: .fixed(1)` row
+  with `clip: true`; each `key_hint()` (`ui/app.blood:481-487`) is a rich span
+  sequence, so narrow widths clip each hint segment rather than dropping whole
+  lower-priority hints.
+- `draw_status()` (`ui/app.blood:637-655`) is a single line with `cut: .Right`
+  on the message and a `pending N` label only when `width ≥76`.
+
+---
+
+## 3. Mode-by-Mode Interaction Inventory
+
+This inventory is based on the dispatch chain in `ui/input.blood` and the
+render branches in `ui/app.blood` + view files. “Opens” and “consumes” refer to
+keyboard handling; modal branches consume keys before underlying mode actions.
+
+### 3.1 Flat list (default)
+
+- **Enter/exit:** default view; `t` switches to Domain Tree; `T` switches to
+  Native Groups; `r` switches to Resource Monitor (`ui/input.blood:702-713`).
+  Search input (`/`) and help (`?`) are global overlay/mode entries.
+- **Navigation:** `j`/`k`/Down/Up, `gg`/`G`, Home/End, PageUp/PageDown through
+  `list_navigation_action` (`ui/input.blood:153-181`); selection is stable by
+  tab ID; page step derives from `tab_list_body_rows`.
+- **Actions:** `Enter` activate/commit filter and activate; `x` close
+  (confirmation when effective selection >1); `p` pin/unpin; `s` discard;
+  `w` wake; `m` move picker; `u` restore closed; `J`/`K` reorder; `Space`
+  toggle independent mark; `b` cycle browser filter; `n` cycle sort; `v`
+  visual mode; `Esc` clear query → clear marks → quit (`ui/input.blood:687-756`,
+  `ui/input.blood:698-754`).
+- **Marks/visual:** `v` starts visual selection; `Space` toggles stable marks.
+  Footer shows `VISUAL` branch when visual active; summary `SEL` count only
+  at width ≥100 (`ui/app.blood:192-198`).
+- **Empty states:** `draw_empty_state()` (`ui/app.blood:361-408`) distinguishes
+  invalid filter, no open tabs (connected), browser not connected, and
+  filtered-empty results. Filtered-empty guidance mentions title/domain/status
+  and `is:`/`domain:`/`window:` examples but not `group:`/`is:grouped`/
+  `is:ungrouped`.
+
+### 3.2 Domain Tree (`t`)
+
+- **Enter/exit:** `t` from Flat → Domain Tree; `t` in Domain Tree returns Flat
+  (`ui/input.blood:471-472`); `T` from Domain Tree → Native Groups
+  (`ui/input.blood:474-476`); `Esc` clears active query first, otherwise
+  returns Flat (`ui/input.blood:477-484`). `set_view_mode()` refuses entry
+  while visual selection is active (`core/domain_tree.blood:937-943`).
+- **Navigation:** `j/k`/arrows move tree nodes, `h/Left` collapse/parent,
+  `l/Right` expand/first child, `gg/G`/Home/End first/last, PageUp/PageDown
+  move one tree viewport with overlap (`ui/input.blood:487-507`).
+- **Actions:** `Enter` toggles selected group or activates selected leaf;
+  `x/p/s/m` operate on all tabs in the selected domain group (leaf scopes to
+  the leaf); `Space` marks all domain tabs or toggles leaf mark; `w` wakes
+  selected leaf; `n` cycle sort for tabs inside domains; `b` browser filter;
+  `/` search; `?` tree help; `q` quit (`ui/input.blood:508-539`).
+- **Rendering:** `ui/domain_tree_view.blood::draw_domain_tree_body`
+  (`72-136`) shows group rows with selection marker + fold arrow + label,
+  optional counts (`width ≥44`) and metadata (`≥96`); leaf rows show
+  indent space + mark dot + pin + title, optional domain (`≥80`) and status
+  (`≥60`). Header explanatory hint only at `width ≥70`
+  (`draw_domain_tree_header`, lines 36-47). No visual connector lines; group
+  rows do not show marked-descendant counts.
+- **Empty states:** `draw_tree_empty()` (lines 49-70) handles invalid filter,
+  no tabs (“No tabs to group”), filtered empty, and no domains; it does not
+  distinguish a disconnected browser from a connected empty browser.
+
+### 3.3 Native Groups (`T`)
+
+- **Enter/exit:** `T` from Flat/Domain Tree → Native Groups; `t` from Native
+  Groups → Domain Tree; `T` → Flat; `Esc` cancels visual → clears query →
+  returns Flat (`ui/input.blood:541-563`). Entry is blocked while visual active
+  by `set_view_mode` (`core/domain_tree.blood:937-943`).
+- **Navigation/folding:** `j/k`/arrows move hierarchy nodes; `h/l`/Left/Right
+  collapse/parent or expand/first child (TUI-only); `Enter` toggles TUI fold on
+  non-tab rows or activates member tab; `gg/G`/Home/End/PageUp/PageDown;
+  `Space` marks node tabs/toggles member mark; `v` starts visual selection
+  over visible member tabs (`ui/input.blood:564-613`).
+- **Group/native actions:** `c` create group, `a` add-to-group picker, `d`
+  remove selected/marked tabs from group (tabs stay open), `R` rename, `C`
+  color, `z` toggle browser-native collapsed state (capability gated), `X`
+  remove group/ungroup all with confirmation; `x/p/s/m` effective selection
+  actions with node-tab fallback; `w` wake discarded member tab; `n` sort;
+  `b` browser filter; `/` search (`ui/input.blood:585-638`).
+  Capability-gated overlays and validation live in
+  `core/native_groups_overlay.blood` and dispatch checks; unsupported actions
+  surface errors rather than silently no-op.
+- **Rendering:** `draw_native_groups_header` (`53-64`) shows group count label
+  and hierarchy legend only at `width ≥74`; body (`112-229`) renders Browser →
+  Window → Group → member tabs / ungrouped tabs with fixed `ng_indent`
+  (`25-32`), `G/U/?` membership markers; responsive counts/meta/status appear
+  at widths 48/52/62/68/76/88/92. TUI expansion uses `▸`/`▾`; pending/ambiguous
+  status appears in metadata text when wide enough.
+- **Overlays:** `draw_native_group_overlay` (`ui/native_groups_view.blood:283-490`)
+  renders AddPicker dynamically and Create/Rename/Color/RemoveConfirm at fixed
+  desired heights capped by terminal height; footer hints are capability-aware
+  in `ui/app.blood:562-598`.
+- **Empty states:** `draw_native_groups_empty()` (`66-109`) has honest branches
+  for disconnected, unsupported membership, no tabs, and browser-filter empty
+  states; it includes “Press b to change the browser filter” in one branch.
+
+### 3.4 Resource Monitor (`r`)
+
+- **Enter/exit:** `r` from Flat opens resource view
+  (`ui/input.blood:705-707`); `r` or `Esc` closes it back to the underlying tab
+  view (`ui/input.blood:440-442`); `b` cycles browser filter and rebuilds
+  process order (`ui/input.blood:437-439`,
+  `core/browsers.blood:324-370`); `?` opens help (but see F03/F09);
+  `j/k`/arrows select process rows; `m/c/t` sort by memory/CPU/PID (`m` memory,
+  `c` CPU, `t` PID); `q` quit (`ui/input.blood:443-459`). `/` is not handled
+  (no resource search/filter).
+- **Rendering:** `draw_resource_dashboard` (`ui/resource_view.blood:136-242`)
+  shows title/status/source, browser CPU/memory, process count/updated/sort,
+  shared-process disclaimer, process rows, and 1 or 2 footnotes depending on
+  available body rows; missing/stale/estimated/shared data is labeled, never
+  fabricated. Status labels: `DISCONNECTED`, `UNSUPPORTED`, `LIVE`, `STALE`,
+  `WAITING` (`10-21`). Footer and generic help mismatch details are F03.
+- **Layout:** header if `rows ≥3`; status if message && `rows ≥6`; footer if
+  `rows ≥4`; `body_rows` includes dashboard content; note rows require body
+  rows ≥9/≥12, process list takes remaining rows (`187-240`).
+
+### 3.5 Search editing (`/`)
+
+- Enter with `/` (`ui/input.blood:464-466`), prefilled from `state.query`
+  (`core/state.blood:2023-2028`); typing updates query and filtering live via
+  `sync_query_from_input` (`core/state.blood:2037-2040`, `ui/input.blood:287-294`).
+  Arrow navigation is forwarded to view-specific search navigation
+  (`ui/input.blood:182-220`) while `j/k` remain query text. `Enter` commits
+  selection and activates/toggles the selected tab/tree result/native node
+  (`ui/input.blood:295-309`); filter text remains applied and search mode ends.
+  `Esc` or `.Cancel` clears query entirely and exits search mode
+  (`ui/input.blood:279-283`, `311-314`); `clear_search` restores full list
+  (`core/state.blood:2030-2035`). Backspace edits text; deleting to empty keeps
+  search mode active with placeholder (probe at 100×24). Footer while searching
+  shows `type filter`, `↑/↓ move`, `Enter apply`, `Esc clear`, `^C quit`
+  (`ui/app.blood:492-497`). Search row idle/active/filtered states are
+  `draw_search` (`113-173`); multi-browser idle row shows `BROWSERS ...`.
+  Search supports fuzzy title/URL/domain/browser/window/status and operators
+  `is:*`, `domain:`, `window:`, `group:` (`docs/SEARCH.md`), while visible
+  placeholder text says only title/domain/status.
+
+### 3.6 Help (`?`)
+
+- `?` opens help in normal modes or resource view (`ui/input.blood:443-445`,
+  `461-463`); while help is visible only `?`/`Esc` (close) and `q` (quit) are
+  accepted; all other keys return `.None` (`ui/input.blood:266-277`). Help
+  variant selection depends on `view_mode` and `!resource_view`
+  (`ui/app.blood:677-686`, `697-864`); resource view falls into the generic
+  Flat help branch. Panel height/width and row gating are F02.
+
+### 3.7 Move picker (`m`)
+
+- Opens for effective selection or current tab (`core/move.blood:1030-1050`);
+  requires no active move sequence. Modal input: `j/k`/arrows, PageUp/Down,
+  Home/End, `gg`/`G`, Enter confirm, Esc cancel, `q` quit
+  (`ui/input.blood:320-351`). Overlay renders title/source/context/list; layout
+  comes from `move_overlay_layout` (`core/move.blood:1011-1028`) and
+  `draw_move_overlay` (`ui/app.blood:868-965`). Visible target rows =
+  `content_rows - 3` when >3; no target rows at content ≤3. Confirm dispatches
+  move immediately even when no target rows are visible (BUG-082). Existing
+  unit/PTY tests cover normal/narrow (44-wide, 28×12) layouts and move
+  lifecycle; see §14.
+
+### 3.8 Close confirmation
+
+- Multi-tab close opens `confirm_open` (`core/operations.blood` dispatch path);
+  modal input accepts `Esc` cancel, `Enter` confirm, `q` quit
+  (`ui/input.blood:352-363`). `draw_confirm_overlay` (`ui/app.blood:968-1008`)
+  draws title/count/description/key hint depending on height; overlay draw is
+  gated on `total_rows ≥5` (Flat/DomainTree/NativeGroups) while modal input
+  still works below that height (F01).
+
+### 3.9 Native Groups overlays
+
+- **Create:** opens for selected/marked tabs; edits title when metadata
+  available, `Tab`/Up/Down cycles color, Enter confirms, Esc cancels; modal
+  input `ui/input.blood:364-398`; overlay lines 401-429.
+- **Rename:** title-only edit; Enter confirm/Esc cancel (`364-398`, 430-444).
+- **Color:** `h/l`/arrows/`Tab` cycle, Enter apply, Esc cancel (`399-409`,
+  445-464).
+- **Add picker:** `j/k`/arrows/Home/End choose target, Enter add, Esc cancel
+  (`410-425`, 291-369). At 6-row terminal after resize it can render no target
+  while Enter adds to selected target (BUG-082; probe at 90×6).
+- **RemoveConfirm:** Enter ungroup all, Esc cancel (`426-435`, 465-486).
+
+### 3.10 Visual selection
+
+- Flat `v` toggles visual mode and `v` exits keeping selection as marks; visual
+  actions `x p s m u J/K` and `Esc` cancel; `b`/`n`/`Space`/`q` handled
+  (`ui/input.blood:642-686`). Native Groups starts visual over visible member
+  tabs via `native_groups_start_visual` (`ui/input.blood:587-589`,
+  `core/native_groups_view.blood:1503-1524`) and handles actions in its mode
+  branch. Domain Tree/Resource do not enter visual mode; `set_view_mode`
+  blocks leaving visual selection active. Visual markers use danger red dots;
+  independent marks use warning amber dots, same glyph `●`
+  (`ui/app.blood:260-304`, `ui/native_groups_view.blood:197-205`).
+
+---
+
+## 4. Keybinding Consistency Matrix
+
+Legend: `✓` handled; `—` not handled in that context; `ctx` handled but
+context-specific; `(footer)` mode footer advertises it; `(help)` mode help
+documents it; `(hidden)` works but not advertised in that mode's footer/help.
+
+| Key | Flat | Domain Tree | Native Groups | Resource | Search editing | Overlays / help |
+| --- | --- | --- | --- | --- | --- | --- |
+| `j/k`, `↑/↓` | move selection | move tree node | move hierarchy | select process | `↑/↓` move result; `j/k` type | move/AddPicker select; help ignores; confirm ignores; native Color cycles (`j/k`) |
+| `gg/G`, Home/End | first/last | first/last node | first/last node | — (input only j/k/arrows) | arrows/Home/End move results; `g` types | move picker `g` prefix/`G`/Home/End; AddPicker Home/End; help ignores |
+| PageUp/PageDown | page move | page tree | page tree | — | navigate results | move picker page; help ignores |
+| `Enter` | open/activate (search commit) | toggle group/activate leaf | toggle fold/activate tab | — (ignored) | activates/toggles result & exits search | move confirm; confirm close; native create/rename/color/add/remove confirm |
+| `x` | close (confirm bulk) | close domain/leaf | close selection/node tabs | — | types `x` | ignored except confirm? none in overlays; `q` quits move/confirm/help |
+| `p` | pin/unpin | pin/unpin domain | pin/unpin selection/node | — | types `p` | ignored |
+| `s` | discard | discard domain | discard selection/node | — | types `s` | ignored |
+| `w` | wake | wake leaf | wake member tab | — | types `w` | ignored |
+| `u` | restore closed | — | — | — | types `u` | ignored |
+| `m` | move picker | move domain tabs | move selection/node tabs | sort memory | types `m` | move picker context; native Color/none ignored |
+| `J/K` | reorder selection | — | — | — | types | ignored |
+| `Space` | toggle mark | mark domain/leaf | mark node/member | — | types space | native Color? no; name input types |
+| `v` | visual toggle | — (blocked) | visual start/end | — | types `v` | ignored |
+| `/` | search | search | search | — (ignored) | types `/` (not special) | ignored except text inputs |
+| `n` | cycle sort | cycle sort | cycle sort | — | types `n` | ignored |
+| `b` | cycle browser filter (hidden footer) | cycle filter (hidden footer) | cycle filter (hidden footer) | cycle filter (hidden footer) | types `b` | ignored |
+| `r` | resource view | — | — | close resource (or `Esc`) | types `r` | ignored |
+| `t` | Domain Tree | Flat | Domain Tree | sort PID (ctx) | types `t` | ignored |
+| `T` | Native Groups | Native Groups | Flat | — | types `T` | ignored |
+| `?` | help | tree help | native help | help | types `?` | help open/close; overlay? no |
+| `Esc` | clear query → marks → quit | clear query → Flat | cancel visual → clear query → Flat | close resource (or help first) | clear query & exit search | close help/move/confirm/group overlays; move `g` prefix cancel |
+| `q` | quit | quit | quit | quit | types `q` | quit help/move/confirm; native `q` ignored except Create/Rename/text input types; Color/Add/Remove ignore |
+| `Ctrl-C` | quit | quit | quit | quit | quit | quit everywhere before modal dispatch |
+| `g` prefix | `gg` first | `gg` first node | `gg` first node | — | types `g` | move `gg` first; `g` canceled by non-`g`/Esc prefix logic; help ignores |
+
+**Consistency observations (source + PTY verified):**
+
+- **Good:** all modal branches isolate keys once entered; repeated Enter is
+  guarded by `suppress_enter_until_event` (`ui/input.blood:235-242` and
+  `ui/input.blood:344-358`); release events are ignored; `Ctrl-C` works before
+  any mode check; `g` prefix is cleared on resize and canceled by Esc
+  (`ui/input.blood:231-261`); capability-gated Native Group actions fail with
+  explicit status rather than silently acting.
+- **Confusing reuse:** `t` is Domain Tree toggle in Flat/DomainTree but PID sort
+  in Resource; `m` is move in tab modes but memory sort in Resource; `b` works
+  everywhere relevant but is absent from footers; `r` is view open/close in
+  Flat/Resource but unhandled in Tree/Native Groups; `v` is not available in
+  Tree; `J/K` only Flat visual/normal.
+- **Esc cascade differs by mode** (and is documented in `docs/SEARCH.md`,
+  `docs/DOMAIN_TREE.md`, `docs/NATIVE_GROUPS.md`): Flat includes marks and
+  quit; Domain Tree stops at Flat; Native Groups cancels visual first; Resource
+  closes view; search always clears; help/overlay close themselves. This is a
+  deliberate design but needs explicit documentation/help consistency (F02/F03).
+- **Documentation mismatches:** `README.md:193` and footer say `Enter
+  applies/activates`; actual search Enter also activates a tab/group (F04).
+  Resource help advertises Flat keys (`Enter`, `x`, `p`, `/`) that do nothing;
+  Domain Tree help omits `T`; Native Groups footer omits `x p s m w v n b`.
+- **Typing vs command ambiguity:** while searching, `q`, `?`, `j`, `k`, `m`,
+  `r`, `t`, `T`, `v`, `b`, `n` are query characters, not commands; footer
+  correctly swaps to typing hints, but only `^C` is visible as a quit path.
+
+---
+
+## 5. Visual Audit
+
+### 5.1 Header, search bar and summary
+
+- **Header (`ui/app.blood:55-111`):** brand badge `◆ BLOODYTABS`, optional
+  `tab manager` at `width ≥52`, mode badges `VISUAL`/`RESOURCES`/`TREE`/
+  `GROUPS`, multi-browser `${connected}/${total} BROWSERS` badge, and adapter
+  badge (e.g., mock `MOCK DATA`). At normal/wide sizes clear and branded; at
+  very narrow widths (`20×4`, `24×5`) badge text crowds/truncates and can
+  visually merge (`◆ BLOODYTABMOCK DATA` at 24×5) — see F06.
+- **Search bar (`draw_search`, 113-173):** three visual states are clear:
+  idle hint `/ Search tabs by title, domain, or status`, active `SEARCH` with
+  caret/placeholder/query and `Esc clear` at width ≥64, and `FILTER` query bar
+  with `Esc clear · / edit` at width ≥58. Multi-browser idle bar shows
+  `BROWSERS name ● · ...` using `text_untrusted(... cut: .Right)`, which clips
+  at narrow widths. Hint copy under-describes supported fields/operators (F10).
+- **Summary (`draw_summary`, 175-225):** `TABS`, `SORT`, `SOURCE`, `LINK`
+  always; `windows` and `SEL` only at width ≥100; `BROWSER <filter>` only at
+  width ≥110; product tagline only ≥140. At 80 columns the summary loses
+  windows and selection count; at 60/44 some labels collide/truncate due gaps
+  being clipped (e.g., `TABS 12 tabsSORT manualSOURCE ...`). Status/pending
+  context is below body (`draw_status`) and absent <8 rows.
+- **Status/footer:** status uses distinct glyphs/colors (`• … ✓ ! ✗`) and
+  labels; messages are single-line clipped right; footer is one clipped line
+  (F05/F06). In help/move overlays the footer sits underneath the overlay and
+  can be partly/completely covered.
+
+### 5.2 Flat list and window sections
+
+- Table header has selection/pin/Idx/Title/Domain/Win/Memory/CPU/Status with
+  responsive columns (`21-31`, `227-257`). Row displays `▸` cursor, optional
+  `●` mark/visual, `★` pin, right-aligned index, title (browser `[code]` prefix
+  when >1 browser), domain, window short id, memory/CPU, status text with
+  color. `—`/`N/A` are honest unavailable metrics. Window headers use left `▌`,
+  `WINDOW <short>`, `ACTIVE`, count, `continued` at ≥52, pinned count at ≥68
+  (`307-337`). In multi-browser mode headers lack a browser badge even though
+  rows have `[code]` (F07).
+- Selection marker is glyph + bold/background; status is text + color (not
+  color-only). Independent mark vs visual dot is the same `●` glyph with
+  red/amber color only; visual mode also adds `VISUAL` header badge/status and
+  footer label (accessible text backup, but dot distinction itself is
+  color-only; F11).
+- Focused row hover/selection styling present; decorative window headers are
+  not clickable/selectable; click handler on rows only (`app.blood:303`).
+
+### 5.3 Domain Tree
+
+- `draw_domain_tree_body` (`ui/domain_tree_view.blood:72-136`) shows group
+  marker + fold arrow then label, with counts at ≥44 and meta at ≥96; leaves
+  are indented two spaces with mark dot, pin, title, domain ≥80 and status ≥60.
+  At 140×30 and 100×24 the hierarchy is readable through indentation and
+  `▾`/`▸`; group counts/meta align right. However selection marker and fold
+  arrow are both arrow-ish glyphs adjacent (`▸ ▾`), there are no connector
+  lines or separate group-row background styling, and group rows expose no
+  marked-descendant count/indicator. On collapse at 80 columns a marked group's
+  selection becomes invisible after status overwrite (F08). Visual hierarchy
+  polish (connectors, clearer group headers, summary) is F09; default collapse
+  is a maintainer decision.
+
+### 5.4 Native Groups
+
+- `draw_native_groups_body` (`ui/native_groups_view.blood:112-229`) uses
+  adaptive indentation (fixed 6-cell gutter via `ng_indent`), fold arrows,
+  membership marker (`G`/`U`/`?`), pin and status; counts/meta appear at
+  widths 48/52/62/68/76/88/92. Browser/Window/Group/Tab rows share similar
+  typography/weight (selected row bold); browser/group metadata in weight/color
+  differs at wide widths, but hierarchy relies heavily on indentation and
+  collapse arrows; no connectors and no visible legend for `G/U/?` in the UI
+  (docs/help explain some). At 60×24 counts are retained for browser/window,
+  group counts hidden, tab status/domain hidden; at 44×10 only tree labels and
+  markers remain. Narrow hierarchy is lint-clean; polish opportunities F09 and
+  legends F11.
+- Overlays use consistent rounded borders, centered anchor, backdrop alpha
+  120, `padding: .x(2)`; widths 66/70/60 desired capped by terminal width.
+  AddPicker has heading/context/divider/target list/footer rows but no target
+  rows at content ≤4 (F01); narrow width hides meta at `<56`; internal footer
+  duplicates global footer; long text truncates right. Create/Rename/Color/
+  RemoveConfirm have fixed desired heights and show title/context/actions
+  depending on content rows.
+
+### 5.5 Resource Monitor
+
+- Title row `RESOURCE MONITOR`, browser name, status (`LIVE`/`WAITING`/etc),
+  optional `SOURCE` at ≥70; browser metrics row; process summary with sort;
+  divider; shared-process disclaimer; process rows (selected `▸`) and notes.
+  At 100×24/60×24 readable and honest; at 44×12 labels/values truncate
+  (`BROWSER MEMORY 620.…`, process CPU `2…`, notes `n…`) and the footer clips.
+  `BROWSER MEMORY` wraps? no, single row with rich fill; no fabricated
+  per-tab metrics. Help/footer inaccuracies are F03/F09.
+
+### 5.6 Overlays and modal presentation
+
+- Help panel: centered 74-wide rounded panel at ≥78 columns (else `width - 4`
+  or full width), caps 30/38/40 rows; overlays body and covers footer at normal
+  heights; content rows are row-gated. At 100×24 the panel shows only through
+  `Search filters` heading; at 100×30 includes resource sort keys but not
+  tree/native group keys; at 100×40 shows full Flat help; 60×24/40×24 truncate
+  descriptions with ellipsis/clip. No scroll indicator or paging key; F02.
+- Move picker: panel `64` wide ≥72 (else width-4), rounded border, heading
+  `MOVE N TAB(S) TO`, source context line, divider, target rows with optional
+  active/count/pinned columns, no explicit scroll indicator. At 100×24 looks
+  clean; at 44×24 labels truncate; at 6 rows only one target row and at 5 rows
+  no target row while input remains active (F01). Underlying status line also
+  says `Choose destination window · Enter move · Esc cancel`, duplicating footer
+  and subject to truncation.
+- Close confirm: centered rounded panel width 54/width-4, height min(8, rows);
+  title + divider + description + `Enter confirm · Esc cancel`; footer behind
+  duplicates and can clip; at <5 rows overlay hidden but modal keys active
+  (F01).
+- Native Group overlays: consistent styles; fixed desired heights 8/7/9/9 rows
+  for Create/Rename/Color/RemoveConfirm; AddPicker dynamic min 4/total height;
+  internal footer hints duplicate global footer and can be truncated. Color
+  overlay displays palette names; disabled metadata reasons explicit.
+
+---
+
+## 6. Terminal Responsiveness
+
+### 6.1 Resize behavior (verified working)
+
+- `Event.Resize` updates `terminal_rows` (clamped to 65535) and clears
+  `g_prefix`, returning `.Redraw` (`ui/input.blood:231-238`); every draw also
+  calls `set_terminal_rows(mut s, v.height())` (`main.blood:153,268`). Width is
+  read fresh from `v.width()` each draw; no cached width state.
+- Live PTY probe at 100×24 → 60×15 → 100×24 redrew cleanly each time; the
+  selected row (`Hacker News`) remained selected, columns updated
+  (Domain/Memory/CPU hidden at 60, restored at 100), and layout remained
+  stable. Existing unit resize test (`tests/unit/app_tests.blood:279-313`) and
+  real-Chromium metrics resize test (`tests/integration/tui_metrics_chromium_pty_smoke.py:152-163`)
+  cover similar transitions. Terminal restoration on `q` is covered by multiple
+  PTY suites and passed.
+
+### 6.2 Width thresholds and observed effects
+
+| Area | Threshold / behavior (source) | Observed effect |
+| --- | --- | --- |
+| Flat columns | pin ≥48, CPU ≥54, memory ≥62, domain ≥74, window ≥108; domain 22, window 6 (`app.blood:21-31`) | 100×24 shows all except Win; 80 hides window only; 60 hides domain/memory (shows pin/Idx/Title/CPU/Status); 44 hides pin/domain/memory/CPU, keeps Idx/Title/Status |
+| Header | `tab manager` ≥52 (`app.blood:64`); badges always added | 80/60 keep brand+badges; 24×5 clips/merges header |
+| Search hints | active `Esc clear` ≥64, filtered `Esc clear · / edit` ≥58, idle `Press / to filter` ≥66 (`app.blood:137,149,169`) | At 60, active/filtered hints disappear from bar (footer still shows Esc); at 44 idle hint is truncated text; at 24×5 idle line collapses to `/Search tabs by title, do…` |
+| Summary | windows/SEL ≥100, BROWSER filter ≥110, tagline ≥140 (`app.blood:187,193,208,221`) | 80×24 summary omits windows/SEL; 60/44 summary fields run together/truncate; 100×24 shows 2 windows but no SEL until ≥100 exactly (yes) |
+| Domain Tree | counts ≥44, meta ≥96, leaf domain ≥80, status ≥60, legend ≥70 | 140/100 show counts/meta/leaf domain+status; 60×24 shows counts and leaf status (threshold ≥60) but hides leaf domain/meta/legend; 44×10 hides leaf status/domain and meta/legend |
+| Native Groups | browser counts ≥48/meta ≥88; window counts ≥52/meta ≥88; group counts ≥62/meta ≥76; tab domain ≥92/status ≥68; header legend ≥74 | 100×24 shows browser/window/group counts, meta hidden; 60×24 hides group counts and tab status/domain; 44×10 shows only labels/markers |
+| Resource | `SOURCE` ≥70; notes require body rows ≥9/≥12 (`resource_view.blood:150,192`); title/metrics single lines cut right | 100×24 shows full; 60×24 truncates notes; 44×12 truncates metrics/sort/process CPU/footer |
+| Footer | one clipped line (`app.blood:491`) | At 80×24 hints clip mid-label: `j/k m…/ sea…Enter o…x cl…p p…m mo…s sl…w wa…Space m…n so…r/t/T vi…? he…q qu…`; at 44/40 nearly every key hint cut to 1–3 chars |
+| Status | shown only if message && rows ≥8 (Flat/Tree/Native `app.blood:1047,1092,1133`); Resource ≥6; pending count width ≥76 (`637-654`) | At 80×7 pressing `b` displays nothing; at 80×8 displays `• Browser filter: Mock Chromium (connected)`. At 6–7 rows status feedback is unavailable |
+
+### 6.3 Height thresholds, overlays and body rows
+
+- Flat/Tree/Native: header ≥3, search ≥4, table header ≥5, footer ≥6,
+  status ≥8, summary ≥11 (`app.blood` branch lines, `tab_list_body_rows`).
+  Resource: header ≥3, footer ≥4, status ≥6 (`app.blood:1014-1021`).
+- Overlays (move/confirm/native overlays/help) are **only painted** at
+  `total_rows ≥5` (except help resource ≥5 too); body/help rows are gated even
+  further. Input handlers do not consult height: **F01**.
+- Help height caps: 40/30/38 rows; at 100×24 content rows 22, so help stops at
+  `Search filters` heading; 100×30 content 28 shows resource keys through
+  `m / c / t`; 100×40 content 38 shows all Flat lines; Tree at 100×24 content
+  22 shows through `q` but omits Domain Tree notes; Native at 100×24 content
+  22 stops before `q` line 24 (probe showed q missing at 100×24 Native help
+  because content_rows 22; existing narrow help only asserts title).
+- Terminal height changes reduce body rows and can hide summary/status before
+  body; `tab_list_body_rows` keeps page navigation consistent with visible
+  body. Existing tiny tests mostly assert `lint_layout(...) == 0` rather than
+  target/status content (see §14 gaps).
+
+---
+
+## 7. Discoverability
+
+### 7.1 What is discoverable well
+
+- Mode footer changes by context and overlay (`draw_footer`, 489-635) gives
+  immediate hints for search, help, move, confirm, Native Group overlays,
+  resource, tree, native groups, visual, filtered flat and flat.
+- Global search prompt and live results are visible; empty states explain
+  invalid filters and zero-match states; docs/SEARCH.md and README key table
+  cover detailed syntax and keys.
+- Native Groups capability gating hides unsupported actions from footer and
+  shows explicit error/state messages when actions fail; resource labels
+  distinguish `—`/`N/A`/stale/estimated/shared honestly; empty states are
+  generally explicit (with PI-02 exception).
+- `?` help overlay exists in every mode and `?`/`Esc`/`q` behavior is active;
+  header/mode badges and window `ACTIVE` text expose current view.
+
+### 7.2 Discoverability gaps (confirmed)
+
+1. **Help content unreachable at standard height (F02):** at 24 rows the user
+   sees `Search filters` heading but none of the operator rows; resource/
+   tree/native lines are below the cut; no scrolling/page keys; help open keys
+   only close/quit; help footer close legend is underneath/partly hidden by
+   panel.
+2. **Mode help inaccuracies (F03):** Resource help shows Flat commands
+   (`Enter`, `x`, `p`, `/`) that are not handled; `?` says `Toggle this help`
+   and `r` resource line but omits `b` and uses Flat sort line; Domain Tree help
+   omits `T` (Native Groups switch) even though footer shows `T groups`; Native
+   Groups footer omits `x p s m w v n b` and many help lines only appear at
+   tall heights.
+3. **Search Enter label (F04):** `Enter apply` implies filter application only,
+   while actual behavior activates/opens the result and keeps filter. Users can
+   switch browser tabs/windows accidentally while trying to confirm a filter.
+4. **Search syntax under-exposed (F10):** idle placeholder and active
+   placeholder say “title, domain, or status”; empty-state hint mentions
+   `is:pinned/active/discarded` and `domain:`/`window:` but not `group:` or
+   `is:grouped/ungrouped`; browser/window/URL fields and multi-term AND are only
+   in docs/tall help. `docs/SEARCH.md` documents full syntax; in-UI discovery is
+   weak.
+5. **Browser filter `b` and filter state (F07):** no footer advertises `b`;
+   help mentions it only in the Flat/Tree sort line or Native `n / b` row
+   (which may be below the height cut); persistent `BROWSER` summary appears
+   only width ≥110; otherwise only transient status after cycling (and status
+   is hidden <8 rows). Multi-browser row prefixes `[code]` and header
+   `n/m BROWSERS` exist but do not tell how to cycle/which filter is active.
+   Window headers lack browser qualification.
+6. **Marks/selection visibility (F08):** `Space` marks are dots on visible leaf
+   rows only; collapsed Tree/Native groups show no selected/marked count;
+   summary `SEL` hidden below width 100; Native Group node rows don't show mark
+   counts; help mentions `Space` but not amber vs red dot.
+7. **Membership markers `G`/`U`/`?` (F11):** displayed on Native Groups rows
+   with no in-UI legend; docs/NATIVE_GROUPS.md explains semantics, but users
+   must leave the TUI to decode them.
+8. **Overlay target visibility at short heights (F01/BUG-082):** move/add
+   pickers can be shown without target list/selected target while Enter acts.
+9. **Empty-state / action copy mismatch (PI-01):** code path suggests filtered
+   empty state with no query may say `Esc clear search` while Esc quits; needs
+   dedicated multi-browser reproduction before confirmation.
+
+---
+
+## 8. Accessibility and Terminal Compatibility
+
+### 8.1 Positive findings
+
+- **Keyboard-complete:** every implemented action is reachable by keyboard;
+  no mouse is required (`ROADMAP.md` principle, `ui/input.blood` dispatch).
+  Key releases are ignored; `Ctrl-C` quits regardless of mode; `q` quits from
+  normal modes and most modal contexts where text input is not active; search
+  caret rendering reflects `TextInputState` caret (`app_tests.blood:162-177`);
+  sanitization strips terminal escape hazards from browser text, search query
+  and status (`safe_text`, `text_untrusted`; tests `app_tests.blood:408-431`).
+- **Text backed color:** tab statuses render text labels (`Active`, `Idle`,
+  `Sleeping`, `Audible`, `Loading`, `Unknown`) as well as colors; window active
+  state uses `ACTIVE` text; resource status uses explicit `LIVE`/`STALE`/
+  `WAITING`/`DISCONNECTED`/`UNSUPPORTED`; selection uses `▸` + bold/background;
+  visual mode has `VISUAL` badges/status/footer.
+- **Sanitization:** `safe_text()` and `text_untrusted` handle untrusted
+  browser strings; PTY/unit tests pass and report no escape leakage.
+
+### 8.2 Limitations and findings
+
+- **Fixed theme/no user choice (F11):** `main.blood:126` constructs runtime
+  with `ui.tokens.Theme.Dark`; no `NO_COLOR`, light/high-contrast theme,
+  color-depth fallback or ASCII mode is implemented/documented in app. Terminal
+  capability detection (`terminal.caps_from_env()`) is passed to runtime but
+  app glyph/symbol choices do not branch on it.
+- **Unicode glyph dependency (F11):** UI relies on `◆`, `▸`, `▾`, `●`, `★`,
+  `▌`, `‹`, `›`, `＋`, `↑/↓`, `→`, `—`, `…`, box-drawing and membership `G/U/?`.
+  Terminals/fonts/locales lacking these glyphs or tofu rendering are not
+  covered by tests; no ASCII fallback. Existing tests use `xterm-256color` +
+  `COLORTERM=truecolor`; wide/CJK/emoji title cell widths are not PTY-tested.
+- **Color-only distinction:** independent `Space` marks (amber `●`) vs visual
+  selection dots (red `●`) share the same glyph; the header/status add
+  `VISUAL`, but on a monochrome/limited-color terminal individual dot semantics
+  are only distinguishable via context/status. Expected distinct glyph or
+  shape/highlight; F11.
+- **Legend gaps:** `G`/`U`/`?` membership markers and colored group metadata
+  are not explained in the TUI help; `F08/F11`.
+- **Mouse absent/limited:** `on_click(.SelectRow)` exists only on Flat tab rows
+  (`ui/app.blood:303`); `handle_key_inner` handles only keys/resize; no click
+  handling for Domain Tree/Native Groups/Resource/headers/overlays, no mouse
+  capture in `main.blood`/runtime config. Existing `app_tests.blood:315-327`
+  tests `TestApp.click` row selection only. Optional non-mandatory mouse layer
+  remains an M19/M21 investigation (PI-06).
+- **No screen reader/alt-text or window-manager-specific behavior:** TUI is
+  terminal-text rendering; no accessibility layer beyond text labels exists.
+  Platform/window-manager focus limitations remain BUG-008/PLATFORM.md and are
+  not M19 TUI scope.
+
+---
+
+## 9. Performance Constraints
+
+No production code changed in Phase 1, so no new regression was introduced.
+The existing baseline and guardrails that M19 changes must preserve:
+
+- **Viewport-only rendering:** `draw_body` (`ui/app.blood:410-479`) walks only
+  display lines `start..end` calculated by `scroll_start_for_selection()`;
+  large-selection set construction is bounded to visible IDs (`418-445`).
+  Domain Tree (`ui/domain_tree_view.blood:80-135`), Native Groups
+  (`ui/native_groups_view.blood:120-228`) and Resource process list
+  (`ui/resource_view.blood:216-228`) iterate only visible slices. M19 visual
+  additions (connectors, group counts, legends) must not add per-frame scans of
+  all tabs/groups/processes or allocate large sets per row.
+- **Cached derived state:** rows, window sections/display rows, domain tree
+  nodes/counts/meta, Native Groups nodes/browser/window/group counts/meta,
+  process order and search plans are cached and incrementally updated; M19
+  selection/mark counts on collapsed groups should be maintained via existing
+  selection/cache structures or bounded summaries, not per-row full scans.
+- **Shared height/navigation math:** `tab_list_body_rows` and
+  `navigation_page_step` keep page movement aligned with layout; layout changes
+  must keep them shared and consistent to avoid page/selection regressions.
+- **Search/filter paths:** prepared search plan, cached lower fields, rank
+  caches and deterministic sorts; changing help/copy/layout does not affect
+  math; adding filter hints only affects string rendering per frame (small
+  constants). Avoid per-frame formatting of all tabs/browsers.
+- **Recorded current/historical baseline** (`docs/PERFORMANCE.md`, latest
+  recorded run on 2026-12-30): mock startup to 12 tabs 12.0 ms; idle CPU 0.00%;
+  idle RSS 4.97 MB; input-to-render avg 2.00 ms/p95 2.16 ms; 5000-tab
+  navigation keypress+render ~225 µs; window-section render ~202 µs; Domain
+  Tree viewport render ~143 µs; Native Groups viewport render ~196–204 µs;
+  move-picker switch+render ~219–326 µs at 5000 tabs. These are recorded
+  benchmarks, not a fresh performance run in Phase 1; M19 implementation phases
+  should re-check the relevant filters after UI changes.
+- **Overlay cost:** move/window targets cached; AddPicker targets built on
+  open; help/static text rendering only visible rows (no scrolling currently).
+  Introducing help scrolling should slice content rather than render all rows;
+  modal min-height guards should be O(1).
+- **No new dependencies:** M19 must stay within existing Blood + locked `tui`
+  package; no new library for layout/mouse/theme.
+
+---
+
+## 10. Confirmed Defects and Findings
+
+All findings below are confirmed by source lines and/or PTY reproduction.
+Only M19-F01 was added to `BUGS.md` (BUG-082) because it is a reproducible
+functional/reliability defect. M19-F02–F11 are confirmed UX/visual/
+discoverability findings tracked in this report and `ROADMAP.md`; they are not
+inflated into existing BUGS entries.
+
+### M19-F01 — Modal actions execute or capture keys without visible overlay/targets on short terminals (BUG-082)
+
+- **ID / severity / category:** M19-F01 / **P1 — Functional** / responsive
+  overlay correctness, modal safety.
+- **Exact locations:** `ui/app.blood::draw()` overlay gates
+  `ui/app.blood:1036-1038` (resource help ≥5), `1072-1083` (Native Groups
+  overlays ≥5), `1117-1125` (Domain Tree overlays ≥5), `1160-1168` (Flat
+  overlays ≥5); `ui/input.blood::handle_key_inner()` modal branches
+  `266-277` (help), `320-351` (move), `352-363` (confirm), `364-435` (Native
+  Group overlays); `core/move.blood::move_overlay_layout()` `1011-1028`
+  (`list_rows = content_rows - 3` only when >3); `ui/native_groups_view.blood::draw_native_group_overlay()`
+  `291-369` (AddPicker `list_rows` only when `content_rows > 4`, target list
+  `326-351`, footer still rendered at `content_rows >=4`).
+- **Reproduction / test evidence (CONFIRMED, PTY):**
+  - 80×5: `m` draws only heading `MOVE 1 TAB TO`, source line, divider — no
+    destination row; `Enter` moves selected `Blood Language Guide` from
+    `WINDOW 1` to `WINDOW 2` (`WINDOW 2 ACTIVE 5 tabs` after screen refresh).
+  - 80×4: `m` produces no visible overlay at all; `Enter` still moves the tab.
+  - 80×6: `m` shows one target row (`WINDOW 2`); `j` updates displayed row to
+    `＋ New Window`; `Enter` moves to new `WINDOW 3` (this case is visible, but
+    demonstrates the no-scroll-indicator/one-row budget; 5 rows is blind).
+  - 90×6 Native Groups: after creating group `Work`, opening AddPicker and
+    resizing from 90×24 to 90×6, overlay shows heading/context/divider/footer
+    `j/k move · Enter add · Esc cancel` with **no** target group row; `Enter`
+    adds selected `Hacker News` to the invisible `Work` group (marker changes
+    `U`→`G`).
+  - 80×4: `?` sets help mode (no visible change); subsequent `j`/`Home` produce
+    no redraw/selection movement and are swallowed; no footer/help visible.
+- **Actual vs expected:** Actual: modal input remains active when overlay draw
+  is suppressed or target list is empty, so Enter confirms an invisible/unknown
+  destination or help silently captures keys. Expected: modal confirmation
+  cannot execute unless the overlay and selected target are visibly rendered;
+  either enforce a safe minimum size, block opening/confirmation with an
+  explicit message, or provide a compact visible fallback; hidden overlays
+  must not steal keys.
+- **User impact:** unintended tab move/add-group or trapped keyboard state when
+  using very short panes (tmux/split windows/zoomed terminals); user cannot see
+  destination/group before confirming.
+- **Correctness/performance risk:** incorrect modal behavior/modal displayed
+  state can change live browser tab/window/group state without a visible
+  target (not data loss, but unintended operation); rendering/perf risk is
+  negligible (constant-time height/target checks).
+- **Recommended change:** gate modal entry/confirmation on a shared
+  `overlay_min_rows`/visible-target predicate; at minimum disable confirmation
+  and show a visible “terminal too short”/compact target fallback whenever
+  `list_rows == 0` or overlay cannot draw; make `draw()` overlay gating and
+  `handle_key_inner()` modal gating share one predicate; ensure help either
+  draws a visible compact fallback/footer or does not enter hidden modal state.
+- **Dependencies:** none for the fix; must preserve existing overlay layout
+  tests and key isolation.
+- **Confidence / status:** **High; CONFIRMED; tracked as BUG-082 (open,
+  M19 Phase 2 candidate).**
+
+### M19-F02 — Help overlay content is height-truncated, non-scrollable, and hides its own close hints at normal sizes
+
+- **ID / severity / category:** M19-F02 / **P2 — UX/discoverability** / help
+  layout.
+- **Exact locations:** `ui/app.blood::draw_help()` `664-686` (panel height
+  caps and `content_rows`), `697-864` (row-threshold gating); `draw_help_line()`
+  `657-662` (fixed 10-cell key column, `cut: .Right` description);
+  `draw_footer()` `489-501` (help close hints in footer); `ui/input.blood::handle_key_inner()`
+  `266-277` (help branch accepts only `?`/`Esc`/`q`; no scroll keys);
+  `draw()` overlay after root means help panel covers center footer.
+- **Reproduction / test evidence (CONFIRMED, PTY):** 100×24 help shows
+  `Keyboard shortcuts` through `Search filters` heading only; no filter syntax
+  or tree/resource/native sections; `j`, `G`, `PgDn` leave text byte-identical;
+  `?` closes. 100×30 adds resource sort lines only; 100×40 shows full Flat
+  help. At 100×24 the close hints are partly covered: screen row 23 shows
+  `? close hel╰───...` because footer is under overlay; at 80×12/60×8 no close
+  hint is visible at all. 60×24/40×24 truncate descriptions mid-word
+  (`...`). Native help at 100×24 misses the final `q` row because content_rows
+  22; Tree help at 100×24 omits tree notes. Existing tests only check selected
+  lines at 100×30 (`app_tests.blood:252-278`), 100×34 tree help
+  (`domain_tree_tests.blood:309-326`), and narrow help title only
+  (`tui_native_groups_mock_pty_smoke.py:288-305`).
+- **Actual vs expected:** Actual: discoverability content exists only at tall
+  heights and cannot be scrolled; help has no visible close legend inside
+  panel. Expected: help always exposes a visible close/scroll legend inside the
+  modal and provides scrolling/paging or a compact, prioritised mode-specific
+  layout that fits standard 24-row terminals; descriptions wrap/truncate
+  legibly with a way to see full text.
+- **User impact:** users on standard terminals cannot learn search operators,
+  tree/native/resource keys or controls from in-app help; may not know how to
+  close/scroll.
+- **Correctness/performance risk:** no state/operation correctness risk, but
+  documented guidance is unavailable when it is needed; performance risk is
+  low if scrolling/compact help slices only visible content rows rather than
+  rendering all rows.
+- **Recommended change:** add internal help scroll state + `j/k/PgUp/PgDn`
+  scrolling and always-visible footer/help close legend inside panel; reduce
+  help line lengths/merge duplicated mode hints; add width/height content tests
+  at 100×24, 80×24, 60×20, 44×12, 20×5.
+- **Dependencies:** F03 content correctness should be handled together or
+  immediately after.
+- **Confidence:** **High; CONFIRMED.**
+
+### M19-F03 — Mode-specific help and footer content is inconsistent/inaccurate across Resource, Domain Tree and Native Groups
+
+- **ID / severity / category:** M19-F03 / **P2 — UX/correctness of displayed
+  guidance** / mode parity.
+- **Exact locations:** `ui/app.blood::draw_help()` `677-686` selects native/
+  tree only when `!resource_view`; resource falls into Flat `else` branch
+  `758-864` with generic keys `765-821`, Flat resource lines `837-842`, tree
+  lines `843-857`; `draw_footer()` `540-547` resource hints, `548-561` tree,
+  `562-598` native, `619-633` flat; `ui/input.blood` resource branch `436-460`
+  (no `Enter`, `x`, `p`, `/`, only `b`,`Esc`,`r`,`?`,`j/k`,`m/c/t`,`q`),
+  tree branch `467-540` (`T` at `474`), native branch `541-641` (`x p s m w`
+  at `620-635`, `v` at `587`, `n/b` at `555-557/636-638`).
+- **Reproduction / test evidence (CONFIRMED, PTY/source):**
+  - Resource 100×30 + `?`: help shows `Keyboard shortcuts` with
+    `Enter Activate selected tab...`, `x Close selected tab...`, `p Pin...`,
+    `m Move tab...`, `J/K`, `s`, `w`, `Space`, `v`, `/`, `n`, plus Flat
+    `t Toggle Domain Tree view` and `m/c/t Resource view...`; `/` in resource
+    view is ignored (screen unchanged), Enter/x/p do nothing. Footer lists
+    `r/Esc tabs j/k select m memory c cpu t pid ? help q quit` and omits `b`
+    though `b` works (`input.blood:437`).
+  - Domain Tree help at 60×24/100×24 shows `t Return to the flat tab list` and
+    `n ... · b browser filter`, but no `T` Native Groups line; footer shows
+    `T groups`.
+  - Native Groups footer at 100×24/140×30 shows
+    `j/k ... h/l ... Space ... [c a d R C z X capability-gated] Esc/T tabs ? help q quit`
+    and omits `x p s m w`, `v`, `n/b`; help includes them when tall enough.
+  - Native help at 100×24 content ends at `Esc` (q omitted); tree help at
+    100×24 omits explanatory footer lines; native help does not mark most
+    actions as capability-gated (only `z` says capability gated).
+- **Actual vs expected:** Actual: help/footer are hand-written per branch and
+  drift; resource shows wrong-mode commands; key lists differ across footer,
+  help and actual dispatch. Expected: one authoritative mode-key table (or
+  generation/check test) feeds footer, help and docs; resource has a true
+  resource help section; every supported mode key is discoverable or
+  intentionally omitted consistently; unsupported keys never advertised.
+- **User impact:** users try keys that do nothing in Resource; cannot discover
+  `T` from tree help, `b` filter from footers, or Native Group actions from
+  footer; capability gating seems inconsistent.
+- **Correctness/performance risk:** displayed guidance is incorrect/incomplete
+  (wrong-mode keys) but dispatch behavior itself remains correct; performance
+  risk is low (static strings/table-driven metadata), provided metadata is not
+  rebuilt per row/frame.
+- **Recommended change:** define mode key metadata/central helpers used by
+  footer/help and docs; add resource-specific help/footer including `b`; add
+  tree `T` and native missing hints or explicit overflow hint; add table-driven
+  tests asserting every handled key appears or is intentionally covered by
+  overflow/help.
+- **Dependencies:** F02 layout (help scrolling/compact) should consume same
+  mode metadata.
+- **Confidence:** **High; CONFIRMED.**
+
+### M19-F04 — Search footer says `Enter apply` but Enter activates/opens the selected result and leaves search
+
+- **ID / severity / category:** M19-F04 / **P2 — UX/copy mismatch** /
+  search interaction.
+- **Exact locations:** `ui/app.blood::draw_footer()` `492-497`
+  (`key_hint("Enter", "apply")`); `ui/input.blood::handle_key_inner()` search
+  `.Submit` `295-310` (stops searching, commits filter selection, calls
+  `tree_activate_selected`/`native_groups_activate_selected`/`dispatch_activate`);
+  `README.md:193` (`Enter applies/activates`); `docs/SEARCH.md:11-14`
+  documents activation behavior.
+- **Reproduction / test evidence (CONFIRMED, PTY):** 100×24 `/` + `github`
+  shows `SEARCH github▌`, footer `... Enter apply ...`; Enter changes screen
+  to `FILTER github`, row becomes `Active`, status
+  `✓ Activated GitHub · anomalyco/blood`. In Domain Tree/Native Groups Enter
+  toggles group/branch or activates leaf/member per `docs`. Existing
+  `app_tests.blood:179-197` only asserts filter persists and query stays, not
+  activation side effect or footer label; real Chromium tests assert Enter
+  activates.
+- **Actual vs expected:** Actual label says apply while action activates/opens
+  tab/group and exits search. Expected wording `Enter open/activate` (or a
+  separate commit-only binding if ever decided); keep documented behavior
+  unchanged unless maintainer decides otherwise.
+- **User impact:** users trying to simply finish/apply a filter can switch
+  browser tabs/windows (Enter triggers activate/focus); confusion about why
+  filter mode exited.
+- **Correctness/performance risk:** behavior matches existing docs and is not
+  a state bug, but the label is incorrect and can trigger unintended browser
+  focus/activation; performance risk none (copy-only).
+- **Recommended change:** update footer label to `open`/`activate` (and README
+  wording), ensure search-mode help explains activation; add regression test
+  for copy+activation behavior in all three modes.
+- **Dependencies:** none; behavior decision recorded in §16.
+- **Confidence:** **High; CONFIRMED.**
+
+### M19-F05 — Footer hints clip mid-label into unreadable fragments at common widths
+
+- **ID / severity / category:** M19-F05 / **P2 — UX/visual layout** / footer
+  responsiveness.
+- **Exact locations:** `ui/app.blood::draw_footer()` `489-635` (`row_keyed`
+  `height: .fixed(1), clip: true`); `key_hint()` `481-487`; mode-specific hint
+  lists lines 492-633.
+- **Reproduction / test evidence (CONFIRMED, PTY):** 80×24 Flat footer renders
+  `j/k m…/ sea…Enter o…x cl…p p…m mo…s sl…w wa…Space m…n so…r/t/T vi…? he…q qu…`;
+  60×15/44×8/40×24 similar or worse (`j/k… / se…Enter…x c…p…`); resource
+  44×12 renders `r/Esc t…j/k sel…m mem…c c…t p…? he…q qu…`; Native 60×24
+  renders `j/k m…h/l f…Space se…c cre…a a…d ungroup…Esc/T… ? h…q q…`. Existing
+  tests assert fragments like `contains("j/k")`/`contains("search")` at
+  100×30 and titles at narrow sizes, not full hint labels.
+- **Actual vs expected:** Actual every `key_hint` is independently shrunk to
+  ellipsis fragments; no prioritisation, wrapping, or second line. Expected at
+  least one readable set of primary hints at 80×24; lower-priority hints
+  dropped intentionally, compact labels (`Enter open`) or wrapped/expandable
+  help; no mid-word ellipsis fragments dominating.
+- **User impact:** keyboard discoverability collapses exactly in common 80-col
+  terminals and smaller panes; footer becomes visual noise.
+- **Correctness/performance risk:** no state correctness risk; discoverability
+  only. Performance risk low if width-tier hints remain constant-size strings
+  and drop hints before layout rather than adding per-frame allocations.
+- **Recommended change:** explicit width-tier hint sets (e.g., full → compact →
+  primary-only) or compute available width and drop whole hints lowest
+  priority first; optionally 2-line footer when height permits; add width
+  assertions for exact readable labels at 100/80/60/44.
+- **Dependencies:** coordinate with F06 responsive tiers and F03 key metadata.
+- **Confidence:** **High; CONFIRMED.**
+
+### M19-F06 — Fixed width/height thresholds hide essential context; tiny layouts are lint-clean but not legible
+
+- **ID / severity / category:** M19-F06 / **P2 — UX/responsiveness** /
+  terminal layout.
+- **Exact locations:** `ui/app.blood::columns_for()` `21-31`; `draw_header()`
+  `64`; `draw_search()` `137,149,169`; `draw_summary()` `187,193,208,221`;
+  `draw()` branch thresholds `1014-1021`, `1041-1047`, `1086-1092`,
+  `1128-1133`; `draw_status()` `637-655`; `ui/domain_tree_view.blood:43,99-104,126-131`;
+  `ui/native_groups_view.blood:60,136-141,154-159,181-186,217-222`;
+  `ui/resource_view.blood:150,192,231-239`; `tab_list_body_rows()`
+  `core/state.blood:1582-1596`.
+- **Reproduction / test evidence (CONFIRMED, PTY):** snapshots at 100×24/80×24
+  show Domain hidden only below 74 (80 shows Domain; 60 hides Domain/Memory),
+  44×8 shows only Idx/Title/Status; summary windows/SEL vanish <100; browser
+  filter label vanishes <110; status line disappears at rows <8 (`b` at 80×7
+  no visible status; at 80×8 displays `• Browser filter...`); Resource status
+  hidden <6; header at 20×4 becomes `◆ BLOODYTMOCK DA`; 24×5 has no footer,
+  no status, clipped search/table/rows; 20×4 has no table header/footer/status
+  and clipped row/window labels. Resize works and layout lint passes at
+  20×5/44×12/26×10 etc, but tests mostly assert lint only (see §14).
+- **Actual vs expected:** Actual no documented minimum size and no coherent
+  compact fallback; essential identity (which browser/window, filter, marks,
+  errors) disappears at modest widths/heights. Expected documented supported
+  size guidance plus deliberate compact tiers preserving current mode, filter
+  state, selection/marks, errors/status, and readable primary labels; tiny
+  sizes either show a clear “terminal too small” fallback or stable compact
+  rendering.
+- **User impact:** users in split panes lose context and operation feedback
+  (status/errors hidden), cannot tell marks/filter/window, and see clipped
+  labels; no crash/corruption.
+- **Correctness/performance risk:** display/feedback correctness risk is that
+  errors/status/filter context can be invisible at supported-looking sizes; no
+  data corruption. Performance risk low if compact tiers remain O(viewport)
+  and reuse shared height/body math; must retest page navigation/resize.
+- **Recommended change:** define explicit compact breakpoints and prioritize
+  information (mode/filter/status/marks/window identity) instead of only
+  dropping right-side columns; add a minimum-size contract and status feedback
+  fallback (e.g., fold into header/search or modal message) for <8 rows; add
+  content assertions at 80×24, 60×20, 44×12, 24×5, 20×4.
+- **Dependencies:** coordinate with F05/F07/F08 and responsive tests; no new
+  dependency needed.
+- **Confidence:** **High; CONFIRMED.**
+
+### M19-F07 — Multi-browser filter and window identity are weakly surfaced and discoverable
+
+- **ID / severity / category:** M19-F07 / **P2 — UX/discoverability** /
+  multi-browser presentation (source-confirmed; dedicated multi-browser PTY not
+  run in Phase 1).
+- **Exact locations:** `ui/app.blood::draw_summary()` `208-219` (`BROWSER`
+  filter label only `width >=110`); `draw_search()` `159-168` (`BROWSERS`
+  idle list, `text_untrusted(... cut: .Right)`); `draw_header()` `96-104`
+  (`n/m BROWSERS`); `draw_footer()` `489-633` (no `b` in any branch);
+  `draw_help()` `811` (`... · b browser filter` under `n` sort line),
+  `716` (native `n / b`), other branches lack `b`; `ui/app.blood::draw_window_header()`
+  `307-337` renders only `section.label`; `core/state.blood::rebuild_window_view()`
+  labels `WINDOW <short>` `1516-1524`; `core/browsers.blood::cycle_browser_filter()`
+  `324-370` sets transient status `Browser filter: ...`; `ui/input.blood`
+  `b` handlers `437-439,468-470,555-557,673-675,723-725`.
+- **Reproduction / test evidence (CONFIRMED source; partially PTY):** source
+  shows `BROWSER` filter summary only at ≥110 and window labels lack browser
+  code/badge; `b` absent from every footer string; single-browser PTY at 80×7
+  pressing `b` shows no status (hidden <8) and at 80×8 status appears
+  `• Browser filter: Mock Chromium (connected)`; existing
+  `tests/unit/multi_browser_tests.blood:194-257` exercises cycling and
+  `BROWSERS` presence only at 120×34, plus narrow layout lint only; no
+  dedicated multi-browser PTY fixture observed in `tests/integration/tui_*`.
+- **Actual vs expected:** Actual: with 2+ browsers, the active browser filter
+  can be invisible at widths <110 once the transient status is replaced; `b`
+  is not advertised in footers; window headers can show identical
+  `WINDOW <short>` labels for different browsers (rows underneath carry
+  `[code]`, but headers themselves are ambiguous); long browser lists clip at
+  right. Expected: persistent compact browser/filter indicator visible at
+  narrow widths (e.g., `BROWSER: Chrome (on)` header/summary/row badge), `b`
+  shown in footer/help wherever it works, browser-qualified window headings or
+  obvious grouping when multiple browsers exist, and non-clipping/overflow
+  browser list; preserve canonical filter cycling and per-instance identity.
+- **User impact:** user can forget a browser filter is active and think tabs
+  disappeared; cannot tell how to switch instances from normal screen; window
+  headers ambiguous between profiles/browsers; move picker source/targets not
+  browser-qualified.
+- **Correctness/performance risk:** filter semantics are correct but display is
+  incomplete/misleading (wrong displayed state), risking wrong-browser
+  assumptions; performance risk low (browser list is small, labels derived, no
+  per-tab scan).
+- **Recommended change:** add compact persistent filter badge in header/summary
+  at all widths (icon/code + connected state); add `b` to all applicable
+  footers/help (generated from mode key metadata); prefix window headers with
+  browser badge/short name in multi-browser mode; add multi-browser PTY/render
+  tests at narrow/medium widths, filtering, and window collision IDs.
+- **Dependencies:** F03/F05/F06; multi-browser test harness fixture needed for
+  narrow PTY coverage.
+- **Confidence:** **High for source facts; part of user-visible impact awaits
+  dedicated multi-browser PTY confirmation.**
+
+### M19-F08 — Marked/selected state becomes invisible for collapsed or hidden groups at widths <100 / short heights
+
+- **ID / severity / category:** M19-F08 / **P2 — UX/selection affordance** /
+  cross-view selection visibility.
+- **Exact locations:** `ui/app.blood::draw_summary()` `192-198` (`SEL` only
+  `width >=100`; summary only `rows >=11` in all views); `ui/domain_tree_view.blood::draw_domain_tree_body()`
+  group branch `86-106` (no mark/count indicator), leaf branch `113-118`
+  (amber dot only on leaf); `ui/native_groups_view.blood::draw_native_groups_body()`
+  browser/window/group branches `128-189` (no marked descendant count),
+  tab branch `197-205` (dot only on visible member row);
+  `core/selection.blood::effective_selection_count()` `230+` keeps hidden
+  marks; `core/selection.blood::toggle_mark_selected()` `483+` status message.
+- **Reproduction / test evidence (CONFIRMED, PTY):** Domain Tree 80×24:
+  `t`, `Space` marks group (`status: Selected 1 tab in blood-lang.org`, leaf dot
+  appears), `h` collapses group, `b` sets status
+  `Browser filter: Mock Chromium (connected)`; screen shows collapsed
+  `blood-lang.org` with no dot/count and summary has no `SEL` (summary line
+  `TABS 12 tabs SORT manual SOURCE ... LINK ...`). Same sequence at 100×24
+  shows `SEL 1` in summary. Native Groups/collapsed similarly lacks group mark
+  count in source; existing tests assert marks on leaves/effective counts and
+  visual lifecycle, not collapsed/hidden mark indication at narrow widths
+  (`tests/unit/domain_tree_tests.blood:449` group marks API;
+  `tests/unit/selection_lifecycle_tests.blood`).
+- **Actual vs expected:** Actual: marks on hidden/collapsed tabs/groups have no
+  visible summary at narrow widths/short heights; user must remember invisible
+  selection while bulk actions/effective selection use it. Expected: compact
+  selection count visible in summary/header/status at all sizes, per-node
+  marked descendant/visible-total cue on group rows (e.g., `●2`), and hidden
+  filter indicator; keep selection semantics unchanged.
+- **User impact:** surprise bulk actions on hidden/collapsed marked tabs or
+  missed deselect; cannot verify selection state before `x/p/s/m`; especially
+  dangerous with confirmation showing only count (close) or move picker count.
+- **Correctness/performance risk:** displayed selection state is incomplete
+  while effective selection still includes hidden IDs (incorrect/misleading
+  displayed state); performance risk if counts are recomputed by scanning all
+  marks per row/frame — use cached/incremental counts bounded to viewport or
+  existing selection structures.
+- **Recommended change:** surface compact `SEL N` in summary/header at narrow
+  widths and short heights (or status suffix); add marked-descendant count/icon
+  on Tree/Native group/node rows and hidden-filter indicator; ensure active
+  filter/browser filter state remains visible; add tests for collapsed/filtered
+  marks at 80×24 and collapsed groups.
+- **Dependencies:** F06/F07; preserve mark/visual selection lifecycles and
+  effective-order semantics.
+- **Confidence:** **High; CONFIRMED.**
+
+### M19-F09 — Domain Tree and Native Groups hierarchy styling is flat (double arrows, indentation-only hierarchy, no group header distinction)
+
+- **ID / severity / category:** M19-F09 / **P2 — visual polish/consistency** /
+  hierarchy presentation (improvement, not a correctness defect).
+- **Exact locations:** `ui/domain_tree_view.blood::draw_domain_tree_body()`
+  `86-135` (group marker+fold arrow adjacent lines 91-92; leaf indent lines
+  116-125; responsive count/meta/domain/status `99-104,126-131`);
+  `draw_domain_tree_header()` `36-47`; `ui/native_groups_view.blood::ng_indent()`
+  `25-32`, `draw_native_groups_body()` `128-226` (browser/window/group/tab rows
+  mostly same styling, fixed 6-cell indent gutter, counts/meta thresholds
+  `136-141,154-159,181-186,217-222`), `draw_native_groups_header()` `53-64`.
+- **Reproduction / test evidence (CONFIRMED, PTY/source):** 140×30/100×24 tree
+  screens show `▸ ▾` double-arrow group rows, indented leaves with dots/pins
+  and right-aligned counts/meta; no connector lines, no distinct group
+  background/weight convention beyond bold; no collapsed-group selection
+  count (F08). 140×30/100×24/60×24 Native Groups screens show indentation
+  levels via 0/2/4/6 spaces in a 6-wide gutter (browser/window/group/member
+  labels start at different columns with large whitespace); no connector
+  lines; at 60 columns group counts/meta and member status/domain drop. Both
+  layouts stay lint-clean and legible at wide widths; this is polish rather
+  than breakage.
+- **Actual vs expected:** Actual hierarchy is understandable but visually flat
+  compared with project vision (btop-like clarity/group headers/summary) and
+  roadmap M19 scope; no default-collapse decision implemented (all groups
+  expanded; `collapsed` sets empty). Expected after maintainer decisions:
+  deliberate connectors/indent hierarchy, distinct group headers/badges,
+  visible counts/state summaries at responsive widths, explicit collapse
+  default (probably retain expanded default unless decided otherwise), TUI-only
+  fold semantics preserved and never sent to browser.
+- **User impact:** slower scanning of large domain/native hierarchies, less
+  immediate distinction between browser/window/group/member rows, double
+  arrows at group rows can read as two controls; selection counts hidden
+  (F08).
+- **Correctness/performance risk:** no state correctness risk (visual/
+  presentation only); performance risk if connector drawing/layout allocations
+  or group count computation become per-frame/per-row broad scans — must stay
+  viewport-only and use cached counts/meta.
+- **Recommended change:** design/spike connectors/indent styling within locked
+  `tui` primitives; distinguish group rows with stronger header treatment
+  (background/weight/separator or compact badge) while respecting no-color
+  distinction; fix double-arrow visual by styling selection marker distinctly;
+  preserve responsive column parity and lint; expose default collapse decision
+  for approval; benchmark render after changes.
+- **Dependencies:** maintainer/user decision on default collapse and visual
+  direction; F08 selection counts; benchmark baseline §9.
+- **Confidence:** **High; CONFIRMED as visual opportunity, not a defect.**
+
+### M19-F10 — Search fields/operators and filter guidance are under-exposed in the UI
+
+- **ID / severity / category:** M19-F10 / **P2 — discoverability** / search
+  syntax guidance.
+- **Exact locations:** `ui/app.blood::draw_search()` `113-173` (idle text
+  `Search tabs by title, domain, or status`; active placeholder `Type to filter
+  by title, domain, or status`); `draw_empty_state()` `371,393` (supported /
+  filter examples omit `group:` and `is:grouped/ungrouped` despite
+  `docs/SEARCH.md` and Native Groups supporting them); `draw_help()` filter
+  section `822-863` unreachable at 24 rows (F02); `ui/domain_tree_view.blood`
+  / `native_groups_view.blood` empty states: native invalid filter line 76
+  includes group/is:grouped, but flat line 371 does not; search parser in
+  `core/search.blood` supports full documented fields/operators.
+- **Reproduction / test evidence (CONFIRMED, PTY/source):** 100×24 `/` shows
+  active placeholder only title/domain/status; typing `zzzz` empty state shows
+  `Filters: is:pinned/active/discarded · domain:github.com · window:2`;
+  Native Groups invalid filter text differs (includes `group:`/grouped);
+  help at 100×24 stops before any operator row; `docs/SEARCH.md` has full
+  syntax. Existing tests assert placeholder/empty-state strings
+  (`app_tests.blood:77-117`) but don't test group/operator guide visibility.
+- **Actual vs expected:** Actual in-UI guidance names only a subset of fields/
+  operators and is hidden at common heights. Expected concise, always-visible
+  syntax hints or rotating/scrollable filter guide mentioning plain fuzzy
+  fields and key operators (`is:`, `domain:`, `window:`, `group:`), consistent
+  across Flat/Tree/Native empty states and help.
+- **User impact:** users miss browser/window/URL/group filtering and discover
+  docs only externally; increases support burden and feature underuse.
+- **Correctness/performance risk:** no query-parsing/state correctness risk
+  (copy/examples only); performance risk low if hints are static strings and do
+  not trigger per-frame parsing/allocations beyond existing render.
+- **Recommended change:** add compact syntax hint line in search bar/empty
+  state (e.g., `is: domain: window: group:`), share example text between views,
+  align placeholder wording with docs; test copy across modes at 80×24/60×20.
+- **Dependencies:** F02/F03 help consistency.
+- **Confidence:** **High; CONFIRMED.**
+
+### M19-F11 — Accessibility/terminal-compatibility limitations: color-only mark differentiation, fixed dark theme/Unicode assumptions, missing marker legend, optional mouse absent
+
+- **ID / severity / category:** M19-F11 / **P3 — accessibility/compatibility
+  polish** / layout/input environment.
+- **Exact locations:** `main.blood:126` fixed `ui.tokens.Theme.Dark`;
+  hard-coded glyphs throughout `ui/app.blood` (`59,156,230-256,276-301,321,`
+  `801-806`, etc.), `ui/native_groups_view.blood:25-40` (`ng_indent`,
+  `G/U/?`), `ui/resource_view.blood:233-239` (`↔` etc.);
+  `ui/app.blood:269-277` (`marker_color` danger vs warn, same `●`);
+  `ui/native_groups_view.blood:197-205` same glyph for marked/visual;
+  `ui/app.blood:303` only `on_click(.SelectRow)`; `ui/input.blood` only key/
+  resize handling; `main.blood` no mouse capture/config; docs no ASCII/NO_COLOR
+  statement.
+- **Reproduction / test evidence (CONFIRMED source; compatibility matrix
+  UNVERIFIED):** source confirms fixed theme/no `NO_COLOR`/ASCII branch; visual
+  vs independent marker both use `●`; Native Groups uses `G/U/?` without a
+  visible legend; help only says visual `(red dots)` and doesn't explain amber
+  marks; unit tests cover sanitization and visual marks but not monochrome/
+  non-Unicode/CJK-width/terminal emulator matrix; no PTY test for `NO_COLOR`,
+  limited color, ASCII charset, or screen reader. `TestApp.click` tests row
+  selection only; runtime has no mouse handling.
+- **Actual vs expected:** Actual: keyboard-complete text UI with sanitization
+  and text labels for statuses, but mark/visual distinction relies on color and
+  repeated glyph; theme is fixed Dark; glyphs assume Unicode/font support;
+  mouse is absent except dormant flat row handler. Expected: keep text/icon
+  backup distinctions (e.g., `●` mark vs `◉` visual or `v` badge/highlight),
+  document terminal/font/window-size assumptions, add in-UI legend for `G/U/?`
+  and marks; consider `NO_COLOR`/ASCII/theme options in M21 configuration
+  scope; optional mouse layer only behind non-mandatory investigation.
+- **User impact:** colorblind/limited-color/limited-font users may misread
+  marks/visual or see missing glyphs; users cannot tailor contrast/theme;
+  mouse users have no support.
+- **Correctness/performance risk:** no operation/state correctness risk;
+  compatibility/accessibility risk when color/glyph support is limited.
+  Performance risk low if optional token/theme/legend rendering stays
+  constant-driven with no extra per-row work.
+- **Recommended change:** distinct shape/highlight for visual vs mark; inline
+  legend or help legend for membership/marks; document supported terminals/
+  minimum size; evaluate theme/ASCII/NO_COLOR with M21 config foundation;
+  investigate mouse event layer separately if prioritized, keeping keyboard
+  complete and avoiding new dependency.
+- **Dependencies:** M21 configuration foundation for persisted theme/ASCII;
+  maintainer decision on mouse priority; help/layout phase for legend placement.
+- **Confidence:** **High for source facts; terminal/accessibility matrix
+  UNVERIFIED beyond standard `xterm-256color` PTY tests.**
+
+---
+
+## 11. Potential Issues Needing Investigation
+
+These are **not** confirmed defects in this audit; they are follow-ups or
+environment-specific gaps requiring reproduction/decision before scope is
+added to BUGS or phases.
+
+1. **PI-01 — Flat filtered-empty state with empty query may instruct `Esc
+   clear search` while Esc quits.** Source flow: `draw_empty_state()`
+   `ui/app.blood:380-406` chooses filtered-empty branch whenever tabs exist
+   (`tabs.len() > 0`) or query nonempty; with `query.len() == 0` and
+   `tabs.len() > 0` but `visible.len() == 0` (for example a browser-instance
+   filter selecting an instance with no tabs or all its tabs elsewhere), it
+   still prints `Esc clear search`. Flat Esc handling `ui/input.blood:687-697`
+   with query empty and no effective selection returns `.Quit`. **Status:
+   source-confirmed branch, runtime multi-browser reproduction not run in Phase
+   1.** Needs deterministic unit/PTY test; if confirmed, fix empty-state label
+   to describe/offer browser-filter reset or avoid misleading clear-search
+   instruction.
+2. **PI-02 — Domain Tree empty state does not distinguish disconnected browser
+   from connected empty browser.** `ui/domain_tree_view.blood:60-62` says “No
+   tabs to group” / “Open tabs or return to the flat list with Esc or t.”
+   without the “Browser not connected/Waiting...” branch present in Flat
+   (`ui/app.blood:372-379`) and Native Groups
+   (`ui/native_groups_view.blood:80-90`). Source-confirmed; disconnected Domain
+   Tree PTY not run. Align honest empty-state copy and add test.
+3. **PI-03 — Single-line status truncation and generic adapter error context.**
+   `draw_status()` `ui/app.blood:637-655` truncates messages with `cut: .Right`
+   and only shows pending count at width ≥76; long Zen ambiguity messages
+   (e.g., “Cannot update group: ambiguous group ID across windows; disable
+   zen.window-sync.enabled to operate safely”) exceed narrow widths; adapter
+   errors set/display `"Adapter error: ${detail}"` without browser identity in
+   `ui/input.blood:44-61` (per-browser `last_error` is stored, but status copy
+   is generic). Needs multi-browser/bridge PTY reproduction at 60/80/100
+   columns to decide wrap/detail/context treatment; current `/tests` only
+   assert short error substring at 100×30 (`app_tests.blood:377-386`).
+4. **PI-04 — Native Groups footer advertises create/add actions from
+   browser/window nodes where validation may reject cross-window operations.**
+   `ui/app.blood:566-590` gates footer hints by capabilities/selected group
+   metadata, not node suitability; `ui/input.blood:590-609` dispatches from
+   any node; core validation returns explicit errors for cross-window/group
+   violations. Probe at 140×30/100×24 shows `c create a add d ungroup tab` on
+   selected `Mock Chromium` browser row (12 tabs, 2 windows), where create
+   across windows cannot succeed. Needs UX decision whether to hide/disable
+   hints per node or keep and rely on explicit error; not a wrong-target bug.
+5. **PI-05 — Wide/CJK/combining-character terminal cell width and locale
+   coverage.** Renderers use `tui` text layout and sanitize escape hazards, and
+   the PTY screen model accounts for East Asian width in `TerminalScreen`, but
+   no PTY tests use real browser tabs with CJK/emoji/combining titles/domains or
+   non-UTF-8/limited-font terminals. Verify alignment/truncation; if needed add
+   width tests and document UTF-8 requirement.
+6. **PI-06 — Mouse support architecture decision.** Only Flat tab rows have
+   `on_click(.SelectRow)` (`ui/app.blood:303`), and runtime event handling only
+   processes keys/resize. If optional mouse support is approved for M19/M21,
+   needs decision on terminal mouse capture, click hit-testing for Tree/Native/
+   Resource/overlays, scroll wheel, and avoiding interference with terminal
+   text selection; keyboard must remain complete. Current tests exercise
+   `TestApp.click` row selection only; real terminal mouse is unverified.
+7. **PI-07 — Default collapse policy and persistence.** Domain Tree and Native
+   Groups start fully expanded (`collapsed` sets empty; `core/domain_tree`,
+   `native_groups_view`); no persistence until M21. Maintainer/user decision
+   required on default-collapse for large hierarchies, how it maps to filtered/
+   hidden groups, and whether to persist; do not invent a default in M19.
+8. **PI-08 — Backspace-empty and Esc cascade policy.** Current behavior
+   (verified PTY): search backspace to empty keeps search active with
+   placeholder (`SEARCH ▌ Type to filter...`); Esc clears query and exits
+   search; Flat Esc cascade clear query → clear marks → quit; Domain Tree Esc
+   clear query → Flat; Native Groups Esc cancel visual → clear query → Flat.
+   Docs describe Esc; Backspace-empty remains a maintainer decision per
+   ROADMAP. Do not change bindings implicitly in visual phases.
+9. **PI-09 — Multi-browser PTY coverage for badges/filter/window headers/move
+   picker.** Source inspection identifies F07; existing mock PTY fixture is
+   single-browser and multi-browser unit tests render 120×34/60×20 lint. A
+   deterministic multi-browser bridge PTY fixture should assert header badge,
+   filter status/summary at 80/100/110 columns, browser-qualified window headers
+   with colliding window IDs, and move picker source/target context across
+   browsers. Not a confirmed defect beyond source-confirmed presentation gaps.
+10. **PI-10 — Context-aware sort proposals (Domain Tree domain/count/activity;
+    Native Groups group name/count/browser/activity).** Not implemented; current
+    `n` cycles shared Flat sort modes for tabs inside groups; flat sorts remain
+    global/view-only. Requires product/UX decision, clear sort labels and
+    tests; preserve physical browser order and separate view sorting semantics.
+    No bug today; evaluate in M19 later phase or M20.
+11. **PI-11 — Resource view narrow layout and long localization/copy.** At
+    44×12 resource metrics/process rows/notes clip mid-value; no wrapping or
+    compact layout. Since resource monitor is evidence-focused, consider
+    minimum-width guidance or compact stacked summary; verify with real metric
+    values/long localized text. Low risk; not a correctness bug.
+
+---
+
+## 12. P0–P3 Recommendations
+
+P0 recommendations: **None.** No data-loss, crash, security, wrong-tab
+identity or release-blocking TUI issue was found. M18 release blockers remain
+separate and unresolved.
+
+| Priority | Recommendation / scope | Findings | Why now / expected outcome | Dependencies |
+| --- | --- | --- | --- | --- |
+| **P1** | **Fix short-terminal modal safety (BUG-082).** Shared modal draw/input predicate; never confirm when overlay/target list cannot be seen; explicit compact fallback or block; add 4/5/6-row tests for move/confirm/AddPicker/help. | F01 | Prevents invisible destination moves/adds and trapped help input; small, independently testable, no UI redesign required. | None; preserve existing overlay key isolation/layout tests. |
+| **P2-1** | **Help + footer/key consistency foundation.** Central mode key metadata feeding footer/help/docs; resource-specific help + `b`; tree `T`; native missing hints; fix Search `Enter` label; internal help close/scroll legend; scrollable/compact help; width/height content tests. | F02, F03, F04, F10 (part) | Restores in-TUI discoverability at common sizes and removes misleading commands/copy; static text/low risk. | Can follow F01; coordinated tests/docs. |
+| **P2-2** | **Responsive footer/layout contract.** Width-tiered hint prioritisation (drop whole low-priority hints instead of mid-word clip), explicit compact tiers preserving mode/filter/selection/status, status fallback for short terminals, documented minimum size; tests at 100/80/60/44/24/20 cols and 24/12/8/6/5/4 rows. | F05, F06 (plus PI-01/PI-02/PI-03 after repro) | Improves readability/usability in common 80-col/split panes and prevents hidden feedback; layout-only change needs visual/unit regression checks. | Coordinate with P2-1 metadata; benchmark render after. |
+| **P2-3** | **Selection/mark visibility across views.** Compact `SEL`/header or status indicator at narrow widths/short heights; group/node marked counts including collapsed/filtered groups; hidden-filter cue; keep selection semantics/lifecycle unchanged. | F08 | Makes bulk actions predictable and verifiable; avoids surprise actions on hidden marks. | Needs incremental/cached counts care (performance); coordinate with F06/F09. |
+| **P2-4** | **Multi-browser identity/filter discoverability.** Persistent compact browser/filter badge at all widths, `b` in all applicable footers/help, browser-qualified window headings, non-clipping browser list, move-picker browser context; dedicated multi-browser PTY coverage. | F07, PI-09 | Prevents “tabs missing” confusion and profile/window ambiguity; display-only semantics preserved. | Multi-browser test fixture/PTY; coordinate with P2-1/P2-2. |
+| **P2-5** | **Domain Tree/Native Groups visual hierarchy polish.** Connectors/group-header treatment, fix double-arrow ambiguity, clearer counts/summary/legend, evaluate default collapse only after decision; preserve TUI-only folding/filtered semantics and viewport rendering; benchmark. | F09, PI-07 | Aligns with M19 visual objective/btop clarity without changing grouping concepts; moderate visual/layout risk. | Maintainer decisions on default collapse/visual direction; performance benchmark; coordinate F08/F11. |
+| **P3-1** | **Accessibility/terminal compatibility polish.** Distinct mark vs visual shape/highlight, `G/U/?` legend, documented Unicode/font/min-size assumptions; assess `NO_COLOR`/ASCII/theme options in M21; test wide/locale/limited-color scenarios. | F11, PI-05 | Low-risk accessibility improvements; avoids new dependency; theme/config follows M21. | M21 config foundation for persisted preferences; maintainer UX decisions. |
+| **P3-2** | **Optional mouse investigation (only if prioritized).** Evaluate terminal mouse capability/event routing, hit targets across modes/overlays, and non-mandatory keyboard-first behavior; otherwise document no mouse support. | PI-06 | Speculative optional enhancement; must not block core M19 phases or add dependency casually. | Maintainer priority decision; runtime/event layer investigation. |
+| **P3-3** | **Context-aware sort investigation.** Prototype/evaluate Domain Tree/Native Groups view-specific sorts with clear labels/semantics; retain Flat global view-only sort; deferred default persistence to M21. | PI-10 | Feature/value research; requires clear product decision, not a bug fix. | Maintainer approval; M20/M21 boundary; tests/benchmarks. |
+
+---
+
+## 13. Proposed Phases
+
+These phases are proposed, **not started**. They are intentionally small,
+independently deliverable, and aligned with existing architecture (no new
+dependencies/protocol/keybindings unless explicitly decided). Phase 1 is
+complete investigation only.
+
+| Phase | Scope / findings | Deliverables | Regression risk | Performance risk | Test coverage | Independently deliverable |
+| --- | --- | --- | --- | --- | --- | --- |
+| **Phase 1 (COMPLETE)** | M19 investigation only | This report; `ROADMAP.md` update; `BUGS.md` BUG-082 | None (docs only) | None | Link/diff checks; existing mock PTY suites; no production changes | Yes — complete |
+| **Phase 2 — Short-terminal modal safety (P1, BUG-082)** | F01 | Shared modal height/target visibility guard; block confirmation/open when target list not visible or show compact fallback; help visible/trapped-state fix; regression tests for move/confirm/AddPicker/help at 4–6 rows; patch BUG-082 | Low/medium: changes modal enter/confirm edge conditions; must preserve normal overlay behavior and key isolation | Very low: constant-time checks; no new allocations/loops | New deterministic unit + mock PTY tests at 4/5/6/12 rows; existing move/native-group overlay/key-isolation tests; `blood check/test/lint` | Yes |
+| **Phase 3 — Help/footer/key consistency (P2)** | F02, F03, F04, F10 | Central mode key metadata/helpers; mode-specific help/footer fixes (resource/tree/native); help scrolling/compact layout + internal close legend; Search Enter wording; search syntax hints (Flat/Tree/Native consistent); docs/key table updates; tests for key coverage & help at 24/30/40 rows, 100/80/60/44 cols | Medium: many string/layout assertions and help/footer tests may need intentional update; behavior keys unchanged except corrected copy | Low: static rendering; help scrolling slices visible rows only | Table-driven key reachability tests; render tests at multiple sizes; mock PTY help/search/overlay tests; existing app/native/domain tree tests | Yes (after/parallel with Phase 2) |
+| **Phase 4 — Responsive layout & selection visibility (P2)** | F05, F06, F08 (+ PI-01/02/03 if reproduced/approved) | Footer width tiers; compact header/summary/status/marks tiers and min-size contract; hide or compact nonessential columns deliberately; status fallback <8 rows; persistent selection indicator narrow; collapsed/filtered group mark cues; content assertions at target sizes; live resize PTY checks | Medium: image/layout changes affect narrow tests and scroll/page/viewport math; selection counts must not break effective selection | Low/medium: maintain O(viewport)/cached counts; benchmark window sections/tree/native groups/move picker after | Unit render tests at 100/80/60/44/24/20 × heights 24/12/8/6/5/4; PTY resize at 100→60→100 and narrow; selection lifecycle/collapsed/filtered mark tests | Yes, split footer/layout vs selection if needed |
+| **Phase 5 — Multi-browser identity/filter (P2)** | F07, PI-09 | Persistent compact browser/filter indicator at all widths; `b` in applicable footers/help; browser-qualified window headers/move context; non-clipping browser list; multi-browser render/PTY fixture | Medium: multi-browser presentation/label tests, window header strings/section layout; must not alter filter semantics or physical ordering | Low: derived labels; avoid scanning all browsers per row (small browser list); benchmark multi-browser filter/tree | Multi-browser unit render at 80/100/110/140 cols; new deterministic multi-browser mock PTY (header/filter/window collision/move); existing multi_browser tests | Yes |
+| **Phase 6 — Hierarchy visual polish (P2, decision-gated)** | F09, PI-07 | Evaluated/approved connectors, group-header treatment, double-arrow fix, count/legend improvements; explicit default-collapse implementation only if maintainer/user decides (persist later M21); preserve TUI vs native folds and filtered/hidden semantics; width/layout lint and benchmarks | Medium/high visual: TUI layout primitives/width behavior; risk of regressions in narrow/wide/scroll/paging; requires visual golden-ish/text assertions and PTY checks | Medium if connectors/counts remain viewport-only/cached; run Domain Tree/Native Groups render/nav/fold benchmarks | Unit render tests wide/narrow/deep hierarchy; mock/bridge PTY visual/hierarchy checks; layout lint; performance benchmarks; filtered/collapsed semantics tests | Yes after decisions, split connectors vs default-collapse |
+| **Phase 7 — Accessibility/mouse/sort evaluation (P3, optional)** | F11, PI-05/06/10 | Accessibility pass (distinct glyphs/legend/documentation; evaluate theme/ASCII/NO_COLOR in M21 scope); wide/locale/limited-color test additions; optional mouse feasibility decision/prototype; context-aware sort evaluation doc/prototype if approved; no mandatory config/mouse | Low for legend/labels/docs; higher if mouse/theme/sorts pursued (separate decisions/design) | Low for labels/legend; mouse/theme/sorts require benchmarking/scope review | Render/legend tests; Unicode/locale PTY; mouse only if approved; sort semantics tests/bench if implemented | Yes/optional; not required for core M19 completion |
+
+Phase sequencing rationale: Phase 2 removes the only confirmed functional
+defect first with minimal change. Phase 3 fixes misleading/discoverable
+guidance before layout work so copy/tests are stable. Phase 4 then changes
+responsive geometry/visibility; Phase 5 handles multi-browser-specific
+presentation independently. Phase 6 visual hierarchy is decision-gated and can
+follow. Phase 7 is optional/low-risk polish to avoid scope creep into M21/M20.
+
+---
+
+## 14. Regression Risks and Test Strategy
+
+### 14.1 Regression risks
+
+- **String/help/footer test churn:** existing unit tests assert specific
+  strings in help/footer/empty states (e.g., `app_tests.blood:77-117,179-197,252-278`;
+  `native_groups_view_tests.blood:506-578,1127-1166`;
+  `domain_tree_tests.blood:288-345`; `window_sections_tests.blood:486-532`).
+  Text changes must update assertions intentionally and add content coverage at
+  multiple sizes rather than weakening them.
+- **Modal safety vs normal behavior:** Phase 2 changes overlay gating; risk of
+  breaking normal move/confirm/native overlay flows, repeated-Enter confirmation
+  guards or key isolation (`navigation_tests.blood:485-541`,
+  `move_picker_tests.blood`, native overlay tests). Must test both success and
+  blocked/compact cases.
+- **Layout math:** changing footer/header/status/body height can desynchronize
+  `tab_list_body_rows`, `navigation_page_step`, scroll placement, selection
+  visibility, page movement and overlay layout. Keep shared math and increase
+  window/domain/native page/render tests.
+- **Selection semantics:** mark/visual visibility changes must not alter
+  effective selection ordering, visual lifecycle, hidden/filtered restoration,
+  bulk confirmation, or consumption rules (M13–M17 invariants; selection
+  lifecycle and adversarial tests).
+- **Multi-browser identity:** header/window labels and filter badges must not
+  alter filter cycling order, duplicate raw-ID scoping, source ownership,
+  pending routing, or physical order; update multi-browser tests and add
+  narrow/browser-qualified assertions.
+- **Visual hierarchy:** connectors/indent/group-header changes risk layout lint
+  failures, width/wrapping regressions, and per-frame allocation regressions;
+  benchmark and lint at narrow/wide sizes, test deep nesting/collapsed/filter.
+- **Accessibility/theme/mouse:** theme/ASCII/mouse could pull in M21 scope or
+  new dependency/terminal control impacts; keep optional, document, and avoid
+  affecting keyboard behavior or sanitization.
+- **Preserved scope:** no protocol/adapter/keybinding/operation changes in M19
+  unless explicitly decided; must not conflate Domain Tree/Native Groups/
+  windows/browser instances; no release/tag/publish.
+
+### 14.2 Test strategy
+
+1. **Deterministic Blood unit/render tests:** add assertions for exact content
+   at multiple sizes (not just `lint_layout`): 100×24, 80×24, 60×20, 44×12,
+   24×5, 20×4 plus overlay heights 4/5/6 rows; verify correct hints present and
+   unsupported keys absent; modal height guard/refusal behavior; help row
+   visibility/scrolling; search copy/activation; selection counts on
+   collapsed/filtered groups; multi-browser filter/window labels.
+2. **Mock PTY regression tests:** extend/add deterministic PTY scripts under
+   `tests/integration/tui_*_mock_pty_smoke.py` for short-terminal safety
+   (move/confirm/AddPicker/help at 4–6 rows), 80×24 footer readability, live
+   resize 100×24→60×15→100×24, help scroll/escape, and multi-browser fixture
+   (if separated bridge fixture) for filter/badges/window collision. Preserve
+   existing terminal restoration assertions.
+3. **Key reachability table test:** maintain a testable mode key registry (or
+   parallel test list) asserting each documented/supported key appears in the
+   applicable help/footer or documented overflow, and unsupported keys do not
+   appear as active in that mode (resource/tree/native).
+4. **Existing suites to run per phase:** `blood check`, `blood test` (or
+   `--skip-tag bench` during iteration; full at completion per AGENTS), `blood
+   lint`, `blood build`; existing relevant unit suites (`app_tests`,
+   `navigation_tests`, `window_sections_tests`, `move_picker_tests`,
+   `domain_tree_tests`, `native_groups_view_tests`, `metrics_tests`,
+   `multi_browser_tests`, `selection_lifecycle_tests`) and PTY suites listed in
+   `docs/TESTING.md` (including real-browser PTY where available for changed
+   views/key copy; do not claim CI-as-real-browser).
+5. **Performance gates:** after drawing/layout changes run
+   `python3 tests/integration/performance_baseline.py` and relevant release
+   benchmarks in `docs/PERFORMANCE.md` (`window sections rendering`, `native
+   groups view construction navigation search updates and rendering`, `domain
+   tree construction updates...`, `move picker opening`, `navigation latency`);
+   compare structurally/no material regression rather than invented thresholds.
+6. **Documentation/consistency checks:** update `docs/SEARCH.md`,
+   `docs/DOMAIN_TREE.md`, `docs/NATIVE_GROUPS.md`, `README.md` key tables when
+   copy/keys change; validate Markdown links; `git diff --check`; keep BUGS
+   authoritative for actual confirmed defects.
+7. **Phase 1 verification actually run:** `blood check`, `blood lint`, full
+   `blood test` (415 passed; 355 executed + 60 cached), all seven mock/bridge
+   PTY suites named in §1.1, `performance_baseline.py` sanity run, Markdown
+   link/release-tooling validation and `git diff --check`; report exact results
+   in the final Phase 1 delivery/commit summary. (No production behavior
+   changed here, so these validate documentation-only state and existing
+   baseline.)
+
+---
+
+## 15. Non-Goals
+
+M19 Phase 1 and the proposed phases explicitly do **not**:
+
+- Modify production Blood UI/core/protocol/adapter behavior during Phase 1
+  investigation; no test/script/CI edits except documentation and BUG-082 entry.
+- Add new browser operations, protocol messages/capabilities, adapter changes,
+  or change existing operation/selection/move/pending semantics.
+- Introduce new keybindings or remove/rebind existing keys without explicit
+  maintainer/user decision; no action-history popup, mute/media, close-window,
+  clip/copy-to-browser, or URL/title editing (M20/backlog).
+- Add configuration files, keymaps, themes, persistence, default-view/filter/
+  collapse/sort defaults, detail pane or settings UI (M21) — only document
+  optional follow-ups; default collapse/Backspace/Esc/mouse remain decisions.
+- Add mouse support as mandatory or new dependencies; optional mouse work only
+  if separately prioritized and low-risk.
+- Conflate Domain Tree (derived registrable-domain grouping), Native Groups
+  (browser-native tab groups), browser windows, browser instances or Zen
+  workspaces; preserve honest metrics (no per-tab CPU/RSS fabrication) and
+  Zen/API limitations.
+- Change physical browser tab order for view sorting; change current window/
+  mark/selection lifecycle rules; weaken sanitization/security or resource
+  bounds.
+- Create release tags/artifacts/uploads/publish or claim M18/M19 completion;
+  macOS/Windows/Firefox-signed-XPI blockers remain unchanged and outside M19.
+
+---
+
+## 16. Unresolved Questions and Limitations
+
+### 16.1 Maintainer/user decisions required
+
+1. **Default collapse policy** for Domain Tree/Native Groups (including how
+   collapsed state interacts with active filter/browser filter and hidden
+   selections; persistence is M21). Requirement: decide before Phase 6 default
+   change; preserving expanded default is safe fallback.
+2. **Backspace-empty behavior and Esc cascade wording** (keep current behavior
+   or make Backspace on empty exit search/go to parent; confirm documentation).
+3. **Mouse priority/scope** for M19/M21 optional layer (whether to investigate
+   terminal mouse capture at all).
+4. **Minimum terminal size / compact contract:** exact supported minimum and
+   whether below-minimum shows a compact message vs best-effort layout.
+5. **Help interaction choice:** scroll/paging vs compact prioritised help vs
+   both; whether help should be mode-specific always.
+6. **Footer priority/layout:** width-tier hint sets vs wrapping/2-line footer;
+   which keys are primary at each width.
+7. **Multi-browser identity labels:** desired short names/badges/window
+   qualification style at narrow widths.
+8. **Search Enter semantics/copy:** keep documented activate behavior and
+   relabel copy (recommended) or introduce separate apply/filter-only action
+   only by explicit decision.
+9. **Accessibility scope:** whether theme/NO_COLOR/ASCII/color-shape changes
+   belong in M19 or M21 config foundation.
+10. **Context-aware sort features:** whether to pursue in M19/M20 and exact
+    sort semantics; no physical reordering.
+
+### 16.2 Audit limitations / unverified areas
+
+- **No production/real-browser PTY re-run in Phase 1:** only built `--mock`
+  binary PTY probes and existing mock PTY tests were run. Real Chromium/Firefox/
+  Zen PTY/install suites were not re-executed; their historical M14–M18 results
+  remain cited evidence, not fresh Phase 1 runs. Mock fixture has one browser;
+  F07 multi-browser narrow layout/window-prefix impact is source/unit-confirmed
+  but not reproduced in a dedicated multi-browser PTY here (PI-09).
+- **No visual color/screenshot/contrast measurement:** this audit inspected
+  terminal text output via the repository screen model; actual theme colors
+  (`ui.tokens.Theme.Dark`), contrast ratios, font rendering, bold/dim support
+  and terminal emulator differences (tmux, screen, kitty, alacritty, foot,
+  limited-color/TERM) were not measured. Unicode width/locale behavior for wide
+  CJK/emoji/combining browser text was not tested in PTY (PI-05).
+- **No full performance re-benchmark:** Phase 1 changed no production code;
+  §9 cites recorded `docs/PERFORMANCE.md` baseline and source complexity
+  constraints. Implementation phases must run benchmarks after layout/view
+  changes.
+- **Some potential issues are source-only (PI-01/02/03/04):** exact runtime
+  reproduction in multi-browser/disconnected/long-error scenarios remains
+  unverified; they are explicitly not counted as confirmed defects.
+- **No exhaustive key/diacritic/locale testing** of search input/Unicode; no
+  screen-reader or accessibility tooling coverage.
+- **Working tree preservation:** pre-existing untracked `.gitattributes` and
+  lowercase `bugs.md` were untouched and unstaged; no build artifacts were
+  staged; no tag/publish/release artifact was created.
+- **M18 status:** remains INCOMPLETE/not release-ready; M19 Phase 1 completion
+  does not change release blockers or imply release approval.
+
+---
+
+## 17. Final M19 Implementation Recommendation
+
+**Recommendation: proceed with M19 as a phased, evidence-driven UI polish
+milestone only after maintainer approval of scope/decisions; do not start a
+large visual rewrite or treat M19 as complete yet.** Phase 1 investigation is
+complete and provides the baseline; M18 release blockers remain independent
+and must stay visible/resolved before any release.
+
+Recommended sequence:
+
+1. **Immediately queue Phase 2 (P1, BUG-082):** short-terminal modal safety
+   fix and deterministic 4–6-row regression tests. This is the only confirmed
+   functional defect and has narrow scope/high safety value.
+2. **Proceed with Phase 3/4 (P2) as independent small changes:** help/footer/key
+   consistency + search wording; then responsive footer/layout and selection
+   visibility. Each phase should be independently testable, update docs/tests,
+   and preserve all existing keybindings/semantics/performance.
+3. **Proceed with Phase 5 (P2) multi-browser identity/filter** after/alongside
+   Phase 3/4, with a deterministic multi-browser PTY fixture.
+4. **Gate Phase 6 visual hierarchy/connectors/default collapse** on explicit
+   maintainer/user decisions and benchmark/lint validation.
+5. **Keep Phase 7 accessibility/mouse/context-sort work optional** and scoped to
+   M19/M20/M21 boundaries; avoid new dependencies and mandatory configuration.
+
+Acceptance for any later M19 implementation phase: findings addressed are
+covered by deterministic unit + mock PTY (and where practical real/bridge PTY)
+tests, layout lint passes at narrow/wide sizes, docs/help/key tables stay
+consistent, existing selection/operation/view/performance invariants remain
+intact, and no release action occurs without explicit approval. Until those
+phases are implemented and verified, **M19 overall remains INCOMPLETE** while
+this Phase 1 investigation is complete.
