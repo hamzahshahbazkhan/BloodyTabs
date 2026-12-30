@@ -53,19 +53,24 @@ safe asynchronous operations and minimal runtime overhead.
   direct visual actions and bulk close/pin/discard/move/reorder.
 - **Domain Tree Mode (`t`):** a separate file-explorer-style view grouping tabs
   by browser-scoped registrable domain, with `localhost`/IP/scheme/unknown
-  handling, expand/collapse, hierarchy navigation, search/filter-aware counts,
-  domain marks and safe group close/pin/unpin/discard/move using the existing
-  operation batch/confirmation system. Flat Mode remains the default and keeps
-  its own selection/marks across mode switches. See
-  [docs/DOMAIN_TREE.md](docs/DOMAIN_TREE.md).
+  handling, bold group headers with `├`/`└` leaf connectors and `-`/`+`
+  expanded/collapsed markers distinct from the `▸` cursor, hierarchy
+  navigation, search/filter-aware counts and collapsed-parent descendant
+  counts right-aligned without shifting labels, domain marks and safe group
+  close/pin/unpin/discard/move using the existing operation batch/confirmation
+  system. Flat Mode remains the default and keeps its own selection/marks
+  across mode switches. See [docs/DOMAIN_TREE.md](docs/DOMAIN_TREE.md).
 - **Native Groups Mode (`T`):** a separate view for browser-native tab groups
-  derived from authoritative group metadata/membership, with Browser → Window →
-  Native group → member tabs plus ungrouped tabs, multi-browser badges, stable
-  selection/search/sort integration, TUI folds separate from browser-native
-  collapsed state, capability-gated create/add/remove-tabs/rename/color/native
-  collapse/remove-group actions, explicit overlays/confirmations, honest
-  metadata-unavailable/membership-only and ambiguous-group states, and removal
-  that always ungroups and keeps tabs open. See
+  derived from authoritative group metadata/membership, with a clearly
+  indented Browser → Window → Native group → member tabs hierarchy (cached
+  `├`/`└`/`│` connectors, bold/raised parent headers, `-`/`+` TUI fold markers
+  distinct from the `▸` cursor) plus ungrouped tabs, multi-browser badges,
+  stable selection/search/sort integration, TUI folds separate from
+  browser-native collapsed state, right-aligned descendant mark/visual counts
+  that stay put when marking, capability-gated create/add/remove-tabs/rename/
+  color/native collapse/remove-group actions, explicit overlays/confirmations,
+  honest metadata-unavailable/membership-only and ambiguous-group states, and
+  removal that always ungroups and keeps tabs open. See
   [docs/NATIVE_GROUPS.md](docs/NATIVE_GROUPS.md).
 - **Resource monitor (`r`):** Linux browser-process-tree CPU/memory/process
   count via the native host and `/proc`, process sorting, freshness and explicit
@@ -248,7 +253,10 @@ compact-support floor is 20×5; widths below 20 are best-effort, and modal
 safety down to 0–2 rows follows the short-terminal contract. Selection is shown
 distinctly as cursor (`▸`), independent `Space` marks (`●`), visual ranges
 (`◉`/red markers), and compact `SEL N (H hidden)` summaries; collapsed
-Tree/Native Groups rows retain descendant mark/visual counts.
+Tree/Native Groups rows retain descendant mark/visual counts on the right side
+of parent headers so hierarchy columns stay stable. Tree/Native hierarchy uses
+cached branch connectors (`├`/`└`/`│`) and ASCII `-`/`+` fold markers; both
+views start fully expanded (no collapse preference is persisted).
 
 No configuration file or persistent preferences are implemented yet.
 

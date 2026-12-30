@@ -239,9 +239,10 @@ nodes; pin/discard/active events adjust the affected group counts in place; and
 unrelated title/metrics updates do not rebuild the tree. Flat Mode keeps its
 existing visible/row/search/sort caches and behavior.
 
-`ui/domain_tree_view.blood` renders only the viewport slice with hierarchy,
-indentation, group counts/metadata, marks/pin/status indicators and responsive
-columns. `ui/input.blood` isolates tree keys (`t`, `j/k`, `h/l`, `Enter`,
+`ui/domain_tree_view.blood` renders only the viewport slice with cached
+`├`/`└` leaf connectors, `-`/`+` fold markers distinct from the `▸` cursor,
+bold/raised group headers, right-side descendant counts/marks, group
+counts/metadata, pin/status indicators and responsive columns. `ui/input.blood` isolates tree keys (`t`, `j/k`, `h/l`, `Enter`,
 `gg/G`, `PageUp/PageDown`, `x/p/s/m`, `Space`, `w`, `n`, `Esc`, `?`) from flat
 list, overlay, search and terminal-protocol handling. Group operations reuse
 existing batch/pending/move-sequence infrastructure and selection lifecycle.
@@ -454,8 +455,9 @@ Domain Tree behavior:
   Browser → Window → Native group → member tabs plus ungrouped-tab hierarchy from
   authoritative `Tab.group_id` membership and group metadata. It stores stable
   selected/return keys, TUI-only collapsed keys, member/visible indices, cached
-  counts/meta text, pending-group text, ambiguous duplicate-ID detection and
-  incremental metadata/pin/discard/active refresh. Membership changes rebuild
+  counts/meta text, cached primitive connector branch bits, pending-group text,
+  ambiguous duplicate-ID detection and incremental metadata/pin/discard/active
+  refresh. Membership changes rebuild
   lazily; metadata-only updates refresh group presentation in place without a
   full node rebuild where possible. No second mutable member list is stored.
 - `core/native_groups_overlay.blood` implements modal create/rename/color/
@@ -465,9 +467,15 @@ Domain Tree behavior:
   metadata/update/remove-group operations remain gated by the existing
   capability flags and never fabricate metadata. TUI `h/l/Enter` folding never
   calls browser APIs; native collapse/expand uses `update_tab_group`.
-- `ui/native_groups_view.blood` renders only the viewport slice, responsive
-  group/member metadata, pending/offline/ambiguous/membership-unknown markers,
-  honest empty states and capability-aware overlays; `ui/input.blood` isolates
+- `ui/native_groups_view.blood` renders only the viewport slice, cached
+  `├`/`└`/`│` hierarchy connectors/indentation from node branch bits, ASCII
+  `-`/`+` TUI fold markers distinct from the `▸` cursor, bold/raised parent
+  headers, right-side descendant mark/visual counts, responsive group/member
+  metadata, pending/offline/ambiguous/membership-unknown markers, honest empty
+  states and capability-aware overlays; Domain Tree uses the same connector/
+  fold visual language for its folder/leaf depth while preserving its distinct
+  derived-domain semantics and expanded default (PI-07 decision-gated);
+  `ui/input.blood` isolates
   Native Groups key handling (`j/k`, `h/l`, `Enter`, `gg/G`, PgUp/PgDn,
   `/`, `n`, `b`, `Space`, `v`, `c`, `a`, `d`, `R`, `C`, `z`, `X`, `x/p/s/m/w`,
   `Esc`, `?`, `q`) and modal overlays, while `ui/app.blood` adds the `GROUPS`

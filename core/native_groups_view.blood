@@ -22,6 +22,9 @@ pub struct NativeGroupsNode {
     pub parent_node: u64
     pub depth: u8
     pub grouped: bool,
+    /// Hierarchy connector bits: bit0 = current node is last child;
+    /// bit1/bit2 mark depth-1/depth-2 ancestors whose guide continues.
+    pub branch: u8,
 }
 
 pub struct NativeGroupsBrowser {
@@ -373,8 +376,10 @@ priv fn ng_refresh_window_texts(mut state: AppState, window_index: u64) {
     let active = state.native_groups_view.windows[window_index].active
     let unknown_membership = state.native_groups_view.windows[window_index].unknown_membership_tabs
     let counts = ""
-    counts.push(native_group_format_groups_count(visible_groups, group_count))
-    counts.push(" · ")
+    if group_count > 0u64 {
+        counts.push(native_group_format_groups_count(visible_groups, group_count))
+        counts.push(" · ")
+    }
     counts.push(native_group_format_tabs_count(visible_tabs, total_tabs))
     let meta = ""
     let membership_supported = match browser_capabilities(state, browser_id) {
@@ -406,8 +411,10 @@ priv fn ng_refresh_browser_texts(mut state: AppState, browser_index: u64) {
     let total_tabs = state.native_groups_view.browsers[browser_index].total_tabs
     let browser_id = state.native_groups_view.browsers[browser_index].browser_id.clone()
     let counts = ""
-    counts.push(native_group_format_groups_count(visible_groups, group_count))
-    counts.push(" · ")
+    if group_count > 0u64 {
+        counts.push(native_group_format_groups_count(visible_groups, group_count))
+        counts.push(" · ")
+    }
     counts.push(native_group_format_tabs_count(visible_tabs, total_tabs))
     let meta = ""
     if state.native_groups_view.browsers[browser_index].connected {
@@ -1067,14 +1074,25 @@ priv fn build_native_groups_nodes(state: AppState) -> Vec<NativeGroupsNode> {
             parent_node: browser_node
             depth: 0u8
             grouped: false
+            branch: 0u8
         })
         if cache.collapsed.contains(cache.browsers[bi].key) {
             continue
         }
+        let visible_window_count = 0u64
+        for wi in cache.browsers[bi].window_indices {
+            if wi < cache.windows.len() && cache.windows[wi].row_visible {
+                visible_window_count += 1u64
+            }
+        }
+        let seen_windows = 0u64
         for wi in cache.browsers[bi].window_indices {
             if wi >= cache.windows.len() || !cache.windows[wi].row_visible {
                 continue
             }
+            let window_last = seen_windows + 1u64 == visible_window_count
+            seen_windows += 1u64
+            let window_cont = if window_last { 0u8 } else { 2u8 }
             let window_node = nodes.len()
             nodes.push(NativeGroupsNode {
                 kind: .Window
@@ -1085,14 +1103,21 @@ priv fn build_native_groups_nodes(state: AppState) -> Vec<NativeGroupsNode> {
                 parent_node: browser_node
                 depth: 1u8
                 grouped: false
+                branch: if window_last { 1u8 } else { 0u8 }
             })
             if cache.collapsed.contains(cache.windows[wi].key) {
                 continue
             }
+            let visible_group_count = cache.windows[wi].visible_groups
+            let free_count = cache.windows[wi].free_visible_indices.len()
+            let seen_groups = 0u64
             for gi in cache.windows[wi].group_indices {
                 if gi >= cache.groups.len() || !cache.groups[gi].row_visible {
                     continue
                 }
+                let group_last = seen_groups + 1u64 == visible_group_count && free_count == 0u64
+                seen_groups += 1u64
+                let group_cont = if group_last { 0u8 } else { 4u8 }
                 let group_node = nodes.len()
                 nodes.push(NativeGroupsNode {
                     kind: .Group
@@ -1103,11 +1128,14 @@ priv fn build_native_groups_nodes(state: AppState) -> Vec<NativeGroupsNode> {
                     parent_node: window_node
                     depth: 2u8
                     grouped: false
+                    branch: window_cont | (if group_last { 1u8 } else { 0u8 })
                 })
                 if cache.collapsed.contains(cache.groups[gi].key) {
                     continue
                 }
-                for tab_index in cache.groups[gi].visible_indices {
+                let child_count = cache.groups[gi].visible_indices.len()
+                for tpos in 0..child_count {
+                    let tab_index = cache.groups[gi].visible_indices[tpos]
                     nodes.push(NativeGroupsNode {
                         kind: .Tab
                         browser_index: bi
@@ -1117,10 +1145,13 @@ priv fn build_native_groups_nodes(state: AppState) -> Vec<NativeGroupsNode> {
                         parent_node: group_node
                         depth: 3u8
                         grouped: true
+                        branch: window_cont | group_cont
+                            | (if tpos + 1u64 == child_count { 1u8 } else { 0u8 })
                     })
                 }
             }
-            for tab_index in cache.windows[wi].free_visible_indices {
+            for tpos in 0..free_count {
+                let tab_index = cache.windows[wi].free_visible_indices[tpos]
                 nodes.push(NativeGroupsNode {
                     kind: .Tab
                     browser_index: bi
@@ -1130,6 +1161,8 @@ priv fn build_native_groups_nodes(state: AppState) -> Vec<NativeGroupsNode> {
                     parent_node: window_node
                     depth: 2u8
                     grouped: false
+                    branch: window_cont
+                        | (if tpos + 1u64 == free_count { 1u8 } else { 0u8 })
                 })
             }
         }

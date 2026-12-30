@@ -31,6 +31,9 @@ pub struct DomainTreeNode {
     pub group_index: u64
     pub tab_index: u64
     pub depth: u8
+    /// Hierarchy connector bits: bit0 = current node is last child;
+    /// higher bits mark ancestor levels whose vertical guide continues.
+    pub branch: u8,
 }
 
 pub struct DomainTreeCache {
@@ -457,14 +460,18 @@ pub fn rebuild_domain_tree(mut state: AppState) {
             group_index: gi
             tab_index: 0u64
             depth: 0u8
+            branch: 0u8
         })
         if !state.domain_tree.collapsed.contains(groups[gi].id) {
-            for tab_index in groups[gi].visible_indices {
+            let child_count = groups[gi].visible_indices.len()
+            for tpos in 0..child_count {
+                let tab_index = groups[gi].visible_indices[tpos]
                 nodes.push(DomainTreeNode {
                     kind: .Tab
                     group_index: gi
                     tab_index
                     depth: 1u8
+                    branch: if tpos + 1u64 == child_count { 1u8 } else { 0u8 }
                 })
             }
         }
@@ -743,7 +750,7 @@ priv fn group_node_at(state: AppState, group_index: u64) -> Option<u64> {
 }
 
 priv fn tree_dummy_node() -> DomainTreeNode {
-    DomainTreeNode { kind: .Group, group_index: 0u64, tab_index: 0u64, depth: 0u8 }
+    DomainTreeNode { kind: .Group, group_index: 0u64, tab_index: 0u64, depth: 0u8, branch: 0u8 }
 }
 
 priv fn collapse_tree_group_at(mut state: AppState, group_node_index: u64) {
@@ -815,6 +822,7 @@ priv fn expand_tree_group_at(mut state: AppState, group_node_index: u64) {
             group_index
             tab_index
             depth: 1u8
+            branch: if offset + 1u64 == add_count { 1u8 } else { 0u8 }
         }
     }
     if state.domain_tree.selected_node > group_node_index {

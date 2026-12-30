@@ -566,6 +566,14 @@ hierarchy:
   metadata where known; metadata-unavailable groups show only their membership
   and `metadata unavailable`; ambiguous groups show their warning; membership
   unknown windows show `group membership unknown`.
+- Hierarchy rendering uses cached connector bits (`├`/`└`/`│`) with real
+  per-depth indentation wide/compact (Browser → Window → Group → Tab, plus
+  depth-2 ungrouped tabs), bold/raised parent headers vs plain leaf rows, and
+  ASCII `-`/`+` TUI fold markers distinct from the `▸` cursor. Group/browser/
+  window counts omit redundant `0 groups` when no groups exist; group counts
+  show from 56 columns and member status from 60 columns. Parent descendant
+  mark/visual counts sit on the right side so labels do not shift when marks/
+  visual mode begin; collapsed parents retain those counts.
 - Browser footer action hints are dynamically capability-gated; unsupported
   actions are not advertised as enabled. Search `is:grouped`, `is:ungrouped`
   and `group:<text>` operators apply to the Native Groups view through the same
@@ -582,10 +590,15 @@ hierarchy:
   narrow layout and overlay rendering/scrolling.
 - Deterministic PTY smoke: `tests/integration/tui_native_groups_mock_pty_smoke.py`
   (real uppercase `T`, all overlays/operations, TUI vs native fold, removal
-  keeping tabs open, narrow terminal, clean terminal restore) and
+  keeping tabs open, narrow terminal, clean terminal restore),
   `tests/integration/tui_native_groups_bridge_pty_smoke.py` (failed commands
   preserving retryable selection, permission-less membership-only bridge,
-  multi-browser filter, offline/reconnect, larger hierarchy).
+  multi-browser filter, offline/reconnect, larger hierarchy) and
+  `tests/integration/tui_hierarchy_clarity_pty_smoke.py` (multi-browser long/
+  duplicate IDs, connector/indent hierarchy, `-`/`+` folds, collapsed parent
+  mark/visual counts, empty/single-child groups and responsive target sizes);
+  `tests/unit/hierarchy_clarity_tests.blood` also covers Native hierarchy
+  branch bits/connectors/selection/fold/filter invariants.
 - Real browser PTY smoke:
   `tests/integration/tui_native_groups_chromium_pty_smoke.py` (full permission,
   permission-less membership-only, remove group keeping tabs open, real TUI
@@ -602,7 +615,9 @@ hierarchy:
 ### Known limitations
 
 - TUI fold state and selection are in-memory only; there is no persistence across
-  process restarts.
+  process restarts. The existing fully-expanded default was retained after
+  Phase 6 evaluation of preserve/default-collapse/adaptive/user-preference
+  options (PI-07 remains maintainer-decision-gated; no config added).
 - Native Groups TUI follows the existing non-optimistic operation model, so
   browser-event latency is visible as pending state rather than an optimistic
   local change.

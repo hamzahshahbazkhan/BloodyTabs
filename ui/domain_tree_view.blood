@@ -86,7 +86,9 @@ pub fn draw_domain_tree_body(mut v: tui.View<Msg>, state: AppState, body_rows: u
     }
     let th = v.theme()
     let width = v.width()
+    let compact_indent = width < 40u16
     let show_markers = state.marked.len() > 0u64
+    let marker_w = tree_marker_cell_width(width)
     let start = tree_scroll_start(state, body_rows)
     let end = std.num.min<u64>(start + body_rows, total)
     v.col_keyed("tree_body", width: .Fill, height: .Fill, gap: 0) { mut v =>
@@ -96,21 +98,22 @@ pub fn draw_domain_tree_body(mut v: tui.View<Msg>, state: AppState, body_rows: u
             if node.kind is .Group {
                 let group = state.domain_tree.groups[node.group_index]
                 let collapsed = state.domain_tree.collapsed.contains(group.id)
-                let marker_w = tree_marker_cell_width(width)
+                let fold = hierarchy_fold_glyph(collapsed)
+                let fold_fg = if collapsed { th.warn.foreground } else { th.accent.foreground }
                 let marker = if show_markers { selection_marker_text(group.marked_tabs, 0u64, marker_w) } else { "" }
                 v.indexed(pos) { mut v =>
-                    v.row_keyed("tree_group", width: .Fill, height: .fixed(1), gap: 1, padding: .x(1), selected: chosen, hover_background: if chosen { tui.Color.default() } else { th.overlay }) { mut v =>
+                    v.row_keyed("tree_group", width: .Fill, height: .fixed(1), gap: 1, padding: .x(1), selected: chosen, background: if chosen { tui.Color.default() } else { th.raised }, hover_background: if chosen { tui.Color.default() } else { th.overlay }) { mut v =>
                         v.text(if chosen { "▸" } else { " " }, width: .fixed(1), height: .fixed(1), foreground: th.accent.foreground, bold: true)
-                        v.text(if collapsed { "▸" } else { "▾" }, width: .fixed(1), height: .fixed(1), foreground: th.quiet.foreground, bold: true)
-                        if show_markers {
-                            v.text(marker, width: .fixed(marker_w.to_u16()), height: .fixed(1), cut: .Right, foreground: th.warn.foreground, bold: group.marked_tabs > 0u64)
-                        }
+                        v.text(fold, width: .fixed(1), height: .fixed(1), foreground: fold_fg, bold: true)
                         let group_label = if group.display_label.len() > 0u64 {
                             group.display_label.clone()
                         } else {
                             browser_prefixed_label(state, group.browser_id, group.label)
                         }
                         v.text_untrusted(group_label, width: .Fill, height: .fixed(1), cut: .Right, foreground: th.text.foreground, bold: true)
+                        if show_markers {
+                            v.text_untrusted(marker, width: .fixed(marker_w.to_u16()), height: .fixed(1), cut: .Right, foreground: th.warn.foreground, bold: group.marked_tabs > 0u64)
+                        }
                         if width >= 44u16 {
                             v.text_untrusted(group.counts_text, width: .fixed(18), height: .fixed(1), cut: .Right, foreground: th.accent.foreground, bold: chosen)
                         }
@@ -126,10 +129,11 @@ pub fn draw_domain_tree_body(mut v: tui.View<Msg>, state: AppState, body_rows: u
                 }
                 let row = state.rows[tab_index]
                 let marked = state.marked.contains(tab_selection_ref(state, tab_index))
+                let branch = hierarchy_prefix(node.branch, 1u8, compact_indent)
                 v.indexed(pos) { mut v =>
                     v.row_keyed("tree_tab", width: .Fill, height: .fixed(1), gap: 1, padding: .x(1), selected: chosen, hover_background: if chosen { tui.Color.default() } else { th.overlay }) { mut v =>
                         v.text(if chosen { "▸" } else { " " }, width: .fixed(1), height: .fixed(1), foreground: th.accent.foreground, bold: true)
-                        v.text("  ", width: .fixed(2), height: .fixed(1))
+                        v.text(branch, width: .fixed(1), height: .fixed(1), foreground: th.faint.foreground, dim: true)
                         v.text(if marked { "●" } else { " " }, width: .fixed(1), height: .fixed(1), foreground: th.warn.foreground, bold: marked)
                         v.text(if row.pinned { "★" } else { " " }, width: .fixed(1), height: .fixed(1), foreground: th.warn.foreground, bold: true)
                         let leaf_title = row_display_title(state, row)

@@ -22,28 +22,6 @@ priv fn ng_status_live(status: TabStatus) -> bool {
     }
 }
 
-priv fn ng_indent(depth: u8) -> str {
-    match depth {
-        0u8 => ""
-        1u8 => "  "
-        2u8 => "    "
-        _ => "      "
-    }
-}
-
-priv fn ng_indent_compact(depth: u8) -> str {
-    match depth {
-        0u8 => ""
-        1u8 => " "
-        2u8 => "  "
-        _ => "   "
-    }
-}
-
-priv fn ng_indent_gutter(width: u16) -> u16 {
-    if width >= 40u16 { 6u16 } else { 3u16 }
-}
-
 priv fn ng_membership_marker(membership: TabGroupMembership) -> str {
     match membership {
         .Grouped => "G"
@@ -141,7 +119,6 @@ pub fn draw_native_groups_body(mut v: tui.View<Msg>, state: AppState, body_rows:
     let width = v.width()
     let marker_w = native_marker_cell_width(width)
     let show_markers = state.marked.len() > 0u64 || state.visual_active
-    let gutter = ng_indent_gutter(width)
     let compact_indent = width < 40u16
     let start = ng_scroll_start(state, body_rows)
     let end = std.num.min<u64>(start + body_rows, total)
@@ -150,19 +127,22 @@ pub fn draw_native_groups_body(mut v: tui.View<Msg>, state: AppState, body_rows:
             let node = state.native_groups_view.nodes[pos]
             let chosen = pos == state.native_groups_view.selected_node
             let hover = if chosen { tui.Color.default() } else { th.overlay }
+            let parent_bg = if chosen { tui.Color.default() } else { th.raised }
             match node.kind {
                 .Browser => {
                     let browser = state.native_groups_view.browsers[node.browser_index]
                     let collapsed = state.native_groups_view.collapsed.contains(browser.key)
+                    let fold = hierarchy_fold_glyph(collapsed)
+                    let fold_fg = if collapsed { th.warn.foreground } else { th.accent.foreground }
                     let marker = if show_markers { selection_marker_text(browser.marked_tabs, browser.visual_tabs, marker_w) } else { "" }
                     v.indexed(pos) { mut v =>
-                        v.row_keyed("ng_browser", width: .Fill, height: .fixed(1), gap: 1, padding: .x(1), selected: chosen, hover_background: hover) { mut v =>
+                        v.row_keyed("ng_browser", width: .Fill, height: .fixed(1), gap: 1, padding: .x(1), selected: chosen, background: parent_bg, hover_background: hover) { mut v =>
                             v.text(if chosen { "▸" } else { " " }, width: .fixed(1), height: .fixed(1), foreground: th.accent.foreground, bold: true)
-                            v.text(if collapsed { "▸" } else { "▾" }, width: .fixed(1), height: .fixed(1), foreground: th.quiet.foreground, bold: true)
+                            v.text(fold, width: .fixed(1), height: .fixed(1), foreground: fold_fg, bold: true)
+                            v.text_untrusted(browser.label, width: .Fill, height: .fixed(1), cut: .Right, foreground: th.accent.foreground, bold: true)
                             if show_markers {
                                 v.text(marker, width: .fixed(marker_w.to_u16()), height: .fixed(1), cut: .Right, foreground: if browser.visual_tabs > 0u64 { th.danger.foreground } else { th.warn.foreground }, bold: browser.marked_tabs > 0u64 || browser.visual_tabs > 0u64)
                             }
-                            v.text_untrusted(browser.label, width: .Fill, height: .fixed(1), cut: .Right, foreground: th.accent.foreground, bold: true)
                             if width >= 48u16 {
                                 v.text_untrusted(browser.counts_text, width: .fixed(20), height: .fixed(1), cut: .Right, foreground: th.text.foreground, bold: chosen)
                             }
@@ -175,17 +155,22 @@ pub fn draw_native_groups_body(mut v: tui.View<Msg>, state: AppState, body_rows:
                 .Window => {
                     let window = state.native_groups_view.windows[node.window_index]
                     let collapsed = state.native_groups_view.collapsed.contains(window.key)
+                    let fold = hierarchy_fold_glyph(collapsed)
+                    let fold_fg = if collapsed { th.warn.foreground } else { th.accent.foreground }
                     let marker = if show_markers { selection_marker_text(window.marked_tabs, window.visual_tabs, marker_w) } else { "" }
-                    let indent = if compact_indent { ng_indent_compact(node.depth) } else { ng_indent(node.depth) }
+                    let prefix = hierarchy_prefix(node.branch, node.depth, compact_indent)
+                    let prefix_w = text_cells(prefix).to_u16()
                     v.indexed(pos) { mut v =>
-                        v.row_keyed("ng_window", width: .Fill, height: .fixed(1), gap: 1, padding: .x(1), selected: chosen, hover_background: hover) { mut v =>
+                        v.row_keyed("ng_window", width: .Fill, height: .fixed(1), gap: 1, padding: .x(1), selected: chosen, background: parent_bg, hover_background: hover) { mut v =>
                             v.text(if chosen { "▸" } else { " " }, width: .fixed(1), height: .fixed(1), foreground: th.accent.foreground, bold: true)
-                            v.text(indent, width: .fixed(gutter), height: .fixed(1))
-                            v.text(if collapsed { "▸" } else { "▾" }, width: .fixed(1), height: .fixed(1), foreground: th.quiet.foreground, bold: true)
+                            if prefix_w > 0u16 {
+                                v.text(prefix, width: .fixed(prefix_w), height: .fixed(1), foreground: th.faint.foreground, dim: true)
+                            }
+                            v.text(fold, width: .fixed(1), height: .fixed(1), foreground: fold_fg, bold: true)
+                            v.text_untrusted(window.label, width: .Fill, height: .fixed(1), cut: .Right, foreground: th.text.foreground, bold: true)
                             if show_markers {
                                 v.text(marker, width: .fixed(marker_w.to_u16()), height: .fixed(1), cut: .Right, foreground: if window.visual_tabs > 0u64 { th.danger.foreground } else { th.warn.foreground }, bold: window.marked_tabs > 0u64 || window.visual_tabs > 0u64)
                             }
-                            v.text_untrusted(window.label, width: .Fill, height: .fixed(1), cut: .Right, foreground: th.text.foreground, bold: chosen)
                             if width >= 52u16 {
                                 v.text_untrusted(window.counts_text, width: .fixed(18), height: .fixed(1), cut: .Right, foreground: th.quiet.foreground)
                             }
@@ -198,23 +183,28 @@ pub fn draw_native_groups_body(mut v: tui.View<Msg>, state: AppState, body_rows:
                 .Group => {
                     let group = state.native_groups_view.groups[node.group_index]
                     let collapsed = state.native_groups_view.collapsed.contains(group.key)
+                    let fold = hierarchy_fold_glyph(collapsed)
+                    let fold_fg = if collapsed { th.warn.foreground } else { th.accent.foreground }
                     let marker = if show_markers { selection_marker_text(group.marked_tabs, group.visual_tabs, marker_w) } else { "" }
-                    let indent = if compact_indent { ng_indent_compact(node.depth) } else { ng_indent(node.depth) }
+                    let prefix = hierarchy_prefix(node.branch, node.depth, compact_indent)
+                    let prefix_w = text_cells(prefix).to_u16()
                     v.indexed(pos) { mut v =>
-                        v.row_keyed("ng_group", width: .Fill, height: .fixed(1), gap: 1, padding: .x(1), selected: chosen, hover_background: hover) { mut v =>
+                        v.row_keyed("ng_group", width: .Fill, height: .fixed(1), gap: 1, padding: .x(1), selected: chosen, background: parent_bg, hover_background: hover) { mut v =>
                             v.text(if chosen { "▸" } else { " " }, width: .fixed(1), height: .fixed(1), foreground: th.accent.foreground, bold: true)
-                            v.text(indent, width: .fixed(gutter), height: .fixed(1))
-                            v.text(if collapsed { "▸" } else { "▾" }, width: .fixed(1), height: .fixed(1), foreground: th.quiet.foreground, bold: true)
-                            if show_markers {
-                                v.text(marker, width: .fixed(marker_w.to_u16()), height: .fixed(1), cut: .Right, foreground: if group.visual_tabs > 0u64 { th.danger.foreground } else { th.warn.foreground }, bold: group.marked_tabs > 0u64 || group.visual_tabs > 0u64)
+                            if prefix_w > 0u16 {
+                                v.text(prefix, width: .fixed(prefix_w), height: .fixed(1), foreground: th.faint.foreground, dim: true)
                             }
+                            v.text(fold, width: .fixed(1), height: .fixed(1), foreground: fold_fg, bold: true)
                             let label = if group.display_label.len() > 0u64 {
                                 group.display_label.clone()
                             } else {
                                 browser_prefixed_label(state, group.browser_id, group.label)
                             }
-                            v.text_untrusted(label, width: .Fill, height: .fixed(1), cut: .Right, foreground: th.text.foreground, bold: chosen)
-                            if width >= 62u16 {
+                            v.text_untrusted(label, width: .Fill, height: .fixed(1), cut: .Right, foreground: th.text.foreground, bold: true)
+                            if show_markers {
+                                v.text(marker, width: .fixed(marker_w.to_u16()), height: .fixed(1), cut: .Right, foreground: if group.visual_tabs > 0u64 { th.danger.foreground } else { th.warn.foreground }, bold: group.marked_tabs > 0u64 || group.visual_tabs > 0u64)
+                            }
+                            if width >= 56u16 {
                                 v.text_untrusted(group.counts_text, width: .fixed(12), height: .fixed(1), cut: .Right, foreground: th.accent.foreground, bold: chosen)
                             }
                             if width >= 76u16 {
@@ -232,12 +222,14 @@ pub fn draw_native_groups_body(mut v: tui.View<Msg>, state: AppState, body_rows:
                     let tab_id = tab_selection_ref(state, tab_index)
                     let marked = state.marked.contains(tab_id)
                     let visual_marked = is_visual_tab(state, tab_id)
-                    let indent = if compact_indent { ng_indent_compact(node.depth) } else { ng_indent(node.depth) }
+                    let prefix = hierarchy_prefix(node.branch, node.depth, compact_indent)
+                    let prefix_w = text_cells(prefix).to_u16()
                     v.indexed(pos) { mut v =>
                         v.row_keyed("ng_tab", width: .Fill, height: .fixed(1), gap: 1, padding: .x(1), selected: chosen, hover_background: hover) { mut v =>
                             v.text(if chosen { "▸" } else { " " }, width: .fixed(1), height: .fixed(1), foreground: th.accent.foreground, bold: true)
-                            v.text(indent, width: .fixed(gutter), height: .fixed(1))
-                            v.text(" ", width: .fixed(1), height: .fixed(1))
+                            if prefix_w > 0u16 {
+                                v.text(prefix, width: .fixed(prefix_w), height: .fixed(1), foreground: th.faint.foreground, dim: true)
+                            }
                             v.text(if marked || visual_marked { "●" } else { " " }, width: .fixed(1), height: .fixed(1), foreground: if visual_marked { th.danger.foreground } else { th.warn.foreground }, bold: true)
                             v.text(if row.pinned { "★" } else { " " }, width: .fixed(1), height: .fixed(1), foreground: th.warn.foreground, bold: true)
                             v.text(ng_membership_marker(row.group_membership), width: .fixed(1), height: .fixed(1), foreground: if row.group_membership is .Unknown { th.danger.foreground } else { th.quiet.foreground }, bold: row.group_membership is .Unknown)
@@ -246,7 +238,7 @@ pub fn draw_native_groups_body(mut v: tui.View<Msg>, state: AppState, body_rows:
                             if width >= 92u16 {
                                 v.text_untrusted(row.domain, width: .fixed(22), height: .fixed(1), cut: .Right, foreground: th.quiet.foreground)
                             }
-                            if width >= 68u16 {
+                            if width >= 60u16 {
                                 v.text(status_text(row.status), width: .fixed(9), height: .fixed(1), cut: .Right, foreground: ng_status_color(row.status, th), bold: ng_status_live(row.status))
                             }
                         }

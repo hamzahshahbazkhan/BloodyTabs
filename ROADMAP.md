@@ -345,13 +345,15 @@ Original M18 proposal (kept for scope/reference):
 
 ## 6. M19 — TUI Usability and Visual Consistency
 
-**Status: PHASE 1 INVESTIGATION COMPLETE (documentation-only); PHASES 2–5
+**Status: PHASE 1 INVESTIGATION COMPLETE (documentation-only); PHASES 2–6
 IMPLEMENTED AND VERIFIED (BUG-082 SHORT-TERMINAL MODAL SAFETY; HELP/FOOTER/KEY
 CONSISTENCY AND SEARCH GUIDANCE/COPY; RESPONSIVE LAYOUT/FOOTER/STATUS AND
 SELECTION VISIBILITY; MULTI-BROWSER IDENTITY/FILTER/ROSTER/WINDOW/NAVIGATION
-CLARITY); REMAINING IMPLEMENTATION PHASES (6–7) PROPOSED — NOT STARTED; M19
-OVERALL INCOMPLETE; not release-blocking once M18 criteria pass.**
-Phases 1–5 are recorded in
+CLARITY; DOMAIN TREE/NATIVE GROUPS HIERARCHY CLARITY WITH PI-07 EVALUATION);
+REMAINING PHASE 7 (ACCESSIBILITY/MOUSE/SORT EVALUATION, OPTIONAL) PROPOSED —
+NOT STARTED; M19-F11/F09 default-collapse decision remain open; M19 OVERALL
+INCOMPLETE; not release-blocking once M18 criteria pass.**
+Phases 1–6 are recorded in
 [`docs/M19_TUI_USABILITY_INVESTIGATION.md`](docs/M19_TUI_USABILITY_INVESTIGATION.md).
 Phase 1 audited the actual Blood TUI architecture, all modes/overlays,
 keybinding consistency, visual/responsive behavior, discoverability,
@@ -394,9 +396,22 @@ roster with shortened multi-browser idle hints, browser-qualified
 `WINDOW <badge>:<short>` headers/Native hierarchy/move targets/source/skip
 status (single-browser labels unchanged), plus 5 deterministic unit tests and
 the dedicated `tui_multi_browser_identity_pty_smoke.py` bridge PTY fixture.
-The remaining confirmed findings are intentionally untouched discoverability/
-visual gaps (hierarchy connectors/group-header polish; accessibility/theme/
-mouse/legend gaps). PI-01..PI-11 remain separate open follow-ups unless
+**Phase 6 fixed M19-F09 hierarchy clarity gaps and evaluated PI-07:** cached
+primitive connector branch bits on Domain Tree/Native Group nodes, static
+`hierarchy_prefix` helpers (`├`/`└`/`│` connectors with real depth indentation
+wide/compact), ASCII `-`/`+` fold controls distinct from the `▸` cursor,
+bold/raised parent headers vs leaf rows, Domain Tree leaf connectors, stable
+right-side descendant mark/visual counts (no label shift when marking),
+omitted redundant `0 groups ·` browser/window metadata, and lower group-count
+(≥56) / tab-status (≥60) thresholds; Native/Flat/Resource and all primary keys
+unchanged. Default-collapse evaluation compared preserve-expanded,
+default-collapse, adaptive and user-preference options; no clearly superior
+default was established, so the expanded default is retained with no config/
+persistence (PI-07 remains maintainer-decision-gated for M21). Added 4
+deterministic unit tests in `hierarchy_clarity_tests.blood` and
+`tui_hierarchy_clarity_pty_smoke.py`. The remaining confirmed/open findings
+are M19-F11/Phase 7 (accessibility/theme/legend/mouse gaps) and separate
+PI follow-ups. PI-01..PI-11 remain separate open follow-ups unless
 individually resolved; they are not inflated into bug entries or marked
 complete by unrelated work.
 
@@ -416,7 +431,7 @@ complete by unrelated work.
 - Preserved all historical milestones, M1–M17 records, M18 blockers/status and
   pre-existing untracked user files. M19 overall is **not** complete.
 
-### M19 implementation phases (Phases 2–5 COMPLETE; Phases 6–7 NOT STARTED)
+### M19 implementation phases (Phases 2–6 COMPLETE; Phase 7 NOT STARTED)
 
 These phases are independently deliverable and preserve existing architecture,
 keybindings, view separation and performance guarantees unless a later explicit
@@ -537,13 +552,33 @@ maintainer decision changes behavior:
    shared-host ranges (no per-frame browser/window formatting; cached labels
    refreshed only on metadata/filter/count changes). F09/F11 and Phases 6–7
    remain open; M19 overall remains incomplete. See report §10.4.
-5. **Phase 6 — Domain Tree/Native Groups hierarchy polish (P2,
-   decision-gated):** evaluate connectors/group-header treatment/double-arrow
-   clarity/count summaries and explicit default-collapse policy only after
-   maintainer/user decision; preserve TUI-only folds, filtered/hidden semantics,
-   independent view concepts and viewport rendering; width/layout lint and
-   Domain Tree/Native Groups benchmarks. Medium visual risk; persist defaults
-   only later in M21.
+5. **Phase 6 — Domain Tree/Native Groups hierarchy polish (P2) — COMPLETE
+   (F09; PI-07 evaluated):** added cached `branch` bits to Domain Tree/Native
+   nodes (computed during rebuild/expand, no per-frame scans), static
+   `hierarchy_prefix()` connectors (`├`/`└`/`│`, 2-cell wide/1-cell compact)
+   and `hierarchy_fold_glyph()` ASCII `-`/`+` markers distinct from `▸`
+   cursor; parent Browser/Window/Group and Tree group rows use bold labels with
+   subtle raised background when unselected, real per-depth Native indentation
+   (Window/Group no longer share a column), Domain Tree leaf connectors aligned
+   under group fold, and right-side fixed marker cells so marks/visual counts
+   do not shift labels. Native browser/window counts omit redundant `0 groups`
+   when no groups exist; group counts show from 56 columns and tab status from
+   60 columns (matching Domain Tree). Evaluation of four default-collapse
+   options retained the existing fully-expanded default (no config/persistence;
+   PI-07 remains maintainer-decision-gated). Added 4 deterministic tests in
+   `tests/unit/hierarchy_clarity_tests.blood` (prefix matrix, connectors,
+   empty/single-child groups, marks/visual/collapse/filter/duplicate identity,
+   all target sizes/modes) and `tests/integration/tui_hierarchy_clarity_pty_smoke.py`
+   (two-browser long/colliding IDs at 150×30/100×24/80×24/60×20/44×12/20×24/
+   20×5/80×7/80×5/80×4/80×3 across Tree/Native/Flat/Resource). Verified
+   `blood check`, `blood lint` (0 findings), `blood build`, fast
+   `blood test --skip-tag bench` 415 passed, full `blood test` 447 passed,
+   existing + new PTY suites, `release_tooling_smoke.py`, `git diff --check`,
+   and interleaved baseline/current performance benchmarks: render/navigation
+   overlapped shared-host ranges; Native fold microbenchmark measured ~28 µs
+   vs ~19.5 µs baseline for 5000 tabs/500 groups (tiny absolute branch-bit
+   arithmetic cost, documented in report §10.5). M19-F11 and Phase 7 remain
+   open; M19 overall incomplete. See §10.5.
 6. **Phase 7 — Accessibility/mouse/sort evaluation (P3, optional):** distinct
    mark/visual glyph or highlight, `G/U/?` and mark legend, documented
    Unicode/font/min-size assumptions, wide/locale/limited-color checks; evaluate
@@ -2917,13 +2952,15 @@ investigation** is complete as a documentation-only audit, **M19 Phase 2 fixed
 BUG-082** (short-terminal modal safety), **M19 Phase 3 fixed
 help/footer/key/search consistency** (M19-F02/F03/F04/F10), **M19 Phase 4
 fixed responsive layout/footer/status consistency and selection visibility**
-(M19-F05/F06/F08), and **M19 Phase 5 fixed multi-browser identity/filter/
-roster/window/move discoverability** (M19-F07/PI-09) with deterministic unit
-and bridge PTY regression coverage; see
-`docs/M19_TUI_USABILITY_INVESTIGATION.md` §10.1–§10.4 and `BUGS.md` BUG-082
-(fixed — M19 Phase 2). Remaining M19 implementation phases 6–7 are proposed
-and **not started**; M19 overall remains incomplete. This does not alter any
-M18 release blocker or approval requirement above.
+(M19-F05/F06/F08), **M19 Phase 5 fixed multi-browser identity/filter/
+roster/window/move discoverability** (M19-F07/PI-09), and **M19 Phase 6 fixed
+Domain Tree/Native Groups hierarchy clarity** (M19-F09) while evaluating PI-07
+and retaining the expanded default; deterministic unit and bridge PTY
+regression coverage added; see `docs/M19_TUI_USABILITY_INVESTIGATION.md`
+§10.1–§10.5 and `BUGS.md` BUG-082 (fixed — M19 Phase 2). Remaining optional
+M19 Phase 7 (accessibility/mouse/sort evaluation; M19-F11/PI follow-ups) is
+proposed and **not started**; M19 overall remains incomplete. This does not
+alter any M18 release blocker or approval requirement above.
 
 Release blocker reminders: project `LICENSE` is finalized MIT (Copyright (c)
 2026 Hamzah Shahbaz Khan) and `THIRD_PARTY_NOTICES.md` is present; keep packaging

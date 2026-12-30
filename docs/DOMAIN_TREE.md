@@ -36,8 +36,12 @@ selection, visual mode and operation behavior.
   group key is the registrable domain.
 - **Pinned/discarded representation:** leaf rows retain pin and display status
   (`Active`, `Idle`, `Sleeping`, `Audible`, `Loading`) plus independent selection
-  dots. Group rows show visible/total tab counts and a compact metadata summary
-  (`ACTIVE`, pinned count, sleeping count).
+  dots and `├`/`└` leaf connectors beneath their group. Group rows are bold
+  headers with subtle raised background when unselected, ASCII `-`/`+`
+  expanded/collapsed markers distinct from the `▸` selection cursor, and
+  visible/total tab counts plus compact metadata (`ACTIVE`, pinned count,
+  sleeping count). Marked/visual descendant counts stay on the right side of
+  the group row so hierarchy columns do not shift when marking.
 
 ## Data model and cache
 
@@ -47,7 +51,8 @@ selection, visual mode and operation behavior.
   indices, visible tab indices, total/visible/pinned/discarded/active counts and
   cached count/meta text.
 - `DomainTreeNode`: flattened visible row reference (`Group` or `Tab`) with
-  depth, group index and tab index.
+  depth, group index, tab index and cached connector `branch` bits (bit0 = last
+  child) used to render `├`/`└` branch connectors without per-frame tree scans.
 - `DomainTreeCache`: dirty flag, groups, flattened nodes, per-tab group mapping,
   collapsed group IDs, stable selected node key, filter-return key, visible
   group count/label and a rebuild counter for tests/benchmarks.
@@ -128,9 +133,15 @@ is no separate bulk engine.
 - Unit/parser/tree tests: `tests/unit/domain_tree_tests.blood` cover
   normalization, edge hosts, grouping, browser/window identity, navigation,
   rendering, search/filtering/sorting, incremental invalidation, group
-  operations, pending-cap skips and randomized state-transition invariants.
-- Mock/real integration: `tests/integration/tui_domain_tree_mock_pty_smoke.py`
-  and `tests/integration/tui_domain_tree_chromium_pty_smoke.py`.
+  operations, pending-cap skips and randomized state-transition invariants;
+  `tests/unit/hierarchy_clarity_tests.blood` covers connector/fold helper
+  matrices, Domain Tree branch connectors, right-side marker stability,
+  collapse/expand/filter selection restore and responsive sizes.
+- Mock/real integration: `tests/integration/tui_domain_tree_mock_pty_smoke.py`,
+  `tests/integration/tui_hierarchy_clarity_pty_smoke.py` (multi-browser
+  deterministic bridge PTY covering hierarchy connectors/fold markers/
+  responsive sizes alongside Native Groups/Flat/Resource) and
+  `tests/integration/tui_domain_tree_chromium_pty_smoke.py`.
 - Benchmarks: `tests/bench/domain_tree_bench_tests.blood` measure cold/warm
   construction, incremental pin update, filter rebuild, navigation, group
   toggle and viewport rendering at 100–10,000 tabs; actual results are recorded
@@ -142,6 +153,8 @@ is no separate bulk engine.
   multi-label public suffixes may use the last-two-label fallback.
 - Domain grouping ignores port and preserves browser identity; it is not a
   full-origin/Punycode-display UI (IDNA hosts display in canonical ASCII form).
-- No persistence of collapsed groups or selection across process restarts.
+- No persistence of collapsed groups or selection across process restarts;
+  Phase 6 retained the existing fully-expanded default and did not add
+  configuration/persistence (PI-07 remains maintainer-decision-gated).
 - Native browser tab groups are a separate Milestone 12 feature and are not
   modeled by the Domain Tree.

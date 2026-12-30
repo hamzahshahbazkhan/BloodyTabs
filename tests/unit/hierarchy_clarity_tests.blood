@@ -1,0 +1,465 @@
+namespace bloodytabs
+
+priv fn hct_tab(
+    id: str,
+    browser_id: str,
+    window_id: str,
+    index: u64,
+    title: str,
+    domain: str,
+    group_id: Option<str>,
+) -> Tab {
+    Tab {
+        id: id.clone()
+        browser_id: browser_id.clone()
+        window_id: window_id.clone()
+        index: .Some(index)
+        title: .Some(title.clone())
+        url: .Some("https://${domain}/${id}")
+        domain: .Some(domain.clone())
+        active: .Some(false)
+        pinned: .Some(index == 0u64)
+        discarded: .Some(false)
+        audible: .Some(false)
+        loading: .Some(false)
+        last_accessed_ms: .Some(1_700_000_000_000u64 + index)
+        group_id: group_id.clone()
+    }
+}
+
+priv fn hct_group(
+    id: str,
+    browser_id: str,
+    window_id: str,
+    title: str,
+) -> NativeTabGroup {
+    NativeTabGroup {
+        id: id.clone()
+        browser_id: browser_id.clone()
+        window_id: window_id.clone()
+        title: .Some(title.clone())
+        color: .Some(.Blue)
+        collapsed: .Some(false)
+    }
+}
+
+priv fn hct_connected(id: str, name: str, family: str) -> Envelope {
+    Envelope {
+        version: PROTOCOL_VERSION
+        payload: .BrowserConnected {
+            browser_id: id.clone()
+            browser_name: name.clone()
+            adapter_name: "hct-test-adapter"
+            browser_family: .Some(family.clone())
+            capabilities: Capabilities.full()
+        }
+    }
+}
+
+priv fn hct_connect_with_tabs(
+    mut state: AppState,
+    id: str,
+    name: str,
+    family: str,
+    move tabs: Vec<Tab>,
+    groups: Option<Vec<NativeTabGroup>>,
+) {
+    assert apply_envelope_from(mut state, id, hct_connected(id, name, family))
+    assert apply_envelope_from(mut state, id, Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabSnapshot { tabs, groups: groups.clone() }
+    })
+}
+
+priv fn hct_press(mut state: AppState, code: u32) -> tui.Action {
+    handle_key(mut state, terminal.Event.Key { code, mods: 0u8, kind: terminal.KEY_PRESS })
+}
+
+priv fn hct_type(mut state: AppState, text: str) {
+    let bytes: [u8] = text
+    for b in bytes {
+        let _ = hct_press(mut state, b.to_u32())
+    }
+}
+
+priv fn hct_multi_native_state() -> AppState {
+    let state = AppState.new()
+    let a_tabs: Vec<Tab> = Vec.with_capacity<Tab>(5u64)
+    a_tabs.push(hct_tab("a1", "chr-a", "w10", 0u64, "Alpha Shared Group Tab One", "shared.test", .Some("g1")))
+    a_tabs.push(hct_tab("a2", "chr-a", "w10", 1u64, "Alpha Shared Group Tab Two", "shared.test", .Some("g1")))
+    a_tabs.push(hct_tab("a3", "chr-a", "w10", 2u64, "Alpha Loose Window Ten", "loose.test", .None))
+    a_tabs.push(hct_tab("a4", "chr-a", "w20", 0u64, "Alpha Solo Group Member", "solo.test", .Some("solo")))
+    a_tabs.push(hct_tab("a5", "chr-a", "w20", 1u64, "Alpha Window Twenty Loose", "solo.test", .None))
+    let a_groups: Vec<NativeTabGroup> = Vec.with_capacity<NativeTabGroup>(3u64)
+    a_groups.push(hct_group("g1", "chr-a", "w10", "Long Work Group Name For Hierarchy"))
+    a_groups.push(hct_group("empty", "chr-a", "w10", "Empty Group"))
+    a_groups.push(hct_group("solo", "chr-a", "w20", "Solo"))
+    hct_connect_with_tabs(mut state, "chr-a", "Chromium Alpha With A Long Profile Name", "chromium", move a_tabs, .Some(a_groups))
+
+    let b_tabs: Vec<Tab> = Vec.with_capacity<Tab>(2u64)
+    b_tabs.push(hct_tab("b1", "ffx-b", "w10", 0u64, "Bravo Shared Group Tab", "shared.test", .Some("g1")))
+    b_tabs.push(hct_tab("b2", "ffx-b", "w20", 0u64, "Bravo Window Twenty Loose", "bravo.test", .None))
+    let b_groups: Vec<NativeTabGroup> = Vec.with_capacity<NativeTabGroup>(1u64)
+    b_groups.push(hct_group("g1", "ffx-b", "w10", "Long Work Group Name For Hierarchy"))
+    hct_connect_with_tabs(mut state, "ffx-b", "Firefox Bravo With Another Long Profile Name", "firefox", move b_tabs, .Some(b_groups))
+    state
+}
+
+priv fn hct_domain_state() -> AppState {
+    let state = AppState.new()
+    let tabs: Vec<Tab> = Vec.with_capacity<Tab>(4u64)
+    tabs.push(hct_tab("e1", "chr-a", "w1", 0u64, "Alpha Docs Long Title For Hierarchy Clarity", "example.test", .None))
+    tabs.push(hct_tab("e2", "chr-a", "w1", 1u64, "Alpha Second Docs", "example.test", .None))
+    tabs.push(hct_tab("g1", "chr-a", "w1", 2u64, "GitHub Single Child", "github.com", .None))
+    tabs.push(hct_tab("s1", "chr-a", "w1", 3u64, "Shared Domain Tab", "shared.test", .None))
+    hct_connect_with_tabs(mut state, "chr-a", "Chromium Alpha", "chromium", move tabs, .None)
+    let b_tabs: Vec<Tab> = Vec.with_capacity<Tab>(1u64)
+    b_tabs.push(hct_tab("sb", "ffx-b", "w1", 0u64, "Bravo Shared Domain Tab", "shared.test", .None))
+    hct_connect_with_tabs(mut state, "ffx-b", "Firefox Bravo", "firefox", move b_tabs, .None)
+    state
+}
+
+priv fn hct_find_native_node(state: AppState, key: str) -> u64 {
+    for i in 0..state.native_groups_view.nodes.len() {
+        if native_groups_node_key(state, state.native_groups_view.nodes[i]) == key {
+            return i
+        }
+    }
+    9999u64
+}
+
+priv fn hct_row_containing(app: tui.TestApp<Msg>, height: u16, needle: str) -> str {
+    for i in 0..height.to_u64() {
+        if app.row(i).contains(needle) {
+            return app.row(i)
+        }
+    }
+    ""
+}
+
+test "hierarchy prefix helpers and fold glyphs are deterministic and unambiguous" {
+    assert hierarchy_fold_glyph(false) == "-"
+    assert hierarchy_fold_glyph(true) == "+"
+    assert hierarchy_prefix(0u8, 0u8, false) == ""
+    assert hierarchy_prefix(0u8, 1u8, false) == "├"
+    assert hierarchy_prefix(1u8, 1u8, false) == "└"
+    assert hierarchy_prefix(0u8, 1u8, true) == "├"
+    assert hierarchy_prefix(1u8, 1u8, true) == "└"
+    assert hierarchy_prefix(0u8, 2u8, false) == "  ├"
+    assert hierarchy_prefix(1u8, 2u8, false) == "  └"
+    assert hierarchy_prefix(2u8, 2u8, false) == "│ ├"
+    assert hierarchy_prefix(3u8, 2u8, false) == "│ └"
+    assert hierarchy_prefix(0u8, 2u8, true) == " ├"
+    assert hierarchy_prefix(1u8, 2u8, true) == " └"
+    assert hierarchy_prefix(2u8, 2u8, true) == "│├"
+    assert hierarchy_prefix(3u8, 2u8, true) == "│└"
+    assert hierarchy_prefix(0u8, 3u8, false) == "    ├"
+    assert hierarchy_prefix(1u8, 3u8, false) == "    └"
+    assert hierarchy_prefix(2u8, 3u8, false) == "│   ├"
+    assert hierarchy_prefix(3u8, 3u8, false) == "│   └"
+    assert hierarchy_prefix(4u8, 3u8, false) == "  │ ├"
+    assert hierarchy_prefix(5u8, 3u8, false) == "  │ └"
+    assert hierarchy_prefix(6u8, 3u8, false) == "│ │ ├"
+    assert hierarchy_prefix(7u8, 3u8, false) == "│ │ └"
+    assert hierarchy_prefix(0u8, 3u8, true) == "  ├"
+    assert hierarchy_prefix(1u8, 3u8, true) == "  └"
+    assert hierarchy_prefix(2u8, 3u8, true) == "│ ├"
+    assert hierarchy_prefix(3u8, 3u8, true) == "│ └"
+    assert hierarchy_prefix(4u8, 3u8, true) == " │├"
+    assert hierarchy_prefix(5u8, 3u8, true) == " │└"
+    assert hierarchy_prefix(6u8, 3u8, true) == "││├"
+    assert hierarchy_prefix(7u8, 3u8, true) == "││└"
+}
+
+test "domain tree renders distinct fold/cursor connectors stable right markers and long labels" {
+    let state = hct_domain_state()
+    assert set_view_mode(mut state, .DomainTree)
+    assert state.domain_tree.groups.len() == 4u64
+    let example_gi = match state.domain_tree.nodes[0u64].kind {
+        .Group => state.domain_tree.nodes[0u64].group_index
+        .Tab => 0u64
+    }
+    let example_group = state.domain_tree.groups[example_gi]
+    assert example_group.label == "example.test" || example_group.label == "github.com" || example_group.label == "shared.test"
+    // Two-leaf group uses distinct branch connectors; single-child groups end with └.
+    let two_leaf_branches = 0u64
+    for i in 0..state.domain_tree.nodes.len() {
+        let node = state.domain_tree.nodes[i]
+        if node.kind is .Tab && state.domain_tree.groups[node.group_index].total_tabs == 2u64 {
+            if node.branch & 1u8 == 0u8 { two_leaf_branches += 1u64 }
+        }
+    }
+    assert two_leaf_branches == 1u64
+    for i in 0..state.domain_tree.nodes.len() {
+        let node = state.domain_tree.nodes[i]
+        if node.kind is .Tab && state.domain_tree.groups[node.group_index].total_tabs == 1u64 {
+            assert node.branch == 1u8
+        }
+    }
+    let app = tui.TestApp.new<Msg>(100u16, 30u16)
+    let _ = app.draw { mut v => draw(mut v, state) }
+    assert app.contains("DOMAIN TREE")
+    assert app.contains("└")
+    assert app.contains("├")
+    assert app.contains("▸ - ")
+    assert !app.text().contains("▸ ▾")
+    assert !app.text().contains("▸ ▸")
+    assert app.contains("[chr1] example.test")
+    assert app.contains("[ffx2] shared.test")
+    assert app.contains("[chr1] shared.test")
+    assert app.contains("Alpha Docs Long Title")
+    assert !app.text().contains("\u{1b}")
+    assert tui.lint_layout(app.rt.view.decl, app.rt.laid).len() == 0u64
+
+    // Marking adds a descendant count on the right without shifting the
+    // hierarchy prefix/label columns or reintroducing double arrows.
+    assert hct_press(mut state, ' ') == .Redraw
+    assert state.marked.len() == 2u64
+    let marked = tui.TestApp.new<Msg>(100u16, 30u16)
+    let _ = marked.draw { mut v => draw(mut v, state) }
+    let group_line = hct_row_containing(marked, 30u16, "▸ - ")
+    assert group_line.contains("example.test")
+    assert marked.contains("●2")
+    assert !marked.text().contains("▸ ▾")
+    assert !marked.text().contains("▸ ▸")
+
+    // Collapse/expand preserves the group cursor, shows a clear + marker and
+    // retains the marked-descendant count; leaf connectors disappear/reappear.
+    assert hct_press(mut state, 'h') == .Redraw
+    assert state.domain_tree.nodes[state.domain_tree.selected_node].kind is .Group
+    let collapsed = tui.TestApp.new<Msg>(100u16, 30u16)
+    let _ = collapsed.draw { mut v => draw(mut v, state) }
+    assert collapsed.contains("▸ + [chr1] example.test")
+    assert collapsed.contains("●2")
+    assert !collapsed.contains("Alpha Docs Long Title")
+    assert tui.lint_layout(collapsed.rt.view.decl, collapsed.rt.laid).len() == 0u64
+    assert hct_press(mut state, 'l') == .Redraw
+    assert state.domain_tree.nodes[state.domain_tree.selected_node].kind is .Group
+    assert hct_press(mut state, 'l') == .Redraw
+    assert state.domain_tree.nodes[state.domain_tree.selected_node].kind is .Tab
+    assert hct_press(mut state, 'h') == .Redraw
+    assert state.domain_tree.nodes[state.domain_tree.selected_node].kind is .Group
+    assert state.domain_tree.groups[example_gi].marked_tabs == 2u64
+
+    // Filtering hides the marked parent, keeps the hidden selection summary,
+    // and clearing restores the same composite-browser group identity.
+    let group_key = state.domain_tree.selected_key.clone()
+    assert hct_press(mut state, '/') == .Redraw
+    hct_type(mut state, "GitHub")
+    assert state.domain_tree.visible_groups == 1u64
+    let filtered = tui.TestApp.new<Msg>(100u16, 30u16)
+    let _ = filtered.draw { mut v => draw(mut v, state) }
+    assert filtered.contains("SEL 2 (2 hidden)")
+    assert filtered.contains("└")
+    assert tui.lint_layout(filtered.rt.view.decl, filtered.rt.laid).len() == 0u64
+    assert hct_press(mut state, terminal.KEY_ESCAPE) == .Redraw
+    assert state.query == ""
+    assert state.domain_tree.selected_key == group_key
+    assert state.domain_tree.groups[example_gi].marked_tabs == 2u64
+
+    // Empty tree state remains honest and layout-clean.
+    let empty = AppState.new()
+    hct_connect_with_tabs(mut empty, "chr-a", "Chromium Alpha", "chromium", Vec.with_capacity<Tab>(0u64), .None)
+    assert set_view_mode(mut empty, .DomainTree)
+    let empty_app = tui.TestApp.new<Msg>(80u16, 24u16)
+    let _ = empty_app.draw { mut v => draw(mut v, empty) }
+    assert empty_app.contains("No tabs to group")
+    assert tui.lint_layout(empty_app.rt.view.decl, empty_app.rt.laid).len() == 0u64
+}
+
+test "native groups hierarchy depth connectors group headers metadata and empty/single-child nodes" {
+    let state = hct_multi_native_state()
+    assert set_view_mode(mut state, .NativeGroups)
+    assert state.native_groups_view.browsers.len() == 2u64
+    assert state.native_groups_view.groups.len() == 4u64
+    assert state.native_groups_view.windows.len() == 4u64
+    assert state.native_groups_view.groups_label == "4 groups"
+    // Repeated 0 groups metadata is omitted when no groups exist on a node;
+    // browser/window counts still expose tab totals and groups when present.
+    assert state.native_groups_view.browsers[0u64].counts_text == "3 groups · 5 tabs"
+    assert state.native_groups_view.browsers[1u64].counts_text == "1 group · 2 tabs"
+    let w10a = state.native_groups_view.windows[0u64]
+    assert w10a.window_id == "w10" && w10a.browser_id == "chr-a"
+    assert w10a.counts_text == "2 groups · 3 tabs"
+    let w20a = state.native_groups_view.windows[1u64]
+    assert w20a.window_id == "w20" && w20a.browser_id == "chr-a"
+    assert w20a.counts_text == "1 group · 2 tabs"
+
+    // Cached branch bits encode last-child and continuing ancestor guides.
+    let a_browser = hct_find_native_node(state, "b:chr-a")
+    let a_win10 = hct_find_native_node(state, native_group_window_key("chr-a", "w10"))
+    let a_win20 = hct_find_native_node(state, native_group_window_key("chr-a", "w20"))
+    let a_g1 = hct_find_native_node(state, native_group_view_key("chr-a", "w10", "g1"))
+    let a_empty = hct_find_native_node(state, native_group_view_key("chr-a", "w10", "empty"))
+    let a_solo = hct_find_native_node(state, native_group_view_key("chr-a", "w20", "solo"))
+    assert a_browser < a_win10 && a_win10 < a_g1 && a_g1 < a_empty && a_empty < a_win20 && a_win20 < a_solo
+    assert state.native_groups_view.nodes[a_win10].branch == 0u8
+    assert state.native_groups_view.nodes[a_win20].branch == 1u8
+    assert state.native_groups_view.nodes[a_g1].branch == 2u8
+    assert state.native_groups_view.nodes[a_empty].branch == 2u8
+    assert state.native_groups_view.nodes[a_solo].branch == 0u8
+    // Grouped tabs under g1: first continues, last ends; empty group has no tabs.
+    let g1_tab_nodes: Vec<u64> = Vec.with_capacity<u64>(2u64)
+    for i in a_g1 + 1u64..state.native_groups_view.nodes.len() {
+        let node = state.native_groups_view.nodes[i]
+        if node.kind is .Tab && node.grouped && node.group_index == state.native_groups_view.nodes[a_g1].group_index {
+            g1_tab_nodes.push(i)
+        }
+    }
+    assert g1_tab_nodes.len() == 2u64
+    assert state.native_groups_view.nodes[g1_tab_nodes[0u64]].branch == 6u8
+    assert state.native_groups_view.nodes[g1_tab_nodes[1u64]].branch == 7u8
+    assert state.native_groups_view.nodes[a_empty + 1u64].kind is .Tab
+    assert state.native_groups_view.nodes[a_empty + 1u64].branch == 3u8
+    assert state.native_groups_view.nodes[a_solo + 1u64].kind is .Tab
+    assert state.native_groups_view.nodes[a_solo + 1u64].branch == 5u8
+    // Ungrouped free tab under w10 is the last depth-2 child of a continuing window.
+    let free_node = hct_find_native_node(state, "t:a3")
+    assert state.native_groups_view.nodes[free_node].branch == 3u8
+    assert state.native_groups_view.nodes[free_node].depth == 2u8
+
+    let app = tui.TestApp.new<Msg>(150u16, 30u16)
+    let _ = app.draw { mut v => draw(mut v, state) }
+    assert app.contains("NATIVE GROUPS")
+    assert app.contains("▸ - [chr1] Chromium Alpha With A Long Profile Name")
+    assert app.contains("- [ffx2] Firefox Bravo With Another Long Profile Name")
+    assert app.contains("├ - WINDOW chr1:w10")
+    assert app.contains("└ - WINDOW chr1:w20")
+    assert app.contains("├ - WINDOW ffx2:w10")
+    assert app.contains("└ - WINDOW ffx2:w20")
+    assert app.contains("│ ├ - [chr1] Long Work Group Name For Hierarchy")
+    assert app.contains("│ └ - [ffx2] Long Work Group Name For Hierarchy")
+    assert !app.contains("│ ├ + ")
+    assert app.contains("│ ├ - [chr1] Empty Group")
+    assert app.contains("  ├ - [chr1] Solo")
+    assert app.contains("│ │ ├")
+    assert app.contains("│ │ └")
+    assert app.contains("│ └")
+    assert app.contains("  │ └")
+    assert app.contains("  └")
+    assert app.contains("0 tabs")
+    assert !app.text().contains("▸ ▾")
+    assert !app.text().contains("▸ ▸")
+    assert !app.text().contains("0 groups ·")
+    assert tui.lint_layout(app.rt.view.decl, app.rt.laid).len() == 0u64
+
+    // Parent selection/fold markers are distinct; collapse hides descendants
+    // while retaining the parent cursor and only marks its own browser tabs.
+    assert native_groups_move_to_node(mut state, a_g1)
+    assert state.native_groups_view.selected_key == native_group_view_key("chr-a", "w10", "g1")
+    assert hct_press(mut state, ' ') == .Redraw
+    assert state.marked.len() == 2u64
+    assert state.marked.contains("a1") && state.marked.contains("a2")
+    assert !state.marked.contains("b1")
+    let marked = tui.TestApp.new<Msg>(150u16, 30u16)
+    let _ = marked.draw { mut v => draw(mut v, state) }
+    let group_line = hct_row_containing(marked, 30u16, "[chr1] Long Work Group Name")
+    assert group_line.contains("▸ │ ├ - [chr1] Long Work Group Name")
+    assert group_line.contains("●2")
+    assert tui.lint_layout(marked.rt.view.decl, marked.rt.laid).len() == 0u64
+    assert hct_press(mut state, 'h') == .Redraw
+    assert state.native_groups_view.selected_key == native_group_view_key("chr-a", "w10", "g1")
+    let collapsed = tui.TestApp.new<Msg>(150u16, 30u16)
+    let _ = collapsed.draw { mut v => draw(mut v, state) }
+    assert collapsed.contains("▸ │ ├ + [chr1] Long Work Group Name")
+    assert collapsed.contains("●2")
+    assert !collapsed.contains("Alpha Shared Group Tab One")
+    assert tui.lint_layout(collapsed.rt.view.decl, collapsed.rt.laid).len() == 0u64
+    assert hct_press(mut state, 'l') == .Redraw
+    assert state.native_groups_view.selected_key == native_group_view_key("chr-a", "w10", "g1")
+    assert hct_press(mut state, 'l') == .Redraw
+    assert state.native_groups_view.nodes[state.native_groups_view.selected_node].kind is .Tab
+    assert hct_press(mut state, 'h') == .Redraw
+    assert state.native_groups_view.nodes[state.native_groups_view.selected_node].kind is .Group
+    assert state.native_groups_view.selected_key == native_group_view_key("chr-a", "w10", "g1")
+
+    // Visual range extends across the two member tabs; hidden descendant
+    // visual + mark counts remain distinct on the collapsed parent marker.
+    assert hct_press(mut state, 'l') == .Redraw
+    assert state.native_groups_view.nodes[state.native_groups_view.selected_node].kind is .Tab
+    assert hct_press(mut state, 'v') == .Redraw
+    assert state.visual_active
+    assert hct_press(mut state, 'j') == .Redraw
+    assert state.visual_selected.len() == 2u64
+    assert state.native_groups_view.groups[0u64].marked_tabs == 2u64
+    assert state.native_groups_view.groups[0u64].visual_tabs == 2u64
+    assert hct_press(mut state, 'h') == .Redraw
+    assert state.native_groups_view.nodes[state.native_groups_view.selected_node].kind is .Group
+    assert hct_press(mut state, 'h') == .Redraw
+    let visual_collapsed = tui.TestApp.new<Msg>(150u16, 30u16)
+    let _ = visual_collapsed.draw { mut v => draw(mut v, state) }
+    assert visual_collapsed.contains("▸ │ ├ + [chr1] Long Work Group Name")
+    assert visual_collapsed.contains("●2 ◉1")
+    assert !visual_collapsed.contains("Alpha Shared Group Tab One")
+    assert tui.lint_layout(visual_collapsed.rt.view.decl, visual_collapsed.rt.laid).len() == 0u64
+    assert hct_press(mut state, terminal.KEY_ESCAPE) == .Redraw
+    assert !state.visual_active
+    assert state.marked.len() == 2u64
+    assert state.native_groups_view.selected_key == native_group_view_key("chr-a", "w10", "g1")
+
+    // Filtering away the marked group preserves hidden selection summary and
+    // restores the stable browser-scoped group key when the filter clears.
+    assert hct_press(mut state, '/') == .Redraw
+    hct_type(mut state, "Bravo")
+    assert state.query == "Bravo"
+    let filtered = tui.TestApp.new<Msg>(150u16, 30u16)
+    let _ = filtered.draw { mut v => draw(mut v, state) }
+    assert filtered.contains("SEL 2 (2 hidden)")
+    assert !filtered.contains("Alpha Shared Group Tab One")
+    assert tui.lint_layout(filtered.rt.view.decl, filtered.rt.laid).len() == 0u64
+    assert hct_press(mut state, terminal.KEY_ESCAPE) == .Redraw
+    assert state.query == ""
+    assert state.native_groups_view.selected_key == native_group_view_key("chr-a", "w10", "g1")
+
+    // Native collapsed state (z) and TUI fold are independent indicators:
+    // group metadata communicates native state while +/- communicates TUI fold.
+    assert state.native_groups_view.groups[0u64].meta_text.contains("browser expanded")
+}
+
+test "multi browser hierarchy keeps composite identity and responsive layouts lint-clean" {
+    let state = hct_multi_native_state()
+    let sizes: [u16; 11] = [150u16, 100u16, 80u16, 60u16, 44u16, 20u16, 20u16, 80u16, 80u16, 80u16, 80u16]
+    let heights: [u16; 11] = [30u16, 24u16, 24u16, 20u16, 12u16, 24u16, 5u16, 7u16, 5u16, 4u16, 3u16]
+    // Domain Tree and Native Groups with the multi-browser fixture stay
+    // layout-clean at all required sizes, with no double-arrow cursor/fold.
+    for i in 0..sizes.len() {
+        assert set_view_mode(mut state, .DomainTree)
+        let tree = tui.TestApp.new<Msg>(sizes[i], heights[i])
+        let _ = tree.draw { mut v => draw(mut v, state) }
+        assert tui.lint_layout(tree.rt.view.decl, tree.rt.laid).len() == 0u64
+        assert !tree.text().contains("▸ ▾")
+        assert !tree.text().contains("▸ ▸")
+        if heights[i] >= 5u16 {
+            assert tree.contains("TREE")
+        }
+        assert set_view_mode(mut state, .NativeGroups)
+        let native = tui.TestApp.new<Msg>(sizes[i], heights[i])
+        let _ = native.draw { mut v => draw(mut v, state) }
+        assert tui.lint_layout(native.rt.view.decl, native.rt.laid).len() == 0u64
+        assert !native.text().contains("▸ ▾")
+        assert !native.text().contains("▸ ▸")
+        if heights[i] >= 5u16 {
+            assert native.contains("GROUPS")
+        }
+        assert set_view_mode(mut state, .Flat)
+        state.resource_view = false
+        let flat = tui.TestApp.new<Msg>(sizes[i], heights[i])
+        let _ = flat.draw { mut v => draw(mut v, state) }
+        assert tui.lint_layout(flat.rt.view.decl, flat.rt.laid).len() == 0u64
+        state.resource_view = true
+        let resource = tui.TestApp.new<Msg>(sizes[i], heights[i])
+        let _ = resource.draw { mut v => draw(mut v, state) }
+        assert tui.lint_layout(resource.rt.view.decl, resource.rt.laid).len() == 0u64
+        state.resource_view = false
+    }
+
+    // Multi-browser group labels remain cache-backed and browser-qualified at
+    // every hierarchy level; duplicate raw window/group IDs stay isolated.
+    assert set_view_mode(mut state, .NativeGroups)
+    assert state.native_groups_view.windows[0u64].label == "WINDOW chr1:w10"
+    assert state.native_groups_view.windows[2u64].label == "WINDOW ffx2:w10"
+    assert state.native_groups_view.groups[0u64].display_label.starts_with("[chr1] ")
+    assert state.native_groups_view.groups[3u64].display_label.starts_with("[ffx2] ")
+    assert state.rows[0u64].display_title.starts_with("[chr1] ")
+    assert state.rows[5u64].display_title.starts_with("[ffx2] ")
+}

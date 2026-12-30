@@ -210,3 +210,55 @@ pub fn native_marker_cell_width(width: u16) -> u64 {
         1u64
     }
 }
+
+
+/// Expanded/collapsed fold controls use ASCII +/- so they cannot be confused
+/// with the selection cursor `▸` (M19 Phase 6).
+pub fn hierarchy_fold_glyph(collapsed: bool) -> str {
+    if collapsed { "+" } else { "-" }
+}
+
+/// Static hierarchy connector prefix derived from cached node branch bits.
+/// Wide layouts use 2-cell ancestor units; compact layouts use 1-cell units.
+/// `branch` bit0 = current node is last child; bit1/bit2 mark continuing
+/// ancestor guides (depth 2/3). No allocation happens per rendered row.
+pub fn hierarchy_prefix(branch: u8, depth: u8, compact: bool) -> str {
+    let last = (branch & 1u8) != 0u8
+    let cont1 = (branch & 2u8) != 0u8
+    let cont2 = (branch & 4u8) != 0u8
+    if compact {
+        if depth == 1u8 {
+            if last { "└" } else { "├" }
+        } else if depth == 2u8 {
+            if cont1 {
+                if last { "│└" } else { "│├" }
+            } else if last { " └" } else { " ├" }
+        } else if depth >= 3u8 {
+            if cont1 {
+                if cont2 {
+                    if last { "││└" } else { "││├" }
+                } else if last { "│ └" } else { "│ ├" }
+            } else if cont2 {
+                if last { " │└" } else { " │├" }
+            } else if last { "  └" } else { "  ├" }
+        } else {
+            ""
+        }
+    } else if depth == 1u8 {
+        if last { "└" } else { "├" }
+    } else if depth == 2u8 {
+        if cont1 {
+            if last { "│ └" } else { "│ ├" }
+        } else if last { "  └" } else { "  ├" }
+    } else if depth >= 3u8 {
+        if cont1 {
+            if cont2 {
+                if last { "│ │ └" } else { "│ │ ├" }
+            } else if last { "│   └" } else { "│   ├" }
+        } else if cont2 {
+            if last { "  │ └" } else { "  │ ├" }
+        } else if last { "    └" } else { "    ├" }
+    } else {
+        ""
+    }
+}
