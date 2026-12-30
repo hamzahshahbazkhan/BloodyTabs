@@ -428,3 +428,135 @@ test "browser-derived text is sanitized before terminal rendering" {
     assert !search_painted.contains("\u{1b}")
     assert tui.lint_layout(app.rt.view.decl, app.rt.laid).len() == 0u64
 }
+
+test "help remains visible recoverable and isolated at very short heights and resize" {
+    let state = app_mock_state()
+    assert select_row(mut state, 1u64)
+    let selected_before = state.selected_id.clone()
+    let tabs_before = state.tabs.len()
+    set_terminal_rows(mut state, 4u16)
+    assert press_key(mut state, '?') == .Redraw
+    assert state.help_visible
+
+    let short = tui.TestApp.new<Msg>(80u16, 4u16)
+    let _ = short.draw { mut v => draw(mut v, state) }
+    assert short.contains("Keyboard shortcuts")
+    assert short.contains("Esc / ? close")
+    assert tui.lint_layout(short.rt.view.decl, short.rt.laid).len() == 0u64
+
+    // Help owns input even when clipped: no background shortcut may execute.
+    assert press_key(mut state, 'j') == .None
+    assert press_key(mut state, 't') == .None
+    assert press_key(mut state, 'x') == .None
+    assert press_key(mut state, '/') == .None
+    assert state.selected_id == selected_before
+    assert state.view_mode is .Flat
+    assert state.tabs.len() == tabs_before
+    assert state.pending.len() == 0u64
+    assert state.outbound.len() == 0u64
+    assert state.help_visible
+    assert press_key(mut state, 'q') == .Quit
+    assert state.help_visible
+
+    // Resize while help owns input: short -> normal -> short.
+    let to_normal = terminal.Event.Resize {
+        cols: 100u32
+        rows: 24u32
+        width: 800u32
+        height: 480u32
+        inband: false
+    }
+    assert handle_key(mut state, to_normal) == .Redraw
+    assert state.terminal_rows == 24u16
+    let normal = tui.TestApp.new<Msg>(100u16, 24u16)
+    let _ = normal.draw { mut v => draw(mut v, state) }
+    assert normal.contains("Keyboard shortcuts")
+    assert normal.contains("Move selection down")
+    assert tui.lint_layout(normal.rt.view.decl, normal.rt.laid).len() == 0u64
+    let to_short = terminal.Event.Resize {
+        cols: 80u32
+        rows: 4u32
+        width: 640u32
+        height: 64u32
+        inband: false
+    }
+    assert handle_key(mut state, to_short) == .Redraw
+    assert state.terminal_rows == 4u16
+    let short_again = tui.TestApp.new<Msg>(80u16, 4u16)
+    let _ = short_again.draw { mut v => draw(mut v, state) }
+    assert short_again.contains("Shortcuts clipped")
+    assert tui.lint_layout(short_again.rt.view.decl, short_again.rt.laid).len() == 0u64
+
+    // Documented exits remain functional at short height: ? toggles, Esc closes.
+    assert press_key(mut state, '?') == .Redraw
+    assert !state.help_visible
+    assert press_key(mut state, '?') == .Redraw
+    assert state.help_visible
+    assert press_key(mut state, terminal.KEY_ESCAPE) == .Redraw
+    assert !state.help_visible
+    // Background navigation is restored after dismissal.
+    assert press_key(mut state, 'j') == .Redraw
+    assert state.selected_id != selected_before
+}
+
+test "close confirmation rejects clipped confirmation and preserves selection" {
+    let state = app_mock_state()
+    state.marked.push("tab-1")
+    state.marked.push("tab-2")
+    set_terminal_rows(mut state, 5u16)
+    assert press_key(mut state, 'x') == .Redraw
+    assert state.confirm_open
+    let app = tui.TestApp.new<Msg>(80u16, 5u16)
+    let _ = app.draw { mut v => draw(mut v, state) }
+    assert app.contains("Close 2 selected tabs?")
+    assert app.contains("Terminal too short")
+    assert tui.lint_layout(app.rt.view.decl, app.rt.laid).len() == 0u64
+
+    assert press_key(mut state, terminal.KEY_ENTER) == .Redraw
+    assert state.confirm_open
+    assert state.status_kind is .Error
+    assert state.status_message.contains("clipped")
+    assert state.confirm_ids.len() == 2u64
+    assert state.pending.len() == 0u64
+    assert state.outbound.len() == 0u64
+    assert state.tabs.len() == 12u64
+    assert state.marked.len() == 2u64
+    assert press_key(mut state, terminal.KEY_ESCAPE) == .Redraw
+    assert !state.confirm_open
+    assert state.marked.len() == 2u64
+
+    // Resize to a height where the full confirmation is visible; Enter dispatches.
+    set_terminal_rows(mut state, 8u16)
+    assert press_key(mut state, 'x') == .Redraw
+    assert state.confirm_open
+    assert press_key(mut state, terminal.KEY_ENTER) == .Redraw
+    assert !state.confirm_open
+    assert state.pending.len() > 0u64 || state.outbound.len() > 0u64
+}
+
+test "one-row modal fallbacks remain layout-valid and non-activating" {
+    let state = app_mock_state()
+    set_terminal_rows(mut state, 1u16)
+    assert press_key(mut state, '?') == .Redraw
+    assert state.help_visible
+    let help_app = tui.TestApp.new<Msg>(20u16, 1u16)
+    let _ = help_app.draw { mut v => draw(mut v, state) }
+    assert tui.lint_layout(help_app.rt.view.decl, help_app.rt.laid).len() == 0u64
+    assert press_key(mut state, 'j') == .None
+    assert press_key(mut state, terminal.KEY_ESCAPE) == .Redraw
+    assert !state.help_visible
+
+    assert press_key(mut state, 'm') == .Redraw
+    assert state.move_open
+    let move_app = tui.TestApp.new<Msg>(20u16, 1u16)
+    let _ = move_app.draw { mut v => draw(mut v, state) }
+    assert tui.lint_layout(move_app.rt.view.decl, move_app.rt.laid).len() == 0u64
+    assert press_key(mut state, 'j') == .None
+    assert press_key(mut state, terminal.KEY_ENTER) == .Redraw
+    assert state.move_open
+    assert state.status_kind is .Error
+    assert state.outbound.len() == 0u64
+    assert state.pending.len() == 0u64
+    assert press_key(mut state, terminal.KEY_ESCAPE) == .Redraw
+    assert !state.move_open
+}

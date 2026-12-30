@@ -1,20 +1,23 @@
-# M19 — TUI Usability and Visual Consistency Investigation (Phase 1)
+# M19 — TUI Usability and Visual Consistency Investigation (Phase 1 + Phase 2 BUG-082 Fix)
 
 **Date:** 2026-12-30
-**Status:** **PHASE 1 INVESTIGATION COMPLETE — documentation-only.** No production
-UI code, protocol, adapters, keybindings, tests, scripts or persistent
-configuration were changed in Phase 1. M19 implementation phases are proposed
-and not started; M19 is **not** complete.
-**Repository baseline:** `2b2549c` (`docs(licensing): finalize MIT license and
-third-party notices`)
+**Status:** **PHASE 1 INVESTIGATION COMPLETE; PHASE 2 (BUG-082) IMPLEMENTED AND
+VERIFIED. M19 OVERALL INCOMPLETE — remaining phases not started.** Phase 1 was
+documentation-only. Phase 2 is a narrowly scoped modal-safety fix touching
+UI/core/tests and documentation only; no protocol, adapter, keybinding or
+unrelated interaction behavior changed.
+**Repository baseline:** Phase 1 `2b2549c` (`docs(licensing): finalize MIT
+license and third-party notices`); Phase 2 followed from `f06d99d`
+(`docs(m19): add TUI usability investigation`).
 **Scope:** evidence-backed audit of the current Blood TUI: architecture,
 mode-by-mode interaction, keybinding consistency, visual layout, terminal
 responsiveness, discoverability, accessibility/compatibility, performance
 constraints, confirmed defects/findings, investigation follow-ups, prioritized
 recommendations, proposed implementation phases, regression/test strategy,
-non-goals, unresolved questions and final M19 recommendation.
-**Related records:** `ROADMAP.md` §6 (M19 status and proposed phases),
-`BUGS.md` BUG-082 (new confirmed P1 defect from this audit),
+non-goals, unresolved questions and final M19 recommendation; plus the Phase 2
+implementation/verification result for BUG-082.
+**Related records:** `ROADMAP.md` §6 (M19 status and implementation phases),
+`BUGS.md` BUG-082 (new confirmed P1 defect from Phase 1; fixed in Phase 2),
 `docs/M18_RELEASE_READINESS_AUDIT.md` (unchanged M18 blockers),
 `docs/SEARCH.md`, `docs/DOMAIN_TREE.md`, `docs/NATIVE_GROUPS.md`,
 `docs/ARCHITECTURE.md`, `docs/TESTING.md`, `docs/PERFORMANCE.md`.
@@ -31,7 +34,8 @@ Evidence labels used below:
 The M18 release blockers are unchanged: no release tag/artifact/publication
 approval; Firefox/Zen signed-XPI distribution path unresolved; third-party
 notice scope limitations remain; macOS/Windows unsupported/unverified.
-M19 Phase 1 does not claim M18 or M19 completion.
+M19 Phase 2 fixes BUG-082 only; it does not claim M18 or M19 completion.
+The remaining M19 phases and findings remain open.
 
 ---
 
@@ -58,7 +62,9 @@ confirmed **usability/visual/discoverability gaps**:
   sequence still moved the tab. At 6 rows a Native Groups add picker showed no
   target group yet `Enter` added the tab to that group. At 4 rows `?` put input
   into help mode while no help overlay or footer was visible, swallowing
-  navigation keys. This is recorded as BUG-082 in `BUGS.md`.
+  navigation keys. This was recorded as BUG-082 in `BUGS.md` and **fixed and
+  verified in M19 Phase 2** (original reproduction, root cause, correction,
+  tests and limitations in §10.1).
 - **Help/discoverability (P2):** at a standard 100×24 terminal the help overlay
   stops at the `Search filters` heading; filter syntax, resource/tree/native
   key sections and close hints are unreachable. Help does not scroll, clips
@@ -87,11 +93,12 @@ confirmed **usability/visual/discoverability gaps**:
   color-only mark-vs-visual dot differentiation are accessibility limitations.
 
 No P0/crash/data-loss/security defect was found. No production or test code was
-modified in Phase 1. The recommended path is a small set of independently
-testable M19 phases: fix the P1 short-terminal modality defect first, then
-help/footer/key consistency, responsive layout and selection visibility,
-multi-browser identity, hierarchy polish after maintainer decisions, and
-optional accessibility/mouse/sort evaluation.
+modified in Phase 1. Phase 2 implemented and verified the P1 short-terminal
+modality fix only; all other findings remain open. The remaining recommended
+path is a small set of independently testable M19 phases: help/footer/key
+consistency, responsive layout and selection visibility, multi-browser
+identity, hierarchy polish after maintainer decisions, and optional
+accessibility/mouse/sort evaluation.
 
 ### 1.1 Evidence and checks performed
 
@@ -130,6 +137,19 @@ idle CPU 0.00%, idle RSS 5.04 MB, input-to-render avg 2.08 ms/p95 2.25 ms
 multi-browser bridge PTY (beyond the deterministic bridge smoke) was re-run for
 this Phase 1 report; source and existing unit/PTY test references are cited
 where applicable, and those limits are recorded in §16.
+
+**Phase 2 verification (BUG-082 implementation):** added 9 deterministic Blood
+tests (`blood test --skip-tag bench`: 392 passed, 332 executed + 60 cached, 0
+failed/skipped/refused; full `blood test`: 424 passed, 364 executed + 60 cached,
+0 failed/skipped/refused), `blood check` passed and `blood lint` reported 0
+findings. All seven existing mock/bridge PTY suites plus the new
+`tests/integration/tui_short_terminal_modal_pty_smoke.py` passed. Fresh
+post-fix `performance_baseline.py` runs reported startup 11.4–12.5 ms, idle
+CPU 0.00%, idle RSS 5.01–5.04 MB, input-to-render avg 2.12–2.17 ms/p95
+2.78–3.18 ms (22 samples), within normal shared-host variance of the pre-fix
+Phase 1 run above; release `move picker opening` benchmark reported 5000-tab
+open 0–14 µs and switch+render 243–312 µs, consistent with documented baseline
+ranges. Details, tests and limitations are in §10.1.
 
 ---
 
@@ -841,8 +861,8 @@ inflated into existing BUGS entries.
   draws a visible compact fallback/footer or does not enter hidden modal state.
 - **Dependencies:** none for the fix; must preserve existing overlay layout
   tests and key isolation.
-- **Confidence / status:** **High; CONFIRMED; tracked as BUG-082 (open,
-  M19 Phase 2 candidate).**
+- **Confidence / status:** **High; CONFIRMED; FIXED in M19 Phase 2 — see
+  §10.1 / `BUGS.md` BUG-082 (fixed — M19 Phase 2).**
 
 ### M19-F02 — Help overlay content is height-truncated, non-scrollable, and hides its own close hints at normal sizes
 
@@ -1272,6 +1292,116 @@ inflated into existing BUGS entries.
 - **Confidence:** **High for source facts; terminal/accessibility matrix
   UNVERIFIED beyond standard `xterm-256color` PTY tests.**
 
+### M19 Phase 2 implementation result — BUG-082 (FIXED)
+
+**Status:** FIXED in M19 Phase 2 (implemented, tested and verified). M19 overall
+remains incomplete; this records only BUG-082 / M19-F01. Unrelated M19 findings
+F02–F11 and all follow-ups remain open.
+
+- **Original reproduction (preserved from Phase 1):**
+  - Mock PTY 80×5: `m` rendered only heading/source/divider (no target row);
+    `Enter` moved selected `Blood Language Guide` from `WINDOW 1` to
+    `WINDOW 2`.
+  - Mock PTY 80×4: `m` + `Enter` moved the tab with no overlay drawn at all;
+    `?` + `j`/Home left the screen unchanged and swallowed navigation keys with
+    no visible help/footer.
+  - Mock PTY 90×6 Native Groups: after creating `Work`, opening AddPicker for
+    `Hacker News`, resizing from 90×24 to 90×6 showed no target group row;
+    `Enter` added the tab to the hidden `Work` group.
+- **Root cause (verified against code):**
+  - `ui/app.blood::draw()` painted overlays only when `total_rows >=5`, while
+    `ui/input.blood::handle_key_inner()` dispatched modal keys regardless of
+    height or visible content.
+  - `core/move.blood::move_overlay_layout()` allocated `list_rows` only when
+    `content_rows > 3`; at 80×5 `content_rows=3` gave zero target rows. The
+    Native Groups AddPicker inline layout allocated `list_rows` only when
+    `content_rows > 4`; at 6 rows `content_rows=4` gave zero target rows while
+    its footer and Enter handling remained active.
+  - AddPicker/confirm/native-form/help input ownership was not tied to the
+    visible overlay/target state; Help could own input while not rendered.
+  - Duplicated scroll math/layout conditions between draw and input made
+    viewport visibility and confirmation identity easy to diverge.
+- **Correction (exact implementation):**
+  - `core/state.blood`: added shared `effective_terminal_rows()`,
+    `picker_scroll_start()` and `picker_index_visible()`; `tab_list_viewport_rows`
+    uses the effective-rows helper.
+  - `core/move.blood`: `move_overlay_layout()` now keeps one compact target row
+    (`list_rows=1`) for `content_rows` 1–3 when targets exist, preserving the
+    original layout for `content_rows >=4`; added
+    `move_overlay_selection_visible()`; `move_overlay_move/to/page()` reject
+    navigation when no list row is available; `confirm_move_overlay()` rejects
+    an invisible selected target with an explicit error, keeping the overlay
+    open and selected target unchanged, without dispatch/retargeting.
+  - `ui/app.blood`: removed the `total_rows >=5` draw gate for active modals;
+    `scroll_start()` delegates to `picker_scroll_start()`; MovePicker renders a
+    compact heading/target/hint view at short heights (shared
+    `draw_move_target_row()`); Help always renders while active and uses a
+    compact title + `Esc / ? close` legend when `content_rows <6`, leaving
+    normal help unchanged; confirm overlay uses shared content-row math and a
+    visible too-short/Esc fallback.
+  - `core/native_groups_overlay.blood`: added
+    `NativeGroupAddPickerLayout`/`native_group_add_picker_layout()` with compact
+    target rows (1–2 rows at short heights and normal `content_rows-4` at
+    `>=5`), `native_group_add_picker_target_visible()`, form-kind/required-
+    height/visibility helpers, navigation guards for zero visible rows,
+    form confirmation rejection when clipped, AddPicker confirmation rejection
+    when the selected target is invisible, and color-cycle guarding for clipped
+    forms.
+  - `core/operations.blood`: added `close_confirmation_content_rows()` and
+    `close_confirmation_visible()`; confirmation is rejected when the full
+    dialog/action hint is not visible.
+  - `ui/input.blood`: clipped native form overlays consume non-Esc keys (Enter
+    reaches the guarded rejection) so hidden typing/color changes and
+    background shortcuts cannot execute; Esc remains reachable first.
+  - `ui/native_groups_view.blood`: AddPicker uses shared compact layout and
+    shared target/footer row drawing; Create/Rename/Color/RemoveConfirm render
+    a visible title + `Terminal too short · resize or Esc cancel` fallback
+    when below their full panel height; full-height behavior is unchanged.
+  - No new mutable viewport state was introduced: viewport start/selection
+    visibility is derived from the existing selected index/count/layout each
+    time; resize uses the existing `Event.Resize`/`set_terminal_rows` path; no
+    protocol, adapter, keybinding, optimistic operation or composite identity
+    rule changed.
+- **Regression tests added:**
+  - `tests/unit/move_picker_tests.blood`: short-terminal target visibility/
+    navigation/boundaries, invisible-confirm rejection without retargeting,
+    exact confirmed destination identity, normal↔short resize while open, and
+    empty/invalid target list rejection.
+  - `tests/unit/native_groups_view_tests.blood`: AddPicker normal/short
+    navigation and resize, invisible-confirm rejection and exact target group
+    identity, empty/unavailable targets, and clipped Create/Rename/Color/
+    RemoveConfirm input consumption/rejection with Esc recovery.
+  - `tests/unit/app_tests.blood`: Help visible/recoverable/isolated at 4 rows,
+    `?`/Esc exits, resize 4↔24 while open, background navigation restored;
+    clipped close-confirmation rejection/cancel/dispatch and selection
+    preservation; one-row Help/MovePicker layout-valid non-activating fallback.
+  - `tests/integration/tui_short_terminal_modal_pty_smoke.py`: real built TUI
+    in PTY at 100×24/80×5/80×2/80×4/90×6 with live resize; MovePicker target
+    visibility/navigation/confirmation, invisible rejection at 2 rows, Help
+    clipped close/input isolation and resize, AddPicker compact target
+    visibility/resize/confirm to visible group, clipped Rename rejection/Esc
+    recovery.
+- **Verification results:** `blood check` passed; `blood lint` 0 findings;
+  `blood test --skip-tag bench` 392 passed (332 executed +60 cached); full
+  `blood test` 424 passed (364 executed +60 cached; 0 failed/skipped/refused);
+  all existing 7 mock/bridge PTY suites and the new PTY suite passed;
+  `performance_baseline.py` pre-fix (startup 11.6 ms, avg 2.08 ms/p95 2.25 ms)
+  vs post-fix runs (startup 11.4–12.5 ms, avg 2.12–2.17 ms/p95 2.78–3.18 ms,
+  idle RSS 5.01–5.04 MB, idle CPU 0.00%) showed no material regression;
+  release `move picker opening` bench stayed within documented ranges
+  (5000-tab open 0–14 µs, switch+render 243–312 µs).
+- **Limitations:** at 0–2 terminal rows no modal text can fit; a 2-row Move
+  picker/Help shows only its overlay border, navigation is a no-op, confirmation
+  is rejected and Esc/Ctrl-C remain reachable; at 2 rows a clipped form shows
+  border only but still consumes non-Esc keys and rejects confirmation. Help
+  compact close text requires `content_rows >=2` (3+ terminal rows). Unit tests
+  drawing `TestApp` at a non-default height must set `state.terminal_rows` via
+  `Event.Resize`/`set_terminal_rows` as existing layout tests do; the real TUI
+  sets it every draw/resize (verified in PTY). Real-browser PTY suites were not
+  re-run in Phase 2 (mock + deterministic bridge PTY only); browser semantics
+  were untouched. This fix does not implement Help scrolling (Phase 3), footer
+  clipping improvements or any other M19 finding.
+
 ---
 
 ## 11. Potential Issues Needing Investigation
@@ -1372,7 +1502,7 @@ separate and unresolved.
 
 | Priority | Recommendation / scope | Findings | Why now / expected outcome | Dependencies |
 | --- | --- | --- | --- | --- |
-| **P1** | **Fix short-terminal modal safety (BUG-082).** Shared modal draw/input predicate; never confirm when overlay/target list cannot be seen; explicit compact fallback or block; add 4/5/6-row tests for move/confirm/AddPicker/help. | F01 | Prevents invisible destination moves/adds and trapped help input; small, independently testable, no UI redesign required. | None; preserve existing overlay key isolation/layout tests. |
+| **P1 (COMPLETE — Phase 2)** | **Fix short-terminal modal safety (BUG-082).** Shared modal draw/input predicate; never confirm when overlay/target list cannot be seen; explicit compact fallback or block; add 4/5/6-row tests for move/confirm/AddPicker/help. Implemented and verified in M19 Phase 2; see §10.1. | F01 | Prevents invisible destination moves/adds and trapped help input; small, independently testable, no UI redesign required. | None; preserve existing overlay key isolation/layout tests. |
 | **P2-1** | **Help + footer/key consistency foundation.** Central mode key metadata feeding footer/help/docs; resource-specific help + `b`; tree `T`; native missing hints; fix Search `Enter` label; internal help close/scroll legend; scrollable/compact help; width/height content tests. | F02, F03, F04, F10 (part) | Restores in-TUI discoverability at common sizes and removes misleading commands/copy; static text/low risk. | Can follow F01; coordinated tests/docs. |
 | **P2-2** | **Responsive footer/layout contract.** Width-tiered hint prioritisation (drop whole low-priority hints instead of mid-word clip), explicit compact tiers preserving mode/filter/selection/status, status fallback for short terminals, documented minimum size; tests at 100/80/60/44/24/20 cols and 24/12/8/6/5/4 rows. | F05, F06 (plus PI-01/PI-02/PI-03 after repro) | Improves readability/usability in common 80-col/split panes and prevents hidden feedback; layout-only change needs visual/unit regression checks. | Coordinate with P2-1 metadata; benchmark render after. |
 | **P2-3** | **Selection/mark visibility across views.** Compact `SEL`/header or status indicator at narrow widths/short heights; group/node marked counts including collapsed/filtered groups; hidden-filter cue; keep selection semantics/lifecycle unchanged. | F08 | Makes bulk actions predictable and verifiable; avoids surprise actions on hidden marks. | Needs incremental/cached counts care (performance); coordinate with F06/F09. |
@@ -1386,22 +1516,22 @@ separate and unresolved.
 
 ## 13. Proposed Phases
 
-These phases are proposed, **not started**. They are intentionally small,
-independently deliverable, and aligned with existing architecture (no new
-dependencies/protocol/keybindings unless explicitly decided). Phase 1 is
-complete investigation only.
+Phase 1 and Phase 2 are complete. Remaining phases are proposed, **not
+started**. They are intentionally small, independently deliverable, and
+aligned with existing architecture (no new dependencies/protocol/keybindings
+unless explicitly decided). M19 overall remains incomplete.
 
 | Phase | Scope / findings | Deliverables | Regression risk | Performance risk | Test coverage | Independently deliverable |
 | --- | --- | --- | --- | --- | --- | --- |
 | **Phase 1 (COMPLETE)** | M19 investigation only | This report; `ROADMAP.md` update; `BUGS.md` BUG-082 | None (docs only) | None | Link/diff checks; existing mock PTY suites; no production changes | Yes — complete |
-| **Phase 2 — Short-terminal modal safety (P1, BUG-082)** | F01 | Shared modal height/target visibility guard; block confirmation/open when target list not visible or show compact fallback; help visible/trapped-state fix; regression tests for move/confirm/AddPicker/help at 4–6 rows; patch BUG-082 | Low/medium: changes modal enter/confirm edge conditions; must preserve normal overlay behavior and key isolation | Very low: constant-time checks; no new allocations/loops | New deterministic unit + mock PTY tests at 4/5/6/12 rows; existing move/native-group overlay/key-isolation tests; `blood check/test/lint` | Yes |
-| **Phase 3 — Help/footer/key consistency (P2)** | F02, F03, F04, F10 | Central mode key metadata/helpers; mode-specific help/footer fixes (resource/tree/native); help scrolling/compact layout + internal close legend; Search Enter wording; search syntax hints (Flat/Tree/Native consistent); docs/key table updates; tests for key coverage & help at 24/30/40 rows, 100/80/60/44 cols | Medium: many string/layout assertions and help/footer tests may need intentional update; behavior keys unchanged except corrected copy | Low: static rendering; help scrolling slices visible rows only | Table-driven key reachability tests; render tests at multiple sizes; mock PTY help/search/overlay tests; existing app/native/domain tree tests | Yes (after/parallel with Phase 2) |
+| **Phase 2 — Short-terminal modal safety (P1, BUG-082) — COMPLETE** | F01 | Implemented shared terminal-row/picker viewport guards, compact Move/AddPicker target visibility, Help compact visible close legend, close-confirm/form clipped rejection and input gating; added 9 deterministic unit tests + `tui_short_terminal_modal_pty_smoke.py`; BUG-082 fixed (see §10.1) | Low/medium as planned; verified normal overlay behavior/key isolation unchanged | Very low: constant-time checks, no new viewport state/allocations; performance baseline and move-picker bench within prior ranges | New deterministic unit + mock PTY tests at 2/4/5/6/12/14 rows and 100×24/80×5/80×2/80×4/90×6 PTY; existing move/native-group/app/Pty tests; `blood check/test/lint` | Yes — complete |
+| **Phase 3 — Help/footer/key consistency (P2)** | F02, F03, F04, F10 | Central mode key metadata/helpers; mode-specific help/footer fixes (resource/tree/native); help scrolling/compact layout + internal close legend; Search Enter wording; search syntax hints (Flat/Tree/Native consistent); docs/key table updates; tests for key coverage & help at 24/30/40 rows, 100/80/60/44 cols | Medium: many string/layout assertions and help/footer tests may need intentional update; behavior keys unchanged except corrected copy | Low: static rendering; help scrolling slices visible rows only | Table-driven key reachability tests; render tests at multiple sizes; mock PTY help/search/overlay tests; existing app/native/domain tree tests | Yes (Phase 2 complete) |
 | **Phase 4 — Responsive layout & selection visibility (P2)** | F05, F06, F08 (+ PI-01/02/03 if reproduced/approved) | Footer width tiers; compact header/summary/status/marks tiers and min-size contract; hide or compact nonessential columns deliberately; status fallback <8 rows; persistent selection indicator narrow; collapsed/filtered group mark cues; content assertions at target sizes; live resize PTY checks | Medium: image/layout changes affect narrow tests and scroll/page/viewport math; selection counts must not break effective selection | Low/medium: maintain O(viewport)/cached counts; benchmark window sections/tree/native groups/move picker after | Unit render tests at 100/80/60/44/24/20 × heights 24/12/8/6/5/4; PTY resize at 100→60→100 and narrow; selection lifecycle/collapsed/filtered mark tests | Yes, split footer/layout vs selection if needed |
 | **Phase 5 — Multi-browser identity/filter (P2)** | F07, PI-09 | Persistent compact browser/filter indicator at all widths; `b` in applicable footers/help; browser-qualified window headers/move context; non-clipping browser list; multi-browser render/PTY fixture | Medium: multi-browser presentation/label tests, window header strings/section layout; must not alter filter semantics or physical ordering | Low: derived labels; avoid scanning all browsers per row (small browser list); benchmark multi-browser filter/tree | Multi-browser unit render at 80/100/110/140 cols; new deterministic multi-browser mock PTY (header/filter/window collision/move); existing multi_browser tests | Yes |
 | **Phase 6 — Hierarchy visual polish (P2, decision-gated)** | F09, PI-07 | Evaluated/approved connectors, group-header treatment, double-arrow fix, count/legend improvements; explicit default-collapse implementation only if maintainer/user decides (persist later M21); preserve TUI vs native folds and filtered/hidden semantics; width/layout lint and benchmarks | Medium/high visual: TUI layout primitives/width behavior; risk of regressions in narrow/wide/scroll/paging; requires visual golden-ish/text assertions and PTY checks | Medium if connectors/counts remain viewport-only/cached; run Domain Tree/Native Groups render/nav/fold benchmarks | Unit render tests wide/narrow/deep hierarchy; mock/bridge PTY visual/hierarchy checks; layout lint; performance benchmarks; filtered/collapsed semantics tests | Yes after decisions, split connectors vs default-collapse |
 | **Phase 7 — Accessibility/mouse/sort evaluation (P3, optional)** | F11, PI-05/06/10 | Accessibility pass (distinct glyphs/legend/documentation; evaluate theme/ASCII/NO_COLOR in M21 scope); wide/locale/limited-color test additions; optional mouse feasibility decision/prototype; context-aware sort evaluation doc/prototype if approved; no mandatory config/mouse | Low for legend/labels/docs; higher if mouse/theme/sorts pursued (separate decisions/design) | Low for labels/legend; mouse/theme/sorts require benchmarking/scope review | Render/legend tests; Unicode/locale PTY; mouse only if approved; sort semantics tests/bench if implemented | Yes/optional; not required for core M19 completion |
 
-Phase sequencing rationale: Phase 2 removes the only confirmed functional
+Phase sequencing rationale: Phase 2 removed the only confirmed functional
 defect first with minimal change. Phase 3 fixes misleading/discoverable
 guidance before layout work so copy/tests are stable. Phase 4 then changes
 responsive geometry/visibility; Phase 5 handles multi-browser-specific
@@ -1420,7 +1550,7 @@ follow. Phase 7 is optional/low-risk polish to avoid scope creep into M21/M20.
   `domain_tree_tests.blood:288-345`; `window_sections_tests.blood:486-532`).
   Text changes must update assertions intentionally and add content coverage at
   multiple sizes rather than weakening them.
-- **Modal safety vs normal behavior:** Phase 2 changes overlay gating; risk of
+- **Modal safety vs normal behavior:** Phase 2 changed overlay gating; risk of
   breaking normal move/confirm/native overlay flows, repeated-Enter confirmation
   guards or key isolation (`navigation_tests.blood:485-541`,
   `move_picker_tests.blood`, native overlay tests). Must test both success and
@@ -1582,17 +1712,18 @@ M19 Phase 1 and the proposed phases explicitly do **not**:
 
 ## 17. Final M19 Implementation Recommendation
 
-**Recommendation: proceed with M19 as a phased, evidence-driven UI polish
+**Recommendation: Phase 1 investigation and Phase 2 BUG-082 fix are complete;
+proceed with the remaining M19 phases as a phased, evidence-driven UI polish
 milestone only after maintainer approval of scope/decisions; do not start a
-large visual rewrite or treat M19 as complete yet.** Phase 1 investigation is
-complete and provides the baseline; M18 release blockers remain independent
-and must stay visible/resolved before any release.
+large visual rewrite or treat M19 as complete yet.** Phase 1 provides the
+baseline; Phase 2 fixed the only confirmed functional defect. M18 release
+blockers remain independent and must stay visible/resolved before any release.
 
 Recommended sequence:
 
-1. **Immediately queue Phase 2 (P1, BUG-082):** short-terminal modal safety
-   fix and deterministic 4–6-row regression tests. This is the only confirmed
-   functional defect and has narrow scope/high safety value.
+1. **Phase 2 (P1, BUG-082) — COMPLETE:** short-terminal modal safety fix and
+   deterministic unit/PTY regression tests are implemented and verified; see
+   §10.1. Keep BUG-082 closed at fixed unless new reproduction contradicts it.
 2. **Proceed with Phase 3/4 (P2) as independent small changes:** help/footer/key
    consistency + search wording; then responsive footer/layout and selection
    visibility. Each phase should be independently testable, update docs/tests,
@@ -1608,6 +1739,6 @@ Acceptance for any later M19 implementation phase: findings addressed are
 covered by deterministic unit + mock PTY (and where practical real/bridge PTY)
 tests, layout lint passes at narrow/wide sizes, docs/help/key tables stay
 consistent, existing selection/operation/view/performance invariants remain
-intact, and no release action occurs without explicit approval. Until those
-phases are implemented and verified, **M19 overall remains INCOMPLETE** while
-this Phase 1 investigation is complete.
+intact, and no release action occurs without explicit approval. Until the
+remaining phases (3–7) are implemented and verified, **M19 overall remains
+INCOMPLETE** while Phase 1 and Phase 2 are complete.

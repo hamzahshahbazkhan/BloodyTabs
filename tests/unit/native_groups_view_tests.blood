@@ -1379,3 +1379,231 @@ test "native groups cache prunes TUI collapsed keys for removed groups" {
     })
     assert !state.native_groups_view.collapsed.contains(gkey)
 }
+
+priv fn ngv_resize(mut state: AppState, rows: u32) -> tui.Action {
+    let ev = terminal.Event.Resize {
+        cols: 80u32
+        rows
+        width: 640u32
+        height: rows * 16u32
+        inband: false
+    }
+    handle_key(mut state, ev)
+}
+
+priv fn ngv_add_picker_multi_state() -> AppState {
+    let state = ngv_base_state()
+    ngv_add_browser(mut state, "b1", "Browser One", "chromium", Capabilities.full())
+    let tabs: Vec<Tab> = Vec.with_capacity<Tab>(4u64)
+    tabs.push(ngv_tab("loose", "b1", "w1", 0u64, "Loose Tab", .None))
+    tabs.push(ngv_tab("m1", "b1", "w1", 1u64, "Member One", .Some("g1")))
+    tabs.push(ngv_tab("m2", "b1", "w1", 2u64, "Member Two", .Some("g2")))
+    tabs.push(ngv_tab("m3", "b1", "w1", 3u64, "Member Three", .Some("g3")))
+    state.tabs = tabs
+    let groups: Vec<NativeTabGroup> = Vec.with_capacity<NativeTabGroup>(3u64)
+    groups.push(ngv_group("g1", "b1", "w1", .Some("Work"), .Some(.Blue), .Some(false)))
+    groups.push(ngv_group("g2", "b1", "w1", .Some("Play"), .Some(.Green), .Some(false)))
+    groups.push(ngv_group("g3", "b1", "w1", .Some("Read"), .Some(.Purple), .Some(false)))
+    state.native_groups = groups
+    rebuild_native_group_indices(mut state)
+    ngv_finalize(mut state)
+    let state = state
+    assert ngv_press(mut state, 'T') == .Redraw
+    assert ngv_select_tab(mut state, "loose")
+    assert ngv_press(mut state, 'a') == .Redraw
+    state
+}
+
+test "native groups add picker short terminal navigation confirmation and resize safety" {
+    let state = ngv_add_picker_multi_state()
+    assert state.group_overlay.kind is .AddPicker
+    assert state.group_overlay.targets.len() == 3u64
+    assert ngv_resize(mut state, 12u32) == .Redraw
+    assert state.terminal_rows == 12u16
+    assert native_group_add_picker_target_visible(state)
+    let normal = tui.TestApp.new<Msg>(80u16, 12u16)
+    let _ = normal.draw { mut v => draw(mut v, state) }
+    assert normal.contains("ADD 1 TAB TO GROUP")
+    assert normal.contains(state.group_overlay.targets[0u64].label)
+    assert normal.contains(state.group_overlay.targets[2u64].label)
+    assert tui.lint_layout(normal.rt.view.decl, normal.rt.laid).len() == 0u64
+
+    assert ngv_press(mut state, 'j') == .Redraw
+    assert state.group_overlay.picker_index == 1u64
+    let expected_label = state.group_overlay.targets[1u64].label.clone()
+    let expected_group = state.group_overlay.targets[1u64].group_id.clone()
+    assert native_group_add_picker_target_visible(state)
+
+    // Shrink normal -> very short while open: compact layout keeps the selected
+    // target visible and selection index unchanged.
+    assert ngv_resize(mut state, 5u32) == .Redraw
+    assert state.terminal_rows == 5u16
+    let layout = native_group_add_picker_layout(3u64, 5u64)
+    assert layout.list_rows == 1u64
+    assert state.group_overlay.picker_index == 1u64
+    assert native_group_add_picker_target_visible(state)
+    let short = tui.TestApp.new<Msg>(80u16, 5u16)
+    let _ = short.draw { mut v => draw(mut v, state) }
+    assert short.contains("ADD 1 TAB TO GROUP")
+    assert short.contains(expected_label)
+    assert short.contains("Enter add · Esc cancel")
+    assert tui.lint_layout(short.rt.view.decl, short.rt.laid).len() == 0u64
+
+    // Navigate through remaining targets while only one target row is visible.
+    assert ngv_press(mut state, 'j') == .Redraw
+    assert state.group_overlay.picker_index == 2u64
+    assert native_group_add_picker_target_visible(state)
+    let short2 = tui.TestApp.new<Msg>(80u16, 5u16)
+    let _ = short2.draw { mut v => draw(mut v, state) }
+    assert short2.contains(state.group_overlay.targets[2u64].label)
+    assert !short2.contains("▸ ${expected_label}")
+    assert tui.lint_layout(short2.rt.view.decl, short2.rt.laid).len() == 0u64
+    assert ngv_press(mut state, 'j') == .None
+    assert ngv_press(mut state, terminal.KEY_END) == .None
+    assert state.group_overlay.picker_index == 2u64
+    assert ngv_press(mut state, 'k') == .Redraw
+    assert state.group_overlay.picker_index == 1u64
+
+    // At 2 rows no target row fits: navigation is a no-op and Enter rejects
+    // invisible confirmation without retargeting or dispatching.
+    assert ngv_resize(mut state, 2u32) == .Redraw
+    assert state.terminal_rows == 2u16
+    assert native_group_add_picker_layout(3u64, 2u64).list_rows == 0u64
+    assert !native_group_add_picker_target_visible(state)
+    let tiny = tui.TestApp.new<Msg>(80u16, 2u16)
+    let _ = tiny.draw { mut v => draw(mut v, state) }
+    assert tui.lint_layout(tiny.rt.view.decl, tiny.rt.laid).len() == 0u64
+    assert ngv_press(mut state, 'j') == .None
+    assert ngv_press(mut state, 'k') == .None
+    assert ngv_press(mut state, terminal.KEY_HOME) == .None
+    assert ngv_press(mut state, terminal.KEY_END) == .None
+    assert state.group_overlay.picker_index == 1u64
+    assert ngv_press(mut state, terminal.KEY_ENTER) == .Redraw
+    assert native_group_overlay_active(state)
+    assert state.group_overlay.picker_index == 1u64
+    assert state.status_kind is .Error
+    assert state.status_message.contains("not visible")
+    assert state.pending.len() == 0u64
+    assert state.outbound.len() == 0u64
+
+    // Grow back to normal while open: selection remains visible and confirms
+    // exactly the same target identity.
+    assert ngv_resize(mut state, 12u32) == .Redraw
+    assert state.group_overlay.picker_index == 1u64
+    assert native_group_add_picker_target_visible(state)
+    let restored = tui.TestApp.new<Msg>(80u16, 12u16)
+    let _ = restored.draw { mut v => draw(mut v, state) }
+    assert restored.contains(expected_label)
+    assert tui.lint_layout(restored.rt.view.decl, restored.rt.laid).len() == 0u64
+    assert ngv_press(mut state, terminal.KEY_ENTER) == .Redraw
+    assert !native_group_overlay_active(state)
+    assert state.pending.len() == 1u64
+    assert state.pending[0u64].group_id == expected_group
+    assert state.outbound.len() == 1u64
+    match state.outbound[0u64].payload {
+        .AddTabsToGroup { group_id, .. } => assert group_id == expected_group
+        _ => assert false
+    }
+}
+
+test "native groups add picker empty target state rejects safely" {
+    // Normal open path with no existing groups reports an honest status and
+    // never opens an empty picker.
+    let no_groups = ngv_base_state()
+    ngv_add_browser(mut no_groups, "b1", "Browser One", "chromium", Capabilities.full())
+    let tabs: Vec<Tab> = Vec.with_capacity<Tab>(1u64)
+    tabs.push(ngv_tab("loose", "b1", "w1", 0u64, "Loose Tab", .None))
+    no_groups.tabs = tabs
+    ngv_finalize(mut no_groups)
+    assert ngv_press(mut no_groups, 'T') == .Redraw
+    assert ngv_select_tab(mut no_groups, "loose")
+    assert ngv_press(mut no_groups, 'a') == .Redraw
+    assert !native_group_overlay_active(no_groups)
+    assert no_groups.status_message.contains("No native groups available")
+    assert no_groups.pending.len() == 0u64
+    assert no_groups.outbound.len() == 0u64
+
+    // Defensive: even if an empty target vector exists, Enter cannot dispatch.
+    let cleared = ngv_add_picker_multi_state()
+    cleared.group_overlay.targets.clear()
+    cleared.group_overlay.picker_index = 0u64
+    set_terminal_rows(mut cleared, 24u16)
+    assert !native_group_add_picker_target_visible(cleared)
+    let app = tui.TestApp.new<Msg>(90u16, 24u16)
+    let _ = app.draw { mut v => draw(mut v, cleared) }
+    assert app.contains("No native groups available in this window")
+    assert tui.lint_layout(app.rt.view.decl, app.rt.laid).len() == 0u64
+    assert ngv_press(mut cleared, terminal.KEY_ENTER) == .Redraw
+    assert native_group_overlay_active(cleared)
+    assert cleared.status_kind is .Error
+    assert cleared.status_message.contains("No group selected")
+    assert cleared.pending.len() == 0u64
+    assert cleared.outbound.len() == 0u64
+    assert ngv_press(mut cleared, terminal.KEY_ESCAPE) == .Redraw
+    assert !native_group_overlay_active(cleared)
+}
+
+test "native groups form overlays reject clipped confirmation and consume hidden input" {
+    let state = ngv_overlay_state()
+    assert ngv_select_tab(mut state, "loose")
+    assert ngv_press(mut state, ' ') == .Redraw
+    assert ngv_press(mut state, 'c') == .Redraw
+    assert state.group_overlay.kind is .Create
+    assert ngv_resize(mut state, 5u32) == .Redraw
+    assert !native_group_overlay_form_visible(state)
+    let clipped = tui.TestApp.new<Msg>(80u16, 5u16)
+    let _ = clipped.draw { mut v => draw(mut v, state) }
+    assert clipped.contains("NEW NATIVE GROUP")
+    assert clipped.contains("Terminal too short")
+    assert tui.lint_layout(clipped.rt.view.decl, clipped.rt.laid).len() == 0u64
+    let title_before = state.group_title_input.text().clone()
+    assert ngv_press(mut state, 'x') == .None
+    assert state.group_title_input.text() == title_before
+    assert ngv_press(mut state, terminal.KEY_TAB) == .None
+    assert state.group_overlay.color_index == 0u64
+    assert ngv_press(mut state, terminal.KEY_ENTER) == .Redraw
+    assert native_group_overlay_active(state)
+    assert state.status_kind is .Error
+    assert state.status_message.contains("clipped")
+    assert state.pending.len() == 0u64
+    assert state.outbound.len() == 0u64
+
+    // Resize while create overlay is open restores full visibility and action.
+    assert ngv_resize(mut state, 8u32) == .Redraw
+    assert native_group_overlay_form_visible(state)
+    let full = tui.TestApp.new<Msg>(80u16, 8u16)
+    let _ = full.draw { mut v => draw(mut v, state) }
+    assert full.contains("NEW NATIVE GROUP")
+    assert full.contains("Enter create")
+    assert tui.lint_layout(full.rt.view.decl, full.rt.laid).len() == 0u64
+    assert ngv_press(mut state, terminal.KEY_ENTER) == .Redraw
+    assert !native_group_overlay_active(state)
+    assert state.pending.len() > 0u64 || state.outbound.len() > 0u64
+
+    // Rename, color and remove-confirm also reject clipped confirmation and Esc
+    // remains reachable.
+    let keys: [u32; 3] = [82u32, 67u32, 88u32]
+    let titles: [str; 3] = ["RENAME GROUP", "CHANGE GROUP COLOR", "Remove group / ungroup all tabs?"]
+    for idx in 0..keys.len() {
+        let fresh = ngv_overlay_state()
+        let gkey = fresh.native_groups_view.groups[0u64].key.clone()
+        assert ngv_select_node(mut fresh, gkey)
+        assert ngv_press(mut fresh, keys[idx]) == .Redraw
+        assert native_group_overlay_active(fresh)
+        assert ngv_resize(mut fresh, 5u32) == .Redraw
+        assert !native_group_overlay_form_visible(fresh)
+        let app = tui.TestApp.new<Msg>(80u16, 5u16)
+        let _ = app.draw { mut v => draw(mut v, fresh) }
+        assert app.contains(titles[idx])
+        assert app.contains("Terminal too short")
+        assert tui.lint_layout(app.rt.view.decl, app.rt.laid).len() == 0u64
+        assert ngv_press(mut fresh, terminal.KEY_ENTER) == .Redraw
+        assert native_group_overlay_active(fresh)
+        assert fresh.status_kind is .Error
+        assert fresh.status_message.contains("clipped")
+        assert fresh.pending.len() == 0u64
+        assert fresh.outbound.len() == 0u64
+        assert ngv_press(mut fresh, terminal.KEY_ESCAPE) == .Redraw
+        assert !native_group_overlay_active(fresh)
+    }
+}

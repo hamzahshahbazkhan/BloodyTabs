@@ -1595,8 +1595,31 @@ pub fn tab_list_body_rows(total_rows: u64, has_status: bool) -> u64 {
     if total_rows > fixed { total_rows - fixed } else { 0u64 }
 }
 
+pub fn effective_terminal_rows(state: AppState) -> u64 {
+    if state.terminal_rows > 0u16 { state.terminal_rows.to_u64() } else { 24u64 }
+}
+
+pub fn picker_scroll_start(selected_slot: u64, count: u64, list_rows: u64) -> u64 {
+    if list_rows == 0u64 || count <= list_rows {
+        return 0u64
+    }
+    let half = list_rows / 2u64
+    let desired = if selected_slot > half { selected_slot - half } else { 0u64 }
+    let max_start = count - list_rows
+    std.num.min<u64>(desired, max_start)
+}
+
+pub fn picker_index_visible(index: u64, count: u64, list_rows: u64) -> bool {
+    if list_rows == 0u64 || count == 0u64 || index >= count {
+        return false
+    }
+    let start = picker_scroll_start(index, count, list_rows)
+    let end = std.num.min<u64>(start + list_rows, count)
+    index >= start && index < end
+}
+
 pub fn tab_list_viewport_rows(state: AppState) -> u64 {
-    let rows = if state.terminal_rows > 0u16 { state.terminal_rows.to_u64() } else { 24u64 }
+    let rows = effective_terminal_rows(state)
     tab_list_body_rows(rows, state.status_message.len() > 0u64)
 }
 

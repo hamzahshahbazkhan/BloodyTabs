@@ -345,24 +345,34 @@ Original M18 proposal (kept for scope/reference):
 
 ## 6. M19 — TUI Usability and Visual Consistency
 
-**Status: PHASE 1 INVESTIGATION COMPLETE (documentation-only); IMPLEMENTATION
-PHASES PROPOSED — NOT STARTED; not release-blocking once M18 criteria pass.**
-Phase 1 is recorded in
+**Status: PHASE 1 INVESTIGATION COMPLETE (documentation-only); PHASE 2
+(BUG-082 SHORT-TERMINAL MODAL SAFETY) IMPLEMENTED AND VERIFIED; REMAINING
+IMPLEMENTATION PHASES (3–7) PROPOSED — NOT STARTED; M19 OVERALL INCOMPLETE;
+not release-blocking once M18 criteria pass.**
+Phase 1 and Phase 2 are recorded in
 [`docs/M19_TUI_USABILITY_INVESTIGATION.md`](docs/M19_TUI_USABILITY_INVESTIGATION.md).
-It audited the actual Blood TUI architecture, all modes/overlays, keybinding
-consistency, visual/responsive behavior, discoverability, accessibility,
-performance constraints, and existing mock PTY/unit coverage. No production UI,
-protocol, adapter, keybinding, script or test code was changed in Phase 1.
+Phase 1 audited the actual Blood TUI architecture, all modes/overlays,
+keybinding consistency, visual/responsive behavior, discoverability,
+accessibility, performance constraints, and existing mock PTY/unit coverage.
+No production UI, protocol, adapter, keybinding, script or test code was changed
+in Phase 1.
 
 Phase 1 confirmed one functional defect: **BUG-082** (short-terminal modal
-shortcuts can confirm an invisible move/AddPicker target or trap help input;
-see `BUGS.md` and M19-F01 in the report). The remaining confirmed findings are
-UX/visual/discoverability gaps (help height truncation/no scroll and hidden
-close hints; Resource/Tree/Native help/footer inaccuracies; `Enter apply`
-search wording; clipped footer hints; responsive thresholds/status hiding;
-multi-browser filter/window identity discoverability; invisible collapsed-group
-mark state; hierarchy polish; search operator exposure; accessibility/theme/
-mouse gaps). They are not inflated into bug entries.
+shortcuts could confirm an invisible move/AddPicker target or trap help input;
+see `BUGS.md` and M19-F01 in the report). **Phase 2 fixed and verified
+BUG-082** (`BUGS.md` status now fixed — M19 Phase 2): shared terminal-row/
+picker visibility helpers, compact visible target rows in short MovePicker/
+AddPicker layouts, rejected invisible confirmation/navigation with explicit
+errors, always-visible compact Help close legend/input isolation, and clipped
+close-confirm/Native-Group-form rejection with hidden-input gating. The
+remaining confirmed findings are intentionally untouched UX/visual/
+discoverability gaps (help height truncation/no scrolling beyond the short
+safety legend and hidden normal close hints; Resource/Tree/Native help/footer
+inaccuracies; `Enter apply` search wording; clipped footer hints; responsive
+thresholds/status hiding; multi-browser filter/window identity
+discoverability; invisible collapsed-group mark state; hierarchy polish;
+search operator exposure; accessibility/theme/mouse gaps). They are not
+inflated into bug entries and are not marked complete.
 
 ### Phase 1 — Investigation (COMPLETE)
 
@@ -374,23 +384,37 @@ mouse gaps). They are not inflated into bug entries.
   40×24/12, 30×8/6, 24×5, 20×4, 80×5/4/6, 90×6 and live 100×24→60×15→100×24
   resize, plus existing mock PTY suites; detailed evidence and exact file/line
   references are in the report.
-- Recorded BUG-082 (`open`, P1 functional) in `BUGS.md`; documented all other
-  findings as M19-F02..F11 and unverified follow-ups PI-01..PI-11 without
-  overstating them as defects.
+- Recorded BUG-082 as open at Phase 1 (`BUGS.md`; now fixed in Phase 2);
+  documented all other findings as M19-F02..F11 and unverified follow-ups
+  PI-01..PI-11 without overstating them as defects.
 - Preserved all historical milestones, M1–M17 records, M18 blockers/status and
   pre-existing untracked user files. M19 overall is **not** complete.
 
-### Proposed M19 implementation phases (NOT STARTED)
+### M19 implementation phases (Phase 2 COMPLETE; Phases 3–7 NOT STARTED)
 
 These phases are independently deliverable and preserve existing architecture,
 keybindings, view separation and performance guarantees unless a later explicit
 maintainer decision changes behavior:
 
-1. **Phase 2 — Short-terminal modal safety (P1, BUG-082):** shared modal
-   draw/input visibility guard; refuse/compact modal entry or block confirmation
-   when overlay/target rows cannot be displayed; fix hidden help capture; add
-   4/5/6-row unit + mock PTY regression tests. Low regression and performance
-   risk; independent.
+1. **Phase 2 — Short-terminal modal safety (P1, BUG-082) — COMPLETE:** shared
+   `effective_terminal_rows` / `picker_scroll_start` / `picker_index_visible`
+   helpers; compact MovePicker/AddPicker layouts keep the selected target row
+   visible and scroll with selection; navigation rejects zero-row viewports and
+   confirmation rejects invisible selected targets without retargeting or
+   dispatch; Help always renders while active with a compact visible
+   `Esc / ? close` legend at tiny heights while preserving `?`/Esc/`q` exits and
+   input isolation; clipped close confirmation and Native Group forms render a
+   visible too-short fallback, reject clipped confirmation and consume hidden
+   input while Esc/Ctrl-C stay reachable. No new mutable viewport state, no
+   protocol/adapter/keybinding changes, no optimistic dispatch. Added 9
+   deterministic unit tests (`move_picker_tests.blood`,
+   `native_groups_view_tests.blood`, `app_tests.blood`) and
+   `tests/integration/tui_short_terminal_modal_pty_smoke.py` (100×24/80×5/
+   80×2/80×4/90×6 live-resize scenarios). Verified `blood check`, `blood lint`
+   (0 findings), `blood test --skip-tag bench` 392 passed, full `blood test`
+   424 passed, all 7 existing mock/bridge PTY suites + new PTY suite, and
+   performance baseline/move-picker benchmarks within prior ranges. BUG-082
+   fixed in `BUGS.md`; M19 overall remains incomplete.
 2. **Phase 3 — Help/footer/key consistency (P2):** one mode key metadata source
    for help/footer/docs; resource-specific help/footer with `b`; Domain Tree `T`;
    Native footer omissions; correct Search `Enter` wording; scrollable/compact
@@ -2785,11 +2809,12 @@ start M19–M21 release feature work without resolving the blockers and
 maintainer decisions below.
 
 Also completed since the M18 verification: **M19 Phase 1 TUI usability
-investigation** is complete as a documentation-only audit
-(`docs/M19_TUI_USABILITY_INVESTIGATION.md`), with BUG-082 recorded as an open
-P1 short-terminal modal defect for M19 Phase 2. M19 implementation phases are
-proposed and **not started**; M19 overall is not complete. This does not alter
-any M18 release blocker or approval requirement above.
+investigation** is complete as a documentation-only audit, and **M19 Phase 2
+fixed BUG-082** (short-terminal modal safety) with deterministic unit and mock
+PTY regression coverage; see `docs/M19_TUI_USABILITY_INVESTIGATION.md` §10.1
+and `BUGS.md` BUG-082 (fixed — M19 Phase 2). Remaining M19 implementation
+phases 3–7 are proposed and **not started**; M19 overall remains incomplete.
+This does not alter any M18 release blocker or approval requirement above.
 
 Release blocker reminders: project `LICENSE` is finalized MIT (Copyright (c)
 2026 Hamzah Shahbaz Khan) and `THIRD_PARTY_NOTICES.md` is present; keep packaging

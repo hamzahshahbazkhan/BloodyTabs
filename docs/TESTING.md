@@ -37,6 +37,7 @@ python3 tests/integration/tui_mock_pty_smoke.py
 python3 tests/integration/tui_navigation_mock_pty_smoke.py
 python3 tests/integration/tui_window_sections_mock_pty_smoke.py
 python3 tests/integration/tui_move_picker_mock_pty_smoke.py
+python3 tests/integration/tui_short_terminal_modal_pty_smoke.py
 python3 tests/integration/tui_domain_tree_mock_pty_smoke.py
 python3 tests/integration/tui_native_groups_mock_pty_smoke.py
 python3 tests/integration/tui_native_groups_bridge_pty_smoke.py

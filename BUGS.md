@@ -2266,10 +2266,14 @@ general bug-fixing pass.
 ### BUG-082 — Short-terminal modal shortcuts act without visible overlay or targets
 
 - **Severity:** P1 — Functional (modal input acts on invisible/undisclosed targets and traps keys)
-- **Affected component:** `ui/app.blood` (`draw` overlay gating),
-  `ui/input.blood` (`handle_key_inner` modal branches), `core/move.blood`
-  (`move_overlay_layout`), `ui/native_groups_view.blood`
-  (`draw_native_group_overlay` AddPicker layout)
+- **Affected component:** `ui/app.blood` (`draw`, help/move/close overlays),
+  `ui/input.blood` (`handle_key_inner` form/overlay modal guards),
+  `ui/native_groups_view.blood` (`draw_native_group_overlay` AddPicker/form
+  layouts), `core/state.blood` (shared terminal-row/viewport helpers),
+  `core/move.blood` (`move_overlay_layout`, selection visibility/confirm/nav),
+  `core/native_groups_overlay.blood` (`native_group_add_picker_layout`, target/
+  form visibility/confirm/nav), `core/operations.blood`
+  (`close_confirmation_content_rows`/visible guard)
 - **Description:** Modal draw is gated on `total_rows >= 5ui16`, and target rows
   can collapse to zero at small content heights while modal key handling stays
   active. The move picker layout computes target rows only when
@@ -2293,15 +2297,32 @@ general bug-fixing pass.
 - **Impact:** Unintended tab move/add-group to an undisclosed destination, or a
   trapped keyboard state on short terminal panes. No crash or data loss, but
   live browser state can change without visible confirmation.
-- **Fix:** Pending M19 Phase 2 (not fixed in Phase 1 investigation). Share one
-  modal visibility/height predicate between draw and input, block confirmation
-  when no target row is visible, provide a compact fallback or visible refusal,
-  and prevent hidden help state.
-- **Regression tests to add:** deterministic unit/render and mock PTY tests for
-  move picker, close confirm, Native Groups AddPicker/Create and help at
-  4/5/6-row terminal heights.
-- **Status:** open — M19 Phase 1 investigation (see
-  `docs/M19_TUI_USABILITY_INVESTIGATION.md` M19-F01)
+- **Fix (M19 Phase 2):** Added shared `effective_terminal_rows`,
+  `picker_scroll_start` and `picker_index_visible` helpers used by draw,
+  navigation, and confirmation. MovePicker and Native Groups AddPicker layouts
+  now keep one selected target row visible in compact short-terminal modes
+  (scroll viewport follows the selection), reject navigation when no target row
+  can be shown, and reject Enter confirmation when the selected target is not
+  visible; rejected confirmation keeps the overlay open with an explicit error
+  without retargeting or dispatching. Help is always rendered while active and
+  shows a compact close legend at tiny heights while preserving ?/Esc/q exits
+  and modal input isolation. Close confirmation and Native Group form overlays
+  render a visible too-short fallback, reject clipped confirmation, and ignore
+  hidden title/color input; Esc and Ctrl-C remain reachable. Modal draw/input
+  share height/visibility predicates and no new mutable viewport state is
+  stored; normal heights keep existing layouts and behavior.
+- **Regression tests:** `tests/unit/move_picker_tests.blood` (short-terminal
+  visibility/navigation/boundaries, invisible confirm rejection, normal/short
+  rescaling, empty target list, exact confirmed destination identity);
+  `tests/unit/native_groups_view_tests.blood` (AddPicker short navigation and
+  resize, invisible confirm rejection/identity, empty targets, clipped form
+  rejection/input consumption for Create/Rename/Color/RemoveConfirm);
+  `tests/unit/app_tests.blood` (help visibility/isolation/recovery and resize,
+  clipped close confirmation rejection/cancel/dispatch); and
+  `tests/integration/tui_short_terminal_modal_pty_smoke.py` (real PTY at
+  80×5/80×4/80×2/90×6 with live resize, move/add confirmation, invisible
+  rejection, help recovery, and clipped form rejection).
+- **Status:** fixed — M19 Phase 2
 
 ## Known limitations observed in code and tests
 

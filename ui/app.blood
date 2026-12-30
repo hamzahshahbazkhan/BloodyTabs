@@ -349,13 +349,7 @@ priv fn scroll_start_for_selection(state: AppState, body_rows: u64) -> u64 {
 }
 
 priv fn scroll_start(selected_slot: u64, count: u64, body_rows: u64) -> u64 {
-    if body_rows == 0u64 || count <= body_rows {
-        return 0u64
-    }
-    let half = body_rows / 2u64
-    let desired = if selected_slot > half { selected_slot - half } else { 0u64 }
-    let max_start = count - body_rows
-    std.num.min<u64>(desired, max_start)
+    picker_scroll_start(selected_slot, count, body_rows)
 }
 
 priv fn draw_empty_state(mut v: tui.View<Msg>, state: AppState) {
@@ -684,6 +678,14 @@ priv fn draw_help(mut v: tui.View<Msg>, state: AppState) {
         panel_h = std.num.min<u16>(40u16, total_rows)
         content_rows = if panel_h > 2u16 { (panel_h - 2u16).to_u64() } else { 0u64 }
     }
+    let compact_help = content_rows < 6u64
+    let help_title = if state.view_mode is .DomainTree && !state.resource_view {
+        "Domain Tree shortcuts"
+    } else if state.view_mode is .NativeGroups && !state.resource_view {
+        "Native Groups shortcuts"
+    } else {
+        "Keyboard shortcuts"
+    }
     v.overlay("help", tui.Overlay {
         width: .fixed(panel_w)
         height: .fixed(panel_h)
@@ -694,7 +696,19 @@ priv fn draw_help(mut v: tui.View<Msg>, state: AppState) {
         anchor: .Center
         backdrop_alpha: 120u8
     }) { mut v =>
-        if state.view_mode is .NativeGroups && !state.resource_view {
+        if compact_help {
+            if content_rows >= 1u64 {
+                v.text(help_title, foreground: th.accent.foreground, bold: true)
+            }
+            if content_rows >= 2u64 {
+                let close_text = if width >= 40u16 {
+                    "Shortcuts clipped · Esc / ? close · q quit"
+                } else {
+                    "Esc/? close"
+                }
+                v.text(close_text, width: .Fill, height: .fixed(1), cut: .Right, foreground: th.text.foreground)
+            }
+        } else if state.view_mode is .NativeGroups && !state.resource_view {
             if content_rows >= 1u64 { v.text("Native Groups shortcuts", foreground: th.accent.foreground, bold: true) }
             if content_rows >= 2u64 { v.divider(foreground: th.border) }
             if content_rows >= 3u64 { draw_help_line(mut v, "j / ↓", "Move down one hierarchy node", th) }
@@ -865,6 +879,35 @@ priv fn draw_help(mut v: tui.View<Msg>, state: AppState) {
     }
 }
 
+priv fn draw_move_target_row(
+    mut v: tui.View<Msg>,
+    target: MoveTarget,
+    chosen: bool,
+    label_w: u16,
+    show_active: bool,
+    show_count: bool,
+    show_pinned: bool,
+    th: tui.Theme,
+) {
+    let label_fg = if target.is_new_window { th.accent.foreground } else { th.text.foreground }
+    let count_text = if target.count_text.len() > 0u64 { target.count_text } else { " " }
+    let pinned_text = if target.pinned_text.len() > 0u64 { target.pinned_text } else { " " }
+    v.row_keyed("move_target", width: .Fill, height: .fixed(1), padding: .x(1), gap: 1, background: if chosen { th.selected } else { th.overlay }) { mut v =>
+        v.text(if chosen { "▸" } else { " " }, width: .fixed(1), height: .fixed(1), foreground: th.accent.foreground, bold: true)
+        v.text_untrusted(target.label, width: .fixed(label_w), height: .fixed(1), cut: .Right, foreground: label_fg, bold: chosen)
+        if show_active {
+            let active_text = if target.active { "ACTIVE" } else { " " }
+            v.text(active_text, width: .fixed(6), height: .fixed(1), foreground: th.ok.foreground, bold: target.active)
+        }
+        if show_count {
+            v.text(count_text, width: .fixed(8), height: .fixed(1), cut: .Right, foreground: th.quiet.foreground, bold: chosen)
+        }
+        if show_pinned {
+            v.text(pinned_text, width: .fixed(8), height: .fixed(1), cut: .Right, foreground: th.warn.foreground)
+        }
+    }
+}
+
 priv fn draw_move_overlay(mut v: tui.View<Msg>, state: AppState) {
     let th = v.theme()
     let width = v.width()
@@ -913,10 +956,8 @@ priv fn draw_move_overlay(mut v: tui.View<Msg>, state: AppState) {
         anchor: .Center
         backdrop_alpha: 120u8
     }) { mut v =>
-        if content_rows >= 1u64 {
+        if content_rows >= 4u64 {
             v.text(heading, foreground: th.accent.foreground, bold: true)
-        }
-        if content_rows >= 2u64 {
             let active_window = active_window_id(state)
             let source_active = active_window.len() > 0u64 && state.move_source_window == active_window
             let source = "FROM WINDOW "
@@ -932,34 +973,32 @@ priv fn draw_move_overlay(mut v: tui.View<Msg>, state: AppState) {
             source.push(" · ")
             source.push(state.move_source_title)
             v.text_untrusted(source, width: .Fill, height: .fixed(1), cut: .Right, foreground: th.quiet.foreground)
-        }
-        if content_rows >= 3u64 {
             v.divider(foreground: th.border)
-        }
-        if list_rows > 0u64 {
-            let n = state.move_targets.len()
-            let start = scroll_start(state.move_selected, n, list_rows)
-            let end = std.num.min<u64>(start + list_rows, n)
-            for pos in start..end {
-                let target = state.move_targets[pos]
-                let chosen = pos == state.move_selected
-                let label_fg = if target.is_new_window { th.accent.foreground } else { th.text.foreground }
-                let count_text = if target.count_text.len() > 0u64 { target.count_text } else { " " }
-                let pinned_text = if target.pinned_text.len() > 0u64 { target.pinned_text } else { " " }
-                v.row_keyed("move_target", width: .Fill, height: .fixed(1), padding: .x(1), gap: 1, background: if chosen { th.selected } else { th.overlay }) { mut v =>
-                    v.text(if chosen { "▸" } else { " " }, width: .fixed(1), height: .fixed(1), foreground: th.accent.foreground, bold: true)
-                    v.text_untrusted(target.label, width: .fixed(label_w), height: .fixed(1), cut: .Right, foreground: label_fg, bold: chosen)
-                    if show_active {
-                        let active_text = if target.active { "ACTIVE" } else { " " }
-                        v.text(active_text, width: .fixed(6), height: .fixed(1), foreground: th.ok.foreground, bold: target.active)
-                    }
-                    if show_count {
-                        v.text(count_text, width: .fixed(8), height: .fixed(1), cut: .Right, foreground: th.quiet.foreground, bold: chosen)
-                    }
-                    if show_pinned {
-                        v.text(pinned_text, width: .fixed(8), height: .fixed(1), cut: .Right, foreground: th.warn.foreground)
-                    }
+            if list_rows > 0u64 {
+                let n = state.move_targets.len()
+                let start = scroll_start(state.move_selected, n, list_rows)
+                let end = std.num.min<u64>(start + list_rows, n)
+                for pos in start..end {
+                    let target = state.move_targets[pos]
+                    draw_move_target_row(mut v, target, pos == state.move_selected, label_w, show_active, show_count, show_pinned, th)
                 }
+            }
+        } else if content_rows >= 1u64 {
+            if content_rows >= 3u64 {
+                v.text(heading, foreground: th.accent.foreground, bold: true)
+            }
+            if list_rows > 0u64 {
+                let n = state.move_targets.len()
+                let start = scroll_start(state.move_selected, n, list_rows)
+                let end = std.num.min<u64>(start + list_rows, n)
+                for pos in start..end {
+                    let target = state.move_targets[pos]
+                    draw_move_target_row(mut v, target, pos == state.move_selected, label_w, show_active, show_count, show_pinned, th)
+                }
+            }
+            if content_rows >= 2u64 {
+                let hint = if width >= 36u16 { "Enter move · Esc cancel" } else { "Enter·Esc" }
+                v.text(hint, foreground: th.quiet.foreground)
             }
         }
     }
@@ -977,8 +1016,9 @@ priv fn draw_confirm_overlay(mut v: tui.View<Msg>, state: AppState) {
         width
     }
     let panel_h = std.num.min<u16>(8u16, total_rows)
-    let content_rows = if panel_h > 2u16 { (panel_h - 2u16).to_u64() } else { 0u64 }
+    let content_rows = close_confirmation_content_rows(total_rows.to_u64())
     let count = state.confirm_ids.len()
+    let title = "Close ${count} selected tabs?"
     v.overlay("confirm_close", tui.Overlay {
         width: .fixed(panel_w)
         height: .fixed(panel_h)
@@ -989,20 +1029,17 @@ priv fn draw_confirm_overlay(mut v: tui.View<Msg>, state: AppState) {
         anchor: .Center
         backdrop_alpha: 120u8
     }) { mut v =>
-        if content_rows >= 1u64 {
-            let margin = ""
-            let title = "Close ${count} selected tabs?"
-            let _ = margin
-            v.text(title, foreground: th.warn.foreground, bold: true)
-        }
-        if content_rows >= 2u64 {
-            v.divider(foreground: th.border)
-        }
-        if content_rows >= 3u64 {
-            v.text("This closes the selected tabs in the browser.", width: .Fill, height: .fixed(1), cut: .Right, foreground: th.text.foreground)
-        }
         if content_rows >= 4u64 {
+            v.text(title, foreground: th.warn.foreground, bold: true)
+            v.divider(foreground: th.border)
+            v.text("This closes the selected tabs in the browser.", width: .Fill, height: .fixed(1), cut: .Right, foreground: th.text.foreground)
             v.text("Enter confirm  ·  Esc cancel", foreground: th.quiet.foreground)
+        } else if content_rows >= 1u64 {
+            v.text(title, foreground: th.warn.foreground, bold: true)
+            if content_rows >= 2u64 {
+                let message = if width >= 36u16 { "Terminal too short · resize or Esc cancel" } else { "Too short · Esc cancel" }
+                v.text(message, width: .Fill, height: .fixed(1), cut: .Right, foreground: th.warn.foreground)
+            }
         }
     }
 }
@@ -1033,7 +1070,7 @@ pub fn draw(mut v: tui.View<Msg>, state: AppState) {
                 draw_footer(mut v, state)
             }
         }
-        if state.help_visible && total_rows >= 5u16 {
+        if state.help_visible && total_rows > 0u16 {
             draw_help(mut v, state)
         }
         return
@@ -1069,16 +1106,16 @@ pub fn draw(mut v: tui.View<Msg>, state: AppState) {
                 draw_footer(mut v, state)
             }
         }
-        if state.move_open && total_rows >= 5u16 {
+        if state.move_open && total_rows > 0u16 {
             draw_move_overlay(mut v, state)
         }
-        if state.confirm_open && total_rows >= 5u16 {
+        if state.confirm_open && total_rows > 0u16 {
             draw_confirm_overlay(mut v, state)
         }
-        if native_group_overlay_active(state) && total_rows >= 5u16 {
+        if native_group_overlay_active(state) && total_rows > 0u16 {
             draw_native_group_overlay(mut v, state)
         }
-        if state.help_visible && total_rows >= 5u16 {
+        if state.help_visible && total_rows > 0u16 {
             draw_help(mut v, state)
         }
         return
@@ -1114,13 +1151,13 @@ pub fn draw(mut v: tui.View<Msg>, state: AppState) {
                 draw_footer(mut v, state)
             }
         }
-        if state.move_open && total_rows >= 5u16 {
+        if state.move_open && total_rows > 0u16 {
             draw_move_overlay(mut v, state)
         }
-        if state.confirm_open && total_rows >= 5u16 {
+        if state.confirm_open && total_rows > 0u16 {
             draw_confirm_overlay(mut v, state)
         }
-        if state.help_visible && total_rows >= 5u16 {
+        if state.help_visible && total_rows > 0u16 {
             draw_help(mut v, state)
         }
         return
@@ -1157,13 +1194,13 @@ pub fn draw(mut v: tui.View<Msg>, state: AppState) {
             draw_footer(mut v, state)
         }
     }
-    if state.move_open && total_rows >= 5u16 {
+    if state.move_open && total_rows > 0u16 {
         draw_move_overlay(mut v, state)
     }
-    if state.confirm_open && total_rows >= 5u16 {
+    if state.confirm_open && total_rows > 0u16 {
         draw_confirm_overlay(mut v, state)
     }
-    if state.help_visible && total_rows >= 5u16 {
+    if state.help_visible && total_rows > 0u16 {
         draw_help(mut v, state)
     }
 }

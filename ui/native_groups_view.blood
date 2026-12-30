@@ -280,6 +280,51 @@ priv fn ng_color_name_for_create(index: u64) -> str {
     }
 }
 
+priv fn draw_native_group_picker_target_row(
+    mut v: tui.View<Msg>,
+    target: NativeGroupPickerTarget,
+    chosen: bool,
+    width: u16,
+    th: tui.Theme,
+) {
+    let fg = if target.disabled { th.faint.foreground } else { th.text.foreground }
+    v.row_keyed("ng_pick_target", width: .Fill, height: .fixed(1), padding: .x(1), gap: 1, background: if chosen { th.selected } else { th.overlay }) { mut v =>
+        v.text(if chosen { "▸" } else { " " }, width: .fixed(1), height: .fixed(1), foreground: th.accent.foreground, bold: true)
+        let label = if target.disabled {
+            let text = target.label.clone()
+            text.push(if target.disabled_reason.contains("already") { " [already in group]" } else { " [disabled]" })
+            text
+        } else {
+            target.label.clone()
+        }
+        v.text_untrusted(label, width: .Fill, height: .fixed(1), cut: .Right, foreground: fg, bold: chosen && !target.disabled)
+        if width >= 56u16 {
+            v.text_untrusted(target.meta_text, width: .fixed(30), height: .fixed(1), cut: .Right, foreground: th.quiet.foreground)
+        }
+    }
+}
+
+priv fn draw_native_group_picker_footer(
+    mut v: tui.View<Msg>,
+    overlay: NativeGroupOverlay,
+    width: u16,
+    th: tui.Theme,
+) {
+    let footer = if width >= 36u16 { "j/k move · Enter add · Esc cancel" } else { "Enter add · Esc cancel" }
+    if overlay.targets.len() > 0u64 && overlay.picker_index < overlay.targets.len() {
+        let chosen = overlay.targets[overlay.picker_index]
+        if chosen.disabled && chosen.disabled_reason.len() > 0u64 {
+            let disabled_line = "Disabled: "
+            disabled_line.push(chosen.disabled_reason)
+            v.text_untrusted(disabled_line, width: .Fill, height: .fixed(1), cut: .Right, foreground: th.warn.foreground)
+        } else {
+            v.text(footer, width: .Fill, height: .fixed(1), cut: .Right, foreground: th.quiet.foreground)
+        }
+    } else {
+        v.text(footer, width: .Fill, height: .fixed(1), cut: .Right, foreground: th.quiet.foreground)
+    }
+}
+
 pub fn draw_native_group_overlay(mut v: tui.View<Msg>, state: AppState) {
     let overlay = state.group_overlay
     if overlay.kind is .None {
@@ -290,19 +335,17 @@ pub fn draw_native_group_overlay(mut v: tui.View<Msg>, state: AppState) {
     let total_rows = v.height()
     if overlay.kind is .AddPicker {
         let panel_w = ng_overlay_panel(width, 70u16)
-        let desired = 4u64 + std.num.max<u64>(overlay.targets.len(), 1u64)
-        let max_content = if total_rows > 2u16 { (total_rows - 2u16).to_u64() } else { 0u64 }
-        let content_target = std.num.min<u64>(desired, max_content)
-        let panel_h = if content_target + 2u64 <= total_rows.to_u64() {
-            (content_target + 2u64).to_u16()
-        } else {
-            total_rows
-        }
-        let content_rows = if panel_h > 2u16 { (panel_h - 2u16).to_u64() } else { 0u64 }
-        let list_rows = if content_rows > 4u64 { content_rows - 4u64 } else { 0u64 }
+        let layout = native_group_add_picker_layout(overlay.targets.len(), total_rows.to_u64())
+        let panel_h = layout.panel_h
+        let content_rows = layout.content_rows
+        let list_rows = layout.list_rows
+        let compact = content_rows < 5u64 && overlay.targets.len() > 0u64
+        let heading = "ADD "
+        std.text.push_u64(mut heading, overlay.tab_ids.len())
+        heading.push(if overlay.tab_ids.len() == 1u64 { " TAB TO GROUP" } else { " TABS TO GROUP" })
         v.overlay("ng_add_picker", tui.Overlay {
             width: .fixed(panel_w)
-            height: .fixed(std.num.max<u16>(panel_h, std.num.min<u16>(4u16, total_rows)))
+            height: .fixed(panel_h)
             background: th.overlay
             border: .Rounded
             border_color: th.border_focus
@@ -310,82 +353,82 @@ pub fn draw_native_group_overlay(mut v: tui.View<Msg>, state: AppState) {
             anchor: .Center
             backdrop_alpha: 120u8
         }) { mut v =>
-            if content_rows >= 1u64 {
-                let heading = "ADD "
-                std.text.push_u64(mut heading, overlay.tab_ids.len())
-                heading.push(if overlay.tab_ids.len() == 1u64 { " TAB TO GROUP" } else { " TABS TO GROUP" })
-                v.text(heading, foreground: th.accent.foreground, bold: true)
-            }
-            if content_rows >= 2u64 {
-                let context = "Same browser and window · tags show metadata/pending state"
-                v.text(context, width: .Fill, height: .fixed(1), cut: .Right, foreground: th.quiet.foreground)
-            }
-            if content_rows >= 3u64 {
-                v.divider(foreground: th.border)
-            }
-            if content_rows >= 4u64 {
-                if overlay.targets.len() == 0u64 {
-                    v.text("No native groups available in this window", foreground: th.text.foreground)
-                } else if list_rows > 0u64 {
+            if overlay.targets.len() == 0u64 {
+                if content_rows >= 1u64 {
+                    v.text(heading, foreground: th.accent.foreground, bold: true)
+                }
+                if content_rows >= 2u64 {
+                    v.text("No native groups available in this window", width: .Fill, height: .fixed(1), cut: .Right, foreground: th.text.foreground)
+                }
+                if content_rows >= 3u64 {
+                    v.text("Esc cancel", foreground: th.quiet.foreground)
+                }
+            } else if compact {
+                if content_rows >= 3u64 {
+                    v.text(heading, foreground: th.accent.foreground, bold: true)
+                }
+                if list_rows > 0u64 {
                     let start = scroll_start(overlay.picker_index, overlay.targets.len(), list_rows)
                     let end = std.num.min<u64>(start + list_rows, overlay.targets.len())
                     for pos in start..end {
-                        let target = overlay.targets[pos]
-                        let chosen = pos == overlay.picker_index
-                        let fg = if target.disabled { th.faint.foreground } else if chosen { th.text.foreground } else { th.text.foreground }
-                        v.row_keyed("ng_pick_target", width: .Fill, height: .fixed(1), padding: .x(1), gap: 1, background: if chosen { th.selected } else { th.overlay }) { mut v =>
-                            v.text(if chosen { "▸" } else { " " }, width: .fixed(1), height: .fixed(1), foreground: th.accent.foreground, bold: true)
-                            let label = if target.disabled {
-                                let text = target.label.clone()
-                                text.push(if target.disabled_reason.contains("already") { " [already in group]" } else { " [disabled]" })
-                                text
-                            } else {
-                                target.label.clone()
-                            }
-                            v.text_untrusted(label, width: .Fill, height: .fixed(1), cut: .Right, foreground: fg, bold: chosen && !target.disabled)
-                            if width >= 56u16 {
-                                v.text_untrusted(target.meta_text, width: .fixed(30), height: .fixed(1), cut: .Right, foreground: th.quiet.foreground)
-                            }
-                        }
+                        draw_native_group_picker_target_row(mut v, overlay.targets[pos], pos == overlay.picker_index, width, th)
                     }
                 }
-            }
-            if content_rows >= 4u64 {
-                let footer = "j/k move · Enter add · Esc cancel"
-                if overlay.targets.len() > 0u64 && overlay.picker_index < overlay.targets.len() {
-                    let chosen = overlay.targets[overlay.picker_index]
-                    if chosen.disabled && chosen.disabled_reason.len() > 0u64 {
-                        let disabled_line = "Disabled: "
-                        disabled_line.push(chosen.disabled_reason.clone())
-                        v.text_untrusted(disabled_line, width: .Fill, height: .fixed(1), cut: .Right, foreground: th.warn.foreground)
-                    } else {
-                        v.text(footer, width: .Fill, height: .fixed(1), cut: .Right, foreground: th.quiet.foreground)
+                if content_rows >= 2u64 {
+                    draw_native_group_picker_footer(mut v, overlay, width, th)
+                }
+            } else {
+                if content_rows >= 1u64 {
+                    v.text(heading, foreground: th.accent.foreground, bold: true)
+                }
+                if content_rows >= 2u64 {
+                    let context = "Same browser and window · tags show metadata/pending state"
+                    v.text(context, width: .Fill, height: .fixed(1), cut: .Right, foreground: th.quiet.foreground)
+                }
+                if content_rows >= 3u64 {
+                    v.divider(foreground: th.border)
+                }
+                if content_rows >= 4u64 && list_rows > 0u64 {
+                    let start = scroll_start(overlay.picker_index, overlay.targets.len(), list_rows)
+                    let end = std.num.min<u64>(start + list_rows, overlay.targets.len())
+                    for pos in start..end {
+                        draw_native_group_picker_target_row(mut v, overlay.targets[pos], pos == overlay.picker_index, width, th)
                     }
-                } else {
-                    v.text(footer, width: .Fill, height: .fixed(1), cut: .Right, foreground: th.quiet.foreground)
+                }
+                if content_rows >= 4u64 {
+                    draw_native_group_picker_footer(mut v, overlay, width, th)
                 }
             }
         }
         return
     }
 
-    let (panel_w_const, panel_h_const) = match overlay.kind {
-        .Create => (66u16, 8u16)
-        .Rename => (66u16, 7u16)
-        .Color => (66u16, 9u16)
-        .RemoveConfirm => (66u16, 9u16)
-        .AddPicker => (70u16, 12u16)
-        .None => (60u16, 6u16)
+    let panel_w_const = match overlay.kind {
+        .Create => 66u16
+        .Rename => 66u16
+        .Color => 66u16
+        .RemoveConfirm => 66u16
+        .AddPicker => 70u16
+        .None => 60u16
     }
+    let panel_h_const = native_group_overlay_panel_height(overlay.kind)
     let panel_w = ng_overlay_panel(width, panel_w_const)
     let panel_h = std.num.min<u16>(panel_h_const, total_rows)
     let content_rows = if panel_h > 2u16 { (panel_h - 2u16).to_u64() } else { 0u64 }
+    let full_visible = total_rows >= panel_h_const
     let key = match overlay.kind {
         .Create => "ng_create"
         .Rename => "ng_rename"
         .Color => "ng_color"
         .RemoveConfirm => "ng_remove_confirm"
         _ => "ng_overlay"
+    }
+    let fallback_title = match overlay.kind {
+        .Create => "NEW NATIVE GROUP"
+        .Rename => "RENAME GROUP"
+        .Color => "CHANGE GROUP COLOR"
+        .RemoveConfirm => "Remove group / ungroup all tabs?"
+        _ => "Group action"
     }
     v.overlay(key, tui.Overlay {
         width: .fixed(panel_w)
@@ -397,6 +440,16 @@ pub fn draw_native_group_overlay(mut v: tui.View<Msg>, state: AppState) {
         anchor: .Center
         backdrop_alpha: 120u8
     }) { mut v =>
+        if !full_visible {
+            if content_rows >= 1u64 {
+                let title_fg = if overlay.kind is .RemoveConfirm { th.warn.foreground } else { th.accent.foreground }
+                v.text(fallback_title, foreground: title_fg, bold: true)
+            }
+            if content_rows >= 2u64 {
+                let message = if width >= 36u16 { "Terminal too short · resize or Esc cancel" } else { "Esc cancel" }
+                v.text(message, width: .Fill, height: .fixed(1), cut: .Right, foreground: th.quiet.foreground)
+            }
+        } else {
         match overlay.kind {
             .Create => {
                 if content_rows >= 1u64 { v.text("NEW NATIVE GROUP", foreground: th.accent.foreground, bold: true) }
@@ -485,6 +538,7 @@ pub fn draw_native_group_overlay(mut v: tui.View<Msg>, state: AppState) {
                 }
             }
             .AddPicker | .None => ()
+        }
         }
     }
 }

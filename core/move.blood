@@ -1019,12 +1019,34 @@ pub fn move_overlay_layout(state: AppState, total_rows: u64) -> MoveOverlayLayou
     }
     let content_rows = if panel_h > 2u16 { (panel_h - 2u16).to_u64() } else { 0u64 }
     let panel_h = std.num.max<u16>(panel_h, std.num.min<u16>(4u16, total_rows.to_u16()))
-    let list_rows = if content_rows > 3u64 { content_rows - 3u64 } else { 0u64 }
+    let has_targets = state.move_targets.len() > 0u64
+    let list_rows = if content_rows >= 4u64 {
+        if has_targets { content_rows - 3u64 } else { 0u64 }
+    } else if content_rows >= 1u64 && has_targets {
+        1u64
+    } else {
+        0u64
+    }
     MoveOverlayLayout {
         panel_h
         content_rows
         list_rows
     }
+}
+
+pub fn move_overlay_selection_visible(state: AppState) -> bool {
+    if !state.move_open {
+        return false
+    }
+    let n = state.move_targets.len()
+    if n == 0u64 || state.move_selected >= n {
+        return false
+    }
+    let layout = move_overlay_layout(state, effective_terminal_rows(state))
+    if layout.list_rows == 0u64 {
+        return false
+    }
+    picker_index_visible(state.move_selected, n, layout.list_rows)
 }
 
 pub fn open_move_overlay(mut state: AppState) -> bool {
@@ -1119,6 +1141,9 @@ pub fn move_overlay_move(mut state: AppState, delta: i64) -> bool {
     if !state.move_open || state.move_targets.len() == 0u64 {
         return false
     }
+    if move_overlay_layout(state, effective_terminal_rows(state)).list_rows == 0u64 {
+        return false
+    }
     let pos = state.move_selected
     let n = state.move_targets.len()
     let target = if delta > 0i64 {
@@ -1139,6 +1164,9 @@ pub fn move_overlay_to(mut state: AppState, slot: u64) -> bool {
     if !state.move_open || state.move_targets.len() == 0u64 {
         return false
     }
+    if move_overlay_layout(state, effective_terminal_rows(state)).list_rows == 0u64 {
+        return false
+    }
     let target = std.num.min<u64>(slot, state.move_targets.len() - 1u64)
     if target == state.move_selected {
         return false
@@ -1152,8 +1180,10 @@ pub fn move_overlay_page(mut state: AppState, direction: i64) -> bool {
         return false
     }
     let n = state.move_targets.len()
-    let total_rows = if state.terminal_rows > 0u16 { state.terminal_rows.to_u64() } else { 24u64 }
-    let list_rows = move_overlay_layout(state, total_rows).list_rows
+    let list_rows = move_overlay_layout(state, effective_terminal_rows(state)).list_rows
+    if list_rows == 0u64 {
+        return false
+    }
     let step = if list_rows > 1u64 { list_rows - 1u64 } else { 1u64 }
     let pos = std.num.min<u64>(state.move_selected, n - 1u64)
     let target = if direction > 0i64 {
@@ -1301,6 +1331,10 @@ pub fn confirm_move_overlay(mut state: AppState) -> bool {
     if state.move_targets.len() == 0u64 || state.move_selected >= state.move_targets.len() {
         close_move_overlay(mut state)
         set_status(mut state, .Error, "Move failed: no destination window selected")
+        return true
+    }
+    if !move_overlay_selection_visible(state) {
+        set_status(mut state, .Error, "Destination is not visible at this terminal height; enlarge or Esc cancel")
         return true
     }
     let ids = state.move_selected_ids.clone()

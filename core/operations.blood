@@ -2459,6 +2459,15 @@ priv fn dispatch_remove_tabs_from_group(
     dispatch_remove_tabs_from_group_for_browser(mut state, "", tab_ids)
 }
 
+pub fn close_confirmation_content_rows(total_rows: u64) -> u64 {
+    let panel_h = std.num.min<u64>(8u64, total_rows)
+    if panel_h > 2u64 { panel_h - 2u64 } else { 0u64 }
+}
+
+pub fn close_confirmation_visible(state: AppState) -> bool {
+    close_confirmation_content_rows(effective_terminal_rows(state)) >= 4u64
+}
+
 pub fn open_close_confirmation(mut state: AppState, ids: Vec<str>) -> bool {
     if ids.len() == 0u64 {
         set_status(mut state, .Error, "No tab selected")
@@ -2486,6 +2495,10 @@ pub fn cancel_close_confirmation(mut state: AppState) -> bool {
 pub fn confirm_close_confirmation(mut state: AppState) -> bool {
     if !state.confirm_open {
         return false
+    }
+    if !close_confirmation_visible(state) {
+        set_status(mut state, .Error, "Close confirmation is clipped at this terminal height; enlarge or Esc cancel")
+        return true
     }
     let ids: Vec<str> = std.mem.take(mut state.confirm_ids)
     state.confirm_ids = Vec.with_capacity<str>(8u64)

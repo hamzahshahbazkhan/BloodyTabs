@@ -613,3 +613,162 @@ test "large 5000-tab multi-window state opens and navigates picker using cached 
     assert app.contains("WINDOW")
     assert tui.lint_layout(app.rt.view.decl, app.rt.laid).len() == 0u64
 }
+
+priv fn mp_resize(mut state: AppState, rows: u32) -> tui.Action {
+    let ev = terminal.Event.Resize {
+        cols: 80u32
+        rows
+        width: 640u32
+        height: rows * 16u32
+        inband: false
+    }
+    handle_key(mut state, ev)
+}
+
+test "move picker short terminal keeps selected target visible and rejects invisible confirm" {
+    let state = mp_three_window_state()
+    assert mp_resize(mut state, 5u32) == .Redraw
+    assert state.terminal_rows == 5u16
+    assert mp_press(mut state, 'm') == .Redraw
+    assert state.move_open
+    assert state.move_targets.len() == 3u64
+    assert move_overlay_selection_visible(state)
+    let layout = move_overlay_layout(state, 5u64)
+    assert layout.list_rows == 1u64
+
+    let app = tui.TestApp.new<Msg>(80u16, 5u16)
+    let _ = app.draw { mut v => draw(mut v, state) }
+    assert app.contains("MOVE 1 TAB TO")
+    assert app.contains("▸ WINDOW 2")
+    assert app.contains("Enter move · Esc cancel")
+    assert !app.contains("▸ WINDOW 3")
+    assert tui.lint_layout(app.rt.view.decl, app.rt.laid).len() == 0u64
+
+    // Navigate through targets while only one row is visible; viewport follows
+    // the selected target and boundaries remain consistent.
+    assert mp_press(mut state, 'j') == .Redraw
+    assert state.move_selected == 1u64
+    assert move_overlay_selection_visible(state)
+    let app1 = tui.TestApp.new<Msg>(80u16, 5u16)
+    let _ = app1.draw { mut v => draw(mut v, state) }
+    assert app1.contains("▸ WINDOW 3")
+    assert !app1.contains("▸ WINDOW 2")
+    assert tui.lint_layout(app1.rt.view.decl, app1.rt.laid).len() == 0u64
+
+    assert mp_press(mut state, 'j') == .Redraw
+    assert state.move_selected == 2u64
+    assert state.move_targets[state.move_selected].is_new_window
+    assert move_overlay_selection_visible(state)
+    let app2 = tui.TestApp.new<Msg>(80u16, 5u16)
+    let _ = app2.draw { mut v => draw(mut v, state) }
+    assert app2.contains("New Window")
+    assert tui.lint_layout(app2.rt.view.decl, app2.rt.laid).len() == 0u64
+
+    assert mp_press(mut state, 'j') == .None
+    assert mp_press(mut state, 'G') == .None
+    assert state.move_selected == 2u64
+
+    // Move back to WINDOW 3 and confirm: the dispatched destination must be
+    // exactly the visibly selected target.
+    assert mp_press(mut state, 'k') == .Redraw
+    assert state.move_selected == 1u64
+    let app3 = tui.TestApp.new<Msg>(80u16, 5u16)
+    let _ = app3.draw { mut v => draw(mut v, state) }
+    assert app3.contains("▸ WINDOW 3")
+    assert mp_press(mut state, terminal.KEY_ENTER) == .Redraw
+    assert !state.move_open
+    assert state.pending.len() == 1u64
+    assert state.outbound.len() == 1u64
+    match state.outbound[0u64].payload {
+        .MoveTab { window_id, .. } => assert window_id == "window-3"
+        _ => assert false
+    }
+}
+
+test "move picker resize while open keeps selection synchronized and rejects invisible targets" {
+    let state = mp_three_window_state()
+    assert mp_resize(mut state, 14u32) == .Redraw
+    assert mp_press(mut state, 'm') == .Redraw
+    assert state.move_open
+    assert state.move_selected == 0u64
+    let normal = tui.TestApp.new<Msg>(80u16, 14u16)
+    let _ = normal.draw { mut v => draw(mut v, state) }
+    assert normal.contains("▸ WINDOW 2")
+    assert normal.contains("WINDOW 3")
+    assert normal.contains("New Window")
+    assert tui.lint_layout(normal.rt.view.decl, normal.rt.laid).len() == 0u64
+    assert mp_press(mut state, 'j') == .Redraw
+    assert state.move_selected == 1u64
+
+    // Shrink from normal to short while open: target stays selected and visible.
+    assert mp_resize(mut state, 5u32) == .Redraw
+    assert state.terminal_rows == 5u16
+    assert state.move_open
+    assert state.move_selected == 1u64
+    assert move_overlay_selection_visible(state)
+    let short = tui.TestApp.new<Msg>(80u16, 5u16)
+    let _ = short.draw { mut v => draw(mut v, state) }
+    assert short.contains("▸ WINDOW 3")
+    assert !short.contains("▸ WINDOW 2")
+    assert tui.lint_layout(short.rt.view.decl, short.rt.laid).len() == 0u64
+
+    // At 2 rows no target row fits: navigation is a no-op and confirmation is
+    // rejected without closing/retargeting or dispatching anything.
+    assert mp_resize(mut state, 2u32) == .Redraw
+    assert state.terminal_rows == 2u16
+    assert move_overlay_layout(state, 2u64).list_rows == 0u64
+    assert !move_overlay_selection_visible(state)
+    let tiny = tui.TestApp.new<Msg>(80u16, 2u16)
+    let _ = tiny.draw { mut v => draw(mut v, state) }
+    assert !tiny.contains("WINDOW 3")
+    assert tui.lint_layout(tiny.rt.view.decl, tiny.rt.laid).len() == 0u64
+    assert mp_press(mut state, 'j') == .None
+    assert mp_press(mut state, 'k') == .None
+    assert mp_press(mut state, terminal.KEY_HOME) == .None
+    assert mp_press(mut state, terminal.KEY_END) == .None
+    assert mp_press(mut state, terminal.KEY_PAGE_DOWN) == .None
+    assert state.move_selected == 1u64
+    assert mp_press(mut state, terminal.KEY_ENTER) == .Redraw
+    assert state.move_open
+    assert state.move_selected == 1u64
+    assert state.status_kind is .Error
+    assert state.status_message.contains("not visible")
+    assert state.outbound.len() == 0u64
+    assert state.pending.len() == 0u64
+    assert state.move_sequences.len() == 0u64
+
+    // Grow back to normal while open: the original selection is still visible
+    // and confirms exactly the same target identity.
+    assert mp_resize(mut state, 14u32) == .Redraw
+    assert state.move_open
+    assert state.move_selected == 1u64
+    assert move_overlay_selection_visible(state)
+    let restored = tui.TestApp.new<Msg>(80u16, 14u16)
+    let _ = restored.draw { mut v => draw(mut v, state) }
+    assert restored.contains("WINDOW 2")
+    assert restored.contains("WINDOW 3")
+    assert restored.contains("New Window")
+    assert mp_press(mut state, terminal.KEY_ENTER) == .Redraw
+    assert !state.move_open
+    assert state.pending.len() == 1u64
+    assert state.outbound.len() == 1u64
+    match state.outbound[0u64].payload {
+        .MoveTab { window_id, .. } => assert window_id == "window-3"
+        _ => assert false
+    }
+}
+
+test "move picker rejects confirmation with empty or invalid target list" {
+    let state = mp_three_window_state()
+    state.move_open = true
+    state.move_selected_ids.push("src-a")
+    state.move_targets.clear()
+    assert !move_overlay_selection_visible(state)
+    assert confirm_move_overlay(mut state)
+    assert !state.move_open
+    assert state.status_kind is .Error
+    assert state.status_message.contains("no destination")
+    assert state.outbound.len() == 0u64
+    assert state.pending.len() == 0u64
+    assert state.move_sequences.len() == 0u64
+}

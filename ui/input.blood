@@ -365,6 +365,13 @@ priv fn handle_key_inner(mut state: AppState, ev: terminal.Event) -> tui.Action 
         if key_is(ev, terminal.KEY_ESCAPE) {
             let _ = cancel_native_group_overlay(mut state)
             .Redraw
+        } else if native_group_overlay_is_form_kind(state.group_overlay.kind) && !native_group_overlay_form_visible(state) {
+            if key_is(ev, terminal.KEY_ENTER) {
+                let _ = confirm_native_group_overlay(mut state)
+                .Redraw
+            } else {
+                .None
+            }
         } else if state.group_overlay.kind is .Create || state.group_overlay.kind is .Rename {
             if key_is(ev, terminal.KEY_ENTER) {
                 let _ = confirm_native_group_overlay(mut state)

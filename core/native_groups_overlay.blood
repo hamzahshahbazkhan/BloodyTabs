@@ -36,6 +36,95 @@ pub struct NativeGroupOverlay {
     pub member_count: u64,
 }
 
+@derive(Copy, Eq, Show)
+pub struct NativeGroupAddPickerLayout {
+    pub panel_h: u16,
+    pub content_rows: u64,
+    pub list_rows: u64,
+}
+
+pub fn native_group_add_picker_layout(target_count: u64, total_rows: u64) -> NativeGroupAddPickerLayout {
+    let desired = 4u64 + std.num.max<u64>(target_count, 1u64)
+    let max_content = if total_rows > 2u64 { total_rows - 2u64 } else { 0u64 }
+    let content_target = std.num.min<u64>(desired, max_content)
+    let panel_h = if content_target + 2u64 <= total_rows {
+        (content_target + 2u64).to_u16()
+    } else {
+        total_rows.to_u16()
+    }
+    let content_rows = if panel_h > 2u16 { (panel_h - 2u16).to_u64() } else { 0u64 }
+    let list_rows = if target_count == 0u64 {
+        0u64
+    } else if content_rows >= 5u64 {
+        content_rows - 4u64
+    } else if content_rows >= 3u64 {
+        content_rows - 2u64
+    } else if content_rows >= 1u64 {
+        1u64
+    } else {
+        0u64
+    }
+    NativeGroupAddPickerLayout {
+        panel_h
+        content_rows
+        list_rows
+    }
+}
+
+pub fn native_group_add_picker_target_visible(state: AppState) -> bool {
+    if !(state.group_overlay.kind is .AddPicker) {
+        return false
+    }
+    let n = state.group_overlay.targets.len()
+    let index = state.group_overlay.picker_index
+    if n == 0u64 || index >= n {
+        return false
+    }
+    let layout = native_group_add_picker_layout(n, effective_terminal_rows(state))
+    if layout.list_rows == 0u64 {
+        return false
+    }
+    picker_index_visible(index, n, layout.list_rows)
+}
+
+pub fn native_group_overlay_is_form_kind(kind: NativeGroupOverlayKind) -> bool {
+    match kind {
+        .Create => true
+        .Rename => true
+        .Color => true
+        .RemoveConfirm => true
+        .AddPicker => false
+        .None => false
+    }
+}
+
+pub fn native_group_overlay_panel_height(kind: NativeGroupOverlayKind) -> u16 {
+    match kind {
+        .Create => 8u16
+        .Rename => 7u16
+        .Color => 9u16
+        .RemoveConfirm => 9u16
+        .AddPicker => 12u16
+        .None => 6u16
+    }
+}
+
+pub fn native_group_overlay_required_rows(kind: NativeGroupOverlayKind) -> u16 {
+    if native_group_overlay_is_form_kind(kind) {
+        native_group_overlay_panel_height(kind)
+    } else {
+        0u16
+    }
+}
+
+pub fn native_group_overlay_form_visible(state: AppState) -> bool {
+    if !native_group_overlay_is_form_kind(state.group_overlay.kind) {
+        return false
+    }
+    let required = native_group_overlay_required_rows(state.group_overlay.kind).to_u64()
+    effective_terminal_rows(state) >= required
+}
+
 pub fn NativeGroupOverlay.empty() -> NativeGroupOverlay {
     NativeGroupOverlay {
         kind: .None
@@ -496,6 +585,9 @@ pub fn open_native_group_remove_overlay(mut state: AppState) -> bool {
 }
 
 pub fn native_group_overlay_cycle_color(mut state: AppState, delta: i64) -> bool {
+    if native_group_overlay_is_form_kind(state.group_overlay.kind) && !native_group_overlay_form_visible(state) {
+        return false
+    }
     let count = if state.group_overlay.kind is .Create {
         if !state.group_overlay.color_available {
             return false
@@ -522,6 +614,9 @@ pub fn native_group_overlay_picker_to(mut state: AppState, index: u64) -> bool {
     if !(state.group_overlay.kind is .AddPicker) || state.group_overlay.targets.len() == 0u64 {
         return false
     }
+    if native_group_add_picker_layout(state.group_overlay.targets.len(), effective_terminal_rows(state)).list_rows == 0u64 {
+        return false
+    }
     let target = std.num.min<u64>(index, state.group_overlay.targets.len() - 1u64)
     if target == state.group_overlay.picker_index {
         return false
@@ -532,6 +627,9 @@ pub fn native_group_overlay_picker_to(mut state: AppState, index: u64) -> bool {
 
 pub fn native_group_overlay_picker_move(mut state: AppState, delta: i64) -> bool {
     if !(state.group_overlay.kind is .AddPicker) || state.group_overlay.targets.len() == 0u64 {
+        return false
+    }
+    if native_group_add_picker_layout(state.group_overlay.targets.len(), effective_terminal_rows(state)).list_rows == 0u64 {
         return false
     }
     let current = std.num.min<u64>(state.group_overlay.picker_index, state.group_overlay.targets.len() - 1u64)
@@ -561,6 +659,10 @@ pub fn confirm_native_group_overlay(mut state: AppState) -> bool {
     }
     ensure_native_groups_view(mut state)
     let kind = state.group_overlay.kind
+    if native_group_overlay_is_form_kind(kind) && !native_group_overlay_form_visible(state) {
+        set_status(mut state, .Error, "Overlay is clipped at this terminal height; enlarge or Esc cancel")
+        return true
+    }
     match kind {
         .Create => {
             let tab_ids = state.group_overlay.tab_ids.clone()
@@ -614,6 +716,10 @@ pub fn confirm_native_group_overlay(mut state: AppState) -> bool {
             let n = state.group_overlay.targets.len()
             if n == 0u64 || state.group_overlay.picker_index >= n {
                 set_status(mut state, .Error, "No group selected")
+                return true
+            }
+            if !native_group_add_picker_target_visible(state) {
+                set_status(mut state, .Error, "Selected group is not visible at this terminal height; enlarge or Esc cancel")
                 return true
             }
             let idx = state.group_overlay.picker_index
