@@ -154,7 +154,7 @@ test "wide summary uses maintained product label instead of stale milestone" {
     let state = app_mock_state()
     let app = tui.TestApp.new<Msg>(150u16, 30u16)
     let _ = app.draw { mut v => draw(mut v, state) }
-    assert app.contains("BloodyTabs · tab manager")
+    assert app.contains("Tabs  Domains  Groups  Resources")
     assert !app.contains("Milestone 6")
     assert !app.contains("Milestone")
     assert tui.lint_layout(app.rt.view.decl, app.rt.laid).len() == 0u64

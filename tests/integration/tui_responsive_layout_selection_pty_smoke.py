@@ -35,11 +35,11 @@ def footer_and_layout_scenario():
     try:
         s.wait_for("12 tabs")
         s.wait_for("LINK connected")
-        s.wait_for("BloodyTabs · tab manager")
+        s.wait_for("Tabs  Domains  Groups  Resources")
         footer = footer_line(s)
         assert "j/k move" in footer and "Space mark" in footer and "w wake" in footer
         assert "…" not in footer
-        assert "TABS 12 tabs" in line_with(s, "TABS 12 tabs") and "SOURCE mock fixture" in line_with(s, "TABS 12 tabs")
+        assert "12 tabs" in line_with(s, "12 tabs") and "SOURCE mock fixture" in line_with(s, "12 tabs")
 
         s.resize(rows=24, cols=100)
         s.wait_for("SORT manual")
@@ -48,7 +48,7 @@ def footer_and_layout_scenario():
         assert "j/k move" in footer and "/ search" in footer and "? help" in footer
         assert "q quit" in footer and "Space mark" in footer and "n sort" in footer
         assert "…" not in footer
-        assert "SOURCE mock fixture" in line_with(s, "TABS 12 tabs")
+        assert "SOURCE mock fixture" in line_with(s, "12 tabs")
 
         s.resize(rows=24, cols=80)
         s.wait_for("LINK connected")
@@ -57,7 +57,7 @@ def footer_and_layout_scenario():
         assert "j/k move" in footer and "/ search" in footer and "? help" in footer
         assert "Space mark" in footer and "n sort" in footer and "w wake" not in footer
         assert "…" not in footer
-        assert "…" not in line_with(s, "TABS 12 tabs")
+        assert "…" not in line_with(s, "12 tabs")
 
         s.resize(rows=20, cols=60)
         s.wait_for("LINK connected")
@@ -66,7 +66,7 @@ def footer_and_layout_scenario():
         assert "j/k move" in footer and "/ search" in footer and "? help" in footer
         assert "Space mark" in footer and "…" not in footer
         summary = line_with(s, "LINK connected")
-        assert "TABS 12 tabs" in summary and "SORT manual" in summary
+        assert "12 tabs" in summary and "SORT manual" in summary
 
         s.resize(rows=12, cols=44)
         s.wait_for("LINK online")

@@ -16,6 +16,7 @@ struct Columns {
     show_window: bool,
     show_memory: bool,
     show_cpu: bool,
+    show_group: bool,
     domain_w: u16,
     window_w: u16,
 }
@@ -30,13 +31,14 @@ priv fn columns_for(state: AppState, width: u16) -> Columns {
         width >= 60u16 && multi_window
     }
     Columns {
-        show_index: width >= 28u16
+        show_index: width >= 28u16 && state.sort is .Manual
         show_status: width >= 36u16
         show_pin: width >= 48u16
         show_domain: width >= 74u16
         show_window
         show_memory: width >= 62u16 && state.visible_has_memory_metrics
         show_cpu: width >= 54u16 && state.visible_has_cpu_metrics
+        show_group: width >= 60u16
         domain_w: 22u16
         window_w: if state.browsers.len() > 1u64 { 10u16 } else { 6u16 }
     }
@@ -221,9 +223,10 @@ priv fn draw_header(mut v: tui.View<Msg>, state: AppState, show_state: bool) {
             any_badge = true
         }
     }
+    let navigation = "Tabs  Domains  Groups  Resources"
     let show_tagline = false
-    if width >= 60u16 && show_brand {
-        let w = text_cells("tab manager")
+    if width >= 80u16 && show_brand {
+        let w = text_cells(navigation)
         if used + w + 2u64 <= avail {
             show_tagline = true
             used += w + 2u64
@@ -238,7 +241,15 @@ priv fn draw_header(mut v: tui.View<Msg>, state: AppState, show_state: bool) {
             })
         }
         if show_tagline {
-            v.text("tab manager", foreground: th.quiet.foreground, dim: true)
+            v.rich { mut v =>
+                v.span("Tabs", tui.Style { foreground: if !state.resource_view && state.view_mode is .Flat { th.accent.foreground } else { th.quiet.foreground }, bold: !state.resource_view && state.view_mode is .Flat })
+                v.span("  ", tui.Style {})
+                v.span("Domains", tui.Style { foreground: if !state.resource_view && state.view_mode is .DomainTree { th.accent.foreground } else { th.quiet.foreground }, bold: !state.resource_view && state.view_mode is .DomainTree })
+                v.span("  ", tui.Style {})
+                v.span("Groups", tui.Style { foreground: if !state.resource_view && state.view_mode is .NativeGroups { th.accent.foreground } else { th.quiet.foreground }, bold: !state.resource_view && state.view_mode is .NativeGroups })
+                v.span("  ", tui.Style {})
+                v.span("Resources", tui.Style { foreground: if state.resource_view { th.accent.foreground } else { th.quiet.foreground }, bold: state.resource_view })
+            }
         }
         v.spacer(.Fill, .fixed(1))
         if show_visual {
@@ -391,12 +402,7 @@ priv fn draw_summary(mut v: tui.View<Msg>, state: AppState) {
     let sep = "  "
     let sep_w = 2u64
     let compact = tier is .Compact || tier is .Tiny
-    let mut_avail = chrome_content_width(width)
-    let avail = if !compact && width >= 140u16 {
-        if mut_avail > 27u64 { mut_avail - 27u64 } else { 0u64 }
-    } else {
-        mut_avail
-    }
+    let avail = chrome_content_width(width)
     let used = 0u64
     let any = false
     let show_tabs = false
@@ -412,7 +418,7 @@ priv fn draw_summary(mut v: tui.View<Msg>, state: AppState) {
     let tabs_w = if compact {
         text_cells(state.tabs_label)
     } else {
-        5u64 + text_cells(state.tabs_label)
+        text_cells(state.tabs_label)
     }
     if used + tabs_w <= avail {
         show_tabs = true
@@ -498,17 +504,11 @@ priv fn draw_summary(mut v: tui.View<Msg>, state: AppState) {
             any = true
         }
     }
-    let show_tagline = !compact && width >= 140u16
     v.row_keyed("summary", width: .Fill, height: .fixed(1), gap: 3, padding: .x(1)) { mut v =>
         v.rich(width: .Fill, height: .fixed(1), cut: .Right) { mut v =>
             let drawn = false
             if show_tabs {
-                if compact {
-                    v.span(state.tabs_label, tui.Style { foreground: th.accent.foreground, bold: true })
-                } else {
-                    v.span("TABS ", tui.Style { foreground: th.quiet.foreground, bold: true })
-                    v.span(state.tabs_label, tui.Style { foreground: th.accent.foreground, bold: true })
-                }
+                v.span(state.tabs_label, tui.Style { foreground: th.accent.foreground, bold: true })
                 drawn = true
             }
             if show_link {
@@ -545,9 +545,6 @@ priv fn draw_summary(mut v: tui.View<Msg>, state: AppState) {
                 drawn = true
             }
         }
-        if show_tagline {
-            v.text("BloodyTabs · tab manager", foreground: th.faint.foreground, dim: true)
-        }
     }
 }
 
@@ -558,6 +555,9 @@ priv fn draw_table_header(mut v: tui.View<Msg>, state: AppState, cols: Columns) 
         v.text(" ", width: .fixed(1), height: .fixed(1), foreground: th.quiet.foreground, bold: true)
         if cols.show_pin {
             v.text("★", width: .fixed(1), height: .fixed(1), foreground: th.quiet.foreground, bold: true)
+        }
+        if cols.show_group {
+            v.text("G", width: .fixed(1), height: .fixed(1), foreground: th.quiet.foreground)
         }
         if cols.show_index {
             v.text("Idx", width: .fixed(4), height: .fixed(1), foreground: th.quiet.foreground, bold: true, align: .End)
@@ -610,6 +610,10 @@ priv fn draw_tab_row(
             if cols.show_pin {
                 v.text(pin_glyph(row.pinned, false), width: .fixed(1), height: .fixed(1), foreground: pin_color(th), bold: true)
             }
+            if cols.show_group {
+                let group_marker = match row.group_membership { .Grouped => "G", .Ungrouped => " ", .Unknown => "?" }
+                v.text(group_marker, width: .fixed(1), height: .fixed(1), foreground: th.quiet.foreground)
+            }
             if cols.show_index {
                 v.text(row.index_label, width: .fixed(4), height: .fixed(1), foreground: if selected { th.text.foreground } else { th.quiet.foreground }, align: .End)
             }
@@ -629,7 +633,8 @@ priv fn draw_tab_row(
                 v.text(row.cpu_label, width: .fixed(6), height: .fixed(1), foreground: cpu_fg, align: .End)
             }
             if cols.show_status {
-                v.text(status_text(row.status), width: .fixed(9), height: .fixed(1), cut: .Right, foreground: tab_status_color(row.status, th), bold: tab_status_live(row.status))
+                let label = if row.status is .Idle { "" } else { status_text(row.status) }
+                v.text(label, width: .fixed(9), height: .fixed(1), cut: .Right, foreground: tab_status_color(row.status, th), bold: tab_status_live(row.status))
             }
         }
         v.on_click(.SelectRow(tab_index))
@@ -655,6 +660,9 @@ priv fn draw_window_header(
             v.text_untrusted(section.label, foreground: browser_fg, bold: true)
             if section.active && width >= 24u16 {
                 v.text("ACTIVE", foreground: th.ok.foreground, bold: true)
+            }
+            if width >= 80u16 {
+                v.spacer(.Fill, .fixed(1))
             }
             if width >= 36u16 {
                 v.text(section.count_text, foreground: th.text.foreground)

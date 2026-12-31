@@ -119,7 +119,7 @@ priv fn flat_help_rows() -> [HelpEntry; 44] {
         HelpEntry { key: "AND", description: "Multiple terms/operators are ANDed" }
         HelpEntry { key: "", description: "Marks and legend" }
         HelpEntry { key: "●", description: "Marked tab/group/window (Space/visual toggle; blank unmarked)" }
-        HelpEntry { key: "▸ / ★", description: "Current cursor / pinned tab" }
+        HelpEntry { key: "▸ / ★", description: "Cursor / pinned · G grouped · ? membership unknown" }
         HelpEntry { key: "", description: "Views and help" }
         HelpEntry { key: "t / T", description: "Domain Tree / Native Groups views" }
         HelpEntry { key: "r", description: "Resource monitor: browser/process" }

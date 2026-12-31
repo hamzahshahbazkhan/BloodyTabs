@@ -87,6 +87,10 @@ safe asynchronous operations and minimal runtime overhead.
   the next older recently used tab across browser instances; `Ctrl+Shift+Tab`
   and `[` reverse through the same bounded event-driven ring. Plain Tab in
   legacy terminals is never treated as Ctrl+Tab; brackets always work.
+- **Flat tab display:** the group column shows `G` for a native-group member,
+  `?` when membership is unknown, and a blank for ungrouped tabs. Confirmed
+  idle tabs have a blank status; other states remain labelled. Physical tab
+  positions are shown in Manual order, while global sorts show window ownership.
 - **Window sections:** manual order keeps compact one-line per-window headers
   with visible/total tab counts, pinned count and text `ACTIVE` markers;
   non-manual global sorts omit repeated header/separator rows and show an
