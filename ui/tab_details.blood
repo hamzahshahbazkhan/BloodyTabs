@@ -1,0 +1,234 @@
+namespace bloodytabs
+
+priv fn details_index(state: AppState) -> Option<u64> {
+    find_tab_index_for_browser(state, state.details_browser_id, state.details_tab_id)
+}
+
+pub fn tab_details_active(state: AppState) -> bool { state.details_open }
+
+pub fn open_tab_details(mut state: AppState) -> bool {
+    let selected_ref = if state.view_mode is .DomainTree {
+        match domain_tree_selected_tab_id(state) { .Some(id) => id, .None => return false }
+    } else if state.view_mode is .NativeGroups {
+        match native_groups_selected_tab_id(state) { .Some(id) => id, .None => return false }
+    } else {
+        match selected_tab_id(state) { .Some(id) => id, .None => return false }
+    }
+    for i in 0..state.tabs.len() {
+        if tab_selection_ref(state, i) == selected_ref {
+            state.details_browser_id = state.tabs[i].browser_id.clone()
+            state.details_tab_id = state.tabs[i].id.clone()
+            state.details_scroll = 0u64
+            state.details_open = true
+            return true
+        }
+    }
+    false
+}
+
+pub fn close_tab_details(mut state: AppState) {
+    state.details_open = false
+    state.details_browser_id = ""
+    state.details_tab_id = ""
+    state.details_scroll = 0u64
+}
+
+priv fn details_viewport(state: AppState) -> u64 {
+    let rows = if state.terminal_rows > 0u16 { state.terminal_rows.to_u64() } else { 24u64 }
+    let panel = std.num.min<u64>(if rows > 2u64 { rows - 2u64 } else { rows }, 19u64)
+    if panel > 5u64 { panel - 5u64 } else { 1u64 }
+}
+
+priv fn details_max_scroll(state: AppState, line_count: u64, viewport: u64) -> u64 {
+    if line_count > viewport { line_count - viewport } else { 0u64 }
+}
+
+pub fn tab_details_scroll_by(mut state: AppState, delta: i64) -> bool {
+    if !state.details_open { return false }
+    let line_count = match details_index(state) {
+        .Some(index) => {
+            let panel_width = overlay_panel_width(state.terminal_cols, 76u16)
+            let content_width = if panel_width > 8u16 { (panel_width - 8u16).to_u64() } else { 1u64 }
+            details_lines(state, index, content_width).len()
+        }
+        .None => 0u64
+    }
+    let max_scroll = details_max_scroll(state, line_count, details_viewport(state))
+    let next = if delta < 0i64 {
+        let amount = (-delta).to_u64()
+        if amount > state.details_scroll { 0u64 } else { state.details_scroll - amount }
+    } else {
+        std.num.min<u64>(state.details_scroll + delta.to_u64(), max_scroll)
+    }
+    if next == state.details_scroll { return false }
+    state.details_scroll = next
+    true
+}
+
+priv fn details_unknown() -> str { "Unknown" }
+
+priv fn details_optional_text(value: Option<str>) -> str {
+    match value { .Some(text) => if text.len() == 0u64 { details_unknown() } else { terminal.sanitize(text) }, .None => details_unknown() }
+}
+
+priv fn details_bool(value: Option<bool>) -> str {
+    match value { .Some(true) => "Yes", .Some(false) => "No", .None => details_unknown() }
+}
+
+priv fn details_status(tab: Tab) -> str {
+    let out = ""
+    let count = 0u64
+    if tab.active == .Some(true) { if count > 0u64 { out.push(" · ") }; out.push("Active"); count += 1u64 }
+    if tab.loading == .Some(true) { if count > 0u64 { out.push(" · ") }; out.push("Loading"); count += 1u64 }
+    if tab.audible == .Some(true) { if count > 0u64 { out.push(" · ") }; out.push("Audible"); count += 1u64 }
+    if tab.discarded == .Some(true) { if count > 0u64 { out.push(" · ") }; out.push("Sleeping"); count += 1u64 }
+    if count == 0u64 {
+        if tab.active == .Some(false) && tab.loading == .Some(false) && tab.audible == .Some(false) && tab.discarded == .Some(false) { return "Idle" }
+        return "Unknown"
+    }
+    out
+}
+
+priv fn details_position(state: AppState, tab: Tab) -> str {
+    let pos = match tab.index { .Some(index) => index + 1u64, .None => 0u64 }
+    let total = 0u64
+    let target = window_scope_key(state, tab.browser_id, tab.window_id)
+    for i in 0..state.window_order.len() {
+        if state.window_order[i] == target && i < state.window_tab_counts.len() { total = state.window_tab_counts[i] }
+    }
+    if pos == 0u64 || total == 0u64 { return "Unknown" }
+    let line = ""
+    std.text.push_u64(mut line, pos)
+    line.push(" of ")
+    std.text.push_u64(mut line, total)
+    line
+}
+
+priv fn details_group_title(state: AppState, tab: Tab) -> str {
+    let has_membership = match browser_capabilities(state, tab.browser_id) {
+        .Some(caps) => caps.tab_group_membership,
+        .None => false
+    }
+    let group_id = match tab.group_id {
+        .Some(id) => id,
+        .None => return if has_membership { "None" } else { "Unknown (membership unavailable)" }
+    }
+    for group in state.native_groups {
+        if group.browser_id == tab.browser_id && group.window_id == tab.window_id && group.id == group_id {
+            return match group.title { .Some(title) => terminal.sanitize(title), .None => "Untitled group" }
+        }
+    }
+    if has_membership { "Grouped (metadata unavailable)" } else { "Grouped (metadata unavailable)" }
+}
+
+priv fn details_add_line(mut lines: Vec<str>, label: str, value: str) {
+    let line = ""
+    line.push(label)
+    line.push("  ")
+    line.push(value)
+    lines.push(line)
+}
+
+priv fn details_wrap(mut lines: Vec<str>, label: str, raw: str, width: u64) {
+    let safe = terminal.sanitize(raw)
+    let prefix = ""
+    prefix.push(label)
+    prefix.push("  ")
+    let available = if width > text_cells(prefix) { width - text_cells(prefix) } else { 1u64 }
+    let start = 0u64
+    let part = 0u64
+    while start < safe.len() {
+        let end = start
+        let used = 0u64
+        while end < safe.len() {
+            let next = std.text.next_grapheme(safe, end)
+            let grapheme = safe[end..next]
+            let cells = text_cells(grapheme)
+            if used > 0u64 && used + cells > available { break }
+            used += cells
+            end = next
+            if used >= available { break }
+        }
+        let line = if part == 0u64 { prefix.clone() } else { "         " }
+        line.push(safe[start..end].clone())
+        lines.push(line)
+        start = end
+        part += 1u64
+    }
+    if safe.len() == 0u64 { lines.push("URL  Unknown") }
+}
+
+priv fn details_lines(state: AppState, index: u64, content_width: u64) -> Vec<str> {
+    let lines: Vec<str> = Vec.with_capacity<str>(16u64)
+    let tab = state.tabs[index]
+    let title = match tab.title { .Some(value) => terminal.sanitize(value), .None => "Untitled" }
+    lines.push(title)
+    details_wrap(mut lines, "URL", match tab.url { .Some(url) => url, .None => "Unknown" }, content_width)
+    lines.push("")
+    let browser = browser_identity_label(state, tab.browser_id)
+    let identity = ""
+    identity.push(terminal.sanitize(browser))
+    identity.push(" · ")
+    identity.push(terminal.sanitize(tab.browser_id))
+    details_add_line(mut lines, "Browser", identity)
+    details_add_line(mut lines, "Window", terminal.sanitize(tab.window_id))
+    details_add_line(mut lines, "Position", details_position(state, tab))
+    let domain = if index < state.rows.len() && state.rows[index].domain.len() > 0u64 { state.rows[index].domain.clone() } else { details_optional_text(tab.domain) }
+    details_add_line(mut lines, "Domain", domain)
+    details_add_line(mut lines, "Group", details_group_title(state, tab))
+    details_add_line(mut lines, "Status", details_status(tab))
+    details_add_line(mut lines, "Pinned", details_bool(tab.pinned))
+    details_add_line(mut lines, "Audible", details_bool(tab.audible))
+    lines
+}
+
+pub fn draw_tab_details_overlay(mut v: tui.View<Msg>, state: AppState) {
+    if !state.details_open { return }
+    let width = overlay_panel_width(v.width(), 76u16)
+    let max_height = if v.height() > 2u16 { v.height() - 2u16 } else { v.height() }
+    let height = std.num.max<u16>(4u16, std.num.min<u16>(max_height, 19u16))
+    let th = v.theme()
+    v.overlay("tab_details", tui.Overlay {
+        width: .fixed(width)
+        height: .fixed(height)
+        background: overlay_surface(th)
+        border: .Rounded
+        border_color: focus_border_color(th)
+        padding: .x(2)
+        anchor: .Center
+        backdrop_alpha: 120u8
+    }) { mut body =>
+        let available = body.height().to_u64()
+        if available == 0u64 { return }
+        body.text("Tab details", foreground: accent_text(th), bold: true)
+        if available == 1u64 { return }
+        let index = match details_index(state) {
+            .Some(index) => index,
+            .None => {
+                body.text("Tab unavailable · Esc close", width: .Fill, height: .fixed(1), cut: .Right, foreground: secondary_text(th))
+                return
+            }
+        }
+        if available < 4u64 {
+            body.text("Esc close", width: .Fill, height: .fixed(1), cut: .Right, foreground: secondary_text(th))
+            return
+        }
+        let content_width = if width > 8u16 { (width - 8u16).to_u64() } else { 1u64 }
+        let lines = details_lines(state, index, content_width)
+        let viewport = available - 3u64
+        let max_scroll = if lines.len() > viewport { lines.len() - viewport } else { 0u64 }
+        let start = std.num.min<u64>(state.details_scroll, max_scroll)
+        let end = std.num.min<u64>(start + viewport, lines.len())
+        for i in start..end {
+            let line = lines[i]
+            if i == 0u64 {
+                body.text_untrusted(line, width: .Fill, height: .fixed(1), cut: .Right, foreground: primary_text(th), bold: true)
+            } else if line.len() == 0u64 {
+                body.divider(foreground: border_color(th))
+            } else {
+                body.text_untrusted(line, width: .Fill, height: .fixed(1), cut: .Right, foreground: primary_text(th))
+            }
+        }
+        body.text("↑/↓ scroll · Esc close", width: .Fill, height: .fixed(1), cut: .Right, foreground: secondary_text(th))
+    }
+}

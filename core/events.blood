@@ -379,6 +379,9 @@ priv fn close_overlays_for_browser_if_needed(mut state: AppState, browser_id: st
 }
 
 priv fn clear_tabs(mut state: AppState) {
+    if state.details_open {
+        close_tab_details(mut state)
+    }
     let previous_tabs = state.tabs.len()
     state.tabs = Vec.with_capacity<Tab>(16u64)
     state.tab_indices = Map.new<str, u64>()

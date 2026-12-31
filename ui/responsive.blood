@@ -177,6 +177,52 @@ pub fn layout_item_budget(avail: u64, used: u64, gap: u64) -> u64 {
     avail - used - gap
 }
 
+/// Width for a centered modal, leaving a small side margin whenever the
+/// terminal can afford it. Tiny terminals use their full available width.
+pub fn overlay_panel_width(terminal_width: u16, desired: u16) -> u16 {
+    if terminal_width >= desired + 4u16 {
+        desired
+    } else if terminal_width >= 20u16 {
+        terminal_width - 4u16
+    } else {
+        terminal_width
+    }
+}
+
+/// Clip text at Unicode character boundaries to a terminal cell budget.
+pub fn clip_text_cells(raw: str, max_cells: u64, from_right: bool) -> str {
+    if max_cells == 0u64 { return "" }
+    let total = text_cells(raw)
+    if total <= max_cells { return raw.clone() }
+    if max_cells == 1u64 { return "…" }
+    let budget = max_cells - 1u64
+    let bytes: [u8] = raw
+    let end = bytes.len()
+    let start = 0u64
+    let used = 0u64
+    if from_right {
+        while end > 0u64 {
+            let prev = std.text.prev_grapheme(raw, end)
+            let piece = raw[prev..end].clone()
+            let cells = text_cells(piece)
+            if used + cells > budget { break }
+            used += cells
+            end = prev
+        }
+        "…${raw[end..bytes.len()]}"
+    } else {
+        while start < bytes.len() {
+            let next = std.text.next_grapheme(raw, start)
+            let piece = raw[start..next].clone()
+            let cells = text_cells(piece)
+            if used + cells > budget { break }
+            used += cells
+            start = next
+        }
+        "${raw[0u64..start]}…"
+    }
+}
+
 /// Terminal cell width for UI strings. Uses the terminal library's Unicode
 /// cell-width tables so East Asian wide labels count as two cells and
 /// combining marks as zero, while ASCII/symbol glyphs still count as one.

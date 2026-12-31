@@ -540,6 +540,8 @@ test "overlays isolate navigation keys and move picker supports page jumps" {
     assert moving.move_targets.len() == 5u64
     assert moving.move_selected == 0u64
     assert nav_press(mut moving, terminal.KEY_PAGE_DOWN) == .Redraw
+    assert moving.move_selected == 2u64
+    assert nav_press(mut moving, terminal.KEY_PAGE_DOWN) == .Redraw
     assert moving.move_selected == moving.move_targets.len() - 1u64
     assert moving.selected_id == "a"
     assert nav_press(mut moving, terminal.KEY_END) == .None

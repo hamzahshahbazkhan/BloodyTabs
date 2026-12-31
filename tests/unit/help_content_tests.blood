@@ -205,7 +205,7 @@ test "help overlay scrolls with internal legend and clamps across resizes" {
     assert !bottom.contains("Quit BloodyTabs")
     assert tui.lint_layout(bottom.rt.view.decl, bottom.rt.laid).len() == 0u64
     assert hc_press(mut state, terminal.KEY_PAGE_DOWN) == .Redraw
-    assert state.help_scroll == 26u64
+    assert state.help_scroll == 27u64
     let last = tui.TestApp.new<Msg>(100u16, 24u16)
     let _ = last.draw { mut v => draw(mut v, state) }
     assert last.contains("Toggle this help")
@@ -213,11 +213,12 @@ test "help overlay scrolls with internal legend and clamps across resizes" {
     assert last.contains("Marked tab/group/window")
     assert last.contains("▸ / ★")
     assert hc_press(mut state, terminal.KEY_PAGE_DOWN) == .None
+    assert state.help_scroll == 27u64
     assert hc_press(mut state, 'j') == .None
     assert hc_press(mut state, 'k') == .Redraw
-    assert state.help_scroll == 25u64
-    assert hc_press(mut state, terminal.KEY_END) == .Redraw
     assert state.help_scroll == 26u64
+    assert hc_press(mut state, terminal.KEY_END) == .Redraw
+    assert state.help_scroll == 27u64
     assert hc_press_shift(mut state, 'G') == .None
     assert hc_press(mut state, terminal.KEY_HOME) == .Redraw
     assert state.help_scroll == 0u64
@@ -225,7 +226,7 @@ test "help overlay scrolls with internal legend and clamps across resizes" {
     // Resize while Help is open clamps scroll to the new viewport and preserves
     // a visible compact fallback; scrolling again returns to the top.
     assert hc_press(mut state, terminal.KEY_END) == .Redraw
-    assert state.help_scroll == 26u64
+    assert state.help_scroll == 27u64
     assert hc_resize(mut state, 80u32, 4u32) == .Redraw
     assert state.help_scroll == 0u64
     let tiny = tui.TestApp.new<Msg>(80u16, 4u16)

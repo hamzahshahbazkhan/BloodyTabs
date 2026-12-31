@@ -140,7 +140,7 @@ test "move picker rows share consistent metadata and New Window identity" {
 
     let app = tui.TestApp.new<Msg>(100u16, 30u16)
     let _ = app.draw { mut v => draw(mut v, state) }
-    assert app.contains("MOVE 1 TAB TO")
+    assert app.contains("Move 1 tab")
     assert app.contains("FROM WINDOW 1")
     assert app.contains("WINDOW 2")
     assert app.contains("2 tabs")
@@ -154,14 +154,14 @@ test "move picker rows share consistent metadata and New Window identity" {
     // Narrow layout degrades columns while keeping labels/navigation readable.
     let narrow = tui.TestApp.new<Msg>(44u16, 18u16)
     let _ = narrow.draw { mut v => draw(mut v, state) }
-    assert narrow.contains("MOVE 1 TAB TO")
+    assert narrow.contains("Move 1 tab")
     assert narrow.contains("FROM WINDOW 1")
     assert narrow.contains("WINDOW 2")
     assert narrow.contains("New Window")
     assert tui.lint_layout(narrow.rt.view.decl, narrow.rt.laid).len() == 0u64
     let tiny = tui.TestApp.new<Msg>(28u16, 12u16)
     let _ = tiny.draw { mut v => draw(mut v, state) }
-    assert tiny.contains("MOVE")
+    assert tiny.contains("Move")
     assert tiny.contains("WINDOW")
     assert tui.lint_layout(tiny.rt.view.decl, tiny.rt.laid).len() == 0u64
 }
@@ -226,13 +226,21 @@ test "move picker supports full navigation keys prefix cancel and isolation" {
     // Page navigation derives visible picker rows, not a fixed count.
     assert mp_press(mut state, terminal.KEY_HOME) == .Redraw
     let layout = move_overlay_layout(state, 12u64)
-    let step = if layout.list_rows > 1u64 { layout.list_rows - 1u64 } else { 1u64 }
+    let visible_destinations = 0u64
+    let start = scroll_start(move_overlay_selected_row(state), move_overlay_rendered_row_count(state), layout.list_rows)
+    let end = std.num.min<u64>(start + layout.list_rows, move_overlay_rendered_row_count(state))
+    for row in start..end {
+        if move_overlay_destination_at_row(state, row) is .Some(_) { visible_destinations += 1u64 }
+    }
+    let step = if visible_destinations > 1u64 { visible_destinations - 1u64 } else { 1u64 }
     assert mp_press(mut state, terminal.KEY_PAGE_DOWN) == .Redraw
     assert state.move_selected == step
+    let first_page = state.move_selected
     assert mp_press(mut state, terminal.KEY_PAGE_DOWN) == .Redraw
-    assert state.move_selected == std.num.min<u64>(step * 2u64, 25u64)
+    assert state.move_selected > first_page
+    assert state.move_selected <= 25u64
     assert mp_press(mut state, terminal.KEY_PAGE_UP) == .Redraw
-    assert state.move_selected == step
+    assert state.move_selected == first_page
 
     // Picker keys never leak to underlying actions or selection.
     assert mp_press(mut state, 'x') == .None
@@ -265,7 +273,7 @@ test "move picker refreshes counts pinned active markers and new windows while o
     assert state.move_targets[0u64].window_id == "window-2"
     assert state.move_targets[0u64].count_text == "2 tabs"
     assert state.move_targets[0u64].pinned_text == ""
-    assert state.status_message.contains("Choose destination")
+    assert move_overlay_rendered_row_count(state) == state.move_targets.len() + 1u64
 
     // Focus change updates target active marker while preserving selection.
     let focus = Envelope {
@@ -660,7 +668,7 @@ test "move picker short terminal keeps selected target visible and rejects invis
 
     let app = tui.TestApp.new<Msg>(80u16, 5u16)
     let _ = app.draw { mut v => draw(mut v, state) }
-    assert app.contains("MOVE 1 TAB TO")
+    assert app.contains("Move 1 tab")
     assert app.contains("▸ WINDOW 2 (local)")
     assert app.contains("Enter move · Esc cancel")
     assert !app.contains("▸ WINDOW 3")

@@ -854,6 +854,21 @@ priv fn handle_key_inner(mut state: AppState, ev: terminal.Event) -> tui.Action 
         } else {
             .None
         }
+    } else if state.details_open {
+        if key_is(ev, terminal.KEY_ESCAPE) || key_is(ev, 'i') {
+            close_tab_details(mut state)
+            .Redraw
+        } else if key_is(ev, terminal.KEY_DOWN) || key_is(ev, 'j') {
+            if tab_details_scroll_by(mut state, 1i64) { .Redraw } else { .None }
+        } else if key_is(ev, terminal.KEY_UP) || key_is(ev, 'k') {
+            if tab_details_scroll_by(mut state, -1i64) { .Redraw } else { .None }
+        } else if key_is(ev, terminal.KEY_PAGE_DOWN) {
+            if tab_details_scroll_by(mut state, 8i64) { .Redraw } else { .None }
+        } else if key_is(ev, terminal.KEY_PAGE_UP) {
+            if tab_details_scroll_by(mut state, -8i64) { .Redraw } else { .None }
+        } else {
+            .None
+        }
     } else if state.searching {
         if state.search_action_mode {
             return search_action_dispatch(mut state, ev)
@@ -931,6 +946,8 @@ priv fn handle_key_inner(mut state: AppState, ev: terminal.Event) -> tui.Action 
         state.help_visible = true
         state.help_scroll = 0u64
         .Redraw
+    } else if key_is(ev, 'i') {
+        if open_tab_details(mut state) { .Redraw } else { .None }
     } else if symbol_key_is(ev, '/') {
         enter_search(mut state)
         .Redraw

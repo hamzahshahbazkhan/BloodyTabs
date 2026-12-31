@@ -180,7 +180,7 @@ def move_short_resize_scenario():
         s.wait_for("12 tabs")
         s.wait_for("Window 1")
         s.send(b"m")
-        s.wait_for("MOVE 1 TAB TO")
+        s.wait_for("Move 1 tab")
         s.wait_for("FROM WINDOW 1")
         s.wait_until(
             lambda _t: "WINDOW 2" in s.selected_line(["WINDOW 2"]),
@@ -195,7 +195,7 @@ def move_short_resize_scenario():
 
         # Resize normal -> very short while open; target stays selected/visible.
         s.resize(rows=5, cols=80)
-        s.wait_for("MOVE 1 TAB TO")
+        s.wait_for("Move 1 tab")
         s.wait_until(
             lambda _t: "New Window" in s.selected_line(["New Window"]),
             "New Window selected/visible at 80x5",
@@ -237,7 +237,7 @@ def move_short_resize_scenario():
         # Resize short -> normal while open; full picker view returns and the
         # same selected target is still visible and confirms.
         s.resize(rows=24, cols=100)
-        s.wait_for("MOVE 1 TAB TO")
+        s.wait_for("Move 1 tab")
         s.wait_for("FROM WINDOW 1")
         s.wait_until(
             lambda _t: "New Window" in s.selected_line(["New Window"]),
@@ -245,7 +245,7 @@ def move_short_resize_scenario():
         )
         s.wait_until(lambda _t: "WINDOW 2" in s.text(), "full picker target list restored")
         s.send(b"\r")
-        s.wait_absent("MOVE 1 TAB TO")
+        s.wait_absent("Move 1 tab")
         s.wait_for("Moved to new window")
         s.wait_for("Window 3")
         s.wait_until(lambda _t: "7 tabs" in s.header_line("Window 1"), "source window count updated")
@@ -268,7 +268,7 @@ def move_invisible_scenario():
         s.send(b"\r")
         s.resize(rows=24, cols=100)
         s.wait_for("Destination is not visible")
-        s.wait_for("MOVE 1 TAB TO")
+        s.wait_for("Move 1 tab")
         s.wait_for("WINDOW 2")
         s.wait_until(lambda _t: "8 tabs" in s.header_line("Window 1"), "tab was not moved")
         # Shrink again and prove Esc still dismisses the modal.
@@ -276,7 +276,7 @@ def move_invisible_scenario():
         s.send(b"\x1b")
         s.resize(rows=24, cols=100)
         s.wait_for("Move cancelled")
-        s.wait_absent("MOVE 1 TAB TO")
+        s.wait_absent("Move 1 tab")
         s.wait_until(lambda _t: "8 tabs" in s.header_line("Window 1"), "source window intact after cancel")
         s.wait_until(lambda _t: "4 tabs" in s.header_line("Window 2"), "destination window intact after cancel")
         s.finish()

@@ -118,7 +118,7 @@ def mock_scenario():
         s.send(b" ")
         s.wait_for("2 marked")
         s.send(b"m")
-        s.wait_for("MOVE 2 TABS TO")
+        s.wait_for("Move 2 tabs")
         s.wait_for("+ New Group")
         s.wait_for("+ New Window")
         s.send(b"\x1b")
@@ -127,7 +127,7 @@ def mock_scenario():
 
         # Create a new native group from the Flat move picker.
         s.send(b"m")
-        s.wait_for("MOVE 2 TABS TO")
+        s.wait_for("Move 2 tabs")
         s.send(b"j")
         s.wait_until(
             lambda t: any("▸" in line and "+ New Group" in line for line in t.splitlines()),
@@ -143,7 +143,7 @@ def mock_scenario():
             s.send(b"j")
         s.wait_for("Linear · Active Issues")
         s.send(b"m")
-        s.wait_for("MOVE 1 TAB TO")
+        s.wait_for("Move 1 tab")
         s.wait_for("GROUP Untitled")
         s.send(b"j")
         s.wait_until(
@@ -302,7 +302,7 @@ def bridge_scenario():
         # Flat move picker lists only same-browser same-window group targets with
         # explicit ownership, plus New Group and New Window.
         send(b"m")
-        wait_for("MOVE 1 TAB TO")
+        wait_for("Move 1 tab")
         wait_for("FROM WINDOW chr1:10")
         wait_until(
             lambda _t: "WINDOW chr1:20" in picker_text()

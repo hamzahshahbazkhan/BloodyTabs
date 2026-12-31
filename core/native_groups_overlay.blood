@@ -271,7 +271,6 @@ pub fn open_native_group_create_overlay(mut state: AppState) -> bool {
     state.group_overlay.color_available = caps.tab_group_metadata && caps.tab_group_update_color
     state.group_overlay.color_index = 0u64
     state.group_title_input.clear()
-    set_status(mut state, .Info, "New native group · Enter create · Esc cancel")
     true
 }
 
@@ -329,7 +328,6 @@ pub fn open_native_group_rename_overlay(mut state: AppState) -> bool {
     }
     state.group_title_input.clear()
     state.group_title_input.set_text(initial)
-    set_status(mut state, .Info, "Rename group · Enter rename · Esc cancel")
     true
 }
 
@@ -386,7 +384,6 @@ pub fn open_native_group_color_overlay(mut state: AppState) -> bool {
         .Some(color) => native_group_color_index(color)
         .None => 0u64
     }
-    set_status(mut state, .Info, "Change group color · Enter apply · Esc cancel")
     true
 }
 
@@ -518,7 +515,6 @@ pub fn open_native_group_add_overlay(mut state: AppState) -> bool {
     state.group_overlay.targets = targets
     state.group_overlay.picker_index = mut_first
     state.group_overlay.metadata_available = caps.tab_group_metadata
-    set_status(mut state, .Info, "Choose native group · Enter add · Esc cancel")
     true
 }
 

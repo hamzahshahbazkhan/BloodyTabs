@@ -1287,7 +1287,8 @@ priv fn move_target_matches(previous: MoveTarget, candidate: MoveTarget) -> bool
 }
 
 pub fn move_overlay_layout(state: AppState, total_rows: u64) -> MoveOverlayLayout {
-    let desired_content = 3u64 + state.move_targets.len()
+    let rendered_count = move_overlay_rendered_row_count(state)
+    let desired_content = 4u64 + rendered_count
     let max_content = if total_rows > 2u64 { total_rows - 2u64 } else { 0u64 }
     let content_target = std.num.min<u64>(desired_content, max_content)
     let panel_h = if content_target + 2u64 <= total_rows {
@@ -1298,9 +1299,9 @@ pub fn move_overlay_layout(state: AppState, total_rows: u64) -> MoveOverlayLayou
     let content_rows = if panel_h > 2u16 { (panel_h - 2u16).to_u64() } else { 0u64 }
     let panel_h = std.num.max<u16>(panel_h, std.num.min<u16>(4u16, total_rows.to_u16()))
     let has_targets = state.move_targets.len() > 0u64
-    let list_rows = if content_rows >= 4u64 {
-        if has_targets { content_rows - 3u64 } else { 0u64 }
-    } else if content_rows >= 1u64 && has_targets {
+    let list_rows = if content_rows >= 5u64 {
+        if has_targets { content_rows - 4u64 } else { 0u64 }
+    } else if content_rows >= 2u64 && has_targets {
         1u64
     } else {
         0u64
@@ -1324,7 +1325,60 @@ pub fn move_overlay_selection_visible(state: AppState) -> bool {
     if layout.list_rows == 0u64 {
         return false
     }
-    picker_index_visible(state.move_selected, n, layout.list_rows)
+    picker_index_visible(move_overlay_selected_row(state), move_overlay_rendered_row_count(state), layout.list_rows)
+}
+
+// Destinations are built in window, group, new-action order. Find each
+// boundary without walking every destination during scrolling or redraw.
+priv fn move_section_start(state: AppState, section: u64) -> u64 {
+    if section == 0u64 { return 0u64 }
+    let low = 0u64
+    let high = state.move_targets.len()
+    while low < high {
+        let mid = low + (high - low) / 2u64
+        let item = state.move_targets[mid]
+        let kind = if item.is_new_window || item.is_new_group { 2u64 } else if item.is_group { 1u64 } else { 0u64 }
+        if kind < section { low = mid + 1u64 } else { high = mid }
+    }
+    low
+}
+
+// Headers are inserted before nonempty sections only. The action rows
+// already carry a plus sign and share the destination index space.
+priv fn move_heading_rows(state: AppState) -> (u64, u64) {
+    let groups = move_section_start(state, 1u64)
+    let actions = move_section_start(state, 2u64)
+    let windows_header = if groups > 0u64 || (groups == actions && actions > 0u64) { 1u64 } else { 0u64 }
+    let groups_header = if groups < actions { 1u64 } else { 0u64 }
+    (windows_header, groups_header)
+}
+
+pub fn move_overlay_rendered_row_count(state: AppState) -> u64 {
+    let (windows, groups) = move_heading_rows(state)
+    state.move_targets.len() + windows + groups
+}
+
+pub fn move_overlay_selected_row(state: AppState) -> u64 {
+    let (windows, groups) = move_heading_rows(state)
+    state.move_selected + windows + if state.move_selected >= move_section_start(state, 1u64) { groups } else { 0u64 }
+}
+
+pub fn move_overlay_destination_at_row(state: AppState, row: u64) -> Option<u64> {
+    let (windows, groups) = move_heading_rows(state)
+    if row < windows { return .None }
+    let index = row - windows
+    if groups > 0u64 {
+        let first = move_section_start(state, 1u64)
+        if index == first { return .None }
+        if index > first { index -= 1u64 }
+    }
+    if index < state.move_targets.len() { .Some(index) } else { .None }
+}
+
+pub fn move_overlay_section_heading_at_row(state: AppState, row: u64) -> str {
+    let (windows, _) = move_heading_rows(state)
+    let groups = move_section_start(state, 1u64)
+    if windows > 0u64 && row == 0u64 { "Windows" } else if row == windows + groups { "Groups" } else { "" }
 }
 
 pub fn open_move_overlay(mut state: AppState) -> bool {
@@ -1426,14 +1480,7 @@ pub fn open_move_overlay_for_ids(mut state: AppState, raw_ids: Vec<str>) -> bool
     let default_target = move_default_target_index(targets)
     state.move_targets = move targets
     state.move_selected = default_target
-    if count > 1u64 {
-        let msg = "Choose destination for "
-        std.text.push_u64(mut msg, count)
-        msg.push(" tabs · Enter move · Esc cancel")
-        set_status(mut state, .Info, msg)
-    } else {
-        set_status(mut state, .Info, "Choose destination · Enter move · Esc cancel")
-    }
+    let _ = count
     true
 }
 
@@ -1496,7 +1543,15 @@ pub fn move_overlay_page(mut state: AppState, direction: i64) -> bool {
     if list_rows == 0u64 {
         return false
     }
-    let step = if list_rows > 1u64 { list_rows - 1u64 } else { 1u64 }
+    let selected_row = move_overlay_selected_row(state)
+    let rendered_count = move_overlay_rendered_row_count(state)
+    let start = scroll_start(selected_row, rendered_count, list_rows)
+    let end = std.num.min<u64>(start + list_rows, rendered_count)
+    let visible_destinations = 0u64
+    for row in start..end {
+        if move_overlay_destination_at_row(state, row) is .Some(_) { visible_destinations += 1u64 }
+    }
+    let step = if visible_destinations > 1u64 { visible_destinations - 1u64 } else { 1u64 }
     let pos = std.num.min<u64>(state.move_selected, n - 1u64)
     let target = if direction > 0i64 {
         let wanted = pos + step

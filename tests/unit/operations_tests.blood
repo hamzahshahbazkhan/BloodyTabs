@@ -921,7 +921,7 @@ test "move overlay and bulk confirmation render and lint cleanly" {
     let app = tui.TestApp.new<Msg>(100u16, 30u16)
     assert ops_press(mut state, 'm') == .Redraw
     let _ = app.draw { mut v => draw(mut v, state) }
-    assert app.contains("MOVE 1 TAB TO")
+    assert app.contains("Move 1 tab")
     assert app.contains("FROM WINDOW 1")
     assert app.contains("WINDOW 2")
     assert app.contains("4 tabs")
@@ -933,7 +933,8 @@ test "move overlay and bulk confirmation render and lint cleanly" {
     assert ops_press(mut state, 'x') == .Redraw
     let _ = app.draw { mut v => draw(mut v, state) }
     assert app.contains("Close 2 selected tabs?")
-    assert app.contains("Enter confirm")
+    assert app.contains("Enter Close")
+    assert app.contains("Esc Cancel")
     assert tui.lint_layout(app.rt.view.decl, app.rt.laid).len() == 0u64
     assert ops_press(mut state, terminal.KEY_ESCAPE) == .Redraw
     assert !state.confirm_open

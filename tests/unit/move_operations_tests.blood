@@ -527,7 +527,7 @@ test "move overlay shows bulk source, destination, and new window counts" {
     assert ops_press(mut state, 'm') == .Redraw
     let app = tui.TestApp.new<Msg>(100u16, 30u16)
     let _ = app.draw { mut v => draw(mut v, state) }
-    assert app.contains("MOVE 2 TABS TO")
+    assert app.contains("Move 2 tabs")
     assert app.contains("FROM WINDOW 1")
     assert app.contains("2 tabs")
     assert app.contains("Hacker News")

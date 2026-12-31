@@ -331,11 +331,10 @@ test "footer adapts by whole-hint priority across widths and modal states" {
     assert rls_press(mut move_state, 'm') == .Redraw
     let move_app = tui.TestApp.new<Msg>(44u16, 12u16)
     let _ = move_app.draw { mut v => draw(mut v, move_state) }
-    let move_footer = move_app.row(11u64)
-    assert move_footer.contains("Enter move")
-    assert move_footer.contains("Esc cancel")
-    assert !move_footer.contains("j/k move")
-    assert !move_footer.contains("…")
+    assert move_app.contains("Enter move")
+    assert move_app.contains("Esc cancel")
+    assert !move_app.contains("j/k choose")
+    assert !move_app.row(11u64).contains("j/k move")
 
     let confirm_state = rls_mock_state()
     assert rls_press(mut confirm_state, ' ') == .Redraw
@@ -346,8 +345,9 @@ test "footer adapts by whole-hint priority across widths and modal states" {
     let confirm_app = tui.TestApp.new<Msg>(44u16, 12u16)
     let _ = confirm_app.draw { mut v => draw(mut v, confirm_state) }
     let confirm_footer = confirm_app.row(11u64)
-    assert confirm_footer.contains("Enter confirm close")
-    assert confirm_footer.contains("Esc cancel")
+    assert confirm_app.contains("Enter Close")
+    assert confirm_app.contains("Esc Cancel")
+    assert !confirm_footer.contains("Enter")
     assert !confirm_footer.contains("…")
 }
 

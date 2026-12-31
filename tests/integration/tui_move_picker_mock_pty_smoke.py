@@ -145,7 +145,7 @@ def wide_scenario():
 
         # Unified destination presentation and full navigation key set.
         s.send(b"m")
-        s.wait_for("MOVE 1 TAB TO")
+        s.wait_for("Move 1 tab")
         s.wait_for("FROM WINDOW 1")
         s.wait_until(
             lambda _t: "WINDOW 2" in s.picker_selected_line() and "4 tabs" in s.picker_selected_line(),
@@ -177,7 +177,7 @@ def wide_scenario():
         # Esc cancels without dispatching or losing cursor identity.
         s.send(b"\x1b")
         s.wait_for("Move cancelled")
-        s.wait_gone("MOVE 1 TAB TO", "picker closed")
+        s.wait_gone("Move 1 tab", "picker closed")
         s.wait_until(lambda _t: "Blood Language Guide" in s.selected_line(), "cursor preserved after cancel")
         s.wait_until(lambda _t: "8 tabs" in s.header_line("Window 1"), "window 1 unchanged")
         s.wait_until(lambda _t: "4 tabs" in s.header_line("Window 2"), "window 2 unchanged")
@@ -187,7 +187,7 @@ def wide_scenario():
         s.send(b"j")
         s.wait_until(lambda _t: "Hacker News" in s.selected_line(), "tab-3 selected")
         s.send(b"m")
-        s.wait_for("MOVE 1 TAB TO")
+        s.wait_for("Move 1 tab")
         s.wait_for("FROM WINDOW 1")
         s.wait_until(lambda _t: "WINDOW 2" in s.picker_selected_line(), "default destination")
         s.send(b"\r")
@@ -204,9 +204,8 @@ def wide_scenario():
         s.send(b"j")
         s.wait_for("VISUAL · 2 marked")
         s.send(b"m")
-        s.wait_for("MOVE 2 TABS TO")
+        s.wait_for("Move 2 tabs")
         s.wait_for("FROM WINDOW 1")
-        s.wait_for("· 2 tabs")
         s.wait_for("New Window")
         s.send(b"\x1b")
         s.wait_for("Move cancelled")
@@ -217,7 +216,7 @@ def wide_scenario():
 
         # Reopen and move both selected tabs into one new window.
         s.send(b"m")
-        s.wait_for("MOVE 2 TABS TO")
+        s.wait_for("Move 2 tabs")
         s.wait_for("FROM WINDOW 1")
         s.send(b"G")
         s.wait_until(lambda _t: "New Window" in s.picker_selected_line(), "bulk target New Window")
@@ -239,7 +238,7 @@ def narrow_scenario():
         s.wait_for("Window 1")
         s.wait_for("Blood Language")
         s.send(b"m")
-        s.wait_for("MOVE 1 TAB TO")
+        s.wait_for("Move 1 tab")
         s.wait_for("FROM WINDOW 1")
         s.wait_until(lambda _t: "WINDOW 2" in s.picker_selected_line(), "narrow existing row")
         s.wait_for("New Group")

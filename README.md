@@ -180,6 +180,11 @@ safe asynchronous operations and minimal runtime overhead.
   count via the native host and `/proc`, process sorting, freshness and explicit
   unavailable/estimated/shared labels. Per-tab CPU/memory is not fabricated and
   remains unavailable on Chromium.
+- **Tab details (`i`):** read-only details for the focused tab in Flat, Domain
+  Tree and Native Groups views. Shows its full URL, browser/window identity,
+  position, domain, group, combined live states, pinned and audible state;
+  Unicode-safe wrapping and scrolling keep long URLs readable. Escape closes
+  the overlay without changing the current view, filter, marks or selection.
 - **Capability-aware mixed operations:** each browser reports capabilities;
   supported tabs execute with per-browser routing, while unsupported or
   disconnected tabs are skipped and explicitly reported without losing the

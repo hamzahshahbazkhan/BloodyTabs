@@ -288,16 +288,6 @@ pub fn draw_native_groups_body(mut v: tui.View<Msg>, state: AppState, body_rows:
     }
 }
 
-priv fn ng_overlay_panel(width: u16, desired: u16) -> u16 {
-    if width >= desired + 4u16 {
-        desired
-    } else if width >= 20u16 {
-        width - 4u16
-    } else {
-        width
-    }
-}
-
 priv fn ng_title_placeholder(available: bool) -> str {
     if available { "(optional title)" } else { "(title unavailable: metadata API/permission missing)" }
 }
@@ -394,7 +384,7 @@ pub fn draw_native_group_overlay(mut v: tui.View<Msg>, state: AppState) {
     let width = v.width()
     let total_rows = v.height()
     if overlay.kind is .AddPicker {
-        let panel_w = ng_overlay_panel(width, 70u16)
+        let panel_w = overlay_panel_width(width, 70u16)
         let layout = native_group_add_picker_layout(overlay.targets.len(), total_rows.to_u64())
         let panel_h = layout.panel_h
         let content_rows = layout.content_rows
@@ -472,7 +462,7 @@ pub fn draw_native_group_overlay(mut v: tui.View<Msg>, state: AppState) {
         .None => 60u16
     }
     let panel_h_const = native_group_overlay_panel_height(overlay.kind)
-    let panel_w = ng_overlay_panel(width, panel_w_const)
+    let panel_w = overlay_panel_width(width, panel_w_const)
     let panel_h = std.num.min<u16>(panel_h_const, total_rows)
     let content_rows = if panel_h > 2u16 { (panel_h - 2u16).to_u64() } else { 0u64 }
     let full_visible = total_rows >= panel_h_const
@@ -483,6 +473,15 @@ pub fn draw_native_group_overlay(mut v: tui.View<Msg>, state: AppState) {
         .RemoveConfirm => "ng_remove_confirm"
         _ => "ng_overlay"
     }
+    let inner = if panel_w > 6u16 { (panel_w - 6u16).to_u64() } else { 0u64 }
+    let action = match overlay.kind {
+        .Create => if overlay.color_available { "Enter create · Tab color · Esc cancel" } else { "Enter create · Esc cancel" }
+        .Rename => "Enter rename · Esc cancel"
+        .Color => "h/l ←→ or Tab cycle · Enter apply · Esc cancel"
+        .RemoveConfirm => "Enter ungroup all · Esc cancel"
+        _ => "Esc cancel"
+    }
+    let commands = if text_cells(action) <= inner { action } else if inner >= 21u64 { "Enter apply · Esc" } else { "Enter·Esc" }
     let fallback_title = match overlay.kind {
         .Create => "NEW NATIVE GROUP"
         .Rename => "RENAME GROUP"
@@ -506,7 +505,7 @@ pub fn draw_native_group_overlay(mut v: tui.View<Msg>, state: AppState) {
                 v.text(fallback_title, foreground: title_fg, bold: true)
             }
             if content_rows >= 2u64 {
-                let message = if width >= 36u16 { "Terminal too short · resize or Esc cancel" } else { "Esc cancel" }
+                let message = if inner >= 41u64 { "Terminal too short · resize or Esc cancel" } else { "Esc cancel" }
                 v.text(message, width: .Fill, height: .fixed(1), cut: .Right, foreground: secondary_text(th))
             }
         } else {
@@ -537,7 +536,7 @@ pub fn draw_native_group_overlay(mut v: tui.View<Msg>, state: AppState) {
                     }
                 }
                 if content_rows >= 6u64 {
-                    v.text("Enter create · Tab color · Esc cancel", width: .Fill, height: .fixed(1), cut: .Right, foreground: secondary_text(th))
+                    v.text(commands, width: .Fill, height: .fixed(1), cut: .Right, foreground: secondary_text(th))
                 }
             }
             .Rename => {
@@ -552,7 +551,7 @@ pub fn draw_native_group_overlay(mut v: tui.View<Msg>, state: AppState) {
                     draw_group_title_input(mut v, state, true, "group title", th, width)
                 }
                 if content_rows >= 5u64 {
-                    v.text("Enter rename · Esc cancel", width: .Fill, height: .fixed(1), cut: .Right, foreground: secondary_text(th))
+                    v.text(commands, width: .Fill, height: .fixed(1), cut: .Right, foreground: secondary_text(th))
                 }
             }
             .Color => {
@@ -572,7 +571,7 @@ pub fn draw_native_group_overlay(mut v: tui.View<Msg>, state: AppState) {
                     v.text("grey · blue · red · yellow · green · pink · purple · cyan · orange", width: .Fill, height: .fixed(1), cut: .Right, foreground: secondary_text(th))
                 }
                 if content_rows >= 6u64 {
-                    v.text("h/l ←→ or Tab cycle · Enter apply · Esc cancel", width: .Fill, height: .fixed(1), cut: .Right, foreground: secondary_text(th))
+                    v.text(commands, width: .Fill, height: .fixed(1), cut: .Right, foreground: secondary_text(th))
                 }
             }
             .RemoveConfirm => {
@@ -588,13 +587,14 @@ pub fn draw_native_group_overlay(mut v: tui.View<Msg>, state: AppState) {
                     std.text.push_u64(mut line, overlay.member_count)
                     line.push(if overlay.member_count == 1u64 { " member tab" } else { " member tabs" })
                     line.push(" and keeps them open.")
-                    v.text(line, width: .Fill, height: .fixed(1), cut: .Right, foreground: primary_text(th))
+                    let consequence = if text_cells(line) <= inner { line } else { "Ungroup ${overlay.member_count}" }
+                    v.text(consequence, width: .Fill, height: .fixed(1), cut: .Right, foreground: primary_text(th))
                 }
                 if content_rows >= 5u64 {
-                    v.text("No tabs will be closed.", foreground: success_text(th), bold: true)
+                    v.text(if inner >= 23u64 { "No tabs will be closed." } else { "Tabs stay open" }, foreground: success_text(th), bold: true)
                 }
                 if content_rows >= 6u64 {
-                    v.text("Enter ungroup all · Esc cancel", width: .Fill, height: .fixed(1), cut: .Right, foreground: secondary_text(th))
+                    v.text(commands, width: .Fill, height: .fixed(1), cut: .Right, foreground: secondary_text(th))
                 }
             }
             .AddPicker | .None => ()

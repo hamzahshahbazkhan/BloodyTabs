@@ -203,6 +203,10 @@ pub struct AppState {
     pub domain_tree: DomainTreeCache,
     pub native_groups_view: NativeGroupsCache,
     pub group_overlay: NativeGroupOverlay,
+    pub details_open: bool,
+    pub details_browser_id: str,
+    pub details_tab_id: str,
+    pub details_scroll: u64,
     pub group_title_input: tui.TextInputState,
     pub terminal_rows: u16,
     pub terminal_cols: u16,
@@ -332,6 +336,10 @@ pub fn AppState.new() -> AppState {
         domain_tree: DomainTreeCache.empty()
         native_groups_view: NativeGroupsCache.empty()
         group_overlay: NativeGroupOverlay.empty()
+        details_open: false
+        details_browser_id: ""
+        details_tab_id: ""
+        details_scroll: 0u64
         group_title_input: tui.TextInputState.single_line()
         terminal_rows: 24u16
         terminal_cols: 80u16
@@ -2257,6 +2265,17 @@ pub fn sync_visible_row_flags_if_needed(mut state: AppState) {
 }
 
 pub fn rebuild_visible(mut state: AppState) {
+    if state.details_open {
+        let found = for tab in state.tabs {
+            if tab.browser_id == state.details_browser_id && tab.id == state.details_tab_id { break true }
+        } else { false }
+        if !found {
+            state.details_open = false
+            state.details_browser_id = ""
+            state.details_tab_id = ""
+            state.details_scroll = 0u64
+        }
+    }
     state.search_error = ""
     let plan = if state.cached_search_query == state.query {
         state.cached_search_plan.clone()

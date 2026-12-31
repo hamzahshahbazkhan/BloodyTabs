@@ -1,0 +1,78 @@
+namespace bloodytabs
+
+priv fn td_tab(id: str, title: str, url: str) -> Tab {
+    Tab {
+        id: id.clone()
+        browser_id: MOCK_BROWSER_ID
+        window_id: "window-details"
+        index: .Some(1u64)
+        title: .Some(title.clone())
+        url: .Some(url.clone())
+        domain: .Some("details.example")
+        active: .Some(true)
+        pinned: .Some(true)
+        discarded: .Some(false)
+        audible: .Some(true)
+        loading: .Some(false)
+    }
+}
+
+priv fn td_state() -> AppState {
+    let state = AppState.new()
+    state.connected = true
+    state.browser_id = MOCK_BROWSER_ID
+    state.browser_label = MOCK_BROWSER_NAME
+    let long_url = "https://details.example/🧪"
+    for _ in 0..12u64 { long_url.push("/long-path-component-that-wraps") }
+    long_url.push("/url-tail-token")
+    state.tabs.push(td_tab("details-1", "Café 🧪", long_url))
+    state.tabs.push(td_tab("details-2", "Second", "https://second.example"))
+    refresh_rows(mut state)
+    rebuild_visible(mut state)
+    state
+}
+
+test "tab details opens on stable browser and tab identity and renders Unicode metadata" {
+    let state = td_state()
+    assert state.selected_id == "details-1"
+    assert open_tab_details(mut state)
+    assert tab_details_active(state)
+    assert state.details_browser_id == MOCK_BROWSER_ID
+    assert state.details_tab_id == "details-1"
+    let app = tui.TestApp.new<Msg>(80u16, 24u16)
+    let _ = app.draw { mut v => draw_tab_details_overlay(mut v, state) }
+    assert app.contains("Tab details")
+    assert app.contains("Café")
+    assert app.contains("details.example")
+    assert app.contains("Audible")
+    assert tui.lint_layout(app.rt.view.decl, app.rt.laid).len() == 0u64
+    assert tab_details_scroll_by(mut state, 99i64)
+    let bottom = tui.TestApp.new<Msg>(80u16, 24u16)
+    let _ = bottom.draw { mut v => draw_tab_details_overlay(mut v, state) }
+    assert bottom.contains("url-tail-token")
+}
+
+test "tab details scrolls, closes safely when its tab disappears, and redraws at narrow sizes" {
+    let state = td_state()
+    assert open_tab_details(mut state)
+    assert tab_details_scroll_by(mut state, 1i64)
+    assert state.details_scroll == 1u64
+    state.terminal_cols = 34u16
+    state.terminal_rows = 8u16
+    let app = tui.TestApp.new<Msg>(34u16, 8u16)
+    let _ = app.draw { mut v => draw_tab_details_overlay(mut v, state) }
+    assert app.contains("Tab details")
+    state.tabs.clear()
+    rebuild_visible(mut state)
+    assert !tab_details_active(state)
+    assert state.details_tab_id.len() == 0u64
+}
+
+test "i details shortcut preserves search text entry" {
+    let state = td_state()
+    enter_search(mut state)
+    let _ = press_key(mut state, 'i')
+    assert state.searching
+    assert !state.details_open
+    assert state.query == "i"
+}
