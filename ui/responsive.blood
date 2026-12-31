@@ -21,6 +21,15 @@ pub fn pin_glyph(pinned: bool, ascii: bool) -> str {
     if !pinned { " " } else if ascii { "*" } else { "★" }
 }
 
+pub fn mark_glyph(marked: bool, ascii: bool) -> str {
+    if !marked { " " } else if ascii { "o" } else { "●" }
+}
+
+/// Space available after the root and row horizontal padding.
+pub fn chrome_content_width(width: u16) -> u64 {
+    if width > 4u16 { (width - 4u16).to_u64() } else { 0u64 }
+}
+
 /// Semantic presentation roles inherit the terminal's configured theme.
 pub fn cursor_color(th: tui.Theme) -> tui.Color { th.accent.foreground }
 pub fn pin_color(th: tui.Theme) -> tui.Color { th.warn.foreground }
@@ -90,7 +99,7 @@ pub struct FooterCursor {
 }
 
 pub fn footer_cursor(width: u16) -> FooterCursor {
-    let avail = if width > 4u16 { (width - 4u16).to_u64() } else { 0u64 }
+    let avail = chrome_content_width(width)
     FooterCursor {
         used: 0u64
         avail
@@ -220,7 +229,7 @@ pub enum LeafMarker {
 pub fn selection_leaf_marker(kind: LeafMarker) -> str {
     match kind {
         .None => " "
-        .Mark | .Visual => "●"
+        .Mark | .Visual => mark_glyph(true, false)
     }
 }
 
@@ -232,7 +241,7 @@ pub fn selection_marker_text(marked: u64, visual: u64, cell_w: u64) -> str {
     if marked == 0u64 && visual == 0u64 {
         return ""
     }
-    "●"
+    mark_glyph(true, false)
 }
 
 pub fn tree_marker_cell_width(width: u16) -> u64 {

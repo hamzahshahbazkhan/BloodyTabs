@@ -90,7 +90,7 @@ priv fn draw_header(mut v: tui.View<Msg>, state: AppState, show_state: bool) {
     let th = v.theme()
     let width = v.width()
     let tier = width_tier(width)
-    let avail = if width > 4u16 { (width - 4u16).to_u64() } else { 0u64 }
+    let avail = chrome_content_width(width)
     let brand = if width >= 40u16 { "◆ BLOODYTABS" } else { "BLOODYTABS" }
     let show_brand = width >= 32u16
     // Badges add one cell of horizontal padding on each side when a background
@@ -391,7 +391,7 @@ priv fn draw_summary(mut v: tui.View<Msg>, state: AppState) {
     let sep = "  "
     let sep_w = 2u64
     let compact = tier is .Compact || tier is .Tiny
-    let mut_avail = if width > 4u16 { (width - 4u16).to_u64() } else { 0u64 }
+    let mut_avail = chrome_content_width(width)
     let avail = if !compact && width >= 140u16 {
         if mut_avail > 27u64 { mut_avail - 27u64 } else { 0u64 }
     } else {
