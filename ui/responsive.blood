@@ -50,7 +50,7 @@ pub fn feedback_symbol(kind: StatusKind, ascii: bool) -> str {
         .Pending => if ascii { "~" } else { "…" }
         .Success => if ascii { "+" } else { "✓" }
         .Warning => "!"
-        .Error => if ascii { "x" } else { "✗" }
+        .Error => if ascii { "x" } else { "×" }
     }
 }
 
@@ -237,6 +237,21 @@ priv fn footer_take(mut cursor: FooterCursor, width: u64) -> bool {
     true
 }
 
+pub fn footer_hint_fits(cursor: FooterCursor, hint: KeyHint, reserve_width: u64) -> bool {
+    let width = text_cells(hint.key) + 1u64 + text_cells(hint.label)
+    let gap = if cursor.count > 0u64 { cursor.gap } else { 0u64 }
+    if cursor.avail == 0u64 || cursor.used + gap + width > cursor.avail {
+        return false
+    }
+    if reserve_width > 0u64 {
+        let after = cursor.used + gap + width
+        if after + cursor.gap + reserve_width > cursor.avail {
+            return false
+        }
+    }
+    true
+}
+
 pub fn footer_place_hint(mut cursor: FooterCursor, hint: KeyHint) -> bool {
     let width = text_cells(hint.key) + 1u64 + text_cells(hint.label)
     footer_take(mut cursor, width)
@@ -292,6 +307,9 @@ pub fn selection_summary_text(state: AppState, include_hidden: bool) -> str {
         return ""
     }
     let text = ""
+    if state.visual_active {
+        text.push("VISUAL · ")
+    }
     std.text.push_u64(mut text, count)
     text.push(" marked")
     if include_hidden {
@@ -301,6 +319,23 @@ pub fn selection_summary_text(state: AppState, include_hidden: bool) -> str {
             std.text.push_u64(mut text, hidden)
             text.push(" hidden")
         }
+    }
+    text
+}
+
+/// Abbreviated selection count for compact chrome where full wording cannot fit.
+pub fn selection_summary_compact_text(state: AppState) -> str {
+    let count = effective_selection_count(state)
+    if count == 0u64 {
+        return ""
+    }
+    let text = ""
+    if state.visual_active {
+        text.push("VISUAL · ")
+        std.text.push_u64(mut text, count)
+    } else {
+        std.text.push_u64(mut text, count)
+        text.push(" marked")
     }
     text
 }

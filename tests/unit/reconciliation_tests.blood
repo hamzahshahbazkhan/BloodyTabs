@@ -189,7 +189,7 @@ test "tab_discarded before tab_replaced reconciles pending discard and keeps sta
     assert apply_envelope(mut state, move response)
     assert state.pending.len() == 0u64
     assert state.status_kind == .Success
-    assert state.status_message == "Discarded Hacker News"
+    assert state.status_message == "Slept Hacker News"
 }
 
 test "out-of-order wake event cannot make a pending discard report success" {
@@ -412,7 +412,7 @@ test "external move during pending bulk reorder cannot falsely confirm" {
     assert state.pending.len() == 1u64
     assert !state.pending[0].event_confirmed
     assert state.status_kind == .Pending
-    assert state.status_message.contains("Reordering selected tabs (2/2)")
+    assert state.status_message.contains("Reordering 2 tabs")
     // The actual target event confirms and completes the sequence.
     let actual = Envelope {
         version: PROTOCOL_VERSION
@@ -483,7 +483,7 @@ test "external move during pending bulk move preserves target and final order" {
     assert state.pending.len() == 0u64
     assert state.move_sequences.len() == 0u64
     assert state.marked.len() == 0u64
-    assert state.status_message == "Moved 2 tabs"
+    assert state.status_message == "Moved 2 tabs to Window 2"
     let i3 = match find_tab_index(state, "tab-3") { .Some(i) => i, .None => 0u64 }
     let i4 = match find_tab_index(state, "tab-4") { .Some(i) => i, .None => 0u64 }
     assert state.tabs[i3].window_id == MOCK_WINDOW_SECONDARY

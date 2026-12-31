@@ -324,7 +324,6 @@ def main():
         wait_for("BROWSER all")
         wait_for("1 marked")
         send(b"\x1b")
-        wait_for("Selection cleared")
         wait_for("1 marked", present=False)
         wait_for("BROWSERS Chromium Alpha Profile [chr1] ● · Firefox Bravo Profile [ffx2] ●")
 

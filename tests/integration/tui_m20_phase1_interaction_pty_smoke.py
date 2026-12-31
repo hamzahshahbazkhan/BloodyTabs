@@ -105,7 +105,7 @@ def mock_scenario():
         s.send(b" ")
         s.wait_for("1 marked")
         s.send(b"s")
-        s.wait_for("Discarded GitHub")
+        s.wait_for("Slept GitHub")
         # Successful action clears completed selection/marks and returns to
         # base mode with the persistent filter still applied.
         s.wait_until(lambda t: "ACTIONS" not in t and "FILTER github" in t, "action returns base mode")
@@ -114,7 +114,7 @@ def mock_scenario():
         s.send(b"\x1b")
         s.wait_for("12 tabs")
         assert "Active" in line_with(s, "Blood Language Guide")
-        assert "Sleeping" in line_with(s, "GitHub")
+        assert any("GitHub" in line and "Sleeping" in line for line in s.text().splitlines())
 
         # First Enter in search focuses without activation; second Enter in
         # the normal list explicitly activates the selected result.
@@ -144,9 +144,8 @@ def mock_scenario():
         s2.send(b"v")
         s2.wait_for("VISUAL")
         s2.send(b"j")
-        s2.wait_for("VISUAL · 3 selected")
+        s2.wait_for("VISUAL · 3 marked")
         s2.send(b"\x1b")
-        s2.wait_for("Visual selection cancelled")
         s2.wait_until(lambda t: "1 marked" in t and "VISUAL" not in t, "visual cancel keeps mark")
         s2.send(b"/")
         type_text(s2, "github")
@@ -156,7 +155,6 @@ def mock_scenario():
         s2.wait_for("1 marked")
         # First Esc clears marks, filter remains; second clears query.
         s2.send(b"\x1b")
-        s2.wait_for("Selection cleared")
         s2.wait_until(lambda t: "1 marked" not in t and "FILTER github" in t, "marks clear before filter")
         s2.send(b"\x1b")
         s2.wait_for("12 tabs")
@@ -302,10 +300,9 @@ def bridge_scenario():
         send(b"v")
         wait_for("VISUAL")
         send(b"j")
-        wait_for("VISUAL · 3 selected")
+        wait_for("VISUAL · 3 marked")
         wait_until(lambda _t: "●" in selected_line_helper(screen), "marked visual leaf row")
         send(b"\x1b")
-        wait_for("Visual selection cancelled")
         wait_until(lambda t: "1 marked" in t and "VISUAL" not in t and "DOMAIN TREE" in t, "visual cancel preserves mark in tree")
 
         # Move to Firefox leaf, mark duplicate raw tab id, then pin both marks.

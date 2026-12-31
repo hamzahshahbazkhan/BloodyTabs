@@ -183,7 +183,6 @@ test "capabilities are per browser and mixed bulk close reports unsupported tabs
         request_id: .Some(state.tracker.next_id - 1u64)
     })
     assert state.pending.len() == 0u64
-    assert state.status_message.contains("1 skipped")
     assert state.status_message.contains("1 unsupported")
     // Unsupported tab remains selected/retryable.
     assert find_tab_index_scoped(state, "ffx-b", "b-1").is_some()
@@ -687,7 +686,7 @@ test "duplicate raw ids use scoped marks and actions in Domain Tree and Flat vie
     let flat = tui.TestApp.new<Msg>(120u16, 34u16)
     let _ = flat.draw { mut v => draw(mut v, state) }
     let flat_marked_row = ""
-    for i in 0..34u64 {
+    for i in 3..30u64 {
         if flat.row(i).contains("Bravo One") {
             flat_marked_row = flat.row(i)
             break
@@ -751,7 +750,7 @@ test "move picker preserves captured source browser for mixed-browser selection"
     assert state.pending.len() == 0u64
     assert state.move_sequences.len() == 0u64
     assert state.status_kind is .Warning
-    assert state.status_message == "Moved 1 of 2 tabs · 1 skipped"
+    assert state.status_message == "Moved 1 of 2 tabs to Window chr2:bw2 · 1 skipped"
     assert state.marked == ["chr-a|shared-tab"]
     let b_after = find_tab_index_scoped(state, "chr-b", "shared-tab") ?? 0u64
     let a_after = find_tab_index_scoped(state, "chr-a", "shared-tab") ?? 99u64

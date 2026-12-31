@@ -39,8 +39,8 @@ def footer_and_layout_scenario():
         s.wait_for("T Groups")
         s.wait_for("r Resources")
         footer = footer_line(s)
-        assert "/ Search" in footer and "Space Mark" in footer and "w Wake" in footer
-        assert "…" not in footer
+        assert "/ Search" in footer and "Space Mark" in footer and "q Quit" in footer
+        assert "w Wake" not in footer and "…" not in footer
         assert "12 tabs" in line_with(s, "12 tabs") and "Mock data" in s.text()
 
         s.resize(rows=24, cols=100)
@@ -48,8 +48,8 @@ def footer_and_layout_scenario():
         s.wait_for("Enter Open")
         footer = footer_line(s)
         assert "/ Search" in footer and "? Help" in footer and "q Quit" in footer
-        assert "Space Mark" in footer and "n Sort" in footer and "j/k Rows" in footer
-        assert "…" not in footer
+        assert "Space Mark" in footer and "n Sort" in footer and "? Help" in footer
+        assert "j/k Rows" not in footer and "…" not in footer
         assert "Mock data" in s.text()
 
         s.resize(rows=24, cols=80)
@@ -66,7 +66,7 @@ def footer_and_layout_scenario():
         assert "Search tabs" not in s.text()
         footer = footer_line(s)
         assert "/ Search" in footer and "Space Mark" in footer and "m Move" in footer
-        assert "n Sort" in footer and "? Help" not in footer and "…" not in footer
+        assert "? Help" in footer and "n Sort" not in footer and "…" not in footer
         summary = line_with(s, "12 tabs")
         assert "12 tabs · 2 windows" in summary and "Manual order" in summary
 
@@ -75,8 +75,8 @@ def footer_and_layout_scenario():
         s.wait_for("Manual")
         footer = footer_line(s)
         assert "/ Search" in footer and "Space Mark" in footer
-        assert "Enter Open" in footer and "m Move" in footer and "n Sort" not in footer
-        assert "q Quit" not in footer and "…" not in footer
+        assert "Enter Open" in footer and "? Help" in footer
+        assert "m Move" not in footer and "n Sort" not in footer and "q Quit" not in footer and "…" not in footer
         summary = line_with(s, "12 tabs")
         assert "12 tabs · 2 windows" in summary and "Manual" in summary and "…" not in summary
 
@@ -134,12 +134,12 @@ def short_height_status_scenario():
         s.resize(rows=24, cols=100)
         s.wait_for("12 tabs")
         s.send(b"s")
-        s.wait_for("Cannot discard")
+        s.wait_for("Cannot sleep")
         s.wait_for("active tab")
         s.resize(rows=4, cols=80)
-        s.wait_for("Cannot discard")
+        s.wait_for("Cannot sleep")
         s.wait_for("Mock Chromium")
-        assert "…" not in line_with(s, "Cannot discard")
+        assert "…" not in line_with(s, "Cannot sleep")
         s.resize(rows=24, cols=100)
         s.wait_for("Window 1")
         s.finish()
@@ -160,7 +160,7 @@ def mode_footer_scenario():
         assert "? help" in footer and "…" not in footer
 
         s.send(b" ")
-        s.wait_for("Selected 1 tab in blood-lang.org")
+        s.wait_for("1 marked")
         s.send(b"h")
         s.wait_absent("Blood Language Guide")
         s.wait_for("1 marked")
@@ -169,9 +169,9 @@ def mode_footer_scenario():
 
         s.resize(rows=24, cols=80)
         s.wait_for("DOMAIN TREE")
-        s.wait_for("T groups")
+        s.wait_for("●")
         footer = footer_line(s)
-        assert "Esc/t tabs" in footer and "? help" in footer and "…" not in footer
+        assert "x Close" in footer and "Esc Clear" in footer and "…" not in footer
         assert "●" in s.text()
 
         s.resize(rows=12, cols=44)
@@ -179,14 +179,13 @@ def mode_footer_scenario():
         s.wait_for("1 marked")
         s.wait_for("●")
         footer = footer_line(s)
-        assert "j/k move" in footer and "h/l fold" in footer
-        assert "Enter open" in footer and "Esc/t tabs" in footer
-        assert "…" not in footer
+        assert "x Close" in footer and "Esc Clear" in footer
+        assert "? Help" in footer and "…" not in footer
 
         s.send(b"t")
         s.wait_for("Window 1")
         s.send(b"\x1b")
-        s.wait_for("Selection cleared")
+        s.wait_until(lambda t: "1 marked" not in t, "marks cleared")
         s.resize(rows=24, cols=100)
         s.wait_for("Mock Chromium")
         s.send(b"T")
@@ -207,19 +206,17 @@ def mode_footer_scenario():
         s.send(b"v")
         s.wait_for("VISUAL")
         s.send(b"j")
-        s.wait_for("VISUAL · 2 selected")
+        s.wait_for("VISUAL · 2 marked")
         assert "SEL 2" not in s.text()
         s.wait_for("●")
         s.send(b"\x1b")
-        s.wait_for("Visual selection cancelled")
         s.wait_until(lambda t: "VISUAL" not in t, "visual mode cleared in Native Groups")
         s.wait_for("1 marked")
 
         s.resize(rows=12, cols=44)
         s.wait_for("NATIVE GROUPS")
         footer = footer_line(s)
-        assert "j/k move" in footer and "h/l fold" in footer
-        assert "Esc/T tabs" in footer and "? help" in footer
+        assert "x Close" in footer and "? Help" in footer
         assert "…" not in footer
 
         s.send(b"T")
@@ -268,7 +265,6 @@ def search_visual_selection_scenario():
         assert "/ Search" not in footer and "…" not in footer
         # Esc clears active marks first, keeping search/filter active.
         s.send(b"\x1b")
-        s.wait_for("Selection cleared")
         s.wait_until(lambda t: "1 marked" not in t and "SEARCH" in footer_line(s) and "1 of 12 tabs" in t, "mark cleared before query")
         s.send(b"\x1b")
         s.wait_for("12 tabs")
@@ -283,7 +279,6 @@ def search_visual_selection_scenario():
         # First Esc clears the mark while keeping the empty search/filter; next
         # Esc clears query and restores the full list.
         s.send(b"\x1b")
-        s.wait_for("Selection cleared")
         s.wait_until(lambda t: "1 marked" not in t and "No tabs match" in t, "mark cleared before empty query")
         s.send(b"\x1b")
         s.wait_for("12 tabs")
@@ -297,18 +292,16 @@ def search_visual_selection_scenario():
         s.send(b"v")
         s.wait_for("VISUAL")
         footer = footer_line(s)
-        assert "VISUAL" in footer and "j/k ↑↓ extend" in footer
-        assert "Esc cancel" in footer and "v keep" in footer
+        assert "j/k Extend" in footer and "v Finish" in footer
+        assert "Esc Cancel" in footer and "? Help" in footer
         assert "…" not in footer
         s.send(b"j")
-        s.wait_for("VISUAL · 3 selected")
+        s.wait_for("VISUAL · 3 marked")
         assert "SEL" not in s.text()
         s.send(b"v")
-        s.wait_for("Visual selection kept")
         s.wait_until(lambda t: "VISUAL" not in t, "visual mode ended")
         s.wait_for("3 marked")
         s.send(b"\x1b")
-        s.wait_for("Selection cleared")
         s.wait_until(lambda t: " marked" not in t, "marks cleared")
 
         # Narrow search state keeps compact syntax readable without old idle row/footer.
@@ -331,11 +324,10 @@ def search_visual_selection_scenario():
         s.send(b"v")
         s.wait_for("VISUAL")
         footer = footer_line(s)
-        assert "VISUAL" in footer and "j/k ↑↓ extend" in footer
-        assert "Esc cancel" in footer and "v keep" in footer
+        assert "VISUAL" in s.text() and "j/k Extend" in footer
+        assert "Esc Cancel" in footer and "v Finish" in footer
         assert "…" not in footer
         s.send(b"\x1b")
-        s.wait_for("Visual selection cancelled")
         s.wait_until(lambda t: "VISUAL" not in t, "visual mode cleared at 44 cols")
         footer = footer_line(s)
         assert "/ Search" in footer and "…" not in footer
@@ -374,7 +366,7 @@ def resize_selection_scenario():
         s.wait_for("1 marked")
         s.wait_until(lambda _t: "Linear" in s.selected_line(["Linear"]), "selected row visible at 150x30")
         footer = footer_line(s)
-        assert "/ Search" in footer and "w Wake" in footer and "…" not in footer
+        assert "x Close" in footer and "w Wake" in footer and "…" not in footer
         s.finish()
     finally:
         s.cleanup()

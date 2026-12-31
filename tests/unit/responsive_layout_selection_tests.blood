@@ -229,9 +229,9 @@ test "footer adapts by whole-hint priority across widths and modal states" {
     assert wide_footer.contains("n Sort")
     assert wide_footer.contains("? Help")
     assert wide_footer.contains("q Quit")
-    assert wide_footer.contains("j/k Rows")
-    assert wide_footer.contains("s Sleep")
-    assert wide_footer.contains("w Wake")
+    assert !wide_footer.contains("j/k Rows")
+    assert !wide_footer.contains("s Sleep")
+    assert !wide_footer.contains("w Wake")
     assert !wide_footer.contains("…")
 
     let normal = tui.TestApp.new<Msg>(100u16, 24u16)
@@ -244,8 +244,8 @@ test "footer adapts by whole-hint priority across widths and modal states" {
     assert normal_footer.contains("n Sort")
     assert normal_footer.contains("? Help")
     assert normal_footer.contains("q Quit")
-    assert normal_footer.contains("j/k Rows")
-    assert normal_footer.contains("b Filter")
+    assert !normal_footer.contains("j/k Rows")
+    assert !normal_footer.contains("b Filter")
     assert !normal_footer.contains("…")
 
     let medium = tui.TestApp.new<Msg>(80u16, 24u16)
@@ -268,8 +268,9 @@ test "footer adapts by whole-hint priority across widths and modal states" {
     assert compact_footer.contains("Space Mark")
     assert compact_footer.contains("Enter Open")
     assert compact_footer.contains("m Move")
-    assert compact_footer.contains("n Sort")
-    assert !compact_footer.contains("? Help")
+    assert compact_footer.contains("? Help")
+    assert !compact_footer.contains("n Sort")
+    assert !compact_footer.contains("q Quit")
     assert !compact_footer.contains("…")
 
     let narrow = tui.TestApp.new<Msg>(44u16, 12u16)
@@ -278,7 +279,8 @@ test "footer adapts by whole-hint priority across widths and modal states" {
     assert narrow_footer.contains("/ Search")
     assert narrow_footer.contains("Space Mark")
     assert narrow_footer.contains("Enter Open")
-    assert narrow_footer.contains("m Move")
+    assert narrow_footer.contains("? Help")
+    assert !narrow_footer.contains("m Move")
     assert !narrow_footer.contains("n Sort")
     assert !narrow_footer.contains("q Quit")
     assert !narrow_footer.contains("…")
@@ -287,11 +289,12 @@ test "footer adapts by whole-hint priority across widths and modal states" {
     let _ = tiny.draw { mut v => draw(mut v, state) }
     let tiny_footer = tiny.row(23u64)
     assert tiny_footer.contains("/ Search")
+    assert tiny_footer.contains("? Help")
     assert !tiny_footer.contains("…")
 
     let ultra = tui.TestApp.new<Msg>(10u16, 24u16)
     let _ = ultra.draw { mut v => draw(mut v, state) }
-    assert ultra.row(23u64).contains("/ Search")
+    assert ultra.row(23u64).contains("? Help")
     assert !ultra.row(23u64).contains("…")
 
     // Search / visual / modal footers select their own applicable hints.
@@ -309,11 +312,12 @@ test "footer adapts by whole-hint priority across widths and modal states" {
     let visual_app = tui.TestApp.new<Msg>(44u16, 12u16)
     let _ = visual_app.draw { mut v => draw(mut v, visual_state) }
     let visual_footer = visual_app.row(11u64)
-    assert visual_footer.contains("VISUAL")
-    assert visual_footer.contains("j/k ↑↓ extend")
-    assert visual_footer.contains("Esc cancel")
-    assert visual_footer.contains("v keep")
-    assert !visual_footer.contains("/ search")
+    assert visual_app.contains("VISUAL · 1 marked")
+    assert visual_footer.contains("j/k Extend")
+    assert visual_footer.contains("Esc Cancel")
+    assert visual_footer.contains("v Finish")
+    assert visual_footer.contains("? Help")
+    assert !visual_footer.contains("/ Search")
     assert !visual_footer.contains("…")
 
     let move_state = rls_mock_state()
@@ -517,7 +521,7 @@ test "responsive summary header columns and status retain essential state" {
     set_terminal_rows(mut tiny_status, 3u16)
     let s3 = tui.TestApp.new<Msg>(80u16, 3u16)
     let _ = s3.draw { mut v => draw(mut v, tiny_status) }
-    assert s3.contains("✗")
+    assert s3.contains("×")
     assert s3.contains("bridge failed")
     let s2 = tui.TestApp.new<Msg>(80u16, 2u16)
     let _ = s2.draw { mut v => draw(mut v, tiny_status) }
@@ -540,8 +544,8 @@ test "responsive summary header columns and status retain essential state" {
     set_terminal_rows(mut pending, 12u16)
     let p44 = tui.TestApp.new<Msg>(44u16, 12u16)
     let _ = p44.draw { mut v => draw(mut v, pending) }
-    assert p44.row(10u64).contains("pending 1")
-    assert p44.row(10u64).contains("…")
+    assert p44.contains("Pinning 1 tab")
+    assert p44.contains("…")
 
     // Resizing preserves the same identity/state in both directions.
     let resized = rls_mock_state()
@@ -589,7 +593,7 @@ test "selection feedback preserves viewport and context at standard height" {
     state.terminal_rows = 24u16
     let before = tab_list_viewport_rows(state)
     assert rls_press(mut state, ' ') == .Redraw
-    assert state.selection_feedback
+    assert state.status_message == ""
     assert tab_list_viewport_rows(state) == before
     let app = tui.TestApp.new<Msg>(80u16, 24u16)
     let _ = app.draw { mut v => draw(mut v, state) }
@@ -603,9 +607,10 @@ test "selection feedback preserves viewport and context at standard height" {
     assert rls_press(mut state, ' ') == .Redraw
     assert tab_list_viewport_rows(state) == before
     let _ = app.draw { mut v => draw(mut v, state) }
-    assert app.contains("Selection cleared")
+    assert !app.contains("1 marked")
+    assert !app.contains("Selection cleared")
     set_status(mut state, .Error, "Example error")
-    assert tab_list_viewport_rows(state) == before - 1u64
+    assert tab_list_viewport_rows(state) == before
     let _ = app.draw { mut v => draw(mut v, state) }
     assert app.contains("Example error")
 }
@@ -830,7 +835,7 @@ test "tree and native group markers surface collapsed and visual selections" {
     let mixed_app = tui.TestApp.new<Msg>(60u16, 20u16)
     let _ = mixed_app.draw { mut v => draw(mut v, mixed) }
     assert mixed_app.contains("●")
-    assert mixed_app.contains("VISUAL · 2 selected")
+    assert mixed_app.contains("VISUAL · 2 marked")
     assert mixed.marked.len() == 1u64
     assert mixed.visual_selected.len() == 1u64
     assert tui.lint_layout(mixed_app.rt.view.decl, mixed_app.rt.laid).len() == 0u64

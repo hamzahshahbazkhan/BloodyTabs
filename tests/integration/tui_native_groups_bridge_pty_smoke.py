@@ -241,6 +241,14 @@ def main():
                 drain(0.1)
             raise AssertionError(f"{needle!r} stayed on screen; screen:\n{screen.text()}")
 
+        def wait_until(predicate, label, seconds=8.0):
+            end = time.time() + seconds
+            while time.time() < end:
+                if predicate(screen.text()):
+                    return
+                drain(0.1)
+            raise AssertionError(f"timed out waiting for {label}; screen:\n{screen.text()}")
+
         def send(keys, pause=0.16):
             os.write(fd, keys if isinstance(keys, bytes) else keys.encode("utf-8"))
             drain(pause)
@@ -351,9 +359,8 @@ def main():
         # Clear selection: Escape clears independent marks while staying in
         # Native Groups, then Escape returns to the flat list.
         send(b"\x1b")
-        wait_for("Selection cleared")
-        wait_for("NATIVE GROUPS")
-        assert "1 marked" not in screen.text()
+        wait_until(lambda _t: "1 marked" not in screen.text() and "NATIVE GROUPS" in screen.text(), "mark cleared while error persists")
+        assert "remove simulated failure" in screen.text()
         send(b"\x1b")
         wait_for("Idx")
         send(b"T")

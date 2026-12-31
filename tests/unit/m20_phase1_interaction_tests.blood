@@ -322,7 +322,7 @@ test "M20 search result action mode dispatches non-activation actions without ed
     // Successful action clears completed selection and returns to base mode,
     // retaining the persistent filter query.
     assert !state.searching && !state.search_action_mode
-    assert state.status_message.contains("Discarded GitHub")
+    assert state.status_message.contains("Slept GitHub")
     assert state.pending.len() == 0u64
     assert state.tabs[0u64].active == .Some(true)
     // Esc in base mode clears the persistent filter and restores the full list.
@@ -379,7 +379,7 @@ test "M20 search result action mode honors active and already-discarded guards w
     assert state.pending.len() == 0u64
     assert state.outbound.len() == 0u64
     assert state.status_kind is .Warning
-    assert state.status_message.contains("Cannot discard")
+    assert state.status_message.contains("Cannot sleep")
     assert state.status_message.contains("active tab")
     assert state.query == "Blood Language Guide"
     assert state.search_action_mode
@@ -555,7 +555,7 @@ test "M20 Escape priority matrix for Flat modal search visual marks and query" {
     assert m20_press(mut state, terminal.KEY_ESCAPE) == .Redraw
     assert state.marked.len() == 0u64
     assert state.query == "Blood"
-    assert state.status_message == "Selection cleared"
+    assert state.status_message == ""
     assert m20_press(mut state, terminal.KEY_ESCAPE) == .Redraw
     assert state.query == ""
     assert state.visible.len() == 12u64
@@ -861,8 +861,8 @@ test "M20 Domain Tree discard skips active tabs, move preserves selection and wa
     assert state.batches.len() == 0u64
     assert state.marked == ["chr-a|dup"]
     assert state.status_kind is .Warning
-    assert state.status_message.contains("Discarded 1 of 2 tabs")
-    assert state.status_message.contains("1 skipped")
+    assert state.status_message.contains("Slept 1 of 2 tabs")
+    assert state.status_message.contains("1 active")
     assert state.tabs[find_tab_index_scoped(state, "chr-a", "a2") ?? 0u64].discarded == .Some(true)
     assert state.tabs[find_tab_index_scoped(state, "chr-a", "dup") ?? 0u64].active == .Some(true)
 
@@ -1022,7 +1022,7 @@ test "M20 Domain Tree visual total failure preserves retryable range and partial
     assert partial.pending.len() == 0u64
     assert partial.marked.len() == 1u64
     assert partial.marked[0u64] == failed_mark
-    assert partial.status_kind is .Error
+    assert partial.status_kind is .Warning
     assert partial.status_message.contains("Pinned 1 of 2 tabs")
     assert partial.status_message.contains("1 failed")
 }

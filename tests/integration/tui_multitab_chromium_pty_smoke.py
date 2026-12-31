@@ -293,7 +293,7 @@ def main():
         send(b"j")
         wait_until(lambda _t: len(dot_lines()) == 2, "two visual dots for discard")
         send(b"s")
-        wait_for("Discarded 2 tabs")
+        wait_for("Slept 2 tabs")
         wait_until(lambda t: "VISUAL" not in t and len(dot_lines()) == 0, "visual mode cleared after discard")
         wait_browser(
             lambda tabs: tab_by_title(tabs, "Multi Discard A")["discarded"]

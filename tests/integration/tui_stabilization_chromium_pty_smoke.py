@@ -238,7 +238,7 @@ def main():
         wait_until(lambda _t: len(dot_lines()) == 1 and "TUI Alpha" in dot_lines()[0], "single red dot")
         send(b"j")
         wait_until(lambda _t: len(dot_lines()) == 2, "two red dots")
-        wait_for("VISUAL · 2 selected")
+        wait_for("VISUAL · 2 marked")
         send(b"j")
         wait_until(lambda _t: len(dot_lines()) == 3, "three red dots")
         send(b"k")
@@ -257,8 +257,7 @@ def main():
         send(b"v")
         wait_until(lambda _t: "VISUAL" not in _t and len(dot_lines()) == 2, "visual retained as marks")
         send(b"\x1b")
-        wait_until(lambda _t: len(dot_lines()) == 0, "marks cleared")
-        wait_for("Selection cleared")
+        wait_until(lambda _t: len(dot_lines()) == 0 and " marked" not in _t, "marks cleared")
         print("chromium tui stabilization: visual selection verified")
 
         # --- Discard, tab replacement, and pin/unpin replaced id -------------------
@@ -268,7 +267,7 @@ def main():
         wait_for("Pinned TUI Beta")
         wait_until(lambda _t: "TUI Beta" in selected_line(), "pinned tab still selected")
         send(b"s")
-        wait_for("Discarded TUI Beta")
+        wait_for("Slept TUI Beta")
         # Pin/unpin after Chromium replaced the discarded tab id.
         send(b"p")
         wait_for("Unpinned TUI Beta")

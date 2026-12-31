@@ -181,7 +181,7 @@ priv fn apply_disconnect_state(
         } else {
             clear_outbound(mut state)
             if !(state.status_kind is .Error) {
-                set_status(mut state, .Info, "Browser disconnected")
+                set_status(mut state, .Warning, "Browser disconnected · Cached tabs shown")
             }
         }
         refresh_browser_presentation(mut state)
@@ -234,11 +234,7 @@ priv fn apply_disconnect_state(
     } else {
         remove_outbound_for_browser(mut state, target)
         if !(state.status_kind is .Error) {
-            if single {
-                set_status(mut state, .Info, "Browser disconnected")
-            } else {
-                set_status(mut state, .Info, "${browser_name} disconnected")
-            }
+            set_status(mut state, .Warning, "${browser_name} disconnected · Cached tabs shown")
         }
     }
     sync_legacy_browser_mirror(mut state)
@@ -285,7 +281,7 @@ pub fn mark_adapter_disconnected_for(mut state: AppState, browser_id: str) -> bo
         } else {
             clear_outbound(mut state)
             if !(state.status_kind is .Error) {
-                set_status(mut state, .Info, "Browser disconnected")
+                set_status(mut state, .Warning, "Browser disconnected · Cached tabs shown")
             }
         }
         refresh_browser_presentation(mut state)
@@ -334,11 +330,7 @@ pub fn mark_adapter_disconnected_for(mut state: AppState, browser_id: str) -> bo
     } else {
         remove_outbound_for_browser(mut state, target)
         if !(state.status_kind is .Error) {
-            if single {
-                set_status(mut state, .Info, "Browser disconnected")
-            } else {
-                set_status(mut state, .Info, "${browser_name} disconnected")
-            }
+            set_status(mut state, .Warning, "${browser_name} disconnected · Cached tabs shown")
         }
     }
     sync_legacy_browser_mirror(mut state)
@@ -1374,6 +1366,7 @@ priv fn apply_envelope_inner(
                     clear_resource_metrics(mut state)
                     state.metrics_sampling_active = false
                 }
+                clear_status(mut state)
                 set_status(mut state, .Info, "Browser reconnected")
             }
             let _ = sync_metrics_subscription(mut state)

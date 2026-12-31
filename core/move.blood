@@ -77,7 +77,18 @@ pub fn dispatch_move(mut state: AppState, tab_id: str, window_id: str, index: u6
     }
     let window_exists = find_window_rank_for_browser(state, tab_browser, window_id).is_some()
     if !window_exists {
-        set_status(mut state, .Error, "Move failed: destination window no longer exists")
+        let owned_by_other = for tab in state.tabs {
+            if tab.window_id == window_id && tab.browser_id != tab_browser {
+                break true
+            }
+        } else {
+            false
+        }
+        if owned_by_other {
+            set_status(mut state, .Error, "Cannot move tabs across browsers")
+        } else {
+            set_status(mut state, .Error, "Move failed: destination window no longer exists")
+        }
         return true
     }
     if has_pending_for(state, .Move, tab_id) || has_pending_for(state, .NewWindow, tab_id) {
@@ -85,7 +96,7 @@ pub fn dispatch_move(mut state: AppState, tab_id: str, window_id: str, index: u6
         return true
     }
     let title = tab_title(state, tab_id)
-    set_status(mut state, .Pending, "Moving ${title}…")
+    set_status(mut state, .Pending, "Moving ${title}")
     let _ = begin_pending(
         mut state,
         .MoveTab { tab_id: tab_id.clone(), window_id: window_id.clone(), index },
@@ -122,7 +133,7 @@ pub fn dispatch_move_to_new_window(mut state: AppState, tab_id: str) -> bool {
     }
     let title = tab_title(state, tab_id)
     let source_window = state.tabs[tab_index].window_id.clone()
-    set_status(mut state, .Pending, "Creating new window for ${title}…")
+    set_status(mut state, .Pending, "Creating new window for ${title}")
     let _ = begin_pending(
         mut state,
         .MoveTabToNewWindow { tab_id: tab_id.clone() },
@@ -312,38 +323,25 @@ priv fn set_move_sequence_progress(mut state: AppState, sequence_id: u64) {
     }
     let kind = state.move_sequences[idx].kind
     let total = state.move_sequences[idx].total
-    let remaining = state.move_sequences[idx].remaining_ids.len()
-    let started = total - remaining
-    let msg = if kind is .NewWindow {
+    let msg = ""
+    if kind is .NewWindow {
         if state.move_sequences[idx].destination_window.len() == 0u64 {
-            let m = "Creating new window for selected tabs ("
-            std.text.push_u64(mut m, started)
-            m.push("/")
-            std.text.push_u64(mut m, total)
-            m.push(")…")
-            m
+            msg.push("Creating new window for ")
+            std.text.push_u64(mut msg, total)
+            msg.push(" tabs")
         } else {
-            let m = "Moving tabs to new window ("
-            std.text.push_u64(mut m, started)
-            m.push("/")
-            std.text.push_u64(mut m, total)
-            m.push(")…")
-            m
+            msg.push("Moving ")
+            std.text.push_u64(mut msg, total)
+            msg.push(" tabs to new window")
         }
     } else if kind is .Reorder {
-        let m = "Reordering selected tabs ("
-        std.text.push_u64(mut m, started)
-        m.push("/")
-        std.text.push_u64(mut m, total)
-        m.push(")…")
-        m
+        msg.push("Reordering ")
+        std.text.push_u64(mut msg, total)
+        msg.push(" tabs")
     } else {
-        let m = "Moving selected tabs ("
-        std.text.push_u64(mut m, started)
-        m.push("/")
-        std.text.push_u64(mut m, total)
-        m.push(")…")
-        m
+        msg.push("Moving ")
+        std.text.push_u64(mut msg, total)
+        msg.push(" tabs")
     }
     set_status(mut state, .Pending, msg)
 }
@@ -360,6 +358,13 @@ priv fn finalize_move_sequence(mut state: AppState, idx: u64) {
         }
         msg.push(" ")
         if seq.total == 1u64 { msg.push("tab") } else { msg.push("tabs") }
+        if seq.destination_window.len() > 0u64 {
+            let label = window_header_label(state, seq.browser_id, seq.destination_window)
+            if label.len() > 0u64 {
+                msg.push(" to ")
+                msg.push(label)
+            }
+        }
     } else if seq.kind is .NewWindow {
         msg.push("Moved ")
         std.text.push_u64(mut msg, seq.moved)
@@ -396,7 +401,7 @@ priv fn finalize_move_sequence(mut state: AppState, idx: u64) {
         msg.push(seq.cancel_reason)
     }
     let status_kind = if seq.failed > 0u64 {
-        StatusKind.Error
+        if seq.moved > 0u64 { StatusKind.Warning } else { StatusKind.Error }
     } else if seq.skipped > 0u64 || seq.cancel_reason.len() > 0u64 {
         StatusKind.Warning
     } else {

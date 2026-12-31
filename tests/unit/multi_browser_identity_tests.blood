@@ -563,7 +563,7 @@ test "multi browser filter keeps marks selection visual views and footers intact
     let _ = app80.draw { mut v => draw(mut v, state) }
     assert app80.contains("B:chr1 2 hidden")
     assert app80.contains("1 marked · 1 hidden")
-    assert app80.contains("b Filter")
+    assert app80.contains("Esc Clear")
     assert tui.lint_layout(app80.rt.view.decl, app80.rt.laid).len() == 0u64
     assert mbi_press(mut state, 'b') == .Redraw
     assert state.browser_filter_id == "ffx-b"
@@ -584,7 +584,8 @@ test "multi browser filter keeps marks selection visual views and footers intact
     let filtered = tui.TestApp.new<Msg>(100u16, 24u16)
     let _ = filtered.draw { mut v => draw(mut v, state) }
     assert filtered.contains("FILTER Alpha")
-    assert filtered.contains("b filter")
+    assert filtered.contains("x Close")
+    assert filtered.contains("Esc Clear marks")
     assert tui.lint_layout(filtered.rt.view.decl, filtered.rt.laid).len() == 0u64
     let _ = mbi_press(mut state, terminal.KEY_ESCAPE)
     // Marks have priority over the persistent query in the Escape cascade.
@@ -600,7 +601,7 @@ test "multi browser filter keeps marks selection visual views and footers intact
     let visual = tui.TestApp.new<Msg>(100u16, 24u16)
     let _ = visual.draw { mut v => draw(mut v, state) }
     assert visual.contains("VISUAL")
-    assert visual.contains("b filter")
+    assert visual.contains("b Filter")
     assert visual.contains("BROWSER Chromium Profile A (on) · 2 hidden")
     assert tui.lint_layout(visual.rt.view.decl, visual.rt.laid).len() == 0u64
     let _ = mbi_press(mut state, terminal.KEY_ESCAPE)
@@ -612,7 +613,7 @@ test "multi browser filter keeps marks selection visual views and footers intact
     let tree = tui.TestApp.new<Msg>(100u16, 24u16)
     let _ = tree.draw { mut v => draw(mut v, state) }
     assert tree.contains("BROWSER Chromium Profile A (on) · 2 hidden")
-    assert tree.contains("b filter")
+    assert tree.contains("b Filter")
     assert tree.contains("[chr1]")
     assert !tree.contains("[ffx2] shared.test")
     assert !tree.contains("Bravo Shared")
@@ -630,7 +631,7 @@ test "multi browser filter keeps marks selection visual views and footers intact
     assert native.contains("WIN")
     assert native.contains("WINDOW chr1:1")
     assert native.contains("FILTER Alpha")
-    assert native.contains("b filter")
+    assert native.contains("b Filter")
     assert tui.lint_layout(native.rt.view.decl, native.rt.laid).len() == 0u64
 
     // Resource view retains the filter indicator and b footer at narrow widths.

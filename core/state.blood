@@ -263,6 +263,8 @@ pub struct AppState {
     pub suppress_enter_until_event: bool,
     pub status_message: str,
     pub status_kind: StatusKind,
+    pub status_expires_at_ms: u64,
+    pub status_revision: u64,
     pub selection_feedback: bool,
     pub search_error: str,
     pub cached_search_query: str,
@@ -288,6 +290,10 @@ pub struct AppState {
     pub recent_tabs: Vec<RecentTab>,
     pub recent_tab_cycle_active: bool,
     pub recent_tab_cycle_index: u64,
+    pub activation_focus_request: u64,
+    pub activation_focus_latest: u64,
+    pub activation_focus_browser_id: str,
+    pub activation_focus_tab_id: str,
     pub move_selected_ids: Vec<str>,
     pub move_sequences: Vec<MoveSequence>,
     pub next_move_sequence_id: u64,
@@ -385,6 +391,8 @@ pub fn AppState.new() -> AppState {
         suppress_enter_until_event: false
         status_message: ""
         status_kind: .Info
+        status_expires_at_ms: 0u64
+        status_revision: 0u64
         selection_feedback: false
         search_error: ""
         cached_search_query: ""
@@ -410,6 +418,10 @@ pub fn AppState.new() -> AppState {
         recent_tabs: Vec.with_capacity<RecentTab>(8u64)
         recent_tab_cycle_active: false
         recent_tab_cycle_index: 0u64
+        activation_focus_request: 0u64
+        activation_focus_latest: 0u64
+        activation_focus_browser_id: ""
+        activation_focus_tab_id: ""
         move_sequences: Vec.with_capacity<MoveSequence>(2u64)
         next_move_sequence_id: 1u64
         metrics: .None
@@ -2103,10 +2115,15 @@ pub fn tab_list_viewport_rows(state: AppState) -> u64 {
     tab_list_body_rows(rows, tab_list_separate_status(state, rows, state.terminal_cols), search_chrome_active(state))
 }
 
-/// Selection feedback fits in the summary at full height; errors and other
-/// operation messages keep their dedicated row.
+/// Operation and selection feedback prefers the summary context bar at full
+/// height so the list viewport stays stable. A dedicated status row remains
+/// available when the summary cannot show the complete message or when the
+/// terminal is too short to have a summary.
 pub fn tab_list_separate_status(state: AppState, rows: u64, cols: u16) -> bool {
-    state.status_message.len() > 0u64 && !(rows >= 11u64 && cols >= 60u16 && state.selection_feedback)
+    if state.status_message.len() == 0u64 {
+        return false
+    }
+    !summary_inline_status(state, rows, cols)
 }
 
 pub fn navigation_page_step(state: AppState) -> u64 {
@@ -2612,6 +2629,7 @@ pub fn enter_search(mut state: AppState) {
 }
 
 pub fn clear_search(mut state: AppState) {
+    clear_filter_dependent_status(mut state)
     state.input.clear()
     state.query = ""
     state.searching = false
@@ -2620,6 +2638,7 @@ pub fn clear_search(mut state: AppState) {
 }
 
 pub fn sync_query_from_input(mut state: AppState) {
+    clear_filter_dependent_status(mut state)
     state.query = state.input.text()
     rebuild_visible(mut state)
 }

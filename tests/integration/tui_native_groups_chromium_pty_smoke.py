@@ -161,6 +161,14 @@ class PtyTui:
             self.drain(0.08)
         raise AssertionError(f"{needle!r} stayed on screen; screen:\n{self.screen.text()}")
 
+    def wait_until(self, predicate, label, seconds=10.0):
+        end = time.time() + seconds
+        while time.time() < end:
+            if predicate(self.screen.text()):
+                return
+            self.drain(0.08)
+        raise AssertionError(f"timed out waiting for {label}; screen:\n{self.screen.text()}")
+
     def send(self, keys, pause=0.14):
         os.write(self.fd, keys if isinstance(keys, bytes) else keys.encode("utf-8"))
         self.drain(pause)
@@ -329,8 +337,9 @@ def select_group(s, title):
 
 def mark_tab(s, query, title):
     search_select_tab(s, query, title)
+    before = s.screen.text().count("●")
     s.send(b" ")
-    s.wait_for("Selected 1 tab")
+    s.wait_until(lambda t: t.count("●") > before, f"mark applied to {title}")
 
 
 def assert_group_absent_by_title(port, title):

@@ -346,7 +346,7 @@ def add_picker_short_scenario():
         s.wait_for("No native groups")
         search_select_tab(s, "github")
         s.send(b" ")
-        s.wait_for("Selected 1 tab")
+        s.wait_for("1 marked")
         s.send(b"c")
         s.wait_for("NEW NATIVE GROUP")
         type_text(s, "Work")

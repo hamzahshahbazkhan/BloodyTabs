@@ -501,7 +501,7 @@ test "M17 mixed-browser batch disconnect settles only affected browser" {
     assert state.pending.len() == 0u64
     assert state.batches.len() == 0u64
     assert state.marked == ["chr-a|a1"]
-    assert state.status_kind == .Error
+    assert state.status_kind == .Warning
     assert state.status_message.contains("Pinned 1 of 2 tabs")
     assert state.status_message.contains("1 failed")
     m17_assert_invariants(state)

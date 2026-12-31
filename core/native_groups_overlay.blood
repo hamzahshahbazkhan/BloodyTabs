@@ -649,6 +649,9 @@ pub fn cancel_native_group_overlay(mut state: AppState) -> bool {
         return false
     }
     clear_native_group_overlay(mut state)
+    if state.status_kind is .Error && (state.status_message.contains("Overlay is clipped") || state.status_message.contains("Group action")) {
+        clear_status(mut state)
+    }
     set_status(mut state, .Info, "Group action cancelled")
     true
 }

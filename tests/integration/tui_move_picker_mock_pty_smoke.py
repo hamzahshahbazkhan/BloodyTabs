@@ -202,7 +202,7 @@ def wide_scenario():
         s.send(b"v")
         s.wait_for("VISUAL")
         s.send(b"j")
-        s.wait_for("VISUAL · 2 selected")
+        s.wait_for("VISUAL · 2 marked")
         s.send(b"m")
         s.wait_for("MOVE 2 TABS TO")
         s.wait_for("FROM WINDOW 1")
@@ -211,7 +211,7 @@ def wide_scenario():
         s.send(b"\x1b")
         s.wait_for("Move cancelled")
         s.wait_until(
-            lambda t: "VISUAL · 2 selected" in t and "SEL" not in t and sum("●" in line and "★" in line for line in t.splitlines()) == 2,
+            lambda t: "VISUAL · 2 marked" in t and "SEL" not in t and sum("●" in line and "★" in line for line in t.splitlines()) == 2,
             "visual selection preserved after picker cancel",
         )
 

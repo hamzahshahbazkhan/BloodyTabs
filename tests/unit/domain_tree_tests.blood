@@ -478,10 +478,10 @@ test "domain tree group marks and close operate on all domain tabs even when fil
     assert dt_press(mut state, ' ') == .Redraw
     assert state.marked.len() == 2u64
     assert state.marked.contains("e1") && state.marked.contains("e2")
-    assert state.status_message.contains("Selected 2 tabs in example.com")
+    assert state.status_message == ""
     assert dt_press(mut state, ' ') == .Redraw
     assert state.marked.len() == 0u64
-    assert state.status_message.contains("Deselected 2 tabs in example.com")
+    assert state.status_message == ""
     // Marks survive mode switches; Space on a leaf toggles only that tab.
     assert dt_press(mut state, ' ') == .Redraw
     assert dt_press(mut state, 't') == .Redraw
@@ -538,7 +538,7 @@ test "domain tree group marks and close operate on all domain tabs even when fil
     assert state.pending.len() == 0u64
     assert state.batches.len() == 0u64
     assert state.status_kind is .Success
-    assert state.status_message == "Closed 2 tabs"
+    assert state.status_message == "Closed 2 tabs · u Undo"
     assert find_tab_index(state, "e1").is_none()
     assert find_tab_index(state, "e2").is_none()
     assert find_tab_index(state, "g1") is .Some(_)
@@ -625,7 +625,7 @@ test "domain tree group pin and discard reuse batch accounting and eligibility r
     }
     assert apply_envelope(mut state, move discard_resp)
     assert state.status_kind is .Warning
-    assert state.status_message == "Discarded 1 of 2 tabs · 1 skipped"
+    assert state.status_message == "Slept 1 of 2 tabs · 1 active"
     assert state.tabs[find_tab_index(state, "e1") ?? 0u64].discarded == .Some(true)
     assert state.tabs[find_tab_index(state, "e2") ?? 0u64].discarded == .Some(false)
 }
@@ -682,7 +682,7 @@ test "domain tree group move opens existing move picker and sequences all domain
     assert state.pending.len() == 0u64
     assert state.move_sequences.len() == 0u64
     assert state.status_kind is .Success
-    assert state.status_message == "Moved 2 tabs"
+    assert state.status_message == "Moved 2 tabs to Window w2"
     assert state.tabs[find_tab_index(state, "e1") ?? 0u64].window_id == "w2"
     assert state.tabs[find_tab_index(state, "e1") ?? 0u64].index == .Some(1u64)
     assert state.tabs[find_tab_index(state, "e2") ?? 0u64].window_id == "w2"

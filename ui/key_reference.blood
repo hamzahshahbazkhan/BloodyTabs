@@ -381,7 +381,7 @@ priv fn search_action_footer_hints() -> [KeyHint; 8] {
     ]
 }
 
-priv fn flat_footer_hints() -> [KeyHint; 16] {
+priv fn flat_footer_hints() -> [KeyHint; 7] {
     [
         KeyHint { key: "/", label: "Search" }
         KeyHint { key: "Space", label: "Mark" }
@@ -390,76 +390,96 @@ priv fn flat_footer_hints() -> [KeyHint; 16] {
         KeyHint { key: "n", label: "Sort" }
         KeyHint { key: "?", label: "Help" }
         KeyHint { key: "q", label: "Quit" }
-        KeyHint { key: "j/k", label: "Rows" }
-        KeyHint { key: "b", label: "Filter" }
-        KeyHint { key: "x", label: "Close" }
-        KeyHint { key: "p", label: "Pin" }
-        KeyHint { key: "u", label: "Undo" }
-        KeyHint { key: "s", label: "Sleep" }
-        KeyHint { key: "w", label: "Wake" }
-        KeyHint { key: "v", label: "Visual" }
-        KeyHint { key: "r/t/T", label: "Views" }
     ]
 }
 
-priv fn flat_multi_footer_hints() -> [KeyHint; 16] {
+priv fn flat_multi_footer_hints() -> [KeyHint; 8] {
+    [
+        KeyHint { key: "/", label: "Search" }
+        KeyHint { key: "b", label: "Filter" }
+        KeyHint { key: "Space", label: "Mark" }
+        KeyHint { key: "Enter", label: "Open" }
+        KeyHint { key: "m", label: "Move" }
+        KeyHint { key: "n", label: "Sort" }
+        KeyHint { key: "?", label: "Help" }
+        KeyHint { key: "q", label: "Quit" }
+    ]
+}
+
+priv fn flat_multi_narrow_footer_hints() -> [KeyHint; 8] {
     [
         KeyHint { key: "/", label: "Search" }
         KeyHint { key: "Space", label: "Mark" }
         KeyHint { key: "Enter", label: "Open" }
-        KeyHint { key: "b", label: "Filter" }
+        KeyHint { key: "m", label: "Move" }
         KeyHint { key: "n", label: "Sort" }
+        KeyHint { key: "b", label: "Filter" }
         KeyHint { key: "?", label: "Help" }
         KeyHint { key: "q", label: "Quit" }
-        KeyHint { key: "m", label: "Move" }
-        KeyHint { key: "j/k", label: "Rows" }
+    ]
+}
+
+priv fn marked_footer_hints() -> [KeyHint; 7] {
+    [
         KeyHint { key: "x", label: "Close" }
-        KeyHint { key: "p", label: "Pin" }
-        KeyHint { key: "u", label: "Undo" }
-        KeyHint { key: "v", label: "Visual" }
-        KeyHint { key: "r/t/T", label: "Views" }
         KeyHint { key: "s", label: "Sleep" }
+        KeyHint { key: "p", label: "Pin" }
+        KeyHint { key: "m", label: "Move" }
         KeyHint { key: "w", label: "Wake" }
+        KeyHint { key: "Esc", label: "Clear" }
+        KeyHint { key: "?", label: "Help" }
     ]
 }
 
-priv fn filtered_footer_hints() -> [KeyHint; 7] {
+priv fn marked_filtered_footer_hints() -> [KeyHint; 7] {
     [
-        KeyHint { key: "j/k ↑↓", label: "move" }
-        KeyHint { key: "/", label: "edit" }
-        KeyHint { key: "Esc", label: "clear" }
-        KeyHint { key: "b", label: "filter" }
-        KeyHint { key: "?", label: "help" }
-        KeyHint { key: "q", label: "quit" }
-        KeyHint { key: "n", label: "sort" }
+        KeyHint { key: "x", label: "Close" }
+        KeyHint { key: "s", label: "Sleep" }
+        KeyHint { key: "p", label: "Pin" }
+        KeyHint { key: "m", label: "Move" }
+        KeyHint { key: "w", label: "Wake" }
+        KeyHint { key: "Esc", label: "Clear marks" }
+        KeyHint { key: "?", label: "Help" }
     ]
 }
 
-priv fn visual_footer_hints() -> [KeyHint; 9] {
+priv fn filtered_footer_hints() -> [KeyHint; 5] {
     [
-        KeyHint { key: "j/k ↑↓", label: "extend" }
-        KeyHint { key: "Esc", label: "cancel" }
-        KeyHint { key: "v", label: "keep" }
-        KeyHint { key: "b", label: "filter" }
-        KeyHint { key: "x p s m", label: "act" }
-        KeyHint { key: "J/K", label: "reorder" }
-        KeyHint { key: "u", label: "undo" }
-        KeyHint { key: "n", label: "sort" }
-        KeyHint { key: "q", label: "quit" }
+        KeyHint { key: "/", label: "Edit filter" }
+        KeyHint { key: "Space", label: "Mark" }
+        KeyHint { key: "Enter", label: "Open" }
+        KeyHint { key: "Esc", label: "Clear filter" }
+        KeyHint { key: "?", label: "Help" }
     ]
 }
 
-priv fn tree_visual_footer_hints() -> [KeyHint; 9] {
+priv fn filtered_multi_footer_hints() -> [KeyHint; 6] {
     [
-        KeyHint { key: "j/k ↑↓", label: "extend" }
-        KeyHint { key: "Esc", label: "cancel" }
-        KeyHint { key: "v", label: "keep" }
-        KeyHint { key: "b", label: "filter" }
-        KeyHint { key: "x p s m w", label: "act" }
-        KeyHint { key: "u", label: "undo" }
-        KeyHint { key: "n", label: "sort" }
-        KeyHint { key: "q", label: "quit" }
-        KeyHint { key: "Space", label: "mark" }
+        KeyHint { key: "/", label: "Edit filter" }
+        KeyHint { key: "Space", label: "Mark" }
+        KeyHint { key: "Enter", label: "Open" }
+        KeyHint { key: "Esc", label: "Clear filter" }
+        KeyHint { key: "b", label: "Filter" }
+        KeyHint { key: "?", label: "Help" }
+    ]
+}
+
+priv fn visual_multi_footer_hints() -> [KeyHint; 5] {
+    [
+        KeyHint { key: "j/k", label: "Extend" }
+        KeyHint { key: "v", label: "Finish" }
+        KeyHint { key: "Esc", label: "Cancel" }
+        KeyHint { key: "b", label: "Filter" }
+        KeyHint { key: "?", label: "Help" }
+    ]
+}
+
+priv fn visual_footer_hints() -> [KeyHint; 4] {
+    [
+        KeyHint { key: "j/k", label: "Extend" }
+        KeyHint { key: "v", label: "Finish" }
+        KeyHint { key: "Esc", label: "Cancel" }
+        KeyHint { key: "?", label: "Help" }
     ]
 }
 
@@ -504,6 +524,18 @@ priv fn native_primary_footer_hints() -> [KeyHint; 7] {
         KeyHint { key: "Space", label: "mark" }
         KeyHint { key: "v", label: "visual" }
         KeyHint { key: "q", label: "quit" }
+    ]
+}
+
+priv fn native_filtered_footer_hints() -> [KeyHint; 7] {
+    [
+        KeyHint { key: "j/k", label: "move" }
+        KeyHint { key: "h/l", label: "fold" }
+        KeyHint { key: "Esc", label: "clear" }
+        KeyHint { key: "b", label: "filter" }
+        KeyHint { key: "?", label: "help" }
+        KeyHint { key: "Space", label: "mark" }
+        KeyHint { key: "v", label: "visual" }
     ]
 }
 

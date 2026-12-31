@@ -38,7 +38,7 @@ test "shared symbols provide complete ascii fallbacks" {
     assert feedback_symbol(.Success, true) == "+"
     assert feedback_symbol(.Warning, false) == "!"
     assert feedback_symbol(.Warning, true) == "!"
-    assert feedback_symbol(.Error, false) == "✗"
+    assert feedback_symbol(.Error, false) == "×"
     assert feedback_symbol(.Error, true) == "x"
     assert text_cells(brand_title(false)) == 10u64
     assert text_cells(window_bar_glyph(false)) == 1u64
@@ -278,7 +278,7 @@ test "leaf marks and visual ranges share one marked/unmarked shape without color
     assert state.marked == ["tab-1", "tab-3"]
     let flat = tui.TestApp.new<Msg>(100u16, 30u16)
     let _ = flat.draw { mut v => draw(mut v, state) }
-    assert flat.contains("VISUAL · 3 selected")
+    assert flat.contains("VISUAL · 3 marked")
     assert !flat.contains("SEL 3")
     let flat_tab1 = act_row_containing(flat, 30u16, "Blood Language Guide")
     let flat_tab2 = act_row_containing(flat, 30u16, "GitHub")
@@ -291,7 +291,7 @@ test "leaf marks and visual ranges share one marked/unmarked shape without color
     // Monochrome capability keeps the same shape distinction (no color cue).
     let mono = tui.TestApp.new_mono<Msg>(100u16, 30u16)
     let _ = mono.draw { mut v => draw(mut v, state) }
-    assert mono.contains("VISUAL · 3 selected")
+    assert mono.contains("VISUAL · 3 marked")
     assert !mono.contains("SEL 3")
     assert act_row_containing(mono, 30u16, "Blood Language Guide").contains("●")
     assert act_row_containing(mono, 30u16, "GitHub").contains("●")

@@ -187,7 +187,7 @@ def main():
         # Select Gamma without activating it via filter, then discard + wake.
         search_select("TUI Gamma")
         send(b"s")
-        wait_for("Discarded TUI Gamma")
+        wait_for("Slept TUI Gamma")
         send(b"w")
         wait_for("Woke TUI Gamma")
 

@@ -136,7 +136,7 @@ test "visual mode selects current tab, extends downward and upward, and retains 
     assert !state.visual_active
     assert state.visual_selected.len() == 0u64
     assert state.marked == ["tab-1"]
-    assert state.status_message.contains("Visual selection kept")
+    assert state.status_message == ""
     let _ = app.draw { mut v => draw(mut v, state) }
     assert !app.contains("VISUAL")
     assert app.row(4u64).contains("●")
@@ -500,7 +500,7 @@ test "pinned tab discard works in mock and protects active tabs" {
     stab_pump(mut state, mut t)
     assert state.tabs[1].discarded == .Some(true)
     assert state.pending.len() == 0u64
-    assert state.status_message == "Discarded GitHub · anomalyco/blood"
+    assert state.status_message == "Slept GitHub · anomalyco/blood"
     // Active tab remains protected.
     assert select_row(mut state, 0u64)
     assert stab_press(mut state, 's') == .Redraw

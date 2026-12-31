@@ -236,6 +236,23 @@ def main():
                 drain(0.1)
             raise AssertionError(f"timed out waiting for {needle!r}; screen:\n{screen.text()}")
 
+        def wait_absent(needle, seconds=5.0):
+            expected = needle if isinstance(needle, str) else needle.decode("utf-8")
+            end = time.time() + seconds
+            while time.time() < end:
+                if expected not in screen.text():
+                    return True
+                drain(0.1)
+            raise AssertionError(f"timed out waiting for {needle!r} to disappear; screen:\n{screen.text()}")
+
+        def wait_until(predicate, label, seconds=5.0):
+            end = time.time() + seconds
+            while time.time() < end:
+                if predicate(screen.text()):
+                    return True
+                drain(0.1)
+            raise AssertionError(f"timed out waiting for {label}; screen:\n{screen.text()}")
+
         def send(keys):
             os.write(fd, keys if isinstance(keys, bytes) else keys.encode("utf-8"))
             drain(0.15)
@@ -250,7 +267,7 @@ def main():
         send(b" ")
         wait_for(b"1 marked")
         send(b" ")
-        wait_for(b"Selection cleared")
+        wait_absent(b"1 marked")
 
         # Activate tab-2; then toggle its pinned state.
         send(b"\r")
@@ -260,13 +277,13 @@ def main():
 
         # Active tab cannot be discarded.
         send(b"s")
-        wait_for(b"Cannot discard")
+        wait_for(b"Cannot sleep")
         wait_for(b"active tab")
 
         # Move to tab-3, discard and wake it.
         send(b"j")
         send(b"s")
-        wait_for(b"Discarded Hacker News")
+        wait_for(b"Slept Hacker News")
         send(b"w")
         wait_for(b"Woke Hacker News")
 
@@ -316,9 +333,9 @@ def main():
         send(b"v")
         wait_for(b"VISUAL")
         send(b"v")
-        wait_for(b"Visual selection kept")
+        wait_until(lambda t: "VISUAL" not in t, "visual ended")
         send(b"\x1b")
-        wait_for(b"Selection cleared")
+        wait_absent(b"1 marked")
 
         # Resource-monitoring dashboard with deterministic synthetic mock metrics.
         send(b"r")

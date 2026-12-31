@@ -18,7 +18,7 @@ test "bulk pin partial failure consumes success and preserves failed mark" {
     let i4 = match find_tab_index(state, "tab-4") { .Some(i) => i, .None => 0u64 }
     assert state.tabs[i3].pinned == .Some(true)
     assert state.tabs[i4].pinned == .Some(false)
-    assert state.status_kind == .Error
+    assert state.status_kind == .Warning
     assert state.status_message.contains("Pinned 1 of 2 tabs")
     assert state.status_message.contains("1 failed")
     assert state.marked == ["tab-4"]
@@ -39,7 +39,7 @@ test "bulk move existing window preserves relative order and snapshot" {
     assert state.move_sequences.len() == 1u64
     assert state.pending.len() == 1u64
     assert state.outbound.len() == 1u64
-    assert state.status_message.contains("Moving selected tabs (1/2)")
+    assert state.status_message.contains("Moving 2 tabs")
     match state.outbound[0].payload {
         .MoveTab { tab_id, window_id, index } => {
             assert tab_id == "tab-3"
@@ -61,7 +61,7 @@ test "bulk move existing window preserves relative order and snapshot" {
     assert state.marked.len() == 0u64
     assert !state.visual_active
     assert state.status_kind == .Success
-    assert state.status_message == "Moved 2 tabs"
+    assert state.status_message == "Moved 2 tabs to Window 2"
     let snap = ops_snapshot(mut t)
     let s3 = ops_find_snapshot_tab(snap, "tab-3")
     let s4 = ops_find_snapshot_tab(snap, "tab-4")
@@ -118,7 +118,7 @@ test "bulk move partial failure reports outcome and preserves failed tab" {
     let i4 = match find_tab_index(state, "tab-4") { .Some(i) => i, .None => 0u64 }
     assert state.tabs[i3].window_id == MOCK_WINDOW_SECONDARY
     assert state.tabs[i4].window_id == MOCK_WINDOW_PRIMARY
-    assert state.status_kind == .Error
+    assert state.status_kind == .Warning
     assert state.status_message.contains("Moved 1 of 2 tabs")
     assert state.status_message.contains("1 failed")
     assert state.marked == ["tab-4"]
@@ -183,14 +183,14 @@ test "bulk move tab closure during pending operation reports failure and continu
     ops_pump_to_state(mut state, mut t)
     assert find_tab_index(state, "tab-3") is .None
     assert state.move_sequences.len() == 1u64
-    assert state.status_message.contains("Moving selected tabs (2/2)")
+    assert state.status_message.contains("Moving 2 tabs")
     ops_run_until_idle(mut state, mut t)
     assert state.move_sequences.len() == 0u64
     assert state.pending.len() == 0u64
     assert state.marked.len() == 0u64
     let i4 = match find_tab_index(state, "tab-4") { .Some(i) => i, .None => 0u64 }
     assert state.tabs[i4].window_id == MOCK_WINDOW_SECONDARY
-    assert state.status_kind == .Error
+    assert state.status_kind == .Warning
     assert state.status_message.contains("Moved 1 of 2 tabs")
     assert state.status_message.contains("1 failed")
     let snap = ops_snapshot(mut t)
@@ -217,14 +217,14 @@ test "bulk move delays and response-before-event ordering remain progressive" {
     assert state.pending.len() == 1u64
     ops_pump_to_state(mut state, mut t)
     assert state.pending.len() == 1u64
-    assert state.status_message.contains("Moving selected tabs (1/2)")
+    assert state.status_message.contains("Moving 2 tabs")
     t.advance_to(500u64)
     ops_pump_to_state(mut state, mut t)
     // Response arrived before the delayed event; nothing completes yet.
     assert state.pending.len() == 1u64
     assert state.pending[0].response_received
     assert !state.pending[0].event_confirmed
-    assert state.status_message.contains("Moving selected tabs (1/2)")
+    assert state.status_message.contains("Moving 2 tabs")
     t.advance_to(700u64)
     ops_pump_to_state(mut state, mut t)
     // Second tab command is now queued with delays based on the adapter clock.
@@ -239,7 +239,7 @@ test "bulk move delays and response-before-event ordering remain progressive" {
     ops_pump_to_state(mut state, mut t)
     assert state.pending.len() == 0u64
     assert state.move_sequences.len() == 0u64
-    assert state.status_message == "Moved 2 tabs"
+    assert state.status_message == "Moved 2 tabs to Window 2"
     let i3 = match find_tab_index(state, "tab-3") { .Some(i) => i, .None => 0u64 }
     let i4 = match find_tab_index(state, "tab-4") { .Some(i) => i, .None => 0u64 }
     assert state.tabs[i3].window_id == MOCK_WINDOW_SECONDARY
@@ -349,7 +349,7 @@ test "visual mode close action confirms range and clears selection" {
     assert state.visual_selected.len() == 0u64
     assert state.marked.len() == 0u64
     assert state.status_kind == .Success
-    assert state.status_message == "Closed 2 tabs"
+    assert state.status_message == "Closed 2 tabs · u Undo"
 }
 
 test "visual mode pin action pins selected range and clears selection" {
@@ -395,7 +395,7 @@ test "visual mode discard action skips ineligible tabs and clears selection" {
     assert state.marked == ["tab-1"]
     assert state.status_kind == .Warning
     assert state.status_message.contains("2 of 3 tabs")
-    assert state.status_message.contains("1 skipped")
+    assert state.status_message.contains("1 active")
 }
 
 test "visual mode move action bulk-moves selected range and clears after completion" {
@@ -412,7 +412,7 @@ test "visual mode move action bulk-moves selected range and clears after complet
     assert !state.move_open
     assert state.move_sequences.len() == 1u64
     assert ops_press(mut state, 'm') == .Redraw // blocked while sequence active
-    assert state.status_message.contains("already pending")
+    assert state.status_message.contains("Moving")
     ops_run_until_idle(mut state, mut t)
     let i3 = match find_tab_index(state, "tab-3") { .Some(i) => i, .None => 0u64 }
     let i4 = match find_tab_index(state, "tab-4") { .Some(i) => i, .None => 0u64 }
@@ -420,7 +420,7 @@ test "visual mode move action bulk-moves selected range and clears after complet
     assert state.tabs[i4].window_id == MOCK_WINDOW_SECONDARY
     assert !state.visual_active
     assert state.marked.len() == 0u64
-    assert state.status_message == "Moved 2 tabs"
+    assert state.status_message == "Moved 2 tabs to Window 2"
 }
 
 test "visual mode undo restores closed tab and clears selection after completion" {
@@ -456,14 +456,14 @@ test "bulk move to new window partial failure continues and reports counts" {
     assert ops_press(mut state, 'm') == .Redraw
     assert move_overlay_to(mut state, state.move_targets.len() - 1u64)
     assert ops_press(mut state, terminal.KEY_ENTER) == .Redraw
-    assert state.status_message.contains("Creating new window for selected tabs (1/2)")
+    assert state.status_message.contains("Creating new window for 2 tabs")
     ops_run_until_idle(mut state, mut t)
     let i3 = match find_tab_index(state, "tab-3") { .Some(i) => i, .None => 0u64 }
     let i4 = match find_tab_index(state, "tab-4") { .Some(i) => i, .None => 0u64 }
     assert state.tabs[i3].window_id == MOCK_WINDOW_PRIMARY
     assert state.tabs[i4].window_id == "window-3"
     assert state.tabs[i4].index == .Some(0u64)
-    assert state.status_kind == .Error
+    assert state.status_kind == .Warning
     assert state.status_message.contains("Moved 1 of 2 tabs to new window")
     assert state.status_message.contains("1 failed")
     assert state.marked == ["tab-3"]
@@ -489,7 +489,7 @@ test "bulk reorder tab closure during pending operation reports failure and cont
     ops_run_until_idle(mut state, mut t)
     let i4 = match find_tab_index(state, "tab-4") { .Some(i) => i, .None => 0u64 }
     assert state.tabs[i4].index == .Some(4u64)
-    assert state.status_kind == .Error
+    assert state.status_kind == .Warning
     assert state.status_message.contains("Moved 1 of 2 tabs down")
     assert state.status_message.contains("1 failed")
     assert state.marked.len() == 0u64
@@ -509,7 +509,7 @@ test "repeated bulk action key does not dispatch duplicate commands" {
     assert state.outbound.len() == 2u64
     assert state.pending.len() == 2u64
     assert state.marked.len() == 2u64
-    assert state.status_message.contains("Pinning 2 selected tabs")
+    assert state.status_message.contains("Pinning 2 tabs")
     ops_run_until_idle(mut state, mut t)
     let i3 = match find_tab_index(state, "tab-3") { .Some(i) => i, .None => 0u64 }
     let i4 = match find_tab_index(state, "tab-4") { .Some(i) => i, .None => 0u64 }
@@ -557,7 +557,7 @@ test "bulk reorder response before event waits for authoritative movement" {
     assert state.pending.len() == 1u64
     assert state.pending[0].response_received
     assert !state.pending[0].event_confirmed
-    assert state.status_message.contains("Reordering selected tabs (1/2)")
+    assert state.status_message.contains("Reordering 2 tabs")
     let second = t.poll_to_app() ?? Envelope { version: 0u16, payload: .RequestSnapshot }
     assert second.payload is .TabMoved { .. }
     let _ = apply_envelope(mut state, move second)
@@ -616,7 +616,7 @@ test "visual close cancel retains visual selection and confirm dispatches once" 
     assert find_tab_index(state, "tab-4") is .None
     assert !state.visual_active
     assert state.marked.len() == 0u64
-    assert state.status_message == "Closed 2 tabs"
+    assert state.status_message == "Closed 2 tabs · u Undo"
 }
 
 test "cross-window pinned moves target the destination pinned block" {

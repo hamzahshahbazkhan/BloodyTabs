@@ -437,7 +437,7 @@ test "single and bulk moves skip tabs already in destination and report it" {
     assert all_skip.pending.len() == 0u64
     assert all_skip.outbound.len() == 0u64
     assert all_skip.status_kind == .Warning
-    assert all_skip.status_message == "Moved 0 of 2 tabs · 2 skipped"
+    assert all_skip.status_message == "Moved 0 of 2 tabs to Window 2 · 2 skipped"
     assert all_skip.marked == ["tab-9", "tab-10"]
 
     // Picker bulk selection spanning windows: tab3 moves to window-2 while
@@ -457,7 +457,7 @@ test "single and bulk moves skip tabs already in destination and report it" {
     ops_run_until_idle(mut mixed, mut t2)
     assert mixed.move_sequences.len() == 0u64
     assert mixed.status_kind == .Warning
-    assert mixed.status_message == "Moved 1 of 2 tabs · 1 skipped"
+    assert mixed.status_message == "Moved 1 of 2 tabs to Window 2 · 1 skipped"
     assert mixed.marked == ["tab-9"]
     let i3 = match find_tab_index(mixed, "tab-3") { .Some(i) => i, .None => 0u64 }
     assert mixed.tabs[i3].window_id == MOCK_WINDOW_SECONDARY
@@ -481,9 +481,9 @@ test "move picker success partial failure total failure and duplicate confirmati
     assert ok.outbound.len() == 1u64
     assert mp_press(mut ok, 'm') == .Redraw
     assert !ok.move_open
-    assert ok.status_message.contains("already pending")
+    assert ok.status_message.contains("Moving")
     ops_run_until_idle(mut ok, mut t)
-    assert ok.status_message == "Moved 2 tabs"
+    assert ok.status_message == "Moved 2 tabs to Window 2"
     assert ok.marked.len() == 0u64
     assert ok.window_sections.len() == 2u64
     let w1_before = match ok.window_sections[0u64].window_id { id => id }
@@ -504,7 +504,7 @@ test "move picker success partial failure total failure and duplicate confirmati
     assert mp_press(mut partial, 'm') == .Redraw
     assert mp_press(mut partial, terminal.KEY_ENTER) == .Redraw
     ops_run_until_idle(mut partial, mut partial_t)
-    assert partial.status_kind == .Error
+    assert partial.status_kind == .Warning
     assert partial.status_message.contains("Moved 1 of 2 tabs")
     assert partial.status_message.contains("1 failed")
     assert partial.marked == ["tab-4"]
@@ -584,7 +584,7 @@ test "picker sequence disconnect preserves partial outcome selection and headers
     assert state.pending.len() == 0u64
     assert state.move_sequences.len() == 0u64
     assert state.marked == ["tab-4"]
-    assert state.status_kind == .Error
+    assert state.status_kind == .Warning
     assert state.status_message.contains("Moved 1 of 2 tabs")
     assert state.status_message.contains("1 failed")
     assert state.status_message.contains("browser disconnected")

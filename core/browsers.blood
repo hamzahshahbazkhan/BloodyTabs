@@ -374,6 +374,7 @@ pub fn cycle_browser_filter(mut state: AppState) -> bool {
             next = ""
         }
     }
+    clear_filter_dependent_status(mut state)
     state.browser_filter_id = next
     if state.browser_filter_id.len() > 0u64 {
         state.browser_id = state.browser_filter_id.clone()

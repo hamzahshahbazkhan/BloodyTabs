@@ -274,7 +274,7 @@ def main():
         ]
         send(b"n")
         wait_for("Name A-Z")
-        text = screen.text()
+        text = "\n".join(screen.text().splitlines()[3:])
         positions = [text.find(t) for t in expected_name_asc]
         assert all(p >= 0 for p in positions), positions
         assert positions == sorted(positions), positions
@@ -282,14 +282,14 @@ def main():
 
         send(b"n")
         wait_for("Name Z-A")
-        text = screen.text()
+        text = "\n".join(screen.text().splitlines()[3:])
         positions = [text.find(t) for t in reversed(expected_name_asc)]
         assert all(p >= 0 for p in positions), positions
         assert positions == sorted(positions), positions
 
         send(b"n")
         wait_for("Domain ↑")
-        text = screen.text()
+        text = "\n".join(screen.text().splitlines()[3:])
         # Domain asc: lower port origin tabs first (sorted by title), higher port
         # origin next, missing domain (about:blank) last.
         expected_domain = [
@@ -318,7 +318,7 @@ def main():
         send(b"n")
         wait_for("Pinned first")
         wait_for("★")
-        text = screen.text()
+        text = "\n".join(screen.text().splitlines()[3:])
         pinned_pos = text.find("YouTube Music")
         # Only YouTube Music is pinned; it must be the first data row.
         first_row_positions = [text.find(t) for t in expected_name_asc if t != "YouTube Music"]
@@ -327,7 +327,7 @@ def main():
 
         send(b"n")
         wait_for("Active first")
-        text = screen.text()
+        text = "\n".join(screen.text().splitlines()[3:])
         # GitHub Pull Requests was activated through search focus + second Enter above.
         active_pos = text.find("GitHub Pull Requests")
         assert selected_line().find("YouTube Music") >= 0

@@ -53,6 +53,7 @@ priv fn handle_msg_inner(mut state: AppState, msg: Msg) -> tui.Action {
     match msg {
         .SelectRow(tab_index) => {
             state.g_prefix = false
+            cancel_activation_focus(mut state)
             if select_row(mut state, tab_index) { .Redraw } else { .None }
         }
         .AdapterFrame(body) => if apply_adapter_frame(mut state, body) { .Redraw } else { .None }
@@ -77,9 +78,10 @@ priv fn handle_msg_inner(mut state: AppState, msg: Msg) -> tui.Action {
         .StartupTrace { event: _, now_ns: _ } => .None
         .Tick(now_ms) => {
             let changed = tick_operations(mut state, now_ms)
+            let feedback_changed = tick_status_feedback(mut state, now_ms)
             let lifecycle_changed = tick_browser_lifecycle(mut state, now_ms)
             let metrics_changed = tick_resource_view(mut state, now_ms)
-            if changed || lifecycle_changed || metrics_changed { .Redraw } else { .None }
+            if changed || feedback_changed || lifecycle_changed || metrics_changed { .Redraw } else { .None }
         }
     }
 }
@@ -149,7 +151,7 @@ priv fn search_submit_result(mut state: AppState) -> tui.Action {
         if state.domain_tree.nodes.len() == 0u64 {
             set_status(mut state, .Error, "No tab selected")
         } else if !state.visual_active {
-            set_status(mut state, .Info, "Search result focused · Enter again to open/activate")
+            set_status(mut state, .Info, "Search result focused")
         }
     } else if state.view_mode is .NativeGroups {
         if has_query && !state.visual_active && state.native_groups_view.nodes.len() > 0u64 {
@@ -159,7 +161,7 @@ priv fn search_submit_result(mut state: AppState) -> tui.Action {
         if state.native_groups_view.nodes.len() == 0u64 {
             set_status(mut state, .Error, "No tab selected")
         } else if !state.visual_active {
-            set_status(mut state, .Info, "Search result focused · Enter again to open/activate")
+            set_status(mut state, .Info, "Search result focused")
         }
     } else {
         if has_query && !state.visual_active && state.visible.len() > 0u64 {
@@ -171,7 +173,7 @@ priv fn search_submit_result(mut state: AppState) -> tui.Action {
         if state.visible.len() == 0u64 {
             set_status(mut state, .Error, "No tab selected")
         } else if !state.visual_active {
-            set_status(mut state, .Info, "Search result focused · Enter again to activate")
+            set_status(mut state, .Info, "Search result focused")
         }
     }
     .Redraw
@@ -221,7 +223,6 @@ priv fn search_action_dispatch(mut state: AppState, ev: terminal.Event) -> tui.A
             let _ = cancel_visual_selection(mut state)
         } else if state.marked.len() > 0u64 {
             let _ = clear_marked(mut state)
-            set_selection_status(mut state, "Selection cleared · Esc edit")
         } else {
             state.search_action_mode = false
             set_status(mut state, .Info, "Search edit · Esc clear")
@@ -595,6 +596,7 @@ priv fn handle_key_inner(mut state: AppState, ev: terminal.Event) -> tui.Action 
         && !native_group_overlay_active(state) && !state.resource_view
     if !cycle_chord && !cycle_bracket {
         clear_recent_tab_cycle(mut state)
+        cancel_activation_focus(mut state)
     }
     if ev is terminal.Event.Resize { rows, cols, .. } {
         if cols > 0u32 {
@@ -675,6 +677,11 @@ priv fn handle_key_inner(mut state: AppState, ev: terminal.Event) -> tui.Action 
     if state.move_open {
         if key_is(ev, terminal.KEY_ESCAPE) {
             close_move_overlay(mut state)
+            if state.status_kind is .Error
+                && (state.status_message.contains("Destination") || state.status_message.contains("Move failed") || state.status_message.contains("Move cancelled"))
+            {
+                clear_status(mut state)
+            }
             set_status(mut state, .Info, "Move cancelled")
             .Redraw
         } else if key_is(ev, 'j') || key_is(ev, terminal.KEY_DOWN) {
@@ -804,7 +811,6 @@ priv fn handle_key_inner(mut state: AppState, ev: terminal.Event) -> tui.Action 
                 let _ = cancel_visual_selection(mut state)
             } else if state.marked.len() > 0u64 {
                 let _ = clear_marked(mut state)
-                set_selection_status(mut state, "Selection cleared · Esc clear")
             } else {
                 clear_search(mut state)
             }
@@ -896,7 +902,6 @@ priv fn handle_key_inner(mut state: AppState, ev: terminal.Event) -> tui.Action 
                 .Redraw
             } else if state.marked.len() > 0u64 {
                 let _ = clear_marked(mut state)
-                set_selection_status(mut state, "Selection cleared")
                 .Redraw
             } else if state.query.len() > 0u64 {
                 clear_search(mut state)
@@ -984,7 +989,6 @@ priv fn handle_key_inner(mut state: AppState, ev: terminal.Event) -> tui.Action 
                 .Redraw
             } else if state.marked.len() > 0u64 {
                 let _ = clear_marked(mut state)
-                set_selection_status(mut state, "Selection cleared")
                 .Redraw
             } else if state.query.len() > 0u64 {
                 clear_search(mut state)
@@ -1150,7 +1154,6 @@ priv fn handle_key_inner(mut state: AppState, ev: terminal.Event) -> tui.Action 
     } else if key_is(ev, terminal.KEY_ESCAPE) {
         if state.marked.len() > 0u64 {
             let _ = clear_marked(mut state)
-            set_selection_status(mut state, "Selection cleared")
             .Redraw
         } else if state.query.len() > 0 {
             clear_search(mut state)

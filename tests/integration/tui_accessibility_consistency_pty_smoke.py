@@ -180,7 +180,7 @@ def normal_accessibility_scenario():
         s.send(b"v")
         s.wait_for("VISUAL")
         s.send(b"j")
-        s.wait_for("VISUAL · 3 selected")
+        s.wait_for("VISUAL · 3 marked")
         assert "SEL 3" not in s.text()
         tab1 = s.row_containing("Blood Language Guide")
         tab2 = s.row_containing("GitHub")
@@ -191,12 +191,11 @@ def normal_accessibility_scenario():
 
         # Exiting visual mode keeps the same marked state (unmarked range marks).
         s.send(b"v")
-        s.wait_for("Visual selection kept")
-        s.wait_until(lambda t: "3 marked" in t, "visual kept as marks")
+        s.wait_until(lambda t: "VISUAL" not in t and "3 marked" in t, "visual kept as marks")
         assert "●" in s.row_containing("GitHub")
         assert "●" in s.row_containing("Hacker News")
         s.send(b"\x1b")
-        s.wait_for("Selection cleared")
+        s.wait_until(lambda t: " marked" not in t, "marks cleared")
 
         # One visual pass over already-marked tabs unmarks them.
         s.send(b"\x1b[H")
@@ -204,7 +203,7 @@ def normal_accessibility_scenario():
         s.wait_until(lambda t: "●" in s.row_containing("Blood Language Guide"), "marked tab before unmark pass")
         s.send(b"v")
         s.send(b"v")
-        s.wait_for("Visual selection unmarked")
+        s.wait_until(lambda t: "●" not in s.row_containing("Blood Language Guide"), "visual unmarked")
         assert "●" not in s.row_containing("Blood Language Guide")
 
         # Flat Help documents the single mark language, cursor, and pin symbols.
@@ -248,7 +247,7 @@ def no_color_scenario():
         s.send(b"j")
         s.send(b"v")
         s.send(b"j")
-        s.wait_for("VISUAL · 3 selected")
+        s.wait_for("VISUAL · 3 marked")
         assert "SEL 3" not in s.text()
         assert "●" in s.row_containing("Blood Language Guide")
         assert "●" in s.row_containing("GitHub")

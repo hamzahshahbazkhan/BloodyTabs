@@ -1,0 +1,767 @@
+namespace bloodytabs
+
+priv fn p3n_mock_transport(options: MockOptions) -> MockTransport {
+    let t = MockTransport.new(options)
+    let _ = t.connect()
+    t
+}
+
+priv fn p3n_pump(mut state: AppState, mut t: MockTransport) {
+    while true {
+        match t.poll_to_app() {
+            .Some(envelope) => {
+                let _ = apply_envelope(mut state, move envelope)
+            }
+            .None => break
+        }
+    }
+}
+
+priv fn p3n_flush(mut state: AppState, mut t: MockTransport) {
+    while state.outbound.len() > 0u64 {
+        let envelope = state.outbound.remove(0u64) ?? Envelope {
+            version: PROTOCOL_VERSION
+            payload: .RequestSnapshot
+        }
+        let _ = state.outbound_targets.remove(0u64) ?? ""
+        let _ = t.send_from_app(move envelope)
+    }
+}
+
+priv fn p3n_idle(mut state: AppState, mut t: MockTransport) {
+    let steps = 0u64
+    while (state.pending.len() > 0u64 || state.outbound.len() > 0u64) && steps < 200u64 {
+        p3n_flush(mut state, mut t)
+        p3n_pump(mut state, mut t)
+        steps += 1u64
+    }
+    assert steps < 200u64
+}
+
+priv fn p3n_state_for(options: MockOptions) -> (AppState, MockTransport) {
+    let t = p3n_mock_transport(options)
+    let state = AppState.new()
+    p3n_pump(mut state, mut t)
+    (state, t)
+}
+
+priv fn p3n_state() -> AppState {
+    let (state, _t) = p3n_state_for(MockOptions.standard())
+    state
+}
+
+priv fn p3n_press(mut state: AppState, code: u32) -> tui.Action {
+    handle_key(mut state, terminal.Event.Key { code, mods: 0u8, kind: terminal.KEY_PRESS })
+}
+
+priv fn p3n_press_mods(mut state: AppState, code: u32, mods: u8) -> tui.Action {
+    handle_key(mut state, terminal.Event.Key { code, mods, kind: terminal.KEY_PRESS })
+}
+
+priv fn p3n_type(mut state: AppState, text: str) {
+    let bytes: [u8] = text
+    for b in bytes {
+        let _ = p3n_press(mut state, b.to_u32())
+    }
+}
+
+priv fn p3n_row_containing(app: tui.TestApp<Msg>, height: u16, needle: str) -> str {
+    for i in 0..height.to_u64() {
+        let row = app.row(i)
+        if row.contains(needle) {
+            return row
+        }
+    }
+    ""
+}
+
+priv fn p3n_tab(
+    id: str,
+    browser_id: str,
+    window_id: str,
+    index: u64,
+    title: str,
+    active: bool,
+) -> Tab {
+    Tab {
+        id: id.clone()
+        browser_id: browser_id.clone()
+        window_id: window_id.clone()
+        index: .Some(index)
+        title: .Some(title.clone())
+        url: .Some("https://example.test/${id}")
+        domain: .Some("example.test")
+        active: .Some(active)
+        pinned: .Some(false)
+        discarded: .Some(false)
+        audible: .Some(false)
+        loading: .Some(false)
+        last_accessed_ms: .Some(1_700_000_000_000u64 + index)
+    }
+}
+
+priv fn p3n_connected(browser_id: str, name: str) -> Envelope {
+    Envelope {
+        version: PROTOCOL_VERSION
+        payload: .BrowserConnected {
+            browser_id: browser_id.clone()
+            browser_name: name.clone()
+            adapter_name: "p3n-adapter"
+            browser_family: .Some("chromium")
+            capabilities: Capabilities.full()
+        }
+    }
+}
+
+priv fn p3n_recent_state() -> AppState {
+    let (state, _t) = p3n_state_for(MockOptions.standard())
+    state.recent_tabs.clear()
+    state.recent_tab_cycle_active = false
+    state.recent_tab_cycle_index = 0u64
+    for id in ["tab-1", "tab-2", "tab-3"] {
+        let event = Envelope {
+            version: PROTOCOL_VERSION
+            payload: .TabActivated {
+                tab_id: id.clone()
+                window_id: MOCK_WINDOW_PRIMARY
+            }
+        }
+        let _ = apply_envelope(mut state, move event)
+    }
+    let index = match find_tab_index(state, "tab-3") { .Some(i) => i, .None => 0u64 }
+    let _ = select_row(mut state, index)
+    state
+}
+
+priv fn p3n_complete_activation(
+    mut state: AppState,
+    request_id: u64,
+    tab_id: str,
+    window_id: str,
+) {
+    let event = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabActivated {
+            tab_id: tab_id.clone()
+            window_id: window_id.clone()
+        }
+    }
+    let _ = apply_envelope(mut state, move event)
+    let response = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .CommandResponse { ok: true, message: .None }
+        request_id: .Some(request_id)
+    }
+    let _ = apply_envelope(mut state, move response)
+}
+
+priv fn p3n_selection_state() -> AppState {
+    let state = p3n_state()
+    state.terminal_rows = 24u16
+    state.terminal_cols = 80u16
+    state
+}
+
+test "Phase 3 selection uses stable identities, union counts and hidden counts once" {
+    let state = p3n_selection_state()
+    assert selection_summary_text(state, true) == ""
+    assert tab_list_viewport_rows(state) == 20u64
+
+    // Individual mark toggle does not create a notification or shrink the body.
+    assert p3n_press(mut state, ' ') == .Redraw
+    assert state.marked == ["tab-1"]
+    assert state.status_message == ""
+    assert tab_list_viewport_rows(state) == 20u64
+    let marked_app = tui.TestApp.new<Msg>(80u16, 24u16)
+    let _ = marked_app.draw { mut v => draw(mut v, state) }
+    assert marked_app.row(1u64).contains("1 marked")
+    assert !marked_app.row(23u64).contains("1 marked")
+    assert marked_app.row(23u64).contains("x Close")
+    assert p3n_press(mut state, ' ') == .Redraw
+    assert state.marked.len() == 0u64
+    assert state.status_message == ""
+    assert p3n_press(mut state, 'v') == .Redraw
+    assert state.visual_active
+    assert selection_summary_text(state, true) == "VISUAL · 1 marked"
+    assert p3n_press(mut state, 'j') == .Redraw
+    assert selection_summary_text(state, true) == "VISUAL · 2 marked"
+    // Independent mark overlapping the visual range counts once in the union.
+    assert p3n_press(mut state, ' ') == .Redraw
+    assert effective_selection_count(state) == 2u64
+    assert selection_summary_text(state, true) == "VISUAL · 2 marked"
+    assert p3n_press(mut state, 'j') == .Redraw
+    assert effective_selection_count(state) == 3u64
+    assert p3n_press(mut state, 'v') == .Redraw
+    assert !state.visual_active
+    assert state.marked.len() == 3u64
+    assert state.marked.contains("tab-1")
+    assert state.marked.contains("tab-2")
+    assert state.marked.contains("tab-3")
+    assert state.status_message == ""
+    assert p3n_press(mut state, terminal.KEY_ESCAPE) == .Redraw
+    assert state.marked.len() == 0u64
+    assert state.status_message == ""
+
+    // Second visual pass over an already-marked range removes those marks.
+    let unmask = p3n_selection_state()
+    assert p3n_press(mut unmask, ' ') == .Redraw
+    assert unmask.marked == ["tab-1"]
+    assert p3n_press(mut unmask, 'v') == .Redraw
+    assert p3n_press(mut unmask, 'v') == .Redraw
+    assert !unmask.visual_active
+    assert unmask.marked.len() == 0u64
+
+    // Marks persist across search, browser filters and sorting; hidden counts
+    // are reported without double-counting overlapping visual selections.
+    let filtered = p3n_selection_state()
+    filtered.marked.push("tab-1")
+    filtered.marked.push("tab-2")
+    filtered.query = "github"
+    rebuild_visible(mut filtered)
+    assert effective_selection_count(filtered) == 2u64
+    assert selection_hidden_count(filtered) == 1u64
+    assert selection_summary_text(filtered, true) == "2 marked · 1 hidden"
+    let filtered_app = tui.TestApp.new<Msg>(80u16, 24u16)
+    let _ = filtered_app.draw { mut v => draw(mut v, filtered) }
+    assert filtered_app.row(1u64).contains("2 marked · 1 hidden")
+    filtered.marked.push("tab-3")
+    filtered.visual_active = true
+    filtered.visual_selected.clear()
+    filtered.visual_selected.push("tab-2")
+    filtered.visual_selected.push("tab-3")
+    assert effective_selection_count(filtered) == 3u64
+    assert selection_hidden_count(filtered) == 2u64
+    assert selection_summary_text(filtered, true) == "VISUAL · 3 marked · 2 hidden"
+    assert p3n_press(mut filtered, 'n') == .Redraw
+    assert filtered.sort is .NameAsc
+    assert filtered.marked.contains("tab-1")
+    assert filtered.marked.contains("tab-2")
+    assert filtered.visual_active
+    filtered.query = ""
+    rebuild_visible(mut filtered)
+    assert selection_hidden_count(filtered) == 0u64
+
+    // Parent and descendant marking still toggles the full domain group.
+    let tree = p3n_selection_state()
+    assert set_view_mode(mut tree, .DomainTree)
+    ensure_domain_tree(mut tree)
+    assert domain_tree_toggle_mark(mut tree)
+    assert tree.marked.len() >= 1u64
+    assert domain_tree_toggle_mark(mut tree)
+    assert tree.marked.len() == 0u64
+}
+
+test "Phase 3 contextual command bars reflect mode, filter and capability state" {
+    let state = p3n_selection_state()
+    let wide = tui.TestApp.new<Msg>(80u16, 24u16)
+    let _ = wide.draw { mut v => draw(mut v, state) }
+    let normal = wide.row(23u64)
+    assert normal.contains("/ Search")
+    assert normal.contains("Space Mark")
+    assert normal.contains("Enter Open")
+    assert normal.contains("m Move")
+    assert normal.contains("n Sort")
+    assert normal.contains("? Help")
+    assert normal.contains("q Quit")
+    assert !normal.contains("w Wake")
+    assert !normal.contains("…")
+
+    assert p3n_press(mut state, ' ') == .Redraw
+    let _ = wide.draw { mut v => draw(mut v, state) }
+    let marked = wide.row(23u64)
+    assert marked.contains("x Close")
+    assert marked.contains("s Sleep")
+    assert marked.contains("p Pin")
+    assert marked.contains("m Move")
+    assert marked.contains("w Wake")
+    assert marked.contains("Esc Clear")
+    assert marked.contains("? Help")
+    assert !marked.contains("1 marked")
+    assert wide.row(1u64).contains("1 marked")
+
+    // Visual mode wins over marks/filter and advertises its real Escape action.
+    assert p3n_press(mut state, 'v') == .Redraw
+    let _ = wide.draw { mut v => draw(mut v, state) }
+    let visual = wide.row(23u64)
+    assert visual.contains("j/k Extend")
+    assert visual.contains("v Finish")
+    assert visual.contains("Esc Cancel")
+    assert visual.contains("? Help")
+    assert !visual.contains("Esc Clear")
+    assert wide.row(1u64).contains("VISUAL · 1 marked")
+    assert p3n_press(mut state, terminal.KEY_ESCAPE) == .Redraw
+
+    // Persistent filter without marks.
+    let filtered = p3n_selection_state()
+    filtered.query = "github"
+    rebuild_visible(mut filtered)
+    let f_app = tui.TestApp.new<Msg>(80u16, 24u16)
+    let _ = f_app.draw { mut v => draw(mut v, filtered) }
+    let filter_row = p3n_row_containing(f_app, 24u16, "FILTER github")
+    assert filter_row.contains("/ Edit filter")
+    assert filter_row.contains("Space Mark")
+    assert filter_row.contains("Enter Open")
+    assert filter_row.contains("Esc Clear filter")
+    assert filter_row.contains("? Help")
+    assert !filter_row.contains("Esc Clear marks")
+
+    // Persistent filter with a hidden mark: Escape clears marks first.
+    filtered.marked.push("tab-1")
+    let _ = f_app.draw { mut v => draw(mut v, filtered) }
+    let marked_filter_row = p3n_row_containing(f_app, 24u16, "FILTER github")
+    assert marked_filter_row.contains("x Close")
+    assert marked_filter_row.contains("s Sleep")
+    assert marked_filter_row.contains("p Pin")
+    assert marked_filter_row.contains("m Move")
+    assert marked_filter_row.contains("w Wake")
+    assert marked_filter_row.contains("Esc Clear marks")
+    assert marked_filter_row.contains("? Help")
+    assert !marked_filter_row.contains("Esc Clear filter")
+
+    // Capability restrictions hide actions that the selected browser cannot do.
+    let limited = p3n_selection_state()
+    let caps = Capabilities.full()
+    caps.activate_tab = false
+    caps.close_tab = false
+    caps.pin_tab = false
+    caps.discard_tab = false
+    caps.move_tab = false
+    caps.move_tab_to_new_window = false
+    limited.capabilities = .Some(caps)
+    for i in 0..limited.browsers.len() {
+        limited.browsers[i].capabilities = .Some(caps)
+    }
+    let l_app = tui.TestApp.new<Msg>(80u16, 24u16)
+    let _ = l_app.draw { mut v => draw(mut v, limited) }
+    let l_normal = l_app.row(23u64)
+    assert l_normal.contains("/ Search")
+    assert l_normal.contains("Space Mark")
+    assert l_normal.contains("n Sort")
+    assert !l_normal.contains("Enter Open")
+    assert !l_normal.contains("m Move")
+    limited.marked.push("tab-1")
+    let _ = l_app.draw { mut v => draw(mut v, limited) }
+    let l_marked = l_app.row(23u64)
+    assert !l_marked.contains("x Close")
+    assert !l_marked.contains("s Sleep")
+    assert !l_marked.contains("p Pin")
+    assert !l_marked.contains("m Move")
+    assert !l_marked.contains("w Wake")
+    assert l_marked.contains("Esc Clear")
+    assert l_marked.contains("? Help")
+
+    // Compact packing keeps whole labels and preserves Help where possible.
+    let compact_state = p3n_selection_state()
+    let narrow = tui.TestApp.new<Msg>(60u16, 20u16)
+    let _ = narrow.draw { mut v => draw(mut v, compact_state) }
+    let narrow_row = narrow.row(19u64)
+    assert narrow_row.contains("/ Search")
+    assert narrow_row.contains("Space Mark")
+    assert narrow_row.contains("Enter Open")
+    assert narrow_row.contains("m Move")
+    assert narrow_row.contains("? Help")
+    assert !narrow_row.contains("n Sort")
+    assert !narrow_row.contains("…")
+    let tiny = tui.TestApp.new<Msg>(20u16, 24u16)
+    let _ = tiny.draw { mut v => draw(mut v, compact_state) }
+    assert tiny.row(23u64).contains("/ Search")
+    assert tiny.row(23u64).contains("? Help")
+    assert !tiny.row(23u64).contains("…")
+}
+
+test "Phase 3 feedback has bounded success expiry, priorities and stable disconnect state" {
+    let state = p3n_selection_state()
+    state.now_ms = 1000u64
+    set_status(mut state, .Pending, "Moving 3 tabs")
+    assert state.status_kind is .Pending
+    assert state.status_expires_at_ms == 0u64
+    assert !tick_status_feedback(mut state, 9000u64)
+    assert state.status_message == "Moving 3 tabs"
+
+    set_status(mut state, .Success, "Closed 3 tabs · u Undo")
+    assert state.status_expires_at_ms == 4000u64
+    assert !tick_status_feedback(mut state, 3999u64)
+    assert state.status_message == "Closed 3 tabs · u Undo"
+    assert tick_status_feedback(mut state, 4000u64)
+    assert state.status_message == ""
+    assert !tick_status_feedback(mut state, 4001u64)
+
+    // A stale expiration cannot dismiss a newer success message.
+    state.now_ms = 5000u64
+    set_status(mut state, .Success, "Slept 4 tabs")
+    assert state.status_expires_at_ms == 8000u64
+    state.now_ms = 6000u64
+    set_status(mut state, .Success, "Pinned 2 tabs")
+    assert state.status_expires_at_ms == 9000u64
+    assert !tick_status_feedback(mut state, 8000u64)
+    assert state.status_message == "Pinned 2 tabs"
+    assert tick_status_feedback(mut state, 9000u64)
+    assert state.status_message == ""
+
+    // Errors survive routine success and selection clearing; new pending work
+    // is an appropriate replacement.
+    state.now_ms = 1000u64
+    set_status(mut state, .Error, "Cannot move tabs across browsers")
+    set_status(mut state, .Success, "Closed 3 tabs")
+    assert state.status_kind is .Error
+    assert state.status_message == "Cannot move tabs across browsers"
+    state.marked.push("tab-1")
+    assert clear_marked(mut state)
+    assert state.marked.len() == 0u64
+    assert state.status_kind is .Error
+    assert state.status_message == "Cannot move tabs across browsers"
+    assert p3n_press(mut state, ' ') == .Redraw
+    assert state.marked.len() == 1u64
+    assert state.status_kind is .Error
+    assert state.status_message == "Cannot move tabs across browsers"
+    assert p3n_press(mut state, 'v') == .Redraw
+    assert state.visual_active
+    assert state.status_message == "Cannot move tabs across browsers"
+    let _ = p3n_press(mut state, terminal.KEY_ESCAPE)
+    let _ = p3n_press(mut state, terminal.KEY_ESCAPE)
+    assert state.marked.len() == 0u64
+    assert state.status_message == "Cannot move tabs across browsers"
+    set_status(mut state, .Info, "Browser filter: Mock Chromium")
+    assert state.status_kind is .Info
+    assert state.status_message == "Browser filter: Mock Chromium"
+    set_status(mut state, .Pending, "Closing 2 tabs")
+    assert state.status_kind is .Pending
+    assert state.status_expires_at_ms == 0u64
+    assert !tick_status_feedback(mut state, 99999u64)
+
+    // Partial success has warning semantics and accurate counts.
+    let (partial_state, partial_t) = p3n_state_for(MockOptions {
+        fail_tab_ids: ["tab-4"]
+        ..MockOptions.standard()
+    })
+    partial_state.marked.push("tab-1")
+    partial_state.marked.push("tab-3")
+    partial_state.marked.push("tab-4")
+    assert dispatch_pin_tabs(mut partial_state, ["tab-3", "tab-4"], .Some(true))
+    p3n_idle(mut partial_state, mut partial_t)
+    assert partial_state.marked == ["tab-1", "tab-4"]
+    assert partial_state.status_kind is .Warning
+    assert partial_state.status_message == "Pinned 1 of 2 tabs · 1 failed"
+    let partial_app = tui.TestApp.new<Msg>(100u16, 30u16)
+    let _ = partial_app.draw { mut v => draw(mut v, partial_state) }
+    assert partial_app.contains("!")
+    assert partial_app.contains("Pinned 1 of 2 tabs · 1 failed")
+
+    // Disconnection remains visible through routine success feedback.
+    let disconnected = p3n_state()
+    assert apply_envelope(mut disconnected, Envelope {
+        version: PROTOCOL_VERSION
+        payload: .Disconnected { reason: .BrowserClosed, detail: .None }
+    })
+    assert disconnected.status_kind is .Warning
+    assert disconnected.status_message == "Mock Chromium disconnected · Cached tabs shown"
+    set_status(mut disconnected, .Success, "Closed 3 tabs")
+    assert disconnected.status_message == "Mock Chromium disconnected · Cached tabs shown"
+    let offline = tui.TestApp.new<Msg>(80u16, 24u16)
+    let _ = offline.draw { mut v => draw(mut v, disconnected) }
+    assert offline.contains("disconnected")
+    assert offline.contains("Cached tabs shown")
+
+    // Idle ticks are no-ops; one tick at expiry dismisses and then stays idle.
+    let idle = p3n_state()
+    assert handle_msg(mut idle, .Tick(1000u64)) == .None
+    set_status(mut idle, .Success, "Closed 2 tabs · u Undo")
+    assert handle_msg(mut idle, .Tick(2000u64)) == .None
+    assert handle_msg(mut idle, .Tick(4000u64)) == .Redraw
+    assert idle.status_message == ""
+    assert handle_msg(mut idle, .Tick(4200u64)) == .None
+}
+
+test "Phase 3 recent tab switching follows confirmed activation and handles hidden or stale targets" {
+    // Forward and reverse cycling with both acknowledgement/event orderings.
+    let state = p3n_recent_state()
+    state.marked.push("tab-1")
+    let prior = state.selected_id.clone()
+    assert p3n_press(mut state, ']') == .Redraw
+    assert state.pending.len() == 1u64
+    assert state.pending[0u64].kind is .Activate
+    assert state.pending[0u64].tab_id == "tab-2"
+    assert state.selected_id == prior
+    let req1 = state.pending[0u64].request_id
+    // Event before acknowledgement does not complete or move yet.
+    let event = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabActivated { tab_id: "tab-2", window_id: MOCK_WINDOW_PRIMARY }
+    }
+    assert apply_envelope(mut state, move event)
+    assert state.pending.len() == 1u64
+    assert state.selected_id == prior
+    assert apply_envelope(mut state, Envelope {
+        version: PROTOCOL_VERSION
+        payload: .CommandResponse { ok: true, message: .None }
+        request_id: .Some(req1)
+    })
+    assert state.pending.len() == 0u64
+    assert state.selected_id == "tab-2"
+    assert state.marked == ["tab-1"]
+
+    // Next forward press moves to tab-1; acknowledgement first, event later.
+    assert p3n_press(mut state, ']') == .Redraw
+    assert state.pending[0u64].tab_id == "tab-1"
+    let req2 = state.pending[0u64].request_id
+    assert apply_envelope(mut state, Envelope {
+        version: PROTOCOL_VERSION
+        payload: .CommandResponse { ok: true, message: .None }
+        request_id: .Some(req2)
+    })
+    assert state.pending.len() == 1u64
+    assert state.selected_id == "tab-2"
+    assert apply_envelope(mut state, Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabActivated { tab_id: "tab-1", window_id: MOCK_WINDOW_PRIMARY }
+    })
+    assert state.pending.len() == 0u64
+    assert state.selected_id == "tab-1"
+    assert state.marked == ["tab-1"]
+
+    // Reverse through the same ring.
+    assert p3n_press(mut state, '[') == .Redraw
+    assert state.pending[0u64].tab_id == "tab-2"
+    let req3 = state.pending[0u64].request_id
+    p3n_complete_activation(mut state, req3, "tab-2", MOCK_WINDOW_PRIMARY)
+    assert state.selected_id == "tab-2"
+    assert p3n_press_mods(mut state, terminal.KEY_TAB, terminal.MOD_CTRL) == .Redraw
+    assert state.pending[0u64].tab_id == "tab-1"
+    let req4 = state.pending[0u64].request_id
+    p3n_complete_activation(mut state, req4, "tab-1", MOCK_WINDOW_PRIMARY)
+    assert state.selected_id == "tab-1"
+
+    // Visible target in a filtered result keeps the filter and moves cursor.
+    let filtered = p3n_recent_state()
+    filtered.query = "github"
+    rebuild_visible(mut filtered)
+    assert filtered.visible.len() == 1u64
+    assert filtered.selected_id == "tab-2"
+    assert p3n_press(mut filtered, ']') == .Redraw
+    // Ring target is tab-2 (already visible) in this filter; use a fresh ring
+    // via direct activation of tab-1 as hidden next.
+    let req_hidden = filtered.pending[0u64].request_id
+    p3n_complete_activation(mut filtered, req_hidden, "tab-2", MOCK_WINDOW_PRIMARY)
+    assert filtered.query == "github"
+    assert filtered.selected_id == "tab-2"
+    filtered.recent_tabs.clear()
+    filtered.recent_tab_cycle_active = false
+    filtered.recent_tabs.push(RecentTab { browser_id: MOCK_BROWSER_ID, tab_id: "tab-1", window_id: MOCK_WINDOW_PRIMARY })
+    filtered.recent_tabs.push(RecentTab { browser_id: MOCK_BROWSER_ID, tab_id: "tab-2", window_id: MOCK_WINDOW_PRIMARY })
+    filtered.query = "github"
+    rebuild_visible(mut filtered)
+    let idx2 = match find_tab_index(filtered, "tab-2") { .Some(i) => i, .None => 0u64 }
+    let _ = select_row(mut filtered, idx2)
+    assert p3n_press(mut filtered, ']') == .Redraw
+    let req_hidden2 = filtered.pending[0u64].request_id
+    p3n_complete_activation(mut filtered, req_hidden2, "tab-1", MOCK_WINDOW_PRIMARY)
+    assert filtered.query == "github"
+    assert filtered.selected_id == "tab-2"
+    assert filtered.status_message == "Activated tab hidden by current filter"
+    assert find_tab_index(filtered, "tab-1").is_some()
+
+    // Sorted lists select the visible target without changing sort order.
+    let sorted = p3n_recent_state()
+    set_sort(mut sorted, .NameAsc)
+    assert sorted.sort is .NameAsc
+    assert p3n_press(mut sorted, ']') == .Redraw
+    let req_sorted = sorted.pending[0u64].request_id
+    p3n_complete_activation(mut sorted, req_sorted, "tab-2", MOCK_WINDOW_PRIMARY)
+    assert sorted.sort is .NameAsc
+    assert sorted.selected_id == "tab-2"
+
+    // Collapsed hierarchy keeps its expansion preference and explains why the
+    // cursor cannot move to the activated target.
+    let tree = p3n_recent_state()
+    assert set_view_mode(mut tree, .DomainTree)
+    ensure_domain_tree(mut tree)
+    assert domain_tree_collapse_all(mut tree)
+    assert p3n_press(mut tree, ']') == .Redraw
+    let req_tree = tree.pending[0u64].request_id
+    p3n_complete_activation(mut tree, req_tree, "tab-2", MOCK_WINDOW_PRIMARY)
+    assert tree.status_message == "Activated tab hidden in collapsed branch"
+    assert !domain_tree_group_effectively_expanded(tree, domain_group_id(MOCK_BROWSER_ID, .Registrable, "github.com"))
+
+    // Failure leaves the cursor on its current tab and keeps the target marked.
+    let failed = p3n_recent_state()
+    failed.marked.push("tab-1")
+    let before = failed.selected_id.clone()
+    assert p3n_press(mut failed, ']') == .Redraw
+    let req_fail = failed.pending[0u64].request_id
+    assert apply_envelope(mut failed, Envelope {
+        version: PROTOCOL_VERSION
+        payload: .CommandResponse { ok: false, message: .Some("denied") }
+        request_id: .Some(req_fail)
+    })
+    assert failed.pending.len() == 0u64
+    assert failed.selected_id == before
+    assert failed.marked == ["tab-1"]
+    assert failed.status_kind is .Error
+    assert failed.status_message == "Unable to activate tab"
+
+    // Rapid switching: older completion cannot steal cursor or overwrite newer
+    // activation feedback after the newer request has completed.
+    let rapid = p3n_recent_state()
+    assert p3n_press(mut rapid, ']') == .Redraw
+    let old_req = rapid.pending[0u64].request_id
+    assert rapid.pending[0u64].tab_id == "tab-2"
+    assert p3n_press(mut rapid, ']') == .Redraw
+    assert rapid.pending.len() == 2u64
+    let new_req = rapid.pending[1u64].request_id
+    assert rapid.pending[1u64].tab_id == "tab-1"
+    p3n_complete_activation(mut rapid, new_req, "tab-1", MOCK_WINDOW_PRIMARY)
+    assert rapid.selected_id == "tab-1"
+    assert rapid.status_message.contains("Activated")
+    p3n_complete_activation(mut rapid, old_req, "tab-2", MOCK_WINDOW_PRIMARY)
+    assert rapid.selected_id == "tab-1"
+    assert rapid.status_message.contains("Blood Language Guide")
+
+    // Manual navigation while pending cancels cursor stealing.
+    let manual = p3n_recent_state()
+    assert p3n_press(mut manual, ']') == .Redraw
+    let manual_req = manual.pending[0u64].request_id
+    assert p3n_press(mut manual, 'j') == .Redraw
+    p3n_complete_activation(mut manual, manual_req, "tab-2", MOCK_WINDOW_PRIMARY)
+    assert manual.selected_id != "tab-2"
+
+    // Disconnection fails pending activation without moving the cursor.
+    let offline = p3n_recent_state()
+    let before_offline = offline.selected_id.clone()
+    assert p3n_press(mut offline, ']') == .Redraw
+    assert mark_adapter_disconnected(mut offline)
+    assert offline.selected_id == before_offline
+    assert offline.pending.len() == 0u64
+
+    // Duplicate browser-local tab IDs resolve to the owning browser only.
+    let multi = AppState.new()
+    assert apply_envelope_from(mut multi, "chr-a", p3n_connected("chr-a", "Chromium A"))
+    assert apply_envelope_from(mut multi, "chr-b", p3n_connected("chr-b", "Chromium B"))
+    let a_tabs: Vec<Tab> = Vec.with_capacity<Tab>(2u64)
+    a_tabs.push(p3n_tab("dup", "chr-a", "w1", 0u64, "Alpha Dup", true))
+    a_tabs.push(p3n_tab("a2", "chr-a", "w1", 1u64, "Alpha Two", false))
+    let b_tabs: Vec<Tab> = Vec.with_capacity<Tab>(2u64)
+    b_tabs.push(p3n_tab("dup", "chr-b", "w1", 0u64, "Bravo Dup", true))
+    b_tabs.push(p3n_tab("b2", "chr-b", "w1", 1u64, "Bravo Two", false))
+    assert apply_envelope_from(mut multi, "chr-a", Envelope { version: PROTOCOL_VERSION, payload: .TabSnapshot { tabs: a_tabs } })
+    assert apply_envelope_from(mut multi, "chr-b", Envelope { version: PROTOCOL_VERSION, payload: .TabSnapshot { tabs: b_tabs } })
+    multi.recent_tabs.clear()
+    multi.recent_tab_cycle_active = false
+    multi.recent_tabs.push(RecentTab { browser_id: "chr-b", tab_id: "dup", window_id: "w1" })
+    multi.recent_tabs.push(RecentTab { browser_id: "chr-a", tab_id: "dup", window_id: "w1" })
+    let a_idx = match find_tab_index_scoped(multi, "chr-a", "dup") { .Some(i) => i, .None => 0u64 }
+    let _ = select_row(mut multi, a_idx)
+    // Advance to chr-b's duplicate and confirm the cursor uses its scoped ref.
+    assert p3n_press(mut multi, ']') == .Redraw
+    assert multi.pending[0u64].browser_id == "chr-b"
+    let dup_req = multi.pending[0u64].request_id
+    let dup_event = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabActivated { tab_id: "dup", window_id: "w1" }
+    }
+    assert apply_envelope_from(mut multi, "chr-b", move dup_event)
+    let dup_response = Envelope {
+        version: PROTOCOL_VERSION
+        payload: .CommandResponse { ok: true, message: .None }
+        request_id: .Some(dup_req)
+    }
+    assert apply_envelope_from(mut multi, "chr-b", move dup_response)
+    assert multi.selected_id == "chr-b|dup"
+    let scoped_b = find_tab_index_scoped(multi, "chr-b", "dup")
+    assert scoped_b is .Some(_)
+}
+
+test "Phase 3 operation completion clears successes, preserves failures and supports retry undo and wake" {
+    // Successful batch consumes all completed marks.
+    let (ok_state, ok_t) = p3n_state_for(MockOptions.standard())
+    ok_state.marked.push("tab-3")
+    ok_state.marked.push("tab-4")
+    assert dispatch_pin_tabs(mut ok_state, ["tab-3", "tab-4"], .Some(true))
+    p3n_idle(mut ok_state, mut ok_t)
+    assert ok_state.marked.len() == 0u64
+    assert ok_state.status_kind is .Success
+    assert ok_state.status_message == "Pinned 2 tabs"
+    assert ok_state.status_expires_at_ms > 0u64
+
+    // Partial failure keeps only failed marks and allows retry.
+    let (part_state, part_t) = p3n_state_for(MockOptions {
+        fail_tab_ids: ["tab-4"]
+        ..MockOptions.standard()
+    })
+    part_state.marked.push("tab-3")
+    part_state.marked.push("tab-4")
+    assert dispatch_pin_tabs(mut part_state, ["tab-3", "tab-4"], .Some(true))
+    p3n_idle(mut part_state, mut part_t)
+    assert part_state.marked == ["tab-4"]
+    assert part_state.status_kind is .Warning
+    assert part_state.status_message == "Pinned 1 of 2 tabs · 1 failed"
+    assert dispatch_pin_tabs(mut part_state, part_state.marked.clone(), .Some(true))
+    assert part_state.pending.len() == 1u64
+    p3n_idle(mut part_state, mut part_t)
+    assert part_state.marked == ["tab-4"]
+    assert part_state.status_kind is .Error
+    assert part_state.status_message.contains("Pin failed")
+
+    // Total failure keeps all marks and allows retry.
+    let (fail_state, fail_t) = p3n_state_for(MockOptions {
+        fail_tab_ids: ["tab-3", "tab-4"]
+        ..MockOptions.standard()
+    })
+    fail_state.marked.push("tab-3")
+    fail_state.marked.push("tab-4")
+    assert dispatch_pin_tabs(mut fail_state, ["tab-3", "tab-4"], .Some(true))
+    p3n_idle(mut fail_state, mut fail_t)
+    assert fail_state.marked == ["tab-3", "tab-4"]
+    assert fail_state.status_kind is .Error
+    assert dispatch_pin_tabs(mut fail_state, fail_state.marked.clone(), .Some(true))
+    assert fail_state.pending.len() == 2u64
+
+    // Cancelling confirmation and move picker preserves marks and no dispatch.
+    let (cancel_state, cancel_t) = p3n_state_for(MockOptions.standard())
+    cancel_state.marked.push("tab-3")
+    cancel_state.marked.push("tab-4")
+    assert p3n_press(mut cancel_state, 'x') == .Redraw
+    assert cancel_state.confirm_open
+    assert p3n_press(mut cancel_state, terminal.KEY_ESCAPE) == .Redraw
+    assert !cancel_state.confirm_open
+    assert cancel_state.marked == ["tab-3", "tab-4"]
+    assert cancel_state.pending.len() == 0u64
+    assert p3n_press(mut cancel_state, 'm') == .Redraw
+    assert cancel_state.move_open
+    assert p3n_press(mut cancel_state, terminal.KEY_ESCAPE) == .Redraw
+    assert !cancel_state.move_open
+    assert cancel_state.marked == ["tab-3", "tab-4"]
+    assert cancel_state.pending.len() == 0u64
+    let _ = cancel_t
+
+    // Close batch -> undo restores in the background without changing focus.
+    let (undo_state, undo_t) = p3n_state_for(MockOptions.standard())
+    undo_state.marked.push("tab-3")
+    undo_state.marked.push("tab-4")
+    let active_before = undo_state.selected_id.clone()
+    let active_tab = undo_state.tabs[0u64].active
+    assert dispatch_close_tabs(mut undo_state, undo_state.marked.clone())
+    p3n_idle(mut undo_state, mut undo_t)
+    assert undo_state.marked.len() == 0u64
+    assert undo_state.status_kind is .Success
+    assert undo_state.status_message == "Closed 2 tabs · u Undo"
+    assert find_tab_index(undo_state, "tab-3").is_none()
+    assert dispatch_restore_closed(mut undo_state)
+    p3n_idle(mut undo_state, mut undo_t)
+    assert find_tab_index(undo_state, "tab-3").is_some()
+    assert find_tab_index(undo_state, "tab-4").is_some()
+    assert undo_state.selected_id == active_before
+    assert undo_state.tabs[0u64].active == active_tab
+    assert undo_state.status_message == "Restored 2 closed tabs"
+
+    // Background wake does not activate its target or steal window focus.
+    let (wake_state, wake_t) = p3n_state_for(MockOptions.standard())
+    assert wake_state.tabs[6u64].discarded == .Some(true)
+    let wake_active_before = wake_state.tabs[6u64].active
+    let window_before = wake_state.focused_window.clone()
+    assert dispatch_wake_tabs(mut wake_state, ["tab-7"])
+    p3n_idle(mut wake_state, mut wake_t)
+    assert wake_state.tabs[6u64].discarded == .Some(false)
+    assert wake_state.tabs[6u64].active == wake_active_before
+    assert wake_state.focused_window == window_before
+    assert wake_state.status_message == "Woke Wikipedia"
+}

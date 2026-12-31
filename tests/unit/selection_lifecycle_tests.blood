@@ -145,7 +145,7 @@ test "visual partial success exits to base mode and keeps failed tabs as marks" 
     assert !state.visual_active
     assert state.visual_selected.len() == 0u64
     assert state.marked == ["tab-4"]
-    assert state.status_kind == .Error
+    assert state.status_kind == .Warning
     assert state.status_message.contains("Pinned 1 of 2 tabs")
     assert state.status_message.contains("1 failed")
     let app = tui.TestApp.new<Msg>(100u16, 30u16)
@@ -176,7 +176,7 @@ test "partial batch consumes only targeted successes and preserves unrelated mar
     assert state.tabs[i3].pinned == .Some(true)
     assert state.tabs[i4].pinned == .Some(false)
     assert state.marked == ["tab-1", "tab-4"]
-    assert state.status_kind == .Error
+    assert state.status_kind == .Warning
 }
 
 test "pending bulk operation retains selection, blocks duplicates and ignores unrelated events" {
@@ -196,7 +196,7 @@ test "pending bulk operation retains selection, blocks duplicates and ignores un
     assert state.pending.len() == 2u64
     assert state.outbound.len() == 2u64
     assert state.marked == ["tab-3", "tab-4"]
-    assert state.status_message.contains("Pinning 2 selected tabs")
+    assert state.status_message.contains("Pinning 2 tabs")
     // An unrelated event must not finish the batch or alter its selection.
     let unrelated = Envelope {
         version: PROTOCOL_VERSION
@@ -205,7 +205,7 @@ test "pending bulk operation retains selection, blocks duplicates and ignores un
     assert apply_envelope(mut state, move unrelated)
     assert state.pending.len() == 2u64
     assert state.marked == ["tab-3", "tab-4"]
-    assert state.status_message.contains("Pinning 2 selected tabs")
+    assert state.status_message.contains("Pinning 2 tabs")
 }
 
 test "close confirmation cancel preserves visual selection and repeated confirms dispatch once" {
@@ -244,7 +244,7 @@ test "close confirmation cancel preserves visual selection and repeated confirms
     assert find_tab_index(state, "tab-4") is .None
     assert !state.visual_active
     assert state.marked.len() == 0u64
-    assert state.status_message == "Closed 2 tabs"
+    assert state.status_message == "Closed 2 tabs · u Undo"
 }
 
 test "repeated confirm Enter with marks does not activate or dispatch twice" {
@@ -265,7 +265,7 @@ test "repeated confirm Enter with marks does not activate or dispatch twice" {
     }
     ops_run_until_idle(mut state, mut t)
     assert state.marked.len() == 0u64
-    assert state.status_message == "Closed 2 tabs"
+    assert state.status_message == "Closed 2 tabs · u Undo"
 }
 
 test "move overlay preserves visual selection, isolates keys and blocks duplicate move" {
@@ -300,14 +300,14 @@ test "move overlay preserves visual selection, isolates keys and blocks duplicat
     assert state.outbound.len() == 1u64
     assert ops_press(mut state, 'm') == .Redraw
     assert !state.move_open
-    assert state.status_message.contains("already pending")
+    assert state.status_message.contains("Moving")
     assert state.outbound.len() == 1u64
     ops_run_until_idle(mut state, mut t)
     assert !state.visual_active
     // The independent tab-1 mark was part of the effective selection union, so
     // the successful bulk move consumes it as well.
     assert state.marked.len() == 0u64
-    assert state.status_message == "Moved 3 tabs"
+    assert state.status_message == "Moved 3 tabs to Window 2"
 }
 
 test "restore success preserves independent marks and exits visual mode" {
@@ -424,7 +424,7 @@ test "tab replacement during pending batch remaps succeeded IDs before cleanup" 
     assert state.pending.len() == 0u64
     assert state.batches.len() == 0u64
     assert state.marked == ["tab-4"]
-    assert state.status_kind == .Error
+    assert state.status_kind == .Warning
     assert state.status_message.contains("Pinned 1 of 2 tabs")
 }
 
@@ -490,7 +490,7 @@ test "disconnect preserves selection and partial move sequence outcome" {
     assert moving.pending.len() == 0u64
     assert moving.move_sequences.len() == 0u64
     assert moving.marked == ["tab-4"]
-    assert moving.status_kind == .Error
+    assert moving.status_kind == .Warning
     assert moving.status_message.contains("Moved 1 of 2 tabs")
     assert moving.status_message.contains("1 failed")
     assert moving.status_message.contains("browser disconnected")
@@ -515,7 +515,7 @@ test "filtered hidden selections stay counted and retain only failed hidden mark
     assert ops_press(mut state, 'p') == .Redraw
     ops_run_until_idle(mut state, mut t)
     assert state.marked == ["tab-3"]
-    assert state.status_kind == .Error
+    assert state.status_kind == .Warning
     assert state.status_message.contains("Pinned 1 of 2 tabs")
     let _ = app.draw { mut v => draw(mut v, state) }
     assert app.contains("1 marked")
@@ -569,7 +569,7 @@ test "visual partial move sequence exits visual and converts failed ID to mark" 
     assert !state.visual_active
     assert state.visual_selected.len() == 0u64
     assert state.marked == ["tab-4"]
-    assert state.status_kind == .Error
+    assert state.status_kind == .Warning
     assert state.status_message.contains("Moved 1 of 2 tabs")
     assert state.status_message.contains("1 failed")
 }
@@ -611,7 +611,7 @@ test "snapshot reconciliation completes successful close and preserves failed ma
     assert state.batches.len() == 0u64
     assert find_tab_index(state, "tab-4") is .Some(_)
     assert state.marked == ["tab-4"]
-    assert state.status_kind == .Error
+    assert state.status_kind == .Warning
     assert state.status_message.contains("Closed 1 of 2 tabs")
 }
 

@@ -1027,14 +1027,14 @@ test "whole window and whole group marking toggle all descendants with one marke
     assert sc_press(mut flat, 'v') == .Redraw
     assert !flat.visual_active
     assert flat.marked.len() == 0u64
-    assert flat.status_message.contains("Visual selection unmarked")
+    assert flat.status_message == ""
     assert sc_press(mut flat, 'j') == .Redraw
     assert sc_press(mut flat, 'v') == .Redraw
     assert sc_press(mut flat, 'j') == .Redraw
     assert sc_press(mut flat, 'v') == .Redraw
     assert !flat.visual_active
     assert flat.marked == ["tab-2", "tab-3"]
-    assert flat.status_message.contains("Visual selection kept")
+    assert flat.status_message == ""
 }
 
 
@@ -1088,7 +1088,7 @@ test "bulk wake skips active/awake tabs and preserves untouched marks" {
     assert state.marked == ["tab-1"]
     assert state.status_kind == .Warning
     assert state.status_message.contains("Woke 1 of 2 tabs")
-    assert state.status_message.contains("1 skipped")
+    assert state.status_message.contains("1 already awake")
 }
 
 test "reorder shortcuts switch non-manual sort to Manual so physical movement is visible" {

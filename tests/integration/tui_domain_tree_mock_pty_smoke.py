@@ -118,9 +118,9 @@ def main():
         send(b"p")
         wait_for("Pinned GitHub")
         send(b" ")
-        wait_for("Selected 1 tab in github.com")
+        wait_for("1 marked")
         send(b" ")
-        wait_for("Deselected 1 tab in github.com")
+        wait_absent("1 marked")
         # Move picker opens for the group and Esc cancels without leaving Tree Mode.
         send(b"m")
         wait_for("MOVE 1 TAB TO")

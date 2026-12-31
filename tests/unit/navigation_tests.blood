@@ -148,10 +148,11 @@ test "page navigation derives viewport from current layout and clamps" {
     assert state.selected_id == "tab-1"
     assert nav_press(mut state, terminal.KEY_PAGE_UP) == .None
 
-    // A visible status line reduces the usable list height by one.
+    // Short routine feedback now shares the summary row at full height.
     state.status_message = "note"
-    assert tab_list_viewport_rows(state) == 9u64
-    assert navigation_page_step(state) == 8u64
+    state.status_kind = .Info
+    assert tab_list_viewport_rows(state) == 10u64
+    assert navigation_page_step(state) == 9u64
     assert nav_press(mut state, terminal.KEY_PAGE_DOWN) == .Redraw
     assert state.selected_slot == 8u64
     assert state.selected_id == "tab-9"
@@ -393,14 +394,14 @@ test "visual navigation extends and shrinks through line page Home End and G" {
     set_terminal_rows(mut paged, 10u16)
     assert paged.selected_id == "tab-1"
     assert nav_press(mut paged, 'v') == .Redraw
-    // 10 rows + visual status line => body 6, page step 5.
-    assert navigation_page_step(paged) == 5u64
+    // 10 rows + visual mode no longer steals a status row: body 7, step 6.
+    assert navigation_page_step(paged) == 6u64
     assert nav_press(mut paged, terminal.KEY_PAGE_DOWN) == .Redraw
-    assert paged.visual_selected.len() == 6u64
+    assert paged.visual_selected.len() == 7u64
     assert nav_press(mut paged, terminal.KEY_PAGE_DOWN) == .Redraw
-    assert paged.visual_selected.len() == 10u64
+    assert paged.visual_selected.len() == 12u64
     assert nav_press(mut paged, terminal.KEY_PAGE_UP) == .Redraw
-    assert paged.visual_selected.len() == 6u64
+    assert paged.visual_selected.len() == 7u64
     assert nav_press(mut paged, terminal.KEY_ESCAPE) == .Redraw
     assert !paged.visual_active
     assert paged.visual_selected.len() == 0u64
