@@ -17,6 +17,7 @@ struct Columns {
     show_memory: bool,
     show_cpu: bool,
     show_group: bool,
+    show_group_title: bool,
     domain_w: u16,
     window_w: u16,
 }
@@ -39,6 +40,7 @@ priv fn columns_for(state: AppState, width: u16) -> Columns {
         show_memory: width >= 62u16 && state.visible_has_memory_metrics
         show_cpu: width >= 54u16 && state.visible_has_cpu_metrics
         show_group: width >= 60u16
+        show_group_title: width >= 100u16 && state.native_groups.len() > 0u64
         domain_w: 22u16
         window_w: if state.browsers.len() > 1u64 { 10u16 } else { 6u16 }
     }
@@ -98,7 +100,22 @@ priv fn draw_header(mut v: tui.View<Msg>, state: AppState, show_state: bool) {
     // Badges add one cell of horizontal padding on each side when a background
     // is set; account for that in every packing calculation.
     let badge_pad = 2u64
-    let used = if show_brand { text_cells(brand) + badge_pad } else { 0u64 }
+    let window_context = ""
+    if width < 60u16 && !state.resource_view && state.view_mode is .Flat && !(state.sort is .Manual) && state.selected_slot < state.visible.len() {
+        let index = state.visible[state.selected_slot]
+        if index < state.rows.len() {
+            window_context.push("Win ")
+            window_context.push(safe_text(state.rows[index].window_label))
+        }
+    }
+    let window_w = if window_context.len() > 0u64 { text_cells(window_context) + badge_pad + 1u64 } else { 0u64 }
+    let show_window_context = window_w > 0u64 && window_w <= avail
+    let reserved_window = if show_window_context { window_w } else { 0u64 }
+    let used = reserved_window + if show_brand { text_cells(brand) + badge_pad } else { 0u64 }
+    if used > avail && show_brand {
+        show_brand = false
+        used = reserved_window
+    }
     let any_badge = false
     let multi = state.browsers.len() > 1u64
     let need_link = show_state || width < 40u16
@@ -118,7 +135,7 @@ priv fn draw_header(mut v: tui.View<Msg>, state: AppState, show_state: bool) {
         )
         if filter_text.len() == 0u64 && show_brand {
             show_brand = false
-            used = 0u64
+            used = reserved_window
             filter_text = pick_filter_text(
                 state,
                 tier,
@@ -288,6 +305,13 @@ priv fn draw_header(mut v: tui.View<Msg>, state: AppState, show_state: bool) {
                 bold: true
             })
         }
+        if show_window_context {
+            v.badge(window_context, tui.Style {
+                foreground: th.base
+                background: th.accent.foreground
+                bold: true
+            })
+        }
         if show_browsers {
             v.badge(browser_text, tui.Style {
                 foreground: th.base
@@ -412,6 +436,7 @@ priv fn draw_summary(mut v: tui.View<Msg>, state: AppState) {
     let show_browser = false
     let show_windows = false
     let show_source = false
+    let show_selection_feedback = false
     let sel_text = ""
     let link_text = ""
     let browser_text = ""
@@ -471,6 +496,20 @@ priv fn draw_summary(mut v: tui.View<Msg>, state: AppState) {
             any = true
         }
     }
+    let selection_detail = if state.visual_active {
+        "VISUAL · ${sel_count} selected"
+    } else {
+        state.status_message.clone()
+    }
+    if state.selection_feedback && selection_detail.len() > 0u64 {
+        let need = if any { sep_w } else { 0u64 }
+        let w = text_cells(selection_detail)
+        if used + need + w <= avail {
+            show_selection_feedback = true
+            used += need + w
+            any = true
+        }
+    }
     if !compact {
         let sort_value = sort_label(state.sort)
         let sort_w = 5u64 + text_cells(sort_value)
@@ -527,6 +566,11 @@ priv fn draw_summary(mut v: tui.View<Msg>, state: AppState) {
                 v.span(sel_text, tui.Style { foreground: th.danger.foreground, bold: true })
                 drawn = true
             }
+            if show_selection_feedback {
+                if drawn { v.span(sep, tui.Style { foreground: th.quiet.foreground }) }
+                v.span(safe_text(selection_detail), tui.Style { foreground: th.accent.foreground })
+                drawn = true
+            }
             if show_sort {
                 if drawn { v.span(sep, tui.Style { foreground: th.quiet.foreground }) }
                 v.span("SORT ", tui.Style { foreground: th.quiet.foreground, bold: true })
@@ -573,6 +617,9 @@ priv fn draw_table_header(mut v: tui.View<Msg>, state: AppState, cols: Columns) 
                 _ => v.text("Domain", width: .fixed(cols.domain_w), height: .fixed(1), foreground: th.quiet.foreground, bold: true)
             }
         }
+        if cols.show_group_title {
+            v.text("Group", width: .fixed(14), height: .fixed(1), foreground: th.quiet.foreground, bold: true)
+        }
         if cols.show_window {
             v.text("Win", width: .fixed(cols.window_w), height: .fixed(1), foreground: th.quiet.foreground, bold: true)
         }
@@ -612,7 +659,7 @@ priv fn draw_tab_row(
             }
             if cols.show_group {
                 let group_marker = match row.group_membership { .Grouped => "G", .Ungrouped => " ", .Unknown => "?" }
-                v.text(group_marker, width: .fixed(1), height: .fixed(1), foreground: th.quiet.foreground)
+                v.text(group_marker, width: .fixed(1), height: .fixed(1), foreground: native_group_foreground(row.group_color, th))
             }
             if cols.show_index {
                 v.text(row.index_label, width: .fixed(4), height: .fixed(1), foreground: if selected { th.text.foreground } else { th.quiet.foreground }, align: .End)
@@ -621,6 +668,9 @@ priv fn draw_tab_row(
             v.text_untrusted(row_title, width: .Fill, height: .fixed(1), cut: .Right, foreground: th.text.foreground, bold: selected)
             if cols.show_domain {
                 v.text_untrusted(row.domain, width: .fixed(cols.domain_w), height: .fixed(1), cut: .Right, foreground: th.quiet.foreground)
+            }
+            if cols.show_group_title {
+                v.text_untrusted(row.group_display_title, width: .fixed(14), height: .fixed(1), cut: .Right, foreground: native_group_foreground(row.group_color, th))
             }
             if cols.show_window {
                 v.text_untrusted(row.window_label, width: .fixed(cols.window_w), height: .fixed(1), cut: .Right, foreground: th.quiet.foreground)
@@ -1349,7 +1399,7 @@ pub fn draw(mut v: tui.View<Msg>, state: AppState) {
         return
     }
     let search_active = search_chrome_active(state)
-    let layout = list_layout(total_rows.to_u64(), has_status, search_active)
+    let layout = list_layout(total_rows.to_u64(), tab_list_separate_status(state, total_rows.to_u64(), width), search_active)
     let cols = columns_for(state, width)
     v.col_keyed("root", width: .Fill, height: .Fill, background: th.base, padding: .x(1), gap: 0) { mut v =>
         if layout.show_header {

@@ -230,6 +230,17 @@ test "orphan membership metadata events ordering duplicates stale updates and re
     assert ngt_apply_group_created(mut state, "b1", group)
     assert state.native_groups.len() == 1u64
     assert state.rows[0u64].group_search_text.contains("work")
+    assert state.rows[0u64].group_display_title == "Work"
+    assert state.rows[0u64].group_color == .Some(TabGroupColor.Blue)
+    let app = tui.TestApp.new<Msg>(120u16, 24u16)
+    let _ = app.draw { mut v => draw(mut v, state) }
+    assert app.contains("Work")
+    let renamed = ngt_group("g1", "b1", "w1", "WORK", .Red, false)
+    assert ngt_apply_group_updated(mut state, "b1", renamed)
+    assert state.rows[0u64].group_display_title == "WORK"
+    assert state.rows[0u64].group_color == .Some(TabGroupColor.Red)
+    let _ = app.draw { mut v => draw(mut v, state) }
+    assert app.contains("WORK")
     // Duplicate created/update events are idempotent.
     assert ngt_apply_group_created(mut state, "b1", group)
     assert ngt_apply_group_updated(mut state, "b1", group)
@@ -250,6 +261,8 @@ test "orphan membership metadata events ordering duplicates stale updates and re
     assert state.native_groups.len() == 0u64
     assert state.rows[0u64].group_membership is .Grouped
     assert state.rows[0u64].group_search_text.len() == 0u64
+    assert state.rows[0u64].group_display_title.len() == 0u64
+    assert state.rows[0u64].group_color is .None
     // Duplicate removal is idempotent; stale update after removal cannot resurrect.
     assert ngt_apply_group_removed(mut state, "b1", "g1")
     assert !ngt_apply_group_updated(mut state, "b1", moved)

@@ -21,6 +21,14 @@ test "shared chrome width reserves padding without underflow" {
     assert chrome_content_width(80u16) == 76u64
 }
 
+test "native group colors retain a readable monochrome fallback" {
+    let mono = tui.Theme.dark(terminal.ColorDepth.Mono)
+    assert tui.Color.raw(native_group_foreground(.Some(.Red), mono)) == tui.Color.raw(mono.text.foreground)
+    let color = tui.Theme.dark(terminal.ColorDepth.Truecolor)
+    assert tui.Color.raw(native_group_foreground(.None, color)) == tui.Color.raw(color.quiet.foreground)
+    assert tui.Color.raw(native_group_foreground(.Some(.Blue), color)) != tui.Color.raw(native_group_foreground(.Some(.Red), color))
+}
+
 priv fn act_mock_state() -> AppState {
     let transport = MockTransport.new_default()
     let _ = transport.connect()

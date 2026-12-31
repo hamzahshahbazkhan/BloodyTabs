@@ -1678,7 +1678,7 @@ pub fn native_groups_toggle_mark(mut state: AppState) -> bool {
         msg.push(if count == 1u64 { " tab" } else { " tabs" })
         msg
     }
-    set_status(mut state, .Info, status)
+    set_selection_status(mut state, status)
     refresh_selection_visibility_counts(mut state)
     true
 }
@@ -1700,7 +1700,7 @@ pub fn native_groups_start_visual(mut state: AppState) -> bool {
     state.visual_selected = Vec.with_capacity<str>(8u64)
     state.visual_selected.push(tab_id)
     state.visual_session += 1u64
-    set_status(mut state, .Info, "VISUAL · 1 selected · j/k extend · v keep · Esc cancel")
+    set_selection_status(mut state, "VISUAL · 1 selected · j/k extend · v keep · Esc cancel")
     refresh_selection_visibility_counts(mut state)
     true
 }
@@ -1741,7 +1741,7 @@ pub fn native_groups_visual_cursor_moved(mut state: AppState) {
     }
     let count = effective_selection_count(state)
     let msg = "VISUAL · ${count} selected · j/k extend · v keep · Esc cancel"
-    set_status(mut state, .Info, msg)
+    set_selection_status(mut state, msg)
     refresh_selection_visibility_counts(mut state)
 }
 

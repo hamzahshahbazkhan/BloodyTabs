@@ -221,7 +221,7 @@ priv fn search_action_dispatch(mut state: AppState, ev: terminal.Event) -> tui.A
             let _ = cancel_visual_selection(mut state)
         } else if state.marked.len() > 0u64 {
             let _ = clear_marked(mut state)
-            set_status(mut state, .Info, "Selection cleared · Esc edit")
+            set_selection_status(mut state, "Selection cleared · Esc edit")
         } else {
             state.search_action_mode = false
             set_status(mut state, .Info, "Search edit · Esc clear")
@@ -596,7 +596,10 @@ priv fn handle_key_inner(mut state: AppState, ev: terminal.Event) -> tui.Action 
     if !cycle_chord && !cycle_bracket {
         clear_recent_tab_cycle(mut state)
     }
-    if ev is terminal.Event.Resize { rows, .. } {
+    if ev is terminal.Event.Resize { rows, cols, .. } {
+        if cols > 0u32 {
+            state.terminal_cols = std.num.min<u32>(cols, 65535u32).to_u16()
+        }
         if rows > 0u32 {
             set_terminal_rows(mut state, std.num.min<u32>(rows, 65535u32).to_u16())
         }
@@ -801,7 +804,7 @@ priv fn handle_key_inner(mut state: AppState, ev: terminal.Event) -> tui.Action 
                 let _ = cancel_visual_selection(mut state)
             } else if state.marked.len() > 0u64 {
                 let _ = clear_marked(mut state)
-                set_status(mut state, .Info, "Selection cleared · Esc clear")
+                set_selection_status(mut state, "Selection cleared · Esc clear")
             } else {
                 clear_search(mut state)
             }
@@ -893,7 +896,7 @@ priv fn handle_key_inner(mut state: AppState, ev: terminal.Event) -> tui.Action 
                 .Redraw
             } else if state.marked.len() > 0u64 {
                 let _ = clear_marked(mut state)
-                set_status(mut state, .Info, "Selection cleared")
+                set_selection_status(mut state, "Selection cleared")
                 .Redraw
             } else if state.query.len() > 0u64 {
                 clear_search(mut state)
@@ -981,7 +984,7 @@ priv fn handle_key_inner(mut state: AppState, ev: terminal.Event) -> tui.Action 
                 .Redraw
             } else if state.marked.len() > 0u64 {
                 let _ = clear_marked(mut state)
-                set_status(mut state, .Info, "Selection cleared")
+                set_selection_status(mut state, "Selection cleared")
                 .Redraw
             } else if state.query.len() > 0u64 {
                 clear_search(mut state)
@@ -1147,7 +1150,7 @@ priv fn handle_key_inner(mut state: AppState, ev: terminal.Event) -> tui.Action 
     } else if key_is(ev, terminal.KEY_ESCAPE) {
         if state.marked.len() > 0u64 {
             let _ = clear_marked(mut state)
-            set_status(mut state, .Info, "Selection cleared")
+            set_selection_status(mut state, "Selection cleared")
             .Redraw
         } else if state.query.len() > 0 {
             clear_search(mut state)

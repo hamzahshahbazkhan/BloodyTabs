@@ -34,6 +34,23 @@ pub fn chrome_content_width(width: u16) -> u64 {
 pub fn cursor_color(th: tui.Theme) -> tui.Color { th.accent.foreground }
 pub fn pin_color(th: tui.Theme) -> tui.Color { th.warn.foreground }
 
+/// Native group colors are supplemental to the textual membership marker.
+pub fn native_group_foreground(color: Option<TabGroupColor>, th: tui.Theme) -> tui.Color {
+    if th.depth is .Mono { return th.text.foreground }
+    match color {
+        .Some(.Grey) => tui.Color.rgb(158u8, 158u8, 158u8)
+        .Some(.Blue) => tui.Color.rgb(122u8, 162u8, 247u8)
+        .Some(.Red) => tui.Color.rgb(247u8, 118u8, 142u8)
+        .Some(.Yellow) => tui.Color.rgb(224u8, 175u8, 104u8)
+        .Some(.Green) => tui.Color.rgb(158u8, 206u8, 106u8)
+        .Some(.Pink) => tui.Color.rgb(230u8, 140u8, 190u8)
+        .Some(.Purple) => tui.Color.rgb(187u8, 154u8, 247u8)
+        .Some(.Cyan) => tui.Color.rgb(86u8, 182u8, 194u8)
+        .Some(.Orange) => tui.Color.rgb(255u8, 158u8, 100u8)
+        .None => th.quiet.foreground
+    }
+}
+
 pub fn tab_status_color(status: TabStatus, th: tui.Theme) -> tui.Color {
     match status {
         .Active => th.ok.foreground

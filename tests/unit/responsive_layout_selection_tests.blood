@@ -557,6 +557,41 @@ test "flat layout quiets idle tabs and shows membership while sorting keeps owne
     assert tui.lint_layout(app.rt.view.decl, app.rt.laid).len() == 0u64
 }
 
+test "selection feedback preserves viewport and context at standard height" {
+    let state = rls_mock_state()
+    state.terminal_rows = 24u16
+    let before = tab_list_viewport_rows(state)
+    assert rls_press(mut state, ' ') == .Redraw
+    assert state.selection_feedback
+    assert tab_list_viewport_rows(state) == before
+    let app = tui.TestApp.new<Msg>(80u16, 24u16)
+    let _ = app.draw { mut v => draw(mut v, state) }
+    assert app.contains("SEL 1")
+    assert app.contains("12 tabs")
+    assert app.contains("SORT manual")
+    assert rls_resize(mut state, 44u32, 24u32) == .Redraw
+    assert tab_list_viewport_rows(state) == before - 1u64
+    assert rls_resize(mut state, 80u32, 24u32) == .Redraw
+    assert tab_list_viewport_rows(state) == before
+    assert rls_press(mut state, ' ') == .Redraw
+    assert tab_list_viewport_rows(state) == before
+    let _ = app.draw { mut v => draw(mut v, state) }
+    assert app.contains("Selection cleared")
+    set_status(mut state, .Error, "Example error")
+    assert tab_list_viewport_rows(state) == before - 1u64
+    let _ = app.draw { mut v => draw(mut v, state) }
+    assert app.contains("Example error")
+}
+
+test "narrow globally sorted list keeps selected window ownership" {
+    let state = rls_multi_state()
+    assert rls_press(mut state, 'n') == .Redraw
+    let app = tui.TestApp.new<Msg>(44u16, 12u16)
+    let _ = app.draw { mut v => draw(mut v, state) }
+    assert app.row(0u64).contains("Win chr1:1")
+    assert tui.lint_layout(app.rt.view.decl, app.rt.laid).len() == 0u64
+}
+
 test "resource view adapts status metrics and footer without clipping columns" {
     let state = rls_mock_state()
     assert rls_press(mut state, 'r') == .Redraw

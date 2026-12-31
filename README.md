@@ -91,6 +91,10 @@ safe asynchronous operations and minimal runtime overhead.
   `?` when membership is unknown, and a blank for ungrouped tabs. Confirmed
   idle tabs have a blank status; other states remain labelled. Physical tab
   positions are shown in Manual order, while global sorts show window ownership.
+  At 100 columns or wider, the group name and browser-reported color appear
+  when available. Narrow globally sorted lists show the selected tab's window
+  in the header when it fits. At 60 columns and 11 rows or more, selection
+  feedback shares the context line so marking does not resize the tab list.
 - **Window sections:** manual order keeps compact one-line per-window headers
   with visible/total tab counts, pinned count and text `ACTIVE` markers;
   non-manual global sorts omit repeated header/separator rows and show an

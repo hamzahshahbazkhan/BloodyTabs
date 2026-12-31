@@ -73,6 +73,8 @@ pub struct TabRow {
     pub browser_text_lower: str
     pub group_membership: TabGroupMembership
     pub group_search_text: str
+    pub group_display_title: str
+    pub group_color: Option<TabGroupColor>
     pub title: str
     pub title_lower: str
     pub title_key: u64,
@@ -202,6 +204,7 @@ pub struct AppState {
     pub group_overlay: NativeGroupOverlay,
     pub group_title_input: tui.TextInputState,
     pub terminal_rows: u16,
+    pub terminal_cols: u16,
     pub g_prefix: bool,
     pub sort: SortMode,
     pub searching: bool,
@@ -259,6 +262,7 @@ pub struct AppState {
     pub suppress_enter_until_event: bool,
     pub status_message: str,
     pub status_kind: StatusKind,
+    pub selection_feedback: bool,
     pub search_error: str,
     pub cached_search_query: str,
     pub cached_search_plan: SearchPlan,
@@ -320,6 +324,7 @@ pub fn AppState.new() -> AppState {
         group_overlay: NativeGroupOverlay.empty()
         group_title_input: tui.TextInputState.single_line()
         terminal_rows: 24u16
+        terminal_cols: 80u16
         g_prefix: false
         sort: .Manual
         searching: false
@@ -378,6 +383,7 @@ pub fn AppState.new() -> AppState {
         suppress_enter_until_event: false
         status_message: ""
         status_kind: .Info
+        selection_feedback: false
         search_error: ""
         cached_search_query: ""
         cached_search_plan: SearchPlan.empty()
@@ -598,6 +604,8 @@ priv fn build_row(
         browser_text_lower: browser_text_lower.clone()
         group_membership: .Unknown
         group_search_text: ""
+        group_display_title: ""
+        group_color: .None
         title
         title_lower
         title_key
@@ -803,6 +811,8 @@ pub fn refresh_rows(mut state: AppState) {
         let group_fields = tab_row_group_fields(state, tab)
         row.group_membership = group_fields.0
         row.group_search_text = group_fields.1
+        row.group_display_title = group_fields.2
+        row.group_color = group_fields.3
         state.rows.push(row)
     }
     let count = state.window_order.len()
@@ -967,6 +977,8 @@ pub fn refresh_row_only(mut state: AppState, index: u64) {
     let group_fields = tab_row_group_fields(state, tab)
     row.group_membership = group_fields.0
     row.group_search_text = group_fields.1
+    row.group_display_title = group_fields.2
+    row.group_color = group_fields.3
     row.visible = was_visible
     state.rows[index] = row
 }
@@ -1060,6 +1072,8 @@ pub fn refresh_row_fields(mut state: AppState, index: u64, old_tab: Tab) {
     let group_fields = tab_row_group_fields(state, new_tab)
     state.rows[index].group_membership = group_fields.0
     state.rows[index].group_search_text = group_fields.1
+    state.rows[index].group_display_title = group_fields.2
+    state.rows[index].group_color = group_fields.3
 }
 
 pub fn refresh_row_pin(mut state: AppState, index: u64) {
@@ -2063,7 +2077,13 @@ pub fn picker_index_visible(index: u64, count: u64, list_rows: u64) -> bool {
 
 pub fn tab_list_viewport_rows(state: AppState) -> u64 {
     let rows = effective_terminal_rows(state)
-    tab_list_body_rows(rows, state.status_message.len() > 0u64, search_chrome_active(state))
+    tab_list_body_rows(rows, tab_list_separate_status(state, rows, state.terminal_cols), search_chrome_active(state))
+}
+
+/// Selection feedback fits in the summary at full height; errors and other
+/// operation messages keep their dedicated row.
+pub fn tab_list_separate_status(state: AppState, rows: u64, cols: u16) -> bool {
+    state.status_message.len() > 0u64 && !(rows >= 11u64 && cols >= 60u16 && state.selection_feedback)
 }
 
 pub fn navigation_page_step(state: AppState) -> u64 {

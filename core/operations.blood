@@ -218,11 +218,18 @@ priv fn empty_batch() -> BulkBatch {
 pub fn set_status(mut state: AppState, kind: StatusKind, message: str) {
     state.status_kind = kind
     state.status_message = message.clone()
+    state.selection_feedback = false
+}
+
+pub fn set_selection_status(mut state: AppState, message: str) {
+    set_status(mut state, .Info, message)
+    state.selection_feedback = true
 }
 
 pub fn clear_status(mut state: AppState) {
     state.status_kind = .Info
     state.status_message = ""
+    state.selection_feedback = false
 }
 
 priv fn op_verb(kind: OperationKind) -> str {

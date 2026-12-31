@@ -153,18 +153,24 @@ pub fn native_group_is_ambiguous(state: AppState, browser_id: str, group_id: str
     false
 }
 
-pub fn tab_row_group_fields(state: AppState, tab: Tab) -> (TabGroupMembership, str) {
+pub fn tab_row_group_fields(state: AppState, tab: Tab) -> (TabGroupMembership, str, str, Option<TabGroupColor>) {
     let membership = tab_group_membership(state, tab)
     if !(membership is .Grouped) {
-        return (membership, "")
+        return (membership, "", "", .None)
     }
     let group_id = match tab.group_id {
         .Some(value) => value
-        .None => return (membership, "")
+        .None => return (membership, "", "", .None)
     }
     match find_native_group_in_window(state, tab.browser_id, tab.window_id, group_id) {
-        .Some(group) => (membership, native_group_search_text(group))
-        .None => (membership, "")
+        .Some(group) => {
+            let title = match group.title {
+                .Some(value) => if value.len() > 0u64 { value.clone() } else { "Untitled" }
+                .None => ""
+            }
+            (membership, native_group_search_text(group), title, group.color)
+        }
+        .None => (membership, "", "", .None)
     }
 }
 
@@ -175,6 +181,8 @@ pub fn refresh_row_group_fields(mut state: AppState, index: u64) {
     let fields = tab_row_group_fields(state, state.tabs[index])
     state.rows[index].group_membership = fields.0
     state.rows[index].group_search_text = fields.1
+    state.rows[index].group_display_title = fields.2
+    state.rows[index].group_color = fields.3
 }
 
 /// Refresh cached group search membership/metadata for rows referencing one
@@ -190,9 +198,11 @@ pub fn refresh_rows_for_group(mut state: AppState, browser_id: str, group_id: st
             }
             if matches && i < state.rows.len() {
                 let fields = tab_row_group_fields(state, tab)
-                if state.rows[i].group_membership != fields.0 || state.rows[i].group_search_text != fields.1 {
+                if state.rows[i].group_membership != fields.0 || state.rows[i].group_search_text != fields.1 || state.rows[i].group_display_title != fields.2 || state.rows[i].group_color != fields.3 {
                     state.rows[i].group_membership = fields.0
                     state.rows[i].group_search_text = fields.1
+                    state.rows[i].group_display_title = fields.2
+                    state.rows[i].group_color = fields.3
                     changed = true
                 }
             }

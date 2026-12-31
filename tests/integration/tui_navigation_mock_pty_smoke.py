@@ -111,7 +111,7 @@ def main():
         send(b"\x1b[5~")
         wait_until(lambda _t: selected_has("Blood Language Guide"), "PageUp clamps to first")
 
-        # Visual mode: status line reduces body to 9, page step 8 display lines.
+        # Visual feedback shares the summary, keeping the ten-line body stable.
         send(b"v")
         wait_for("VISUAL")
         send(b"\x1b[6~")
@@ -119,7 +119,7 @@ def main():
         send(b"G")
         wait_for("VISUAL · 12 selected")
         send(b"\x1b[5~")
-        wait_for("VISUAL · 5 selected")
+        wait_for("VISUAL · 4 selected")
         send(b"\x1b")
         wait_until(lambda t: "VISUAL" not in t, "visual cancelled")
         send(b"gg")
