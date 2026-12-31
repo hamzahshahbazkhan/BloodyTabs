@@ -625,6 +625,63 @@ test "resource dashboard renders live, waiting, stale, missing, unsupported and 
     assert tui.lint_layout(app.rt.view.decl, app.rt.laid).len() == 0u64
 }
 
+test "resource dashboard shows separate metrics for every connected browser instance" {
+    let state = AppState.new()
+    let caps = Capabilities.full()
+    assert apply_envelope_from(mut state, "firefox-profile", Envelope {
+        version: PROTOCOL_VERSION
+        payload: .BrowserConnected {
+            browser_id: "firefox-profile"
+            browser_name: "Firefox Work"
+            adapter_name: "Firefox adapter"
+            browser_family: .Some("firefox")
+            capabilities: caps
+        }
+    })
+    assert apply_envelope_from(mut state, "zen-profile", Envelope {
+        version: PROTOCOL_VERSION
+        payload: .BrowserConnected {
+            browser_id: "zen-profile"
+            browser_name: "Zen Personal"
+            adapter_name: "Zen adapter"
+            browser_family: .Some("zen")
+            capabilities: caps
+        }
+    })
+    let firefox_processes: Vec<ProcessMetrics> = Vec.with_capacity<ProcessMetrics>(0u64)
+    assert apply_envelope_from(mut state, "firefox-profile", Envelope {
+        version: PROTOCOL_VERSION
+        payload: .MetricsSnapshot { metrics: ResourceMetrics {
+            timestamp_ms: 1000u64
+            browser_memory: .Some(metrics_sample(400u64 * 1048576u64, .Bytes, .Browser, 1000u64, true, true))
+            browser_cpu: .Some(metrics_sample(120u64, .Permille, .Browser, 1000u64, false, true))
+            process_count: .Some(14u64)
+            processes: firefox_processes
+        } }
+    })
+    let zen_processes: Vec<ProcessMetrics> = Vec.with_capacity<ProcessMetrics>(0u64)
+    assert apply_envelope_from(mut state, "zen-profile", Envelope {
+        version: PROTOCOL_VERSION
+        payload: .MetricsSnapshot { metrics: ResourceMetrics {
+            timestamp_ms: 1000u64
+            browser_memory: .Some(metrics_sample(700u64 * 1048576u64, .Bytes, .Browser, 1000u64, true, true))
+            browser_cpu: .Some(metrics_sample(80u64, .Permille, .Browser, 1000u64, false, true))
+            process_count: .Some(21u64)
+            processes: zen_processes
+        } }
+    })
+    assert set_resource_view(mut state, true)
+    let app = tui.TestApp.new<Msg>(110u16, 34u16)
+    let _ = app.draw { mut v => draw(mut v, state) }
+    assert app.contains("BROWSERS")
+    assert app.contains("not summed")
+    assert app.contains("Firefox Work")
+    assert app.contains("Zen Personal")
+    assert app.contains("400.0 MB")
+    assert app.contains("700.0 MB")
+    assert tui.lint_layout(app.rt.view.decl, app.rt.laid).len() == 0u64
+}
+
 test "browser restart clears metrics and resubscribes while dashboard remains open" {
     let state = metrics_state()
     assert metrics_press(mut state, 'r') == .Redraw

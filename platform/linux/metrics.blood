@@ -114,6 +114,31 @@ pub fn parse_children_pids(text: str) -> Vec<u64> {
     pids
 }
 
+priv fn collect_task_children(pid: u64, mut pids: Vec<u64>) needs { std.sys.Fs } {
+    let task_path = "/proc/${pid}/task"
+    let tasks: Vec<std.sys.DirEntry> = try {
+        std.sys.Fs.list(task_path)?
+    } catch {
+        error => Vec.with_capacity<std.sys.DirEntry>(0u64)
+    }
+    for task in tasks {
+        match parse_decimal_u64(task.name) {
+            .Some(tid) => {
+                let children_path = "/proc/${pid}/task/${tid}/children"
+                match read_proc_text(children_path) {
+                    .Some(text) => for child in parse_children_pids(text) {
+                        if !pids.contains(child) && pids.len() < 4096u64 {
+                            pids.push(child)
+                        }
+                    }
+                    .None => ()
+                }
+            }
+            .None => ()
+        }
+    }
+}
+
 pub fn parse_statm_rss_pages(text: str) -> Option<u64> {
     let tokens = split_whitespace_tokens(text)
     if tokens.len() < 2u64 {
@@ -289,17 +314,9 @@ pub fn LinuxMetricsCollector.collect(mut c: LinuxMetricsCollector, now_ms: u64) 
     let cursor = 0u64
     while cursor < pids.len() {
         let pid = pids[cursor]
-        let children_path = "/proc/${pid}/task/${pid}/children"
-        match read_proc_text(children_path) {
-            .Some(text) => {
-                for child in parse_children_pids(text) {
-                    if !pids.contains(child) && pids.len() < 512u64 {
-                        pids.push(child)
-                    }
-                }
-            }
-            .None => ()
-        }
+        // Linux records a forked child under the specific thread that created
+        // it. Walking only task/<leader>/children misses those process trees.
+        collect_task_children(pid, mut pids)
         cursor += 1u64
     }
 

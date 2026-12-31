@@ -65,6 +65,30 @@ priv fn browser_memory_label(state: AppState) -> str {
     }
 }
 
+priv fn browser_instance_cpu_label(state: AppState, browser_id: str) -> str {
+    match browser_metrics(state, browser_id) {
+        .Some(metrics) => format_optional_cpu(metrics.browser_cpu, state.now_ms)
+        .None => "N/A"
+    }
+}
+
+priv fn browser_instance_memory_label(state: AppState, browser_id: str) -> str {
+    match browser_metrics(state, browser_id) {
+        .Some(metrics) => format_optional_bytes(metrics.browser_memory, state.now_ms)
+        .None => "N/A"
+    }
+}
+
+priv fn browser_instance_process_count(state: AppState, browser_id: str) -> str {
+    match browser_metrics(state, browser_id) {
+        .Some(metrics) => match metrics.process_count {
+            .Some(count) => { let label = ""; std.text.push_u64(mut label, count); label }
+            .None => "N/A"
+        }
+        .None => "N/A"
+    }
+}
+
 priv fn process_count_label(state: AppState) -> str {
     match state.metrics {
         .Some(metrics) => match metrics.process_count {
@@ -128,7 +152,7 @@ priv fn process_header_line(width: u16, sort: ProcessSort) -> str {
     let mem_header = if sort is .Memory { "RAM ↓" } else { "RAM" }
     line.push(pad_left(mem_header, mem_w))
     line.push("  ")
-    line.push(pad_left(if sort is .Cpu { "CPU ↓" } else if sort is .Pid { "CPU" } else { "CPU" }, cpu_w))
+    line.push(pad_left(if sort is .Cpu { "CPU ↓" } else { "CPU" }, cpu_w))
     line
 }
 
@@ -156,6 +180,8 @@ priv fn draw_resource_dashboard(mut v: tui.View<Msg>, state: AppState, body_rows
     let th = v.theme()
     let width = v.width()
     let compact = width_tier(width) is .Compact || width_tier(width) is .Tiny
+    let show_browser_overview = state.browsers.len() > 1u64
+    let overview_rows = if show_browser_overview { state.browsers.len() + 1u64 } else { 0u64 }
     v.col_keyed("resource_body", width: .Fill, height: .Fill, gap: 0) { mut v =>
         if body_rows >= 1u64 {
             let status = resource_status_label(state)
@@ -175,9 +201,40 @@ priv fn draw_resource_dashboard(mut v: tui.View<Msg>, state: AppState, body_rows
             let count = process_count_label(state)
             v.row_keyed("res_metrics", width: .Fill, height: .fixed(1), gap: 2) { mut v =>
                 v.rich(width: .Fill, height: .fixed(1), cut: .Right) { mut v =>
-                    v.span("CPU ", strong_role_style(.Secondary, th)); v.span(cpu, strong_role_style(.Primary, th))
+                    v.span("CPU/core ", strong_role_style(.Secondary, th)); v.span(cpu, strong_role_style(.Primary, th))
                     v.span(if compact { "  RAM " } else { "    MEMORY " }, strong_role_style(.Secondary, th)); v.span(mem, strong_role_style(.Primary, th))
                     if width >= 65u16 { v.span("    PROCESSES ", strong_role_style(.Secondary, th)); v.span(count, strong_role_style(.Primary, th)) }
+                }
+            }
+        }
+        if show_browser_overview && body_rows >= 3u64 {
+            v.row_keyed("res_browser_overview_title", width: .Fill, height: .fixed(1), background: raised_surface(th)) { mut v =>
+                v.text("BROWSERS · separate totals (not summed)", foreground: secondary_text(th), bold: true)
+            }
+            for i in 0..state.browsers.len() {
+                if 3u64 + i >= body_rows { break }
+                let browser = state.browsers[i]
+                let id = browser.id.clone()
+                let name = if browser.safe_name.len() > 0u64 { browser.safe_name.clone() } else { browser.name.clone() }
+                let status = if !browser.connected { "OFFLINE" }
+                    else if !browser_metrics_supported(state, id) { "UNSUPPORTED" }
+                    else { match browser.metrics {
+                        .Some(metrics) => if metrics_fresh(metrics, state.now_ms) { "LIVE" } else { "STALE" }
+                        .None => "WAITING"
+                    } }
+                let line = ""
+                line.push(safe_text(name))
+                line.push("  ")
+                line.push(status)
+                line.push("  CPU/core ")
+                line.push(browser_instance_cpu_label(state, id))
+                line.push("  RAM ")
+                line.push(browser_instance_memory_label(state, id))
+                line.push("  ")
+                line.push(browser_instance_process_count(state, id))
+                line.push(" proc")
+                v.row_keyed("res_browser_overview", width: .Fill, height: .fixed(1)) { mut v =>
+                    v.text_untrusted(line, width: .Fill, height: .fixed(1), cut: .Right, foreground: primary_text(th))
                 }
             }
         }
@@ -199,7 +256,8 @@ priv fn draw_resource_dashboard(mut v: tui.View<Msg>, state: AppState, body_rows
         }
         let n = state.process_order.len()
         let reserved_note = if body_rows >= 12u64 { 1u64 } else { 0u64 }
-        let list_rows = if body_rows > 4u64 + reserved_note { body_rows - 4u64 - reserved_note } else { 0u64 }
+        let reserved = 4u64 + overview_rows + reserved_note
+        let list_rows = if body_rows > reserved { body_rows - reserved } else { 0u64 }
         if list_rows > 0u64 {
             if n == 0u64 || state.metrics is .None {
                 let message = if !selected_resource_connected(state) { "Disconnected · metrics unavailable" }
@@ -225,7 +283,7 @@ priv fn draw_resource_dashboard(mut v: tui.View<Msg>, state: AppState, body_rows
         }
         if body_rows >= 12u64 {
             v.row_keyed("res_note", width: .Fill, height: .fixed(1)) { mut v =>
-                v.text("Shared browser process metrics · Per-tab CPU/memory unavailable", width: .Fill, height: .fixed(1), cut: .Right, foreground: muted_text(th), dim: true)
+                v.text("Shared browser process metrics · CPU per core · Per-tab CPU/memory unavailable", width: .Fill, height: .fixed(1), cut: .Right, foreground: muted_text(th), dim: true)
             }
         }
     }
