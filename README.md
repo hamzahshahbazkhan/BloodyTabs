@@ -308,6 +308,69 @@ active/all filter indicator (full name at wide widths, compact badge in narrow
 panes, `B:code+N` tiny form) and hidden other-browser tab count stay visible at
 all supported widths; `b` is listed in applicable footers and Help.
 
+### User configuration
+
+BloodyTabs reads optional files once at startup from
+`$XDG_CONFIG_HOME/bloodytabs` (or `~/.config/bloodytabs` when
+`XDG_CONFIG_HOME` is unset). It never creates or writes these files. The
+configuration reader supports single-line section/key assignments and comments;
+it does not accept multiline values or arrays. The supported settings are:
+
+```toml
+# theme.toml
+[colors]
+accent = "#65A9FF"
+primary = "#E6EAF0"
+secondary = "#AAB4C3"
+muted = "#778293"
+cursor = "#65A9FF"
+marked = "#65A9FF"
+active = "#75D7A2"
+idle = "#E6EAF0"
+sleeping = "#AAB4C3"
+audible = "#F2C66D"
+warning = "#F2C66D"
+error = "#FF7474"
+
+[browsers]
+"chromium-profile-opaque-id" = "#65A9FF"
+
+[windows]
+"chromium-profile-opaque-id|window-opaque-id" = "#75D7A2"
+```
+
+```toml
+# config.toml
+[display]
+ascii_markers = true # opt in to ASCII cursor/status markers
+
+[keys]
+search = "f"
+mark = ","
+visual = "V"
+move = "M"
+details = "I"
+```
+
+Every color must be a quoted `#RRGGBB` value. Unsupported or invalid
+settings are ignored with a startup diagnostic. `NO_COLOR` and detected
+terminal color limits continue to control color output; defaults remain in
+effect when files or settings are absent. `[keys]` accepts one printable ASCII
+character per command: `search`, `mark`, `visual`, `sort_next`, `sort_picker`,
+`sleep_wake`, `move`, and `details`. Built-in/reserved keys and duplicate
+bindings are rejected with a startup diagnostic. Remaps update contextual Help
+entries. Search and title text entry keep literal input.
+
+`[browsers]` keys are exact browser instance IDs. `[windows]` keys combine the
+exact browser instance ID and window ID as `browser-id|window-id`; quote keys
+that contain punctuation. These overrides color the corresponding browser or
+window labels and remain local to those IDs.
+
+Manual check: start `./bloodytabs --mock` with the example config, confirm the
+ASCII markers and remapped keys, then set `NO_COLOR=1` and confirm color output
+is suppressed while text and markers remain readable. Try a malformed color or
+two conflicting keys to see the startup diagnostic and default behavior.
+
 ### Keybindings
 
 | Key | Action |

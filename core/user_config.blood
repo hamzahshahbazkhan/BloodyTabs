@@ -1,0 +1,246 @@
+namespace bloodytabs
+
+/// User-facing display settings loaded once before the terminal starts.
+/// Configuration is intentionally read-only: BloodyTabs never creates or
+/// rewrites files in the user's config directory.
+pub struct UserConfig {
+    pub theme: tui.Theme
+    pub ascii_markers: bool
+    pub keymap: Map<str, str>
+    pub browser_colors: Map<str, tui.Color>
+    pub window_colors: Map<str, tui.Color>
+}
+
+priv fn config_directory() -> str needs { std.sys.Env } {
+    match std.sys.Env.var("XDG_CONFIG_HOME") {
+        .Some(path) => if path.len() > 0u64 { "${path}/bloodytabs" } else {
+            match std.sys.Env.var("HOME") {
+                .Some(home) => "${home}/.config/bloodytabs"
+                .None => ""
+            }
+        }
+        .None => match std.sys.Env.var("HOME") {
+            .Some(home) => "${home}/.config/bloodytabs"
+            .None => ""
+        }
+    }
+}
+
+priv fn config_hex_digit(c: u8) -> u8 {
+    if c >= 48u8 && c <= 57u8 { c - 48u8 }
+    else if c >= 65u8 && c <= 70u8 { c - 55u8 }
+    else if c >= 97u8 && c <= 102u8 { c - 87u8 }
+    else { 255u8 }
+}
+
+priv fn config_color(value: str) -> Option<tui.Color> {
+    let raw = value.trim()
+    if raw.len() != 7u64 || raw.byte(0u64) != 35u8 { return .None }
+    let hex = 0u32
+    for i in 1u64..7u64 {
+        let digit = config_hex_digit(raw.byte(i))
+        if digit > 15u8 { return .None }
+        hex = (hex << 4u32) | digit.to_u32()
+    }
+    .Some(tui.Color.hex(hex))
+}
+
+priv fn config_value(raw: str) -> str {
+    let value = raw.trim().clone()
+    if value.len() >= 2u64 && value.byte(0u64) == 34u8 && value.byte(value.len() - 1u64) == 34u8 {
+        value[1u64..value.len() - 1u64].clone()
+    } else {
+        value
+    }
+}
+
+priv fn apply_user_color(mut theme: tui.Theme, key: str, raw: str) -> bool {
+    let value = config_value(raw)
+    match config_color(value) {
+        .None => false
+        .Some(color) => {
+            match key {
+                "primary" => theme.text.foreground = color
+                "secondary" => theme.quiet.foreground = color
+                "muted" => theme.faint.foreground = color
+                "accent" | "cursor" => theme.accent.foreground = color
+                "marked" => theme.link.foreground = color
+                "active" => theme.ok.foreground = color
+                "idle" => theme.text.foreground = color
+                "sleeping" => theme.quiet.foreground = color
+                "audible" => theme.warn.foreground = color
+                "warning" => theme.warn.foreground = color
+                "error" => theme.danger.foreground = color
+                _ => return false
+            }
+            true
+        }
+    }
+}
+
+priv fn config_line_key(line: str) -> str {
+    let at = try { line.find("=")? } catch { std.NotFound { .. } => return "" }
+    line[0u64..at].trim().clone()
+}
+
+priv fn config_line_value(line: str) -> str {
+    let at = try { line.find("=")? } catch { std.NotFound { .. } => return "" }
+    let value = line[at + 1u64..].trim()
+    if value.len() > 0u64 && value.byte(0u64) == 34u8 {
+        for i in 1u64..value.len() {
+            if value.byte(i) == 34u8 { return value[0u64..i + 1u64].clone() }
+        }
+        return value.clone()
+    }
+    for i in 0u64..value.len() {
+        if value.byte(i) == 35u8 { return value[0u64..i].trim().clone() }
+    }
+    value.clone()
+}
+
+pub fn key_action_code(move action: str) -> u32 {
+    match action {
+        "search" => 47u32
+        "mark" => 32u32
+        "visual" => 118u32
+        "sort_next" => 110u32
+        "sort_picker" => 78u32
+        "sleep_wake" => 115u32
+        "move" => 109u32
+        "details" => 105u32
+        _ => 0u32
+    }
+}
+
+pub fn remapped_command_code(state: AppState, input_code: u32) -> u32 {
+    for action in state.keymap.keys_view() {
+        let configured = state.keymap.lookup(action) ?? ""
+        let default_code = key_action_code(action.clone())
+        let configured_code = config_key_code(configured)
+        if configured_code == input_code { return default_code }
+        if default_code == input_code && configured_code != default_code { return 0u32 }
+    }
+    input_code
+}
+
+pub fn config_key_code(raw: str) -> u32 {
+    let value = config_value(raw)
+    if value.len() != 1u64 { return 0u32 }
+    let code = value.byte(0u64).to_u32()
+    if code < 32u32 || code > 126u32 { return 0u32 }
+    code
+}
+
+priv fn reserved_builtin_key(code: u32) -> bool {
+    code == 113u32 || code == 120u32 || code == 112u32 || code == 117u32 || code == 85u32
+        || code == 74u32 || code == 75u32 || code == 72u32 || code == 76u32 || code == 98u32
+        || code == 99u32 || code == 97u32 || code == 100u32 || code == 82u32 || code == 67u32
+        || code == 122u32 || code == 88u32 || (code >= 49u32 && code <= 52u32)
+        || code == 63u32 || code == 83u32 || code == 103u32 || code == 71u32
+        || code == 91u32 || code == 93u32
+}
+
+priv fn apply_user_key(mut config: UserConfig, move action: str, raw: str, path: str) needs { std.sys.Stdio } {
+    let action_label = action.clone()
+    let default_code = key_action_code(move action)
+    let code = config_key_code(raw)
+    if default_code == 0u32 || code == 0u32 || (reserved_builtin_key(code) && code != default_code) {
+        std.sys.Stdio.eprintln("BloodyTabs config: ${path}: invalid [keys].${action_label}; expected one printable non-reserved ASCII key (ignored)")
+        return
+    }
+    // A command cannot take over another command's default key. This keeps
+    // every configured table one-to-one without changing reserved controls.
+    let defaults = [47u32, 32u32, 118u32, 110u32, 78u32, 115u32, 109u32, 105u32]
+    for existing in defaults {
+        if code == existing && code != default_code {
+            std.sys.Stdio.eprintln("BloodyTabs config: ${path}: [keys].${action_label} conflicts with a built-in command (ignored)")
+            return
+        }
+    }
+    for existing_action in config.keymap.keys_view() {
+        let existing_value = config.keymap.lookup(existing_action) ?? ""
+        if config_key_code(existing_value) == code && existing_action != action_label {
+            std.sys.Stdio.eprintln("BloodyTabs config: ${path}: [keys].${action_label} conflicts with [keys].${existing_action} (ignored)")
+            return
+        }
+    }
+    config.keymap.insert(action_label, config_value(raw))
+}
+
+pub fn configured_key_label(state: AppState, action: str, fallback: str) -> view str from { state, fallback } {
+    match state.keymap.get_view(action) {
+        .Some(value) => value
+        .None => fallback
+    }
+}
+
+/// Parse the documented display subset. Unknown sections and keys are
+/// diagnosed and ignored so a typo cannot break startup.
+priv fn apply_display_config(mut config: UserConfig, path: str) needs { std.sys.Fs, std.sys.Stdio } {
+    let contents = try { std.sys.Fs.read_text(path)? } catch {
+        std.sys.IoError { .. } => return
+        std.Malformed { .. } => return
+    }
+    let section = ""
+    for raw_line in contents.lines() {
+        let line = raw_line.trim()
+        if line.len() == 0u64 || line.starts_with("#") { continue }
+        if line.starts_with("[") && line.ends_with("]") {
+            section = line[1u64..line.len() - 1u64].trim()
+            if section != "colors" && section != "display" && section != "keys" && section != "browsers" && section != "windows" {
+                std.sys.Stdio.eprintln("BloodyTabs config: ${path}: unknown section [${section}] (ignored)")
+            }
+            continue
+        }
+        let key = config_line_key(line)
+        if key.len() == 0u64 {
+            std.sys.Stdio.eprintln("BloodyTabs config: ${path}: malformed setting '${line}' (ignored)")
+            continue
+        }
+        let value = config_line_value(line)
+        if section == "colors" {
+            if !apply_user_color(mut config.theme, key, value) {
+                std.sys.Stdio.eprintln("BloodyTabs config: ${path}: invalid [colors].${key}; expected #RRGGBB (ignored)")
+            }
+        } else if section == "keys" {
+            apply_user_key(mut config, move key, value, path)
+        } else if section == "browsers" || section == "windows" {
+            let stable_id = config_value(key)
+            let color = config_color(config_value(value))
+            match color {
+                .Some(parsed) => if section == "browsers" {
+                    config.browser_colors.insert(stable_id, parsed)
+                } else {
+                    config.window_colors.insert(stable_id, parsed)
+                }
+                .None => std.sys.Stdio.eprintln("BloodyTabs config: ${path}: [${section}].${stable_id} expected a quoted #RRGGBB value (ignored)")
+            }
+        } else if section == "display" {
+            if key == "ascii_markers" {
+                let parsed = config_value(value)
+                if parsed == "true" { config.ascii_markers = true }
+                else if parsed == "false" { config.ascii_markers = false }
+                else { std.sys.Stdio.eprintln("BloodyTabs config: ${path}: [display].ascii_markers must be true or false (ignored)") }
+            } else {
+                std.sys.Stdio.eprintln("BloodyTabs config: ${path}: unknown [display] key '${key}' (ignored)")
+            }
+        } else {
+            std.sys.Stdio.eprintln("BloodyTabs config: ${path}: setting outside a supported section (ignored)")
+        }
+    }
+}
+
+pub fn load_user_config(depth: terminal.ColorDepth) -> UserConfig needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    let config = UserConfig {
+        theme: tui.Theme.from(.Dark, depth)
+        ascii_markers: false
+        keymap: Map.new<str, str>()
+        browser_colors: Map.new<str, tui.Color>()
+        window_colors: Map.new<str, tui.Color>()
+    }
+    let directory = config_directory()
+    if directory.len() == 0u64 { return config }
+    apply_display_config(mut config, "${directory}/theme.toml")
+    apply_display_config(mut config, "${directory}/config.toml")
+    config
+}

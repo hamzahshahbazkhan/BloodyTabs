@@ -470,22 +470,22 @@ pub enum LeafMarker {
 /// marks and visual-range selection use the same marked/unmarked language:
 /// a marked tab shows the dot and an unmarked tab is blank, surviving
 /// NO_COLOR/monochrome terminals.
-pub fn selection_leaf_marker(kind: LeafMarker) -> str {
+pub fn selection_leaf_marker(kind: LeafMarker, ascii: bool = false) -> str {
     match kind {
         .None => " "
-        .Mark | .Visual => mark_glyph(true, false)
+        .Mark | .Visual => mark_glyph(true, ascii)
     }
 }
 
 /// Fixed-width parent selection marker for tree/native rows: marked when any
 /// descendant is selected (mark or visual range), blank otherwise. Counts are
 /// carried by the selection summary rather than a second marker language.
-pub fn selection_marker_text(marked: u64, visual: u64, cell_w: u64) -> str {
+pub fn selection_marker_text(marked: u64, visual: u64, cell_w: u64, ascii: bool = false) -> str {
     let _ = cell_w
     if marked == 0u64 && visual == 0u64 {
         return ""
     }
-    mark_glyph(true, false)
+    mark_glyph(true, ascii)
 }
 
 pub fn tree_marker_cell_width(width: u16) -> u64 {
@@ -559,6 +559,10 @@ pub fn browser_instance_color(state: AppState, browser_id: str, th: tui.Theme) -
     if th.depth is .Mono {
         return primary_text(th)
     }
+    match state.browser_colors.lookup(browser_id) {
+        .Some(color) => return color
+        .None => ()
+    }
     if state.browsers.len() <= 1u64 {
         return accent_text(th)
     }
@@ -581,4 +585,21 @@ pub fn browser_instance_color(state: AppState, browser_id: str, th: tui.Theme) -
         4u8 => tui.Color.rgb(86u8, 182u8, 194u8)
         _ => tui.Color.rgb(230u8, 140u8, 170u8)
     }
+}
+
+/// Use the explicitly configured color for a browser-qualified window ID,
+/// falling back to the existing per-browser accent without allocating a key.
+pub fn browser_window_color(state: AppState, browser_id: str, window_id: str, fallback: tui.Color, th: tui.Theme) -> tui.Color {
+    if th.depth is .Mono { return fallback }
+    if state.window_colors.len() == 0u64 { return fallback }
+    let prefix = "${browser_id}|"
+    for key in state.window_colors.keys_view() {
+        if key.starts_with(prefix) && key.len() > prefix.len() {
+            let configured_window = key[prefix.len()..key.len()]
+            if configured_window == window_id {
+                return state.window_colors.lookup(key) ?? fallback
+            }
+        }
+    }
+    fallback
 }

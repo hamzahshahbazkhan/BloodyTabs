@@ -1374,7 +1374,24 @@ pub fn handle_msg(mut state: AppState, msg: Msg) -> tui.Action {
 }
 
 pub fn handle_key(mut state: AppState, ev: terminal.Event) -> tui.Action {
-    let action = handle_key_inner(mut state, ev)
+    let routed = remap_user_key(state, ev)
+    let action = handle_key_inner(mut state, routed)
     sync_native_groups_view_after_state_change(mut state)
     action
+}
+
+priv fn remap_user_key(state: AppState, ev: terminal.Event) -> terminal.Event {
+    // Preserve literal text in search/help and native-group title fields.
+    if state.searching && !state.search_action_mode { return ev }
+    if state.help_searching { return ev }
+    if native_group_overlay_active(state) && native_group_overlay_form_visible(state) { return ev }
+    if ev is terminal.Event.Key { code, mods, kind, key } {
+        if kind == terminal.KEY_RELEASE || (mods & (terminal.MOD_CTRL | terminal.MOD_ALT | terminal.MOD_SUPER)) != 0u8 {
+            return ev
+        }
+        let routed_code = remapped_command_code(state, code)
+        if routed_code == code { return ev }
+        return terminal.Event.Key { code: routed_code, mods, kind, key }
+    }
+    ev
 }

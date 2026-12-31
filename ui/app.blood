@@ -83,7 +83,7 @@ priv fn draw_header(mut v: tui.View<Msg>, state: AppState, show_state: bool) {
     let brand = brand_title(false)
     let brand_w = text_cells(brand)
     let connected = any_browser_connected(state)
-    let dot = connection_glyph(connected, false)
+    let dot = connection_glyph(connected, state.ascii_markers)
     let single_browser = state.browsers.len() <= 1u64
     let identity = if single_browser {
         if state.browsers.len() == 1u64 {
@@ -910,7 +910,7 @@ priv fn selection_variant_text(state: AppState, variant: u8) -> str {
 }
 
 priv fn summary_status_text(state: AppState) -> str {
-    let text = feedback_symbol(state.status_kind, false)
+    let text = feedback_symbol(state.status_kind, state.ascii_markers)
     text.push(" ")
     text.push(state.status_message)
     text
@@ -1076,7 +1076,7 @@ priv fn draw_summary(mut v: tui.View<Msg>, state: AppState) {
         0u64
     }
     let detail = if plan.inline_status { summary_status_text(state) } else { "" };
-    let symbol = if plan.inline_status { feedback_symbol(state.status_kind, false) } else { "" }
+    let symbol = if plan.inline_status { feedback_symbol(state.status_kind, state.ascii_markers) } else { "" }
     let message = if plan.inline_status { state.status_message.clone() } else { "" }
     let symbol_w = text_cells(symbol)
     v.row_keyed("summary", width: .Fill, height: .fixed(1), gap: 2) { mut v =>
@@ -1177,15 +1177,15 @@ priv fn draw_tab_row(
     let th = v.theme()
     let row = state.rows[tab_index]
     let marker_kind = if visual { LeafMarker.Visual } else if independent { LeafMarker.Mark } else { LeafMarker.None }
-    let marker_glyph = selection_leaf_marker(marker_kind)
+    let marker_glyph = selection_leaf_marker(marker_kind, state.ascii_markers)
     let marker_color = selection_marker_color(visual, th)
     let hover_bg = if selected { tui.Color.default() } else { overlay_surface(th) }
     v.indexed(tab_index) { mut v =>
         v.row_keyed("row", width: .Fill, height: .fixed(1), gap: 1, selected: selected, hover_background: hover_bg) { mut v =>
-            v.text(cursor_glyph(selected, false), width: .fixed(1), height: .fixed(1), foreground: cursor_color(th), bold: true)
+            v.text(cursor_glyph(selected, state.ascii_markers), width: .fixed(1), height: .fixed(1), foreground: cursor_color(th), bold: true)
             v.text(marker_glyph, width: .fixed(1), height: .fixed(1), foreground: marker_color, bold: independent || visual)
             if cols.show_pin {
-                v.text(pin_glyph(row.pinned, false), width: .fixed(1), height: .fixed(1), foreground: pin_color(th), bold: true)
+                v.text(pin_glyph(row.pinned, state.ascii_markers), width: .fixed(1), height: .fixed(1), foreground: pin_color(th), bold: true)
             }
             if cols.show_group {
                 let group_marker = match row.group_membership {
@@ -1243,11 +1243,11 @@ priv fn draw_window_header(
     let node_index = state.tabs.len() + line_pos
     v.indexed(node_index) { mut v =>
         v.row_keyed("window_header", width: .Fill, height: .fixed(1), background: background, gap: 1) { mut v =>
-            v.text(window_bar_glyph(false), width: .fixed(1), height: .fixed(1), foreground: bar_fg, bold: true)
+            v.text(window_bar_glyph(state.ascii_markers), width: .fixed(1), height: .fixed(1), foreground: bar_fg, bold: true)
             let label_fg = if state.browsers.len() > 1u64 {
-                browser_instance_color(state, section.browser_id, th)
+                browser_window_color(state, section.browser_id, section.window_id, browser_instance_color(state, section.browser_id, th), th)
             } else {
-                primary_text(th)
+                browser_window_color(state, section.browser_id, section.window_id, primary_text(th), th)
             }
             v.text_untrusted(section.display_label, foreground: label_fg, bold: true)
             if section.active && width >= 24u16 {
@@ -1901,7 +1901,7 @@ priv fn draw_footer(mut v: tui.View<Msg>, state: AppState) {
 priv fn draw_status(mut v: tui.View<Msg>, state: AppState) {
     let th = v.theme()
     let width = v.width()
-    let mark = feedback_symbol(state.status_kind, false)
+    let mark = feedback_symbol(state.status_kind, state.ascii_markers)
     let fg = status_text_color(state.status_kind, th)
     v.row_keyed("status", width: .Fill, height: .fixed(1), background: raised_surface(th), gap: 1) { mut v =>
         v.text(mark, width: .fixed(1), height: .fixed(1), foreground: fg, bold: true)
@@ -1937,7 +1937,19 @@ priv fn draw_help_line(mut v: tui.View<Msg>, key: str, description: str, key_w: 
     }
 }
 
-priv fn draw_help_entry(mut v: tui.View<Msg>, entry: HelpEntry, layout: HelpLayout, th: tui.Theme) {
+priv fn help_entry_key(state: AppState, fallback: str) -> view str from { state, fallback } {
+    if fallback == "/" { return configured_key_label(state, "search", fallback) }
+    if fallback == "Space" { return configured_key_label(state, "mark", fallback) }
+    if fallback == "v" { return configured_key_label(state, "visual", fallback) }
+    if fallback == "n" { return configured_key_label(state, "sort_next", fallback) }
+    if fallback == "N" { return configured_key_label(state, "sort_picker", fallback) }
+    if fallback == "s" { return configured_key_label(state, "sleep_wake", fallback) }
+    if fallback == "m" { return configured_key_label(state, "move", fallback) }
+    if fallback == "i" { return configured_key_label(state, "details", fallback) }
+    fallback
+}
+
+priv fn draw_help_entry(mut v: tui.View<Msg>, state: AppState, entry: HelpEntry, layout: HelpLayout, th: tui.Theme) {
     if entry.key.len() == 0u64 {
         let at = 0u64
         let height = help_entry_height(entry, layout)
@@ -1948,7 +1960,7 @@ priv fn draw_help_entry(mut v: tui.View<Msg>, entry: HelpEntry, layout: HelpLayo
         }
     } else {
         let height = help_entry_height(entry, layout)
-        draw_help_line(mut v, entry.key, entry.description, layout.key_w, height, th)
+        draw_help_line(mut v, help_entry_key(state, entry.key), entry.description, layout.key_w, height, th)
     }
 }
 
@@ -2007,7 +2019,7 @@ priv fn draw_help_content(
                 if help_entry_matches(state, entry) {
                     let height = help_entry_height(entry, layout)
                     if offset >= start && offset < visible_end {
-                        draw_help_entry(mut v, entry, layout, th)
+                        draw_help_entry(mut v, state, entry, layout, th)
                     }
                     offset += height
                 }
@@ -2069,13 +2081,14 @@ priv fn draw_move_target_row(
     show_active: bool,
     show_count: bool,
     show_pinned: bool,
+    ascii: bool,
     th: tui.Theme,
 ) {
     let label_fg = if target.is_new_window || target.is_new_group { accent_text(th) } else { primary_text(th) }
     let count_text = if target.count_text.len() > 0u64 { target.count_text } else { " " }
     let pinned_text = if target.pinned_text.len() > 0u64 { target.pinned_text } else { " " }
     v.row_keyed("move_target", width: .Fill, height: .fixed(1), padding: .x(1), gap: 1, background: if chosen { selected_surface(th) } else { overlay_surface(th) }) { mut v =>
-        v.text(cursor_glyph(chosen, false), width: .fixed(1), height: .fixed(1), foreground: cursor_color(th), bold: true)
+        v.text(cursor_glyph(chosen, ascii), width: .fixed(1), height: .fixed(1), foreground: cursor_color(th), bold: true)
         v.text_untrusted(target.label, width: .fixed(label_w), height: .fixed(1), cut: .Right, foreground: label_fg, bold: chosen)
         if show_active {
             let active_text = if target.active { "ACTIVE" } else { " " }
@@ -2154,7 +2167,7 @@ priv fn draw_move_overlay(mut v: tui.View<Msg>, state: AppState) {
             let end = std.num.min<u64>(start + list_rows, n)
             for rendered_row in start..end {
                 match move_overlay_destination_at_row(state, rendered_row) {
-                    .Some(destination) => draw_move_target_row(mut v, state.move_targets[destination], destination == state.move_selected, label_w, show_active, show_count, show_pinned, th)
+                    .Some(destination) => draw_move_target_row(mut v, state.move_targets[destination], destination == state.move_selected, label_w, show_active, show_count, show_pinned, state.ascii_markers, th)
                     .None => v.text(move_overlay_section_heading_at_row(state, rendered_row), foreground: secondary_text(th), bold: true)
                 }
             }
@@ -2166,13 +2179,13 @@ priv fn draw_move_overlay(mut v: tui.View<Msg>, state: AppState) {
                 v.text_untrusted(state.move_source_context, width: .Fill, height: .fixed(1), cut: .Right, foreground: secondary_text(th))
             }
             if state.move_selected < state.move_targets.len() {
-                draw_move_target_row(mut v, state.move_targets[state.move_selected], true, label_w, false, false, false, th)
+                draw_move_target_row(mut v, state.move_targets[state.move_selected], true, label_w, false, false, false, state.ascii_markers, th)
             }
             let hint = if row_w >= 36u64 { "j/k choose · Enter move · Esc cancel" } else { "Enter move · Esc cancel" }
             v.text(hint, foreground: secondary_text(th))
         } else if content_rows >= 2u64 {
             if state.move_selected < state.move_targets.len() {
-                draw_move_target_row(mut v, state.move_targets[state.move_selected], true, label_w, false, false, false, th)
+                draw_move_target_row(mut v, state.move_targets[state.move_selected], true, label_w, false, false, false, state.ascii_markers, th)
             }
             v.text("Enter·Esc", foreground: secondary_text(th))
         } else if content_rows >= 1u64 {
@@ -2268,10 +2281,10 @@ priv fn draw_sort_picker(mut v: tui.View<Msg>, state: AppState) {
                     .Some(mode) => {
                         let highlighted = idx == state.sort_picker_selected
                         let applied = mode == state.sort
-                        let check = if applied { feedback_symbol(.Success, false) } else { " " }
+                        let check = if applied { feedback_symbol(.Success, state.ascii_markers) } else { " " }
                         let label = sort_picker_label(mode)
                         v.row_keyed("sort_option", width: .Fill, height: .fixed(1), gap: 1, background: if highlighted { selected_surface(th) } else { overlay_surface(th) }) { mut v =>
-                            v.text(cursor_glyph(highlighted, false), width: .fixed(1), height: .fixed(1), foreground: accent_text(th), bold: highlighted)
+                            v.text(cursor_glyph(highlighted, state.ascii_markers), width: .fixed(1), height: .fixed(1), foreground: accent_text(th), bold: highlighted)
                             v.text(check, width: .fixed(1), height: .fixed(1), foreground: if applied { success_text(th) } else { muted_text(th) }, bold: applied)
                             v.text(label, width: .Fill, height: .fixed(1), cut: .Right, foreground: if highlighted { primary_text(th) } else if applied { accent_text(th) } else { primary_text(th) }, bold: highlighted || applied)
                         }

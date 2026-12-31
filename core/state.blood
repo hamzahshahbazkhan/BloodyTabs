@@ -186,6 +186,10 @@ pub struct RecentTab {
 /// UI state. `visible` stores indices into `tabs`; `selected_id` is the stable
 /// protocol tab identifier so sorting and adapter updates preserve selection.
 pub struct AppState {
+    pub ascii_markers: bool,
+    pub keymap: Map<str, str>,
+    pub browser_colors: Map<str, tui.Color>,
+    pub window_colors: Map<str, tui.Color>,
     pub tabs: Vec<Tab>,
     pub tab_indices: Map<str, u64>,
     pub scoped_tab_indices: Map<str, u64>,
@@ -323,6 +327,10 @@ pub struct AppState {
 pub fn AppState.new() -> AppState {
     let input = tui.TextInputState.single_line()
     let state = AppState {
+        ascii_markers: false
+        keymap: Map.new<str, str>()
+        browser_colors: Map.new<str, tui.Color>()
+        window_colors: Map.new<str, tui.Color>()
         tabs: Vec.with_capacity(16u64)
         tab_indices: Map.new<str, u64>()
         scoped_tab_indices: Map.new<str, u64>()

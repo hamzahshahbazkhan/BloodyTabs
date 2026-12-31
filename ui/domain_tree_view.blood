@@ -97,7 +97,7 @@ pub fn draw_domain_tree_body(mut v: tui.View<Msg>, state: AppState, body_rows: u
                 let collapsed = !expanded
                 let fold = hierarchy_fold_glyph(collapsed)
                 let fold_fg = if collapsed { warning_text(th) } else { accent_text(th) }
-                let marker = selection_marker_text(group.marked_tabs, group.visual_tabs, marker_w)
+                let marker = selection_marker_text(group.marked_tabs, group.visual_tabs, marker_w, state.ascii_markers)
                 let count_text = if count_w >= 18u64 {
                     group.counts_text.clone()
                 } else {
@@ -105,7 +105,7 @@ pub fn draw_domain_tree_body(mut v: tui.View<Msg>, state: AppState, body_rows: u
                 }
                 v.indexed(pos) { mut v =>
                     v.row_keyed("tree_group", width: .Fill, height: .fixed(1), gap: 1, selected: chosen, background: if chosen { tui.Color.default() } else { raised_surface(th) }, hover_background: if chosen { tui.Color.default() } else { overlay_surface(th) }) { mut v =>
-                        v.text(cursor_glyph(chosen, false), width: .fixed(1), height: .fixed(1), foreground: cursor_color(th), bold: true)
+                        v.text(cursor_glyph(chosen, state.ascii_markers), width: .fixed(1), height: .fixed(1), foreground: cursor_color(th), bold: true)
                         v.text(fold, width: .fixed(1), height: .fixed(1), foreground: fold_fg, bold: true)
                         let group_label = if group.display_label.len() > 0u64 {
                             group.display_label.clone()
@@ -138,20 +138,20 @@ pub fn draw_domain_tree_body(mut v: tui.View<Msg>, state: AppState, body_rows: u
                 let visual = is_visual_tab(state, tab_ref)
                 let marked = marked && !(state.visual_active && state.visual_subtractive && state.visual_selected.contains(tab_ref))
                 let leaf_marker = if visual {
-                    selection_leaf_marker(.Visual)
+                    selection_leaf_marker(.Visual, state.ascii_markers)
                 } else if marked {
-                    selection_leaf_marker(.Mark)
+                    selection_leaf_marker(.Mark, state.ascii_markers)
                 } else {
-                    selection_leaf_marker(.None)
+                    selection_leaf_marker(.None, state.ascii_markers)
                 }
                 let branch = hierarchy_prefix(node.branch, 1u8, compact_indent)
                 let branch_w = text_cells(branch).to_u16()
                 v.indexed(pos) { mut v =>
                     v.row_keyed("tree_tab", width: .Fill, height: .fixed(1), gap: 1, selected: chosen, hover_background: if chosen { tui.Color.default() } else { overlay_surface(th) }) { mut v =>
-                        v.text(cursor_glyph(chosen, false), width: .fixed(1), height: .fixed(1), foreground: cursor_color(th), bold: true)
+                        v.text(cursor_glyph(chosen, state.ascii_markers), width: .fixed(1), height: .fixed(1), foreground: cursor_color(th), bold: true)
                         v.text(branch, width: .fixed(branch_w), height: .fixed(1), foreground: muted_text(th), dim: true)
                         v.text(leaf_marker, width: .fixed(1), height: .fixed(1), foreground: selection_marker_color(visual, th), bold: marked || visual)
-                        v.text(pin_glyph(row.pinned, false), width: .fixed(1), height: .fixed(1), foreground: pin_color(th), bold: true)
+                        v.text(pin_glyph(row.pinned, state.ascii_markers), width: .fixed(1), height: .fixed(1), foreground: pin_color(th), bold: true)
                         let leaf_title = row_display_title(state, row)
                         v.text_untrusted(leaf_title, width: .Fill, height: .fixed(1), cut: .Right, foreground: primary_text(th), bold: chosen)
                         if width >= 80u16 {

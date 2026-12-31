@@ -158,7 +158,7 @@ pub fn draw_native_groups_body(mut v: tui.View<Msg>, state: AppState, body_rows:
                     let collapsed = !expanded
                     let fold = hierarchy_fold_glyph(collapsed)
                     let fold_fg = if collapsed { warning_text(th) } else { accent_text(th) }
-                    let marker = selection_marker_text(browser.marked_tabs, browser.visual_tabs, marker_w)
+                    let marker = selection_marker_text(browser.marked_tabs, browser.visual_tabs, marker_w, state.ascii_markers)
                     let count_text = if count_w >= 18u64 {
                         browser.counts_text.clone()
                     } else {
@@ -166,7 +166,7 @@ pub fn draw_native_groups_body(mut v: tui.View<Msg>, state: AppState, body_rows:
                     }
                     v.indexed(pos) { mut v =>
                         v.row_keyed("ng_browser", width: .Fill, height: .fixed(1), gap: 1, selected: chosen, background: parent_bg, hover_background: hover) { mut v =>
-                            v.text(cursor_glyph(chosen, false), width: .fixed(1), height: .fixed(1), foreground: cursor_color(th), bold: true)
+                            v.text(cursor_glyph(chosen, state.ascii_markers), width: .fixed(1), height: .fixed(1), foreground: cursor_color(th), bold: true)
                             v.text(fold, width: .fixed(1), height: .fixed(1), foreground: fold_fg, bold: true)
                             let browser_fg = browser_instance_color(state, browser.browser_id, th)
                             v.text_untrusted(browser.label, width: .Fill, height: .fixed(1), cut: .Right, foreground: browser_fg, bold: true)
@@ -186,7 +186,7 @@ pub fn draw_native_groups_body(mut v: tui.View<Msg>, state: AppState, body_rows:
                     let collapsed = !expanded
                     let fold = hierarchy_fold_glyph(collapsed)
                     let fold_fg = if collapsed { warning_text(th) } else { accent_text(th) }
-                    let marker = selection_marker_text(window.marked_tabs, window.visual_tabs, marker_w)
+                    let marker = selection_marker_text(window.marked_tabs, window.visual_tabs, marker_w, state.ascii_markers)
                     let count_text = if count_w >= 18u64 {
                         window.counts_text.clone()
                     } else {
@@ -196,12 +196,12 @@ pub fn draw_native_groups_body(mut v: tui.View<Msg>, state: AppState, body_rows:
                     let prefix_w = text_cells(prefix).to_u16()
                     v.indexed(pos) { mut v =>
                         v.row_keyed("ng_window", width: .Fill, height: .fixed(1), gap: 1, selected: chosen, background: parent_bg, hover_background: hover) { mut v =>
-                            v.text(cursor_glyph(chosen, false), width: .fixed(1), height: .fixed(1), foreground: cursor_color(th), bold: true)
+                            v.text(cursor_glyph(chosen, state.ascii_markers), width: .fixed(1), height: .fixed(1), foreground: cursor_color(th), bold: true)
                             if prefix_w > 0u16 {
                                 v.text(prefix, width: .fixed(prefix_w), height: .fixed(1), foreground: muted_text(th), dim: true)
                             }
                             v.text(fold, width: .fixed(1), height: .fixed(1), foreground: fold_fg, bold: true)
-                            let window_fg = browser_instance_color(state, window.browser_id, th)
+                            let window_fg = browser_window_color(state, window.browser_id, window.window_id, browser_instance_color(state, window.browser_id, th), th)
                             v.text_untrusted(window.label, width: .Fill, height: .fixed(1), cut: .Right, foreground: window_fg, bold: true)
                             v.text(marker, width: .fixed(marker_w.to_u16()), height: .fixed(1), cut: .Right, foreground: selection_marker_color(window.visual_tabs > 0u64, th), bold: window.marked_tabs > 0u64 || window.visual_tabs > 0u64)
                             if width >= 76u16 {
@@ -219,7 +219,7 @@ pub fn draw_native_groups_body(mut v: tui.View<Msg>, state: AppState, body_rows:
                     let collapsed = !expanded
                     let fold = hierarchy_fold_glyph(collapsed)
                     let fold_fg = if collapsed { warning_text(th) } else { accent_text(th) }
-                    let marker = selection_marker_text(group.marked_tabs, group.visual_tabs, marker_w)
+                    let marker = selection_marker_text(group.marked_tabs, group.visual_tabs, marker_w, state.ascii_markers)
                     let count_text = if count_w >= 18u64 {
                         group.counts_text.clone()
                     } else {
@@ -229,7 +229,7 @@ pub fn draw_native_groups_body(mut v: tui.View<Msg>, state: AppState, body_rows:
                     let prefix_w = text_cells(prefix).to_u16()
                     v.indexed(pos) { mut v =>
                         v.row_keyed("ng_group", width: .Fill, height: .fixed(1), gap: 1, selected: chosen, background: parent_bg, hover_background: hover) { mut v =>
-                            v.text(cursor_glyph(chosen, false), width: .fixed(1), height: .fixed(1), foreground: cursor_color(th), bold: true)
+                            v.text(cursor_glyph(chosen, state.ascii_markers), width: .fixed(1), height: .fixed(1), foreground: cursor_color(th), bold: true)
                             if prefix_w > 0u16 {
                                 v.text(prefix, width: .fixed(prefix_w), height: .fixed(1), foreground: muted_text(th), dim: true)
                             }
@@ -261,17 +261,17 @@ pub fn draw_native_groups_body(mut v: tui.View<Msg>, state: AppState, body_rows:
                     let visual_marked = is_visual_tab(state, tab_id)
                     let marked = marked && !(state.visual_active && state.visual_subtractive && state.visual_selected.contains(tab_id))
                     let marker_kind = if visual_marked { LeafMarker.Visual } else if marked { LeafMarker.Mark } else { LeafMarker.None }
-                    let marker_glyph = selection_leaf_marker(marker_kind)
+                    let marker_glyph = selection_leaf_marker(marker_kind, state.ascii_markers)
                     let prefix = hierarchy_prefix(node.branch, node.depth, compact_indent)
                     let prefix_w = text_cells(prefix).to_u16()
                     v.indexed(pos) { mut v =>
                         v.row_keyed("ng_tab", width: .Fill, height: .fixed(1), gap: 1, selected: chosen, hover_background: hover) { mut v =>
-                            v.text(cursor_glyph(chosen, false), width: .fixed(1), height: .fixed(1), foreground: cursor_color(th), bold: true)
+                            v.text(cursor_glyph(chosen, state.ascii_markers), width: .fixed(1), height: .fixed(1), foreground: cursor_color(th), bold: true)
                             if prefix_w > 0u16 {
                                 v.text(prefix, width: .fixed(prefix_w), height: .fixed(1), foreground: muted_text(th), dim: true)
                             }
                             v.text(marker_glyph, width: .fixed(1), height: .fixed(1), foreground: selection_marker_color(visual_marked, th), bold: marked || visual_marked)
-                            v.text(pin_glyph(row.pinned, false), width: .fixed(1), height: .fixed(1), foreground: pin_color(th), bold: true)
+                            v.text(pin_glyph(row.pinned, state.ascii_markers), width: .fixed(1), height: .fixed(1), foreground: pin_color(th), bold: true)
                             v.text(ng_membership_marker(row.group_membership), width: .fixed(1), height: .fixed(1), foreground: if row.group_membership is .Unknown { error_text(th) } else { secondary_text(th) }, bold: row.group_membership is .Unknown)
                             let title = row_display_title(state, row)
                             v.text_untrusted(title, width: .Fill, height: .fixed(1), cut: .Right, foreground: primary_text(th), bold: chosen)
@@ -336,11 +336,12 @@ priv fn draw_native_group_picker_target_row(
     target: NativeGroupPickerTarget,
     chosen: bool,
     width: u16,
+    ascii: bool,
     th: tui.Theme,
 ) {
     let fg = if target.disabled { muted_text(th) } else { primary_text(th) }
     v.row_keyed("ng_pick_target", width: .Fill, height: .fixed(1), gap: 1, background: if chosen { selected_surface(th) } else { overlay_surface(th) }) { mut v =>
-        v.text(cursor_glyph(chosen, false), width: .fixed(1), height: .fixed(1), foreground: cursor_color(th), bold: true)
+        v.text(cursor_glyph(chosen, ascii), width: .fixed(1), height: .fixed(1), foreground: cursor_color(th), bold: true)
         let label = if target.disabled {
             let text = target.label.clone()
             text.push(if target.disabled_reason.contains("already") { " [already in group]" } else { " [disabled]" })
@@ -422,7 +423,7 @@ pub fn draw_native_group_overlay(mut v: tui.View<Msg>, state: AppState) {
                     let start = scroll_start(overlay.picker_index, overlay.targets.len(), list_rows)
                     let end = std.num.min<u64>(start + list_rows, overlay.targets.len())
                     for pos in start..end {
-                        draw_native_group_picker_target_row(mut v, overlay.targets[pos], pos == overlay.picker_index, width, th)
+                        draw_native_group_picker_target_row(mut v, overlay.targets[pos], pos == overlay.picker_index, width, state.ascii_markers, th)
                     }
                 }
                 if content_rows >= 2u64 {
@@ -443,7 +444,7 @@ pub fn draw_native_group_overlay(mut v: tui.View<Msg>, state: AppState) {
                     let start = scroll_start(overlay.picker_index, overlay.targets.len(), list_rows)
                     let end = std.num.min<u64>(start + list_rows, overlay.targets.len())
                     for pos in start..end {
-                        draw_native_group_picker_target_row(mut v, overlay.targets[pos], pos == overlay.picker_index, width, th)
+                        draw_native_group_picker_target_row(mut v, overlay.targets[pos], pos == overlay.picker_index, width, state.ascii_markers, th)
                     }
                 }
                 if content_rows >= 4u64 {

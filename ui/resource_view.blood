@@ -156,10 +156,10 @@ priv fn process_header_line(width: u16, sort: ProcessSort) -> str {
     line
 }
 
-priv fn format_process_line(process: ProcessMetrics, selected: bool, now_ms: u64, width: u16) -> str {
+priv fn format_process_line(process: ProcessMetrics, selected: bool, now_ms: u64, width: u16, ascii: bool) -> str {
     let (pid_w, name_w, mem_w, cpu_w) = process_column_widths(width)
     let line = ""
-    line.push(cursor_glyph(selected, false))
+    line.push(cursor_glyph(selected, ascii))
     line.push(" ")
     if pid_w > 0u64 {
         let pid = ""
@@ -272,7 +272,7 @@ priv fn draw_resource_dashboard(mut v: tui.View<Msg>, state: AppState, body_rows
                     let order_idx = state.process_order[pos]
                     let selected = pos == state.process_selected
                     let label = match state.metrics {
-                        .Some(metrics) => format_process_line(metrics.processes[order_idx], selected, state.now_ms, width)
+                        .Some(metrics) => format_process_line(metrics.processes[order_idx], selected, state.now_ms, width, state.ascii_markers)
                         .None => ""
                     }
                     v.row_keyed("process_row", width: .Fill, height: .fixed(1), gap: 1, selected: selected) { mut v =>

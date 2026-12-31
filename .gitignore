@@ -1,4 +1,5 @@
 .blood/
+.blood-cache/
 .tmp/
 *.exe
 *.dll
