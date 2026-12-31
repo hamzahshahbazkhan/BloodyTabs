@@ -43,6 +43,15 @@ priv fn search_state_with_tabs(
     state
 }
 
+priv fn search_ranked_state() -> AppState {
+    let tabs: Vec<Tab> = Vec.with_capacity<Tab>(4u64)
+    tabs.push(search_tab("old", "window-1", "My git notes", "alpha.test", "https://alpha.test/old", .Some(10u64)))
+    tabs.push(search_tab("prefix", "window-1", "GitHub", "alpha.test", "https://alpha.test/prefix", .Some(20u64)))
+    tabs.push(search_tab("exact", "window-1", "git", "zeta.test", "https://zeta.test/exact", .Some(30u64)))
+    tabs.push(search_tab("other", "window-1", "Unrelated", "beta.test", "https://beta.test/other", .Some(40u64)))
+    search_state_with_tabs(move tabs, "Browser", "browser")
+}
+
 priv fn search_mock_state() -> AppState {
     let transport = MockTransport.new_default()
     let _ = transport.connect()
@@ -361,6 +370,118 @@ test "search Enter focuses highlighted result without activation, second Enter a
     assert state.selected_id == "tab-2"
 }
 
+test "search Enter focuses ranked top result even when previous selection still matches" {
+    let state = search_ranked_state()
+    assert state.selected_id == "old"
+    state.marked.push("old")
+    assert search_press(mut state, '/') == .Redraw
+    search_type(mut state, "git")
+    assert state.query == "git"
+    // The old selected tab still matches, so live filtering preserves it.
+    assert state.selected_id == "old"
+    assert state.visible.len() == 3u64
+    assert state.tabs[state.visible[0u64]].id == "exact"
+    assert state.tabs[state.visible[1u64]].id == "prefix"
+    assert state.tabs[state.visible[2u64]].id == "old"
+    // First Enter commits the query and focuses the top-ranked result, not the
+    // still-matching old selection; marks remain independent and intact.
+    assert search_press(mut state, terminal.KEY_ENTER) == .Redraw
+    assert !state.searching && !state.search_action_mode
+    assert state.query == "git"
+    assert state.selected_id == "exact"
+    assert state.selected_slot == 0u64
+    assert state.filter_return_id == ""
+    assert state.marked == ["old"]
+    assert state.pending.len() == 0u64
+    assert state.outbound.len() == 0u64
+    assert state.status_message.contains("Search result focused")
+    // Explicit activation is the separate second Enter on the focused result.
+    assert search_press(mut state, terminal.KEY_ENTER) == .Redraw
+    assert state.pending.len() == 1u64
+    assert state.pending[0u64].kind is .Activate
+    assert state.pending[0u64].tab_id == "exact"
+}
+
+test "search Enter focuses first ranked result when previous selection is filtered out" {
+    let state = search_ranked_state()
+    assert select_row(mut state, 3u64) // Unrelated
+    assert state.selected_id == "other"
+    assert search_press(mut state, '/') == .Redraw
+    search_type(mut state, "git")
+    assert state.tabs[state.visible[0u64]].id == "exact"
+    // Live typing may focus an intermediate visible row while the query grows,
+    // but committing Enter must land on the actual top-ranked result.
+    assert search_press(mut state, terminal.KEY_ENTER) == .Redraw
+    assert state.selected_id == "exact"
+    assert state.selected_slot == 0u64
+    assert state.pending.len() == 0u64
+    assert state.outbound.len() == 0u64
+    assert state.status_message.contains("Search result focused")
+}
+
+test "empty and zero-result search Enter stay safe and preserve Escape restore" {
+    let state = search_ranked_state()
+    assert state.selected_id == "old"
+    // Empty query preserves selection and does no browser operation.
+    assert search_press(mut state, '/') == .Redraw
+    assert search_press(mut state, terminal.KEY_ENTER) == .Redraw
+    assert !state.searching
+    assert state.query == ""
+    assert state.selected_id == "old"
+    assert state.pending.len() == 0u64
+    assert state.outbound.len() == 0u64
+    // Repeated open + Enter on empty query is deterministic.
+    assert search_press(mut state, '/') == .Redraw
+    assert search_press(mut state, terminal.KEY_ENTER) == .Redraw
+    assert state.selected_id == "old"
+    assert state.pending.len() == 0u64
+    assert state.outbound.len() == 0u64
+    // Zero-result Enter never selects a hidden/stale result or dispatches.
+    assert search_press(mut state, '/') == .Redraw
+    search_type(mut state, "no-such-match")
+    assert state.visible.len() == 0u64
+    assert search_press(mut state, terminal.KEY_ENTER) == .Redraw
+    assert !state.searching
+    assert state.query == "no-such-match"
+    assert state.visible.len() == 0u64
+    assert selected_tab_id(state) is .None
+    assert state.pending.len() == 0u64
+    assert state.outbound.len() == 0u64
+    assert state.status_message == "No tab selected"
+    // A normal-list Enter with zero visible results also cannot activate a
+    // hidden remembered tab.
+    assert search_press(mut state, terminal.KEY_ENTER) == .Redraw
+    assert state.pending.len() == 0u64
+    assert state.outbound.len() == 0u64
+    assert state.status_message == "No tab selected"
+    // Escape clears the query and restores the remembered pre-filter selection.
+    assert search_press(mut state, terminal.KEY_ESCAPE) == .Redraw
+    assert state.query == ""
+    assert state.visible.len() == 4u64
+    assert state.selected_id == "old"
+}
+
+test "search Enter preserves marks and documented Escape priority" {
+    let state = search_ranked_state()
+    state.marked.push("old")
+    assert search_press(mut state, '/') == .Redraw
+    search_type(mut state, "git")
+    assert search_press(mut state, terminal.KEY_ENTER) == .Redraw
+    assert state.selected_id == "exact"
+    assert state.marked == ["old"]
+    // Marks clear first while the persistent query stays active.
+    assert search_press(mut state, terminal.KEY_ESCAPE) == .Redraw
+    assert state.marked.len() == 0u64
+    assert state.query == "git"
+    assert state.selected_id == "exact"
+    // Query clears next; committed result focus remains deterministic.
+    assert search_press(mut state, terminal.KEY_ESCAPE) == .Redraw
+    assert state.query == ""
+    assert state.visible.len() == 4u64
+    assert state.selected_id == "exact"
+    assert search_press(mut state, terminal.KEY_ESCAPE) == .Quit
+}
+
 test "selected tab removed during search selects a neighboring result" {
     let tabs: Vec<Tab> = Vec.with_capacity<Tab>(5u64)
     tabs.push(search_tab("alpha-one", "window-1", "Alpha One", "example.test", "https://example.test/1", .Some(1u64)))
@@ -469,12 +590,14 @@ test "search navigation moves within live results and active filter can be edite
     let moved_id = state.selected_id.clone()
     assert search_press(mut state, terminal.KEY_UP) == .Redraw
     assert state.selected_id == first_id
+    let top_id = state.tabs[state.visible[0u64]].id.clone()
     assert search_press(mut state, terminal.KEY_ENTER) == .Redraw
     assert !state.searching
-    assert state.selected_id == first_id
+    assert state.selected_id == top_id
     assert state.pending.len() == 0u64
     assert search_press(mut state, terminal.KEY_ENTER) == .Redraw
     assert state.pending.len() == 1u64
+    assert state.pending[0u64].tab_id == top_id
     // Pressing / while a filter is active edits the existing query.
     assert search_press(mut state, '/') == .Redraw
     assert state.searching

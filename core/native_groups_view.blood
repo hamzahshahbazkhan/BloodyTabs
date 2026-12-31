@@ -1607,6 +1607,29 @@ pub fn native_groups_commit_filter_selection(mut state: AppState) {
     state.native_groups_view.return_key = ""
 }
 
+/// Focus the leaf row for the top-ranked visible search result (first entry in
+/// the ranked visible set), never a browser/window/group parent. Used when
+/// Search Enter commits a non-empty query so a still-visible previous selection
+/// cannot keep focus on a lower-ranked result.
+pub fn native_groups_focus_top_search_result(mut state: AppState) -> bool {
+    if state.visible.len() == 0u64 {
+        return false
+    }
+    let target_tab = state.visible[0u64]
+    for i in 0..state.native_groups_view.nodes.len() {
+        let node = state.native_groups_view.nodes[i]
+        if node.kind is .Tab && node.tab_index == target_tab {
+            let changed = state.native_groups_view.selected_node != i
+            native_groups_set_selection(mut state, i, true)
+            if changed && state.visual_active {
+                native_groups_visual_cursor_moved(mut state)
+            }
+            return true
+        }
+    }
+    false
+}
+
 pub fn native_groups_toggle_mark(mut state: AppState) -> bool {
     let ids = native_groups_action_ids(state)
     if ids.len() == 0u64 {

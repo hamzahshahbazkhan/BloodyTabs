@@ -286,8 +286,8 @@ all supported widths; `b` is listed in applicable footers and Help.
 | `j`/`k` or arrows | Move selection down/up; in visual mode extend/shrink range |
 | `gg` / `G` | Jump to first/last visible result (Home/End also work) |
 | `PageUp` / `PageDown` | Move one list viewport with overlap; extends visual range |
-| `/` | Search/filter with live syntax hints; Backspace edits and exits empty search; first Enter in Search focuses the highlighted TUI result without browser activation and keeps the filter; explicit second Enter in the normal list activates; Esc clears and restores cursor |
-| `Tab` | In active Search: enter `ACTIONS` result mode (`Space`/`v`/`x p s m w` act on results without activation or query edits); `Tab`/Esc returns to search editing; Enter focuses the selected result without activation |
+| `/` | Search/filter with live syntax hints; Backspace edits and exits empty search; first Enter in Search focuses the top-ranked visible TUI result (even if a previous selection still matches) without browser activation and keeps the filter; explicit second Enter in the normal list activates; Esc clears and restores cursor |
+| `Tab` | In active Search: enter `ACTIONS` result mode (`Space`/`v`/`x p s m w` act on results without activation or query edits); `Tab`/Esc returns to search editing; Enter focuses the top-ranked visible result without activation |
 | `Enter` | Activate selected tab and focus its browser window (explicit activation; Search Enter only focuses) |
 | `Ctrl+Tab` / `]` | Activate next older recently used tab across browser instances (`Ctrl+Shift+Tab` / `[` reverse); Ctrl+Tab requires Kitty/modifyOtherKeys modified-Tab support, brackets always work; plain Tab is never treated as Ctrl+Tab |
 | `x` | Close selected tab(s); confirms multi-selection close and labels group/window/browser/domain scope when acting on a node |

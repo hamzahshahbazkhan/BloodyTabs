@@ -140,7 +140,11 @@ priv fn search_submit_result(mut state: AppState) -> tui.Action {
     // separate Enter in the normal list/tree/native view.
     state.searching = false
     state.search_action_mode = false
+    let has_query = state.query.len() > 0u64
     if state.view_mode is .DomainTree {
+        if has_query && !state.visual_active && state.domain_tree.nodes.len() > 0u64 {
+            let _ = domain_tree_focus_top_search_result(mut state)
+        }
         domain_tree_commit_filter_selection(mut state)
         if state.domain_tree.nodes.len() == 0u64 {
             set_status(mut state, .Error, "No tab selected")
@@ -148,6 +152,9 @@ priv fn search_submit_result(mut state: AppState) -> tui.Action {
             set_status(mut state, .Info, "Search result focused · Enter again to open/activate")
         }
     } else if state.view_mode is .NativeGroups {
+        if has_query && !state.visual_active && state.native_groups_view.nodes.len() > 0u64 {
+            let _ = native_groups_focus_top_search_result(mut state)
+        }
         native_groups_commit_filter_selection(mut state)
         if state.native_groups_view.nodes.len() == 0u64 {
             set_status(mut state, .Error, "No tab selected")
@@ -155,6 +162,9 @@ priv fn search_submit_result(mut state: AppState) -> tui.Action {
             set_status(mut state, .Info, "Search result focused · Enter again to open/activate")
         }
     } else {
+        if has_query && !state.visual_active && state.visible.len() > 0u64 {
+            let _ = select_row(mut state, state.visible[0u64])
+        }
         if !state.visual_active && state.visible.len() > 0u64 {
             commit_filter_selection(mut state)
         }

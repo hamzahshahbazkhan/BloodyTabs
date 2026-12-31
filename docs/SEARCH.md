@@ -12,10 +12,15 @@ immediately; Up/Down (and `j`/`k` when not typing) navigate results. Backspace
 deletes one query character; Backspace on an empty active search editor exits
 search and restores the previous interaction/cursor state without closing
 modals or clearing a persistent browser filter. The first Enter in Search
-(including `ACTIONS` mode) commits the filter and **focuses** the highlighted
-TUI result in Flat, Domain Tree or Native Groups without activating a browser
-tab or toggling a tree/group node; the persistent filter stays active. Explicit
-activation is the documented second Enter in the normal list/tree/native view
+(including `ACTIONS` mode) commits the filter and **focuses** the top-ranked
+visible TUI result in Flat, Domain Tree or Native Groups without activating a
+browser tab or toggling a tree/group node; the persistent filter stays active.
+This applies even when the previously selected tab still matches the edited
+query. In hierarchical views the matching leaf tab row is focused, never a
+browser/window/domain/group parent. An empty query preserves the current
+selection; zero-result Enter reports `No tab selected` without selecting a
+hidden result or dispatching a browser operation. Explicit activation is the
+documented second Enter in the normal list/tree/native view
 (type → Enter focus → Enter activate/open). Esc clears active visual/marks
 before the query/editor (priority modal → visual → marks → filter → view/quit),
 restoring the selected tab ID when the query clears. `Tab` enters the distinct
@@ -141,10 +146,10 @@ characters to the query.
   selection-consumption rules are unchanged. Non-activation actions never send
   `.ActivateTab`; active/already-discarded discard guards still reject with
   explicit status rather than bypassing safety.
-- Enter keeps the focus-only contract: it commits/focuses the selected result
-  and retains the filter without activating a browser tab or toggling a
-  Tree/Native group; explicit activation is the separate Enter in the normal
-  view after Search closes. Successful actions clear completed selection/marks
+- Enter keeps the focus-only contract: it commits/focuses the top-ranked
+  visible result and retains the filter without activating a browser tab or
+  toggling a Tree/Native group; explicit activation is the separate Enter in
+  the normal view after Search closes. Successful actions clear completed selection/marks
   and return to base mode while keeping the persistent filter. Tab returns to
   Search editing. Esc priority is active visual range → active marks → return
   to Search editing/query clear; clear issues state precisely without activating

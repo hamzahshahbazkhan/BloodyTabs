@@ -332,6 +332,34 @@ test "M20 search result action mode dispatches non-activation actions without ed
     assert state.visible.len() == 12u64
 }
 
+test "M20 search actions target focused result and completion preserves query" {
+    let t = MockTransport.new_default()
+    let _ = t.connect()
+    let state = AppState.new()
+    m20_pump(mut state, mut t)
+    assert m20_press(mut state, '/') == .Redraw
+    m20_type(mut state, "a")
+    assert state.visible.len() > 1u64
+    assert m20_press(mut state, terminal.KEY_TAB) == .Redraw
+    assert state.search_action_mode && state.searching
+    let initial = state.selected_id.clone()
+    assert m20_press(mut state, 'j') == .Redraw
+    let focused = state.selected_id.clone()
+    assert focused.len() > 0u64 && focused != initial
+    assert m20_press(mut state, 'p') == .Redraw
+    assert state.query == "a"
+    assert state.input.text() == "a"
+    assert state.pending.len() == 1u64
+    assert state.pending[0u64].kind is .Pin
+    assert state.pending[0u64].tab_id == focused
+    m20_run_until_idle(mut state, mut t)
+    assert state.pending.len() == 0u64
+    assert !state.searching && !state.search_action_mode
+    assert state.query == "a"
+    assert state.input.text() == "a"
+    assert state.selected_id == focused
+}
+
 test "M20 search result action mode honors active and already-discarded guards without activation" {
     let t = MockTransport.new_default()
     let _ = t.connect()

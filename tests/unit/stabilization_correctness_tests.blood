@@ -129,6 +129,39 @@ priv fn sc_state_with_tabs(move tabs: Vec<Tab>) -> AppState {
     state
 }
 
+priv fn sc_ranked_search_state() -> AppState {
+    let tabs: Vec<Tab> = Vec.with_capacity<Tab>(4u64)
+    let old = sc_tab("old", "window-1", 0u64, "My git notes", "alpha.test", .Some(false), .Some(false), .Some(false), .Some(false), .Some(false))
+    old.group_id = .Some("g1")
+    tabs.push(old)
+    let prefix = sc_tab("prefix", "window-1", 1u64, "GitHub", "alpha.test", .Some(false), .Some(false), .Some(false), .Some(false), .Some(false))
+    prefix.group_id = .Some("g1")
+    tabs.push(prefix)
+    tabs.push(sc_tab("exact", "window-1", 2u64, "git", "zeta.test", .Some(false), .Some(false), .Some(false), .Some(false), .Some(false)))
+    tabs.push(sc_tab("other", "window-1", 3u64, "Unrelated", "beta.test", .Some(false), .Some(false), .Some(false), .Some(false), .Some(false)))
+    sc_state_with_tabs(move tabs)
+}
+
+priv fn sc_tree_tab_node(state: AppState, tab_index: u64) -> u64 {
+    for i in 0..state.domain_tree.nodes.len() {
+        let node = state.domain_tree.nodes[i]
+        if node.kind is .Tab && node.tab_index == tab_index {
+            return i
+        }
+    }
+    9999u64
+}
+
+priv fn sc_native_tab_node(state: AppState, tab_index: u64) -> u64 {
+    for i in 0..state.native_groups_view.nodes.len() {
+        let node = state.native_groups_view.nodes[i]
+        if node.kind is .Tab && node.tab_index == tab_index {
+            return i
+        }
+    }
+    9999u64
+}
+
 priv fn sc_header_line(state: AppState) -> str {
     let app = tui.TestApp.new<Msg>(120u16, 24u16)
     let _ = app.draw { mut v => draw(mut v, state) }
@@ -503,6 +536,117 @@ test "search Enter focuses the TUI result without activation across Flat Tree an
     assert !native.searching && !native.search_action_mode
     assert native.pending.len() == 0u64
     assert native.query == "github"
+}
+
+test "Domain Tree search Enter focuses top-ranked leaf not matching old selection or parent" {
+    let state = sc_ranked_search_state()
+    assert set_view_mode(mut state, .DomainTree)
+    assert domain_tree_expand_all(mut state)
+    let old_index = sc_tab_index_of(state, "old")
+    let exact_index = sc_tab_index_of(state, "exact")
+    let old_node = sc_tree_tab_node(state, old_index)
+    assert old_node < state.domain_tree.nodes.len()
+    assert domain_tree_move_to_node(mut state, old_node)
+    assert state.domain_tree.nodes[state.domain_tree.selected_node].tab_index == old_index
+    assert sc_press(mut state, '/') == .Redraw
+    sc_type(mut state, "git")
+    assert state.visible.len() == 3u64
+    assert state.visible[0u64] == exact_index
+    assert state.tabs[state.visible[1u64]].id == "prefix"
+    assert state.tabs[state.visible[2u64]].id == "old"
+    // Old matching leaf remains selected during live editing.
+    assert state.domain_tree.nodes[state.domain_tree.selected_node].kind is .Tab
+    assert state.domain_tree.nodes[state.domain_tree.selected_node].tab_index == old_index
+    state.marked.push("old")
+    assert sc_press(mut state, terminal.KEY_ENTER) == .Redraw
+    assert !state.searching && !state.search_action_mode
+    assert state.query == "git"
+    let selected_node = state.domain_tree.nodes[state.domain_tree.selected_node]
+    assert selected_node.kind is .Tab
+    assert selected_node.tab_index == exact_index
+    assert state.marked == ["old"]
+    assert state.pending.len() == 0u64
+    assert state.outbound.len() == 0u64
+    assert state.status_message.contains("Search result focused")
+    assert sc_press(mut state, terminal.KEY_ENTER) == .Redraw
+    assert state.pending.len() == 1u64
+    assert state.pending[0u64].kind is .Activate
+    assert state.pending[0u64].tab_id == "exact"
+}
+
+test "Native Groups search Enter focuses top-ranked leaf not matching old selection or parent" {
+    let state = sc_ranked_search_state()
+    assert set_view_mode(mut state, .NativeGroups)
+    assert native_groups_expand_all(mut state)
+    let old_index = sc_tab_index_of(state, "old")
+    let exact_index = sc_tab_index_of(state, "exact")
+    let old_node = sc_native_tab_node(state, old_index)
+    assert old_node < state.native_groups_view.nodes.len()
+    assert native_groups_move_to_node(mut state, old_node)
+    assert state.native_groups_view.nodes[state.native_groups_view.selected_node].tab_index == old_index
+    assert sc_press(mut state, '/') == .Redraw
+    sc_type(mut state, "git")
+    assert state.visible.len() == 3u64
+    assert state.visible[0u64] == exact_index
+    assert state.tabs[state.visible[1u64]].id == "prefix"
+    assert state.tabs[state.visible[2u64]].id == "old"
+    // Old matching leaf remains selected during live editing; parent rows are
+    // present in the hierarchy but must not be chosen by Enter below.
+    assert state.native_groups_view.nodes[state.native_groups_view.selected_node].kind is .Tab
+    assert state.native_groups_view.nodes[state.native_groups_view.selected_node].tab_index == old_index
+    state.marked.push("old")
+    assert sc_press(mut state, terminal.KEY_ENTER) == .Redraw
+    assert !state.searching && !state.search_action_mode
+    assert state.query == "git"
+    let selected_node = state.native_groups_view.nodes[state.native_groups_view.selected_node]
+    assert selected_node.kind is .Tab
+    assert selected_node.tab_index == exact_index
+    assert state.marked == ["old"]
+    assert state.pending.len() == 0u64
+    assert state.outbound.len() == 0u64
+    assert state.status_message.contains("Search result focused")
+    assert sc_press(mut state, terminal.KEY_ENTER) == .Redraw
+    assert state.pending.len() == 1u64
+    assert state.pending[0u64].kind is .Activate
+    assert state.pending[0u64].tab_id == "exact"
+}
+
+test "empty and zero-result search Enter stay safe across Tree and Native views" {
+    let state = sc_ranked_search_state()
+    assert set_view_mode(mut state, .DomainTree)
+    assert sc_press(mut state, '/') == .Redraw
+    assert sc_press(mut state, terminal.KEY_ENTER) == .Redraw
+    assert !state.searching && state.query == ""
+    assert state.pending.len() == 0u64 && state.outbound.len() == 0u64
+    assert sc_press(mut state, '/') == .Redraw
+    sc_type(mut state, "no-such-match")
+    assert state.domain_tree.nodes.len() == 0u64
+    assert sc_press(mut state, terminal.KEY_ENTER) == .Redraw
+    assert !state.searching && state.query == "no-such-match"
+    assert state.status_message == "No tab selected"
+    assert state.pending.len() == 0u64 && state.outbound.len() == 0u64
+    let _ = sc_press(mut state, terminal.KEY_ENTER)
+    assert state.pending.len() == 0u64 && state.outbound.len() == 0u64
+    assert sc_press(mut state, terminal.KEY_ESCAPE) == .Redraw
+    assert state.query == "" && state.domain_tree.nodes.len() > 0u64
+
+    let native = sc_ranked_search_state()
+    assert set_view_mode(mut native, .NativeGroups)
+    assert sc_press(mut native, '/') == .Redraw
+    assert sc_press(mut native, terminal.KEY_ENTER) == .Redraw
+    assert !native.searching && native.query == ""
+    assert native.pending.len() == 0u64 && native.outbound.len() == 0u64
+    assert sc_press(mut native, '/') == .Redraw
+    sc_type(mut native, "no-such-match")
+    assert native.native_groups_view.nodes.len() == 0u64
+    assert sc_press(mut native, terminal.KEY_ENTER) == .Redraw
+    assert !native.searching && native.query == "no-such-match"
+    assert native.status_message == "No tab selected"
+    assert native.pending.len() == 0u64 && native.outbound.len() == 0u64
+    let _ = sc_press(mut native, terminal.KEY_ENTER)
+    assert native.pending.len() == 0u64 && native.outbound.len() == 0u64
+    assert sc_press(mut native, terminal.KEY_ESCAPE) == .Redraw
+    assert native.query == "" && native.native_groups_view.nodes.len() > 0u64
 }
 
 test "is:idle filters reliable inactive state and composes across views without inventing idle" {

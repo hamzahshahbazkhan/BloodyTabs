@@ -56,6 +56,24 @@ def search_is_idle_and_enter_scenario():
         assert "FILTER github" in s.text(), s.text()
         s.send(b"\x1b")
         s.wait_for("12 tabs")
+
+        # GitHub is selected; query "blood" still matches it, but the focused
+        # pre-query tab is lower-ranked than the prefix match. First Enter must
+        # focus top-ranked Blood Language Guide without activating it.
+        selected_before = line_containing(s, "▸")
+        assert "GitHub" in selected_before, s.text()
+        s.send(b"/")
+        type_text(s, "blood")
+        s.wait_for("Blood Language Guide")
+        assert "▸" in line_containing(s, "GitHub"), s.text()
+        s.send(b"\r")
+        s.wait_for("Search result focused")
+        assert "Blood Language Guide" in line_containing(s, "▸"), s.text()
+        assert "Activated Blood Language Guide" not in s.text()
+        s.send(b"\r")
+        s.wait_for("Activated Blood Language Guide")
+        s.send(b"\x1b")
+        s.wait_for("12 tabs")
         s.finish()
     finally:
         s.cleanup()

@@ -1226,6 +1226,29 @@ pub fn domain_tree_commit_filter_selection(mut state: AppState) {
     state.domain_tree.return_key = ""
 }
 
+/// Focus the leaf row for the top-ranked visible search result (first entry in
+/// the ranked visible set), never a parent domain group. Used when Search Enter
+/// commits a non-empty query so a still-visible previous selection cannot keep
+/// focus on a lower-ranked result.
+pub fn domain_tree_focus_top_search_result(mut state: AppState) -> bool {
+    if state.visible.len() == 0u64 {
+        return false
+    }
+    let target_tab = state.visible[0u64]
+    for i in 0..state.domain_tree.nodes.len() {
+        let node = state.domain_tree.nodes[i]
+        if node.kind is .Tab && node.tab_index == target_tab {
+            let changed = state.domain_tree.selected_node != i
+            set_tree_selection(mut state, i, true)
+            if changed && state.visual_active {
+                domain_tree_visual_cursor_moved(mut state)
+            }
+            return true
+        }
+    }
+    false
+}
+
 pub fn domain_tree_action_ids(state: AppState) -> Vec<str> {
     let ids: Vec<str> = Vec.with_capacity<str>(8u64)
     if state.domain_tree.nodes.len() == 0u64 || state.domain_tree.selected_node >= state.domain_tree.nodes.len() {

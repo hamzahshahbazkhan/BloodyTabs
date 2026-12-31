@@ -384,6 +384,37 @@ def main():
         wait_for("DOMAIN TREE")
         wait_for("SORT manual")
 
+        # Return to Flat and make GitHub Issues the previously selected/active
+        # tab. A new query ("git") still matches it, but GitHub Pull Requests
+        # ranks ahead by deterministic manual tie order. First Enter must focus
+        # that top-ranked result without activating it; second Enter activates it.
+        send(b"t")
+        wait_for("5 tabs")
+        send(b"/")
+        send(b"issues")
+        wait_for("1 of 5 tabs")
+        wait_for("GitHub Issues")
+        send(b"\r")
+        wait_for("Search result focused")
+        send(b"\r")
+        wait_for("Activated GitHub Issues")
+        send(b"\x1b")
+        wait_for("5 tabs")
+        assert "GitHub Issues" in selected_line(), selected_line()
+        send(b"/")
+        send(b"git")
+        wait_for("2 of 5 tabs")
+        wait_for("GitHub Pull Requests")
+        wait_for("GitHub Issues")
+        send(b"\r")
+        wait_for("Search result focused")
+        assert "Activated GitHub Pull Requests" not in screen.text()
+        assert "GitHub Pull Requests" in selected_line(), selected_line()
+        send(b"\r")
+        wait_for("Activated GitHub Pull Requests")
+        send(b"\x1b")
+        wait_for("5 tabs")
+
         send(b"q")
         drain(0.5)
         waited, status = os.waitpid(pid, os.WNOHANG)

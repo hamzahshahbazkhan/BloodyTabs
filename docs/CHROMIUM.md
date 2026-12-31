@@ -201,7 +201,7 @@ and awaits correlated responses plus authoritative events or snapshots:
 
 | Key | Operation |
 | --- | --- |
-| `Enter` | Activate selected tab and focus its window (`activate_tab`); in Search/ACTIONS first Enter only focuses the TUI result, second Enter activates |
+| `Enter` | Activate selected tab and focus its window (`activate_tab`); in Search/ACTIONS first Enter only focuses the top-ranked visible TUI result, second Enter activates |
 | `Ctrl+Tab` / `]` | Activate next older recently used tab across browser instances (`Ctrl+Shift+Tab` / `[` reverse; modified Tab requires Kitty/modifyOtherKeys support; brackets always work) |
 | `x` | Close selected tab, or close confirmed marked tabs (`close_tab`) |
 | `p` | Toggle pin state, or pin/unpin all marked tabs (`set_pinned`) |
