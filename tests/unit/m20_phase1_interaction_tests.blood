@@ -269,14 +269,19 @@ test "M20 search dismissal and Backspace preserve persistent browser filter, mar
     assert state.browser_filter_id == filter_before
     assert state.visible.len() == range_before
     assert state.marked == ["chr-a|dup"]
-    // Esc dismissal likewise preserves browser filter and marks.
+    // Esc clears active marks before leaving the active search editor; the
+    // browser filter and query remain until another Esc.
     assert m20_press(mut state, '/') == .Redraw
     m20_type(mut state, "Second")
+    assert m20_press(mut state, terminal.KEY_ESCAPE) == .Redraw
+    assert state.searching
+    assert state.query == "Second"
+    assert state.marked.len() == 0u64
+    assert state.browser_filter_id == filter_before
     assert m20_press(mut state, terminal.KEY_ESCAPE) == .Redraw
     assert !state.searching
     assert state.query == ""
     assert state.browser_filter_id == filter_before
-    assert state.marked == ["chr-a|dup"]
     assert state.visible.len() == range_before
 }
 
@@ -314,16 +319,13 @@ test "M20 search result action mode dispatches non-activation actions without ed
     assert state.tabs[1u64].active == .Some(false)
     assert state.tabs[1u64].discarded == .Some(true)
     assert state.query == "github"
-    assert state.search_action_mode
+    // Successful action clears completed selection and returns to base mode,
+    // retaining the persistent filter query.
+    assert !state.searching && !state.search_action_mode
     assert state.status_message.contains("Discarded GitHub")
-    // Esc from action mode returns to the ordinary search editor without
-    // activating or clearing the query.
-    assert m20_press(mut state, terminal.KEY_ESCAPE) == .Redraw
-    assert state.searching && !state.search_action_mode
-    assert state.query == "github"
     assert state.pending.len() == 0u64
     assert state.tabs[0u64].active == .Some(true)
-    // Esc again clears the search and restores the full list.
+    // Esc in base mode clears the persistent filter and restores the full list.
     assert m20_press(mut state, terminal.KEY_ESCAPE) == .Redraw
     assert !state.searching
     assert state.query == ""
@@ -488,7 +490,8 @@ test "M20 search result action mode handles multiple results, pending failures a
         retry_steps += 1u64
     }
     assert retry_steps == 2u64
-    assert state.search_action_mode && state.query == "Alpha"
+    assert !state.searching && !state.search_action_mode
+    assert state.query == "Alpha"
     assert state.marked.len() == 0u64
     assert state.pending.len() == 0u64
     assert state.tabs[0u64].active == .Some(true)
@@ -530,19 +533,19 @@ test "M20 Escape priority matrix for Flat modal search visual marks and query" {
     assert state.visible.len() == 12u64
     assert m20_press(mut state, terminal.KEY_ESCAPE) == .Quit
 
-    // Active search editor is tier 1: Esc clears query and exits search, leaving
-    // independent marks/visual handled afterward.
+    // Active search editor clears active marks first, then query/editor, then quits.
     let state2 = m20_state_from(MockOptions.standard())
     state2.marked.push("tab-1")
     assert m20_press(mut state2, '/') == .Redraw
     m20_type(mut state2, "github")
     assert state2.query == "github"
     assert m20_press(mut state2, terminal.KEY_ESCAPE) == .Redraw
+    assert state2.searching
+    assert state2.query == "github"
+    assert state2.marked.len() == 0u64
+    assert m20_press(mut state2, terminal.KEY_ESCAPE) == .Redraw
     assert !state2.searching
     assert state2.query == ""
-    assert state2.marked == ["tab-1"]
-    assert m20_press(mut state2, terminal.KEY_ESCAPE) == .Redraw
-    assert state2.marked.len() == 0u64
     assert m20_press(mut state2, terminal.KEY_ESCAPE) == .Quit
 }
 
@@ -875,18 +878,17 @@ test "M20 Domain Tree discard skips active tabs, move preserves selection and wa
     assert state.marked.len() == 0u64
     assert state.tabs[find_tab_index_scoped(state, "chr-a", "a4") ?? 0u64].window_id == "w1"
     state.marked.push("a4")
-    // Multiple marks in a mixed-window combination open the picker but reject
-    // unsafe bulk wake explicitly instead of silently waking/activating tabs.
+    // Bulk wake wakes eligible discarded tabs in the background and skips
+    // awake tabs without any activation command.
     let b2_leaf = m20_tree_leaf_node(state, "b2")
     assert domain_tree_move_to_node(mut state, b2_leaf)
     assert m20_press(mut state, ' ') == .Redraw
     assert state.marked.len() == 2u64
-    let outbound_before = state.outbound.len()
     assert m20_press(mut state, 'w') == .Redraw
+    // a4/b2 are awake so the batch is skipped honestly (no activation).
     assert state.pending.len() == 0u64
-    assert state.outbound.len() == outbound_before
     assert state.status_kind is .Warning
-    assert state.status_message.contains("Bulk wake")
+    assert state.status_message.contains("No eligible tabs to wake")
     assert state.marked.len() == 2u64
     // Single discarded leaf wake uses the non-activating wake command for that tab.
     state.marked.clear()

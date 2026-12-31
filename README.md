@@ -37,20 +37,25 @@ safe asynchronous operations and minimal runtime overhead.
   queued-byte (default 2 MiB) bounds with slow/malformed-peer isolation.
 - **Tab operations:** activate/focus window, close (scope-labelled confirmation
   for group/window/browser/domain batches), pin/unpin, discard/sleep,
-  background wake (reloads a discarded tab in place without activation or
-  focus change; bulk wake remains rejected), move to another window, move to a
-  new window, move same-window tabs into existing native groups or a new
-  native group from Flat, undo closed tab/bulk/group batches (`u`), and
-  physical tab reorder (`J`/`K`). `u` uses bounded session history for closes
-  issued through BloodyTabs: restores original window/index/pinned state,
-  preserves group membership where supported, runs in the background without
-  changing the active tab or focused window, keeps browser ownership, survives
-  partial failures with retryable remaining history and reports group/
-  unsupported/disconnected limits explicitly. Browser-native restore is
-  implemented on Chromium and Firefox; Zen advertises restore unsupported and
-  fails honestly because workspace/window sync duplicates restored entries
-  (BUG-056). Skipped/unsupported/failed targets are reported and failed
-  selections remain retryable.
+  background wake (reloads discarded tab(s) in place without activation or
+  focus change, single or bulk batch), move to another window, move to a new
+  window, move same-window tabs into existing native groups or a new native
+  group from Flat, undo closed tab/bulk/group batches (`u`/footer `u undo`),
+  direct browser-stack fallback restore (`U`), and physical tab reorder
+  (`J`/`K`; automatically switches to Manual sort so movement is visible). `u`
+  uses bounded session history for closes issued through BloodyTabs: restores
+  original window/index/pinned state, preserves group membership where
+  supported, runs in the background without changing the active tab or focused
+  window, keeps browser ownership, survives partial failures with retryable
+  remaining history and reports group/unsupported/disconnected limits
+  explicitly. If a closed window disappeared, tab-shaped restores are
+  relocated into the previously focused existing window instead of leaving an
+  unnecessary new window; whole-window restores keep window semantics.
+  Browser-native restore is implemented on Chromium, Firefox and Zen
+  single-window sessions; Zen refuses multi-window restore honestly because
+  default workspace/window sync can mirror restored tabs across windows and add
+  placeholders (BUG-056). Skipped/unsupported/failed targets are reported and
+  failed selections remain retryable.
 - **Fuzzy search and filters:** title, URL, domain, browser/window metadata and
   status, with `is:pinned`, `is:active`, `is:idle`, `is:discarded`/`is:sleeping`,
   `is:audible`, `is:loading`, `is:grouped`, `is:ungrouped`, `group:`, `domain:`
@@ -63,15 +68,22 @@ safe asynchronous operations and minimal runtime overhead.
   keeps the filter; a separate second Enter in the normal list explicitly
   activates/opens it. `Tab` enters distinct `ACTIONS` mode so
   Space/`v`/`x p s m w` operate on search results without activating them or
-  editing the query; Esc returns from action mode to search editing.
-- **Deterministic Escape cascade:** modals/active search editor consume Esc
-  first, then active visual range, independent Space marks, persistent
-  search/filter query, current view return, and application quit; cancelling
-  visual or a modal never clears unrelated marks, and clearing marks leaves the
-  current view/query intact.
-- **Sorting modes:** Manual, Name A-Z/Z-A, Domain, Recent (newest first),
-  Oldest (oldest first), Pinned and Active with deterministic ties and missing
-  values last.
+  editing the query; successful actions clear completed selection/marks and
+  return to base mode while retaining the filter. Esc clears active
+  visual/marks before query/view/mode/quit, with priority documented in Help.
+- **Deterministic Escape cascade:** modal/active search editor → active visual
+  range → independent Space marks → persistent search/filter query → current
+  view return → application quit; clearing marks leaves the current view/query
+  intact and cancelling visual/modal never clears unrelated marks.
+- **Sorting modes:** Flat: Manual, Name A-Z/Z-A, Domain, Recent (newest first),
+  Oldest (oldest first), Pinned and Active; Domain Tree adds group tab-count
+  sorting (`count ↓`) and sorts domain groups by the selected mode; Native
+  Groups omits Flat-only domain/tree-only count modes. Deterministic ties and
+  missing values last.
+- **Recent-tab switching:** `Ctrl+Tab` (Kitty/modifyOtherKeys) and `]` move to
+  the next older recently used tab across browser instances; `Ctrl+Shift+Tab`
+  and `[` reverse through the same bounded event-driven ring. Plain Tab in
+  legacy terminals is never treated as Ctrl+Tab; brackets always work.
 - **Window sections:** manual order keeps compact one-line per-window headers
   with visible/total tab counts, pinned count and text `ACTIVE` markers;
   non-manual global sorts omit repeated header/separator rows and show an
@@ -114,9 +126,9 @@ safe asynchronous operations and minimal runtime overhead.
   Search/filter auto-reveals matching descendants without changing manual
   expansion preferences and clearing restores the prior state. Composite
   browser identities prevent duplicate raw IDs from crossing browsers;
-  background wake reloads one discarded tab in place without activating it and
-  bulk wake is rejected explicitly. Flat Mode remains the default and keeps its
-  own selection/marks across mode switches. See [docs/DOMAIN_TREE.md](docs/DOMAIN_TREE.md).
+  background wake reloads discarded tabs in place without activating them
+  (single or bulk). Flat Mode remains the default and keeps its own
+  selection/marks across mode switches. See [docs/DOMAIN_TREE.md](docs/DOMAIN_TREE.md).
 - **Native Groups Mode (`T`):** a separate view for browser-native tab groups
   derived from authoritative group metadata/membership, with an
   indentation-only Browser → Window → Native group → member tabs hierarchy
@@ -154,7 +166,7 @@ safe asynchronous operations and minimal runtime overhead.
 | --- | --- |
 | Chromium 159, Linux x86-64 | Supported; verified with real headless Chromium integration tests (including multiple profiles/instances) |
 | Firefox 162.0.2, Linux x86-64 | Supported; verified with real headless Firefox through the shared Gecko adapter |
-| Zen Browser 1.28b, Linux x86-64 | Basic adapter path verified with real Zen; **experimental** for default window-sync/workspace cross-window moves (`docs/ZEN.md`); `u` restore disabled honestly because workspace/window sync duplicates restored entries (BUG-056) |
+| Zen Browser 1.28b, Linux x86-64 | Basic adapter path verified with real Zen; **experimental** for default window-sync/workspace cross-window moves (`docs/ZEN.md`); single-window `u` restore supported/verified in background; multi-window restore refused honestly because default window sync can mirror/place restored tabs wrongly (BUG-056) |
 | Chromium other versions/platforms | May work, but not currently verified; native-host installation automation is Linux-focused |
 | Mock adapter | Cross-platform development/testing mode |
 | Domain Tree Mode | Implemented in Milestone 10 (multi-browser aware in Milestone 11) |
@@ -274,23 +286,23 @@ all supported widths; `b` is listed in applicable footers and Help.
 | `/` | Search/filter with live syntax hints; Backspace edits and exits empty search; first Enter in Search focuses the highlighted TUI result without browser activation and keeps the filter; explicit second Enter in the normal list activates; Esc clears and restores cursor |
 | `Tab` | In active Search: enter `ACTIONS` result mode (`Space`/`v`/`x p s m w` act on results without activation or query edits); `Tab`/Esc returns to search editing; Enter focuses the selected result without activation |
 | `Enter` | Activate selected tab and focus its browser window (explicit activation; Search Enter only focuses) |
-| `Ctrl+Tab` / `]` | Focus next older recent browser window (`Ctrl+Shift+Tab` / `[` reverse); Ctrl+Tab requires Kitty/modifyOtherKeys modified-Tab support, brackets always work |
+| `Ctrl+Tab` / `]` | Activate next older recently used tab across browser instances (`Ctrl+Shift+Tab` / `[` reverse); Ctrl+Tab requires Kitty/modifyOtherKeys modified-Tab support, brackets always work; plain Tab is never treated as Ctrl+Tab |
 | `x` | Close selected tab(s); confirms multi-selection close and labels group/window/browser/domain scope when acting on a node |
 | `p` | Pin/unpin selected tab(s) |
 | `s` | Discard/sleep eligible selected tab(s) |
-| `w` | Wake one discarded tab in the background without activation/focus change (bulk wake rejected explicitly) |
+| `w` | Wake discarded tab(s) in the background without activation/focus change (single or bulk eligible batch) |
 | `m` | Open move picker (existing window, same-browser/same-window native group, `+ New Group`, or `+ New Window`; `j`/`k`/`gg`/`G`/Home/End/PageUp/PageDown navigate, Enter confirms, Esc cancels) |
-| `J`/`K` | Move tab/selection down/up in browser order |
+| `J`/`K` | Move tab/selection down/up in browser order (switches to Manual sort automatically if needed) |
 | `Space` | Toggle independent multi-selection mark |
 | `v` | Toggle visual selection mode; direct `x p s m w u J/K` act on range |
-| `n` | Cycle sort mode (manual/name/domain/recent ↓/oldest ↑/pinned/active) |
+| `n` | Cycle view sort mode (Flat: manual/name/domain/recent ↓/oldest ↑/pinned/active; Tree includes count ↓; Native omits domain/count) |
 | `b` | Cycle browser-instance filter (all / each connected/known instance; also in Tree/Resource views) |
-| `u` | Undo last closed tab/bulk/group batch (bounded BloodyTabs close history; background restore preserving active tab/focus, original placement and group membership where supported; Zen restore disabled honestly) |
+| `u` / `U` | `u` undo last close batch from bounded blood history; `U` restore browser's own most-recently-closed entry directly (clears stale tracked history on success); background restore preserves active tab/focus and original placement, with group repair where supported and honest Zen multi-window refusal |
 | `r` | Toggle resource monitor dashboard (`m`/`c`/`t` sort processes; `b` cycles browser-instance filter) |
-| `t` | Toggle Domain Tree Mode (tree: `j/k` move, `h/l` collapse/expand or parent/child, `Enter` toggle/open, `gg/G` first/last, `Space` mark leaf/domain, `v` visual range over tab leaves, `x/p/s/m` act on marks/visual (or selected group/leaf; close confirms domain scope), `w` background-wake one leaf, `u` undo restore, `n` sort, `Esc` cancel visual/marks/filter then return to flat) |
-| `T` | Toggle Native Groups Mode (native: `j/k` move, `h/l` TUI-only fold, `Enter`, `c` create, `a` add selected tabs, `d` ungroup selected tabs, `R` rename, `C` color, `z` native browser collapse/expand, `X` remove group/ungroup all keeping tabs open, `Space` mark, `v` visual, `x/p/s/m/w` active-selection actions (close confirms node scope; `c/a/d` hints follow tab/selection context), `n/b` sort/browser filter, `Esc` cancel visual/marks/filter or return flat; capability-gated) |
+| `t` | Toggle Domain Tree Mode (tree: `j/k` move, `h/l` collapse/expand or parent/child, `Enter` toggle/open, `gg/G` first/last, `Space` mark leaf/domain, `v` visual range over tab leaves, `x/p/s/m/w` act on marks/visual (or selected group/leaf; close confirms domain scope; wake runs in background), `u`/`U` restore, `n` cycles tree sort including group count, `Esc` visual→marks→filter→flat) |
+| `T` | Toggle Native Groups Mode (native: `j/k` move, `h/l` TUI-only fold, `Enter`, `c` create, `a` add selected tabs, `d` ungroup selected tabs, `R` rename, `C` color, `z` native browser collapse/expand, `X` remove group/ungroup all keeping tabs open, `Space` mark, `v` visual, `x/p/s/m/w` active-selection actions (close confirms node scope; wake background; `c/a/d` hints follow context), `u`/`U` restore, `n/b` sort/browser filter, `Esc` visual→marks→filter→flat; capability-gated) |
 | `?` | Toggle mode-specific help overlay (`j/k`/`PgUp`/`PgDn`/Home/End scroll, `?`/`Esc` close) |
-| `Esc` | Modal/active search editor → visual range → marks → persistent query → view/mode → quit; cancels only the top interaction and preserves unrelated state |
+| `Esc` | Priority: modal/overlay → visual range → active marks → persistent query/search editor → view return → quit; clears only the top interaction and preserves unrelated state |
 | `q` / `Ctrl-C` | Quit cleanly and restore terminal |
 
 ### Configuration / environment

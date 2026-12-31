@@ -267,13 +267,9 @@ def run_smoke(browser_bin, expected_family):
         caps = payload.get("capabilities", {})
         assert caps.get("tab_events") and caps.get("tab_snapshot"), caps
         assert caps.get("pin_tab") and caps.get("discard_tab"), caps
-        if expected_family == "zen":
-            # Zen workspace/window sync makes sessions.restore duplicate entries
-            # across synced windows and add placeholder tabs; advertise and fail
-            # restore honestly instead of claiming success (BUG-056 scope).
-            assert caps.get("restore_closed") is False, caps
-        else:
-            assert caps.get("restore_closed") is True, caps
+        # Zen single-window restore remains available; multi-window default
+        # workspace/window sync is guarded in the restore handler.
+        assert caps.get("restore_closed") is True, caps
         assert caps.get("resource_metrics") is False, caps
         for flag in (
             "tab_group_membership", "tab_group_metadata", "tab_group_create",
@@ -295,21 +291,6 @@ def run_smoke(browser_bin, expected_family):
         for tab in initial_tabs:
             assert tab["id"].startswith(payload["browser_id"] + ":tab:"), tab
             assert tab["browser_id"] == payload["browser_id"], tab
-
-        if expected_family == "zen":
-            tui.send({"version": 1, "request_id": 44, "payload": {"type": "restore_closed_tab"}})
-            blocked = tui.wait_for(
-                lambda msgs: next(
-                    (m for m in msgs if m.get("request_id") == 44
-                     and m.get("payload", {}).get("type") in ("command_response", "error")),
-                    None,
-                ),
-                label="Zen restore refusal",
-            )
-            assert blocked["payload"].get("ok") is False, blocked
-            assert blocked["error"]["code"] == "unsupported_capability", blocked
-            assert "zen" in blocked["error"]["message"].lower() and "workspace" in blocked["error"]["message"].lower(), blocked
-            print("Gecko adapter smoke (zen): restore safely disabled with explicit explanation")
 
         # Create a real tab in the browser chrome using Marionette.
         mn.command("WebDriver:ExecuteScript", {
@@ -471,7 +452,7 @@ def run_smoke(browser_bin, expected_family):
         ), "background wake must not emit tab_activated"
         print(f"{expected_family} adapter smoke: background set_discarded false wake preserved active tab")
 
-        if expected_family == "firefox":
+        if expected_family == "firefox" or expected_family == "zen":
             # Close the inactive woken tab and restore it through the adapter:
             # restored content stays in the background, previous active tab and
             # focused window are preserved, and metadata identifies the new ID.
@@ -522,8 +503,46 @@ def run_smoke(browser_bin, expected_family):
             assert restored_tab.get("title") == "Gecko Wake Tab", restored_tab
             active_ids_after = sorted(t["id"] for t in restored_tabs if t.get("active") is True)
             assert active_ids_after == active_ids_before, (active_ids_before, active_ids_after)
-            print("Gecko adapter smoke (firefox): background restore preserved active tab/focus")
-
+            print(f"Gecko adapter smoke ({expected_family}): background restore preserved active tab/focus")
+            if expected_family == "zen":
+                # Create a second normal window through the adapter, then verify
+                # multi-window Zen restore refuses before calling sessions.restore.
+                original_window = restored_tab["window_id"]
+                tui.send({"version": 1, "request_id": 52, "payload": {
+                    "type": "move_tab_to_new_window", "tab_id": restored_id,
+                }})
+                moved_resp = tui.wait_for(
+                    lambda msgs: next(
+                        (m for m in msgs if m.get("request_id") == 52
+                         and m.get("payload", {}).get("type") in ("command_response", "error")),
+                        None,
+                    ),
+                    label="Zen move to second window",
+                )
+                assert moved_resp["payload"].get("ok") is True, moved_resp
+                tui.wait_for(
+                    lambda msgs: next(
+                        (m for m in msgs if m.get("payload", {}).get("type") == "tab_updated"
+                         and m["payload"].get("tab", {}).get("id") == restored_id
+                         and m["payload"]["tab"].get("window_id") != original_window),
+                        None,
+                    ),
+                    label="Zen restored tab moved to second window",
+                )
+                tui.send({"version": 1, "request_id": 53, "payload": {"type": "restore_closed_tab"}})
+                refusal = tui.wait_for(
+                    lambda msgs: next(
+                        (m for m in msgs if m.get("request_id") == 53
+                         and m.get("payload", {}).get("type") in ("command_response", "error")),
+                        None,
+                    ),
+                    label="Zen multi-window restore refusal",
+                )
+                assert refusal["payload"].get("ok") is False, refusal
+                assert refusal["error"]["code"] == "unsupported_capability", refusal
+                assert "single window" in refusal["error"]["message"].lower(), refusal
+                assert "workspace" in refusal["error"]["message"].lower(), refusal
+                print("Gecko adapter smoke (zen): multi-window restore refused honestly")
         try:
             mn.command("Marionette:Quit", {"flags": []})
         except Exception:

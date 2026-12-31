@@ -40,6 +40,21 @@ second Enter activates explicitly). On Chromium the extension:
 This raises/focuses the browser window through Chromium's own APIs. It does not
 switch the desktop environment to the workspace/desktop containing that window.
 
+## Correctness-recovery focus findings (post-M20)
+
+`Enter` on a selected tab/window already does the browser-supported part:
+activates the tab, focuses its browser window, and sends authoritative
+`tab_activated`/`window_focused` events; window/session restoration also
+refocuses the prior browser window. No desktop workspace switching is attempted
+by the core. Without compositor integration there is no portable
+window-to-workspace mapping; the TUI remains WM-agnostic. An optional future
+Hyprland adapter using supported IPC could query/monitor workspaces and move or
+focus a matched client, but mapping browser local window IDs to Hyprland
+addresses is not exposed by WebExtension APIs (matching by class/title/PID is
+ambiguous across profiles/windows), so such an adapter must stay external,
+optional, capability-gated and honest on failure. No Hyprland/Quickshell
+dependency or core change was added.
+
 ## What is missing
 
 BUG-008 in `BUGS.md` reports that pressing `Enter` activates a tab and focuses

@@ -14,6 +14,8 @@ pub struct DomainGroup {
     pub pinned_tabs: u64
     pub discarded_tabs: u64
     pub active_tabs: u64
+    pub latest_accessed_ms: Option<u64>
+    pub earliest_accessed_ms: Option<u64>
     pub marked_tabs: u64
     pub visual_tabs: u64
     pub counts_text: str
@@ -200,7 +202,7 @@ priv fn compare_str_bytes(a: str, b: str) -> Ordering {
     }
 }
 
-priv fn compare_domain_groups(a: DomainGroup, b: DomainGroup) -> Ordering {
+priv fn compare_domain_groups_base(a: DomainGroup, b: DomainGroup) -> Ordering {
     let ak = group_kind_rank(a.kind)
     let bk = group_kind_rank(b.kind)
     if ak < bk { return .Less }
@@ -210,6 +212,47 @@ priv fn compare_domain_groups(a: DomainGroup, b: DomainGroup) -> Ordering {
     let browser_cmp = compare_str_bytes(a.browser_id, b.browser_id)
     if browser_cmp != .Equal { return browser_cmp }
     compare_str_bytes(a.id, b.id)
+}
+
+priv fn compare_optional_time_desc(a: Option<u64>, b: Option<u64>) -> Ordering {
+    match (a, b) {
+        (.Some(av), .Some(bv)) => if av > bv { .Less } else if av < bv { .Greater } else { .Equal }
+        (.Some(_), .None) => .Less
+        (.None, .Some(_)) => .Greater
+        (.None, .None) => .Equal
+    }
+}
+
+priv fn compare_optional_time_asc(a: Option<u64>, b: Option<u64>) -> Ordering {
+    match (a, b) {
+        (.Some(av), .Some(bv)) => if av < bv { .Less } else if av > bv { .Greater } else { .Equal }
+        (.Some(_), .None) => .Less
+        (.None, .Some(_)) => .Greater
+        (.None, .None) => .Equal
+    }
+}
+
+priv fn compare_domain_groups_sorted(a: DomainGroup, b: DomainGroup, sort: SortMode) -> Ordering {
+    let primary: Ordering = match sort {
+        .NameDesc => {
+            let c = compare_str_bytes(a.key, b.key)
+            match c {
+                .Less => .Greater
+                .Greater => .Less
+                .Equal => .Equal
+            }
+        }
+        .Count => if a.total_tabs > b.total_tabs { .Less } else if a.total_tabs < b.total_tabs { .Greater } else { .Equal }
+        .Recent => compare_optional_time_desc(a.latest_accessed_ms, b.latest_accessed_ms)
+        .Oldest => compare_optional_time_asc(a.earliest_accessed_ms, b.earliest_accessed_ms)
+        .Pinned => if a.pinned_tabs > b.pinned_tabs { .Less } else if a.pinned_tabs < b.pinned_tabs { .Greater } else { .Equal }
+        .Active => if a.active_tabs > b.active_tabs { .Less } else if a.active_tabs < b.active_tabs { .Greater } else { .Equal }
+        .Manual | .NameAsc | .Domain => .Equal
+    }
+    if primary != .Equal {
+        return primary
+    }
+    compare_domain_groups_base(a, b)
 }
 
 pub fn mark_domain_tree_dirty(mut state: AppState) {
@@ -400,6 +443,8 @@ pub fn rebuild_domain_tree(mut state: AppState) {
                     pinned_tabs: 0u64
                     discarded_tabs: 0u64
                     active_tabs: 0u64
+                    latest_accessed_ms: .None
+                    earliest_accessed_ms: .None
                     marked_tabs: 0u64
                     visual_tabs: 0u64
                     counts_text: ""
@@ -420,8 +465,28 @@ pub fn rebuild_domain_tree(mut state: AppState) {
         if state.tabs[i].active == .Some(true) {
             groups[group_index].active_tabs += 1u64
         }
+        match state.tabs[i].last_accessed_ms {
+            .Some(ts) => {
+                match groups[group_index].latest_accessed_ms {
+                    .Some(current) => if ts > current {
+                        groups[group_index].latest_accessed_ms = .Some(ts)
+                    }
+                    .None => groups[group_index].latest_accessed_ms = .Some(ts)
+                }
+                match groups[group_index].earliest_accessed_ms {
+                    .Some(current) => if ts < current {
+                        groups[group_index].earliest_accessed_ms = .Some(ts)
+                    }
+                    .None => groups[group_index].earliest_accessed_ms = .Some(ts)
+                }
+            }
+            .None => ()
+        }
     }
-    groups.sort_by(compare_domain_groups)
+    let group_sort = state.sort
+    groups.sort_by { (a: DomainGroup, b: DomainGroup) -> Ordering =>
+        compare_domain_groups_sorted(a, b, group_sort)
+    }
     let valid_expanded: Set<str> = Set.new<str>()
     for group in groups {
         valid_expanded.insert(group.id.clone())

@@ -8,7 +8,7 @@ multiplexes concurrent native-host connections with independent source identity.
 | --- | --- | --- | --- |
 | Chromium | `adapters/chromium/` (MV3 service worker) | Verified real headless Chromium 159.0.8154.112 including native tab groups (`tabGroups` permission, `0.5.0`) | Multiple profiles can connect concurrently; each profile has its own `chromium-*` instance/protocol IDs; duplicate raw group IDs across profiles are browser-scoped. |
 | Firefox | `adapters/firefox/` (MV3 event-page `background.scripts`) | Verified real Firefox 162.0.2 including native tab groups (`tabGroups` permission, `0.2.0`) | Shared Gecko adapter with runtime family detection and intermediate metadata updates. |
-| Zen Browser | `adapters/firefox/` shared package | Basic path + same-window native groups verified with real Zen 1.28b; **experimental** for default window-sync/workspace mirroring | Mirrored groups/tabs in new windows can share raw group IDs across windows; `u` restore is disabled honestly with an explicit error because workspace/window sync duplicates restored entries; see `docs/ZEN.md` and BUG-056. |
+| Zen Browser | `adapters/firefox/` shared package | Basic path + same-window native groups + single-window background restore verified with real Zen 1.28b; **experimental** for default window-sync/workspace mirroring | Mirrored groups/tabs in new windows can share raw group IDs across windows; multi-window `u` restore is refused honestly with an explicit error because workspace/window sync can mirror/place restored tabs wrongly; see `docs/ZEN.md` and BUG-056. |
 | Mock | `adapters/mock/` (Blood) | Deterministic test/development fixture | Same v1 JSON protocol and state machine. |
 
 ## Native host registration

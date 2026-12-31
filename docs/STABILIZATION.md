@@ -1,10 +1,12 @@
 # Post-M20 Stabilization — Correctness and Interaction Consistency
 
-This document records the post-M20 stabilization work starting from commit
-`f1043a1475f97b1c494c9a17db2674ab70f07738`. It preserves protocol v1, the
-Blood-first architecture, M18 release blockers and the deferred MI/M21+
-features. No configuration system, themes, mouse layer, media controls,
-clipboard features, packaging changes or M21 work were started.
+This document records the post-M20 stabilization work starting from
+`f1043a1475f97b1c494c9a17db2674ab70f07738` and the follow-up **Correctness
+Recovery** pass starting from `bbeafde` (including marker simplification
+`9ab0f9a`). It preserves protocol v1, the Blood-first architecture, M18
+release blockers and the deferred M21+ features. No configuration system,
+themes, mouse layer, media controls, clipboard features, packaging changes or
+M21 work were started.
 
 ## 1. Root causes confirmed before the fix
 
@@ -28,8 +30,9 @@ clipboard features, packaging changes or M21 work were started.
    browser boundaries.
 5. **`is:idle` did not exist as an operator.** Search only supported
    `is:pinned/active/discarded/sleeping/audible/loading/grouped/ungrouped`.
-6. **Recent-window cycling was absent.** There was no `Ctrl+Tab`/`Ctrl+Shift+Tab`
-   handling or fallback.
+6. **Recent-tab cycling was absent.** There was no `Ctrl+Tab`/`Ctrl+Shift+Tab`
+   handling or fallback (the first pass cycled windows; correctness recovery
+   changed this to recently used tabs).
 7. **Zen restore limitation (root cause of observed side effects).** On real
    Zen 1.28b, `sessions.restore` interacts with Zen's workspace/window-sync
    mirroring: restored entries are mirrored across synced windows and
@@ -60,6 +63,9 @@ clipboard features, packaging changes or M21 work were started.
   browser and waits for the existing response+authoritative-event confirmation
   before advancing. Restore order is newest-closed first so repeated browser
   session restores reproduce the original relative order/positions.
+- Recovery added `U` (direct browser-stack restore) as the fallback distinct
+  from `u` tracked close-batch undo; a successful direct restore clears stale
+  tracked history so later `u` cannot target the wrong stack entry.
 - Group restoration: captured group metadata is re-applied after tabs return
   if the browser lost the group/membership. Existing groups use
   `add_tabs_to_group`; missing groups use `create_tab_group` with title/color/
@@ -73,22 +79,37 @@ clipboard features, packaging changes or M21 work were started.
 
 ### Browser restore behavior and focus
 
-- Chromium (`adapters/chromium/background.js`) and Firefox
-  (`adapters/firefox/background.js`) capture the active tab per window and the
-  last-focused normal window before `sessions.restore`, then re-activate those
-  previous active tabs where still present and refocus the prior window before
-  returning the command response. `sessions.restore` continues to restore the
-  original window/index, pinned state and browser-supported group membership.
+- Chromium (`adapters/chromium/background.js`) and Gecko
+  (`adapters/firefox/background.js`) capture the active tabs per window,
+  existing normal windows and the last-focused normal window before
+  `sessions.restore`, then re-activate those previous active tabs where still
+  present and refocus the prior window (with one retry) before returning the
+  command response. `sessions.restore` continues to restore the original
+  window/index, pinned state and browser-supported group membership. The
+  browser API activates a restored tab transiently before focus correction;
+  final active-tab/window state is preserved and verified.
+- If a tab-shaped restore creates a fresh window because its original window
+  disappeared while another normal window still exists (for example bulk
+  closing every tab in one window), adapters relocate the restored tab into the
+  previously focused existing window at the original/clamped pinned-aware
+  index, remove the empty created window, and preserve the active tab. If no
+  existing window remains, or for whole-window session entries, the browser's
+  restored window is kept. Real Chromium verifies bulk restore without an extra
+  window; mock Chromium/Gecko cover relocation.
 - The mock restore now always restores in the background when the target
   window still has an active tab, preserves `focused_window`, preserves
   pinned/original index/window and allows core group repair to recreate a
   removed group.
-- **Zen:** `restore_closed` is advertised false on Zen and direct
-  `restore_closed_tab` commands fail with `unsupported_capability` and an
-  explicit message explaining the workspace/window-sync duplication risk and
-  directing users to browser-side undo. This is deliberate: silently restoring
-  and mutating unrelated workspace windows would be unsafe. Zen remains
-  compatible for other supported operations.
+- **Zen:** `restore_closed` is available for sessions. Single-window restore
+  is supported and verified in the background (previous active tab/focus
+  preserved). Real Zen 1.28b multi-window probing with default window sync
+  reproduced a restored tab being placed/activated in another synced window
+  plus an `about:blank` placeholder in the original window; with
+  `zen.window-sync.enabled=false` or one window, restore lands correctly. Since
+  no supported API exposes the window-sync setting, the adapter refuses
+  multi-window restore with `unsupported_capability` and an explicit
+  explanation instead of relying on unsafe behavior. Whole-window/workspace
+  mirror identity remains BUG-056/BUG-065.
 - Real-browser checks:
   - Chromium 159.0.8154.112: single-tab restore preserves active tab, focused
     window, pinned state, original window/index and restored metadata. Closed
@@ -99,8 +120,9 @@ clipboard features, packaging changes or M21 work were started.
   - Firefox 162.0.2: single-tab restore keeps the restored tab inactive and
     preserves the previous active tab/focus; group-close undo restores tabs and
     membership where supported.
-  - Zen 1.28b: undo is refused honestly (capability false/unsupported error);
-    other operations remain experimental/documented (BUG-056/065).
+  - Zen 1.28b: single-window background restore verified with active
+    tab/focus preserved; multi-window default window sync reproduced wrong-
+    window/placeholder side effects and is refused honestly.
 - Missing windows/stale IDs: the browser's session restore remains
   authoritative; failures leave untracked remaining history retryable and never
   claim success.
@@ -115,9 +137,13 @@ clipboard features, packaging changes or M21 work were started.
 - Explicit browser activation remains a separate `Enter` in the normal
   list/tree/native view after search has closed. This is the documented
   double-Enter workflow: type query → Enter focus → Enter activate/open.
-- Backspace, Escape priority, query preservation, search `ACTIONS` mode
-  (`Tab`/Esc edit) and nested modal behavior are unchanged. Empty results still
-  report `No tab selected` without mutating tabs.
+- Backspace, query preservation, search `ACTIONS` mode (`Tab`/Esc edit) and
+  nested modal behavior are retained. Escape priority is explicit: clean up
+  visual range, then active marks, then return to Search edit/clear the
+  query/filter/view. Empty results still report `No tab selected` without
+  mutating tabs.
+- Successful Search actions consume completed selection/marks and leave
+  Search/ACTIONS for base mode while retaining the persistent filter query.
 - Search footer/help copy now reads `Enter focus`; normal footer `Enter open`
   remains explicit activation wording.
 
@@ -200,27 +226,31 @@ scoring, and works identically in Flat, Domain Tree and Native Groups. Event
 updates that change active/discarded/audible/loading rebuild active searches
 immediately.
 
-## 8. `Ctrl+Tab` recent-window cycling
+## 8. `Ctrl+Tab` recent-tab cycling
 
-- Recency is recorded from authoritative focus/window events:
-  `window_focused` (and active-window info from `tab_activated`), keyed by
-  browser ownership + window id, bounded to 32 entries; snapshot active windows
-  seed missing entries without overriding event recency.
+- Correctness recovery replaced recent-window cycling with recently used
+  **tabs** across browser instances. Recency is recorded from authoritative
+  `tab_activated` events (and seeded from snapshot active tabs in reverse order
+  so the default first active tab is newest), keyed by browser ownership +
+  stable tab ID + window, bounded to 32 unique entries. Replacement/closure/
+  retirement prune or remap entries.
 - In normal/visual Flat, Domain Tree and Native Groups views:
-  - `Ctrl+Tab` / `]` focuses the next older recent window;
-  - `Ctrl+Shift+Tab` / `[` focuses the previous newer recent window;
-  - focus uses the existing `FocusWindow` protocol command and waits for
-    authoritative focus confirmation (`window_focused`) before success.
-- Closed windows, retired/disconnected browser instances, stale refs and
-  unsupported `focus_window` capabilities are pruned/skipped; if no other valid
-  window exists status reports `Only one recent window` or
-  `No valid recent window to focus` without dispatching.
+  - `Ctrl+Tab` / `]` activates the next older recently used tab;
+  - `Ctrl+Shift+Tab` / `[` reverses through the same ring;
+  - repeated presses traverse the stable ring while cycle-caused activations
+    do not reorder it; any other key or external activation starts a fresh
+    cycle from the newest tab.
+- Activation uses the existing `ActivateTab` command targeting the owning
+  browser instance; stale, closed, disconnected or unsupported refs are pruned/
+  skipped with `Only one recent tab` or `No valid recent tab to switch to`
+  without dispatching.
 - Terminal limitation: reliable `Ctrl+Tab` detection requires a terminal that
   reports modified Tab (Kitty keyboard protocol or xterm `modifyOtherKeys`, both
   parsed by the bundled TUI host). Legacy terminals send plain Tab for
-  Ctrl+Tab, which is indistinguishable from normal Tab and remains used by
-  Search/overlay keys. The `]`/`[` bracket alternatives always work in all
-  supported views. Help documents both.
+  Ctrl+Tab, which is indistinguishable from normal Tab and remains ignored in
+  normal views / used by Search/overlay keys; it never triggers accidental tab
+  activation. The `]`/`[` bracket alternatives always work. Help documents
+  both.
 
 ## 9. Group/window workflow capability matrix (investigation)
 
@@ -235,13 +265,13 @@ verified behavior matrix:
 | Move same-window tabs into existing group (Flat/Native) | Supported | Supported | Supported active workspace; ambiguous duplicate IDs blocked |
 | Rename / color / native collapse (group metadata) | Supported with `tabGroups` metadata/update flags | Supported (intermediate Gecko updates) | Supported same-window active workspace; ambiguous IDs blocked; metadata removal lag handled |
 | Remove group / ungroup all (tabs stay open) | Supported by ungroup members; no `tabGroups.remove` | Supported same | Supported via tracked members; delay/mirror caveats |
-| Ungroup selected tabs vs close group | Ungroup keeps tabs (`d`/`X`); close `x` closes tabs with confirmation; undo restores group where supported | Same | Same; undo restore disabled on Zen due workspace/window sync |
+| Ungroup selected tabs vs close group | Ungroup keeps tabs (`d`/`X`); close `x` closes tabs with confirmation; undo restores group where supported | Same | Same; single-window restore supported, multi-window refused due workspace/window sync |
 | Close whole window / close group as one undo batch | Close-node closes tabs (no native `windows.remove` command); one undo batch restores tabs and recreates group where supported | Same | Close tabs works; group undo disabled (restore unsupported) |
 | Move tabs to new window | Supported (`windows.create({tabId})`) | Supported (Gecko unpin side effect reconciled via `tab_updated`) | Experimental with active-workspace guard; Zen sync mirroring warning (BUG-056/068) |
 | Whole-group move across windows (`tabGroups.move`) | Probe succeeds but feature intentionally **not exposed** | Probe succeeds but not exposed | Probe fails/mirrors inconsistently — not exposed (BUG-056) |
 | Cross-browser group/window move | Not supported by architecture; skipped explicitly | Same | Same |
-| `focus_window` / recent-window cycling | Supported (adapter `windows.update focused`); refocus after restored window creation attempted (headless caveat) | Supported (verified real restore/focus) | Supported for focus; restore disabled |
-| Undo restore (`sessions.restore`) | Supported: background focus correction, original window/index/pin, group repair where supported | Supported: same | Capability false; direct command fails explicitly with explanation (workspace sync) |
+| `focus_window` / recent-tab cycling | Supported (`windows.update focused` + recent-tab `activate_tab`); refocus after restored window creation attempted (headless caveat) | Supported (verified real restore/focus) | Supported for focus/recent tabs |
+| Undo restore (`sessions.restore`) | Supported: background focus correction, relocation into existing window when original vanished, original index/pin, group repair where supported | Supported: same | Single-window supported/verified in background; multi-window refused explicitly (workspace/window sync evidence) |
 
 No cross-window/cross-browser move or whole-window close command was added.
 Whole-group `tabGroups.move` remains deferred to M21 behind a verified
@@ -265,15 +295,17 @@ capability/ambiguity design.
   markers with visual unmark toggle, bulk undo background restore and
   Ctrl+Tab/Shift+Tab/bracket cycling.
 - Adapter mocked Node tests (`adapter_reliability_mock_smoke.py`,
-  `zen_adapter_mock_smoke.py`) cover Chromium/Firefox background restore
-  active/focus correction and Zen capability/refusal.
-- Real-browser: `stabilization_chromium_smoke.py` extends undo with background
-  active/focus/pin/window/index checks; `gecko_adapter_smoke.py` covers Firefox
-  restore active/focus preservation and Zen refusal; real Chromium/Firefox/Zen
-  TUI/PTY suites rerun.
-- Benchmarks: no new per-frame scan/allocation path; full release benchmark and
-  performance checks rerun with results recorded in the roadmap/validation
-  report.
+  `zen_adapter_mock_smoke.py`) cover Chromium/Firefox background restore/
+  relocation active/focus correction, Zen single-window restore background
+  focus and multi-window refusal.
+- Real-browser: `stabilization_chromium_smoke.py` covers background active/
+  focus/pin/window/index restoration plus vanished-window bulk restore with no
+  extra window; `gecko_adapter_smoke.py` covers Firefox background restore,
+  Zen single-window background restore and real multi-window refusal; real
+  Chromium/Firefox/Zen TUI/PTY suites rerun.
+- Benchmarks: no new per-frame scan/allocation path; existing release
+  search/sort/domain-tree/chronological benchmarks and performance baseline
+  rerun (results below).
 
 ## 11. Deferred / remaining items
 
@@ -283,7 +315,8 @@ capability/ambiguity design.
   group moves, and Firefox containers/Zen logical workspaces remain
   deferred/blocked as documented.
 - Zen native-group/workspace window-sync mirroring (BUG-056/BUG-065) remains
-  open; restore is disabled there rather than claimed.
+  open; single-window restore works, multi-window restore is refused rather
+  than risking wrong-window/placeholder mutations.
 - Headless Chromium window-restore focus reassignment is not honored by the
   browser in smoke environments; adapter refocus is implemented and verified in
   Firefox real tests and mocked adapter tests.
@@ -292,8 +325,8 @@ capability/ambiguity design.
 
 - `blood check`: passed; `blood lint`: 0 findings; `blood build` and
   `blood build bloodytabs.host.main -o bloodytabs-host`: passed.
-- `blood test`: 492 picked, 428 executed, 64 cached, 0 failed; `blood test
-  --skip-tag bench`: 459 picked, 395 executed, 64 cached, 0 failed.
+- `blood test`: 498 picked, 434 executed, 64 cached, 0 failed; `blood test
+  --skip-tag bench`: 465 picked, 401 executed, 64 cached, 0 failed.
 - Deterministic TUI mock/bridge PTY suites (17 files) passed, including the
   new `tui_stabilization_controls_pty_smoke.py` plus updated accessibility,
   help/search, hierarchy, responsive, window-sections, M20 Phase 1–3 and
@@ -312,21 +345,22 @@ capability/ambiguity design.
     `tui_search_sort_chromium_pty_smoke.py`.
   - Firefox 162.0.2: `gecko_adapter_smoke.py firefox` (background wake and
     background restore preserving active tab/focus), mock adapter tests.
-  - Zen 1.28b: `gecko_adapter_smoke.py zen` (restore capability false and
-    explicit unsupported refusal), mock Zen adapter tests.
+  - Zen 1.28b: `gecko_adapter_smoke.py zen` (single-window background restore
+    preserves active tab/focus; real second-window creation via adapter then
+    multi-window restore refused honestly), mock Zen adapter tests, plus raw
+    two-window sync probe evidence (wrong-window placement + placeholder).
 - Release benchmarks/spot checks:
-  - `search and sorting latency`: 100/500/1000/5000 tabs fuzzy 32/113/252/915
-    µs, filter 5/12/22/75 µs, sort 42/176/380/1371 µs.
-  - `M20 Phase 3 large selection`: 5000 tabs/10 windows/100 groups/500
-    selected window-only 33 µs, group-enabled targets 191 µs, open 191 µs,
-    refresh 155 µs; 5000/1 window/500 groups/1000 selected target build 653 µs,
-    open 749 µs, add-group initiation 1.05 ms, new-group initiation 0.89 ms.
-  - `selection visual lifecycle and membership rendering` and `native groups
-    view construction navigation search updates and rendering` release
-    benchmarks passed (e.g. 5000-tab selection draw 196–224 µs; 5000-tab native
-    view render 218–419 µs across layouts).
-  - `performance_baseline.py`: startup 11.6 ms, idle CPU 0.00%, idle RSS
-    5.11 MB, input-to-render avg 1.77 ms / p95 2.17 ms / max 2.19 ms.
-  - No new per-frame tab scanning or polling path was introduced; marker
-    formatting is limited to displayed marker rows/parent rows and recent-window
-    recency is bounded (32 entries) on focus events only.
+  - `search and sorting latency`: 100/500/1000/5000 tabs fuzzy 16/78/160/882
+    µs, filter 2/8/15/75 µs, sort 21/131/271/1509 µs.
+  - `chronological sorting latency`: 100/500/1000/5000 tabs recent 11/73/156/
+    1075 µs, oldest 10/69/152/886 µs.
+  - `domain tree construction updates filtering navigation and rendering`:
+    10,000 tabs/2,500 domains cold build 14.6 ms, expand 9.6 ms, rebuild
+    8.7 ms, filter 9.7 ms, render 0.17 ms; 10,000 tabs/10 domains cold build
+    11.1 ms, filter 6.9 ms, render 0.29 ms.
+  - Previous M20 Phase 3 large-selection, selection visual-lifecycle and native
+    groups rendering benchmarks remain passing; `performance_baseline.py`
+    reported startup 12.8 ms, idle CPU 0.00%, idle RSS 5.16 MB, input-to-render
+    avg 2.97 ms / p95 3.39 ms / max 6.48 ms. No new per-frame scan/allocation
+    path was introduced (recent-tab recency is bounded to 32 entries on
+    activation events only; tree group ordering uses cached aggregate counts).

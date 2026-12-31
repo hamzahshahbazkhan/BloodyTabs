@@ -613,11 +613,16 @@ test "selection identity survives sort filter browser filter and duplicate ids" 
     assert app80.contains("SEL 1 (1 hidden)")
     assert app80.contains("1 of 12 tabs")
     assert rls_press(mut state, terminal.KEY_ESCAPE) == .Redraw
+    assert state.marked.len() == 0u64
+    assert state.searching && state.query == "github"
+    assert rls_press(mut state, terminal.KEY_ESCAPE) == .Redraw
     assert state.query == ""
     assert state.selected_id == selected_id
-    assert state.marked == [selected_id.clone()]
+    assert state.marked.len() == 0u64
 
     // Empty filtered result still explains retained hidden selection.
+    assert rls_press(mut state, ' ') == .Redraw
+    assert state.marked == [selected_id.clone()]
     assert rls_press(mut state, '/') == .Redraw
     rls_type(mut state, "/zzzz")
     assert state.visible.len() == 0u64
@@ -626,9 +631,13 @@ test "selection identity survives sort filter browser filter and duplicate ids" 
     assert empty44.contains("No tabs match")
     assert empty44.contains("SEL 1 (1 hidden) kept")
     assert tui.lint_layout(empty44.rt.view.decl, empty44.rt.laid).len() == 0u64
-    let _ = rls_press(mut state, terminal.KEY_ESCAPE)
+    // Esc clears the mark first; another Esc leaves search and restores cursor.
+    assert rls_press(mut state, terminal.KEY_ESCAPE) == .Redraw
+    assert state.marked.len() == 0u64
+    assert state.searching && state.query == "/zzzz"
+    assert rls_press(mut state, terminal.KEY_ESCAPE) == .Redraw
     assert state.selected_id == selected_id
-    assert state.marked == [selected_id.clone()]
+    assert !state.searching && state.query == ""
 
     // Browser filter hides selected/marked browser explicitly; clearing the
     // browser filter restores both stable cursor identity and mark.
@@ -704,8 +713,10 @@ test "tree and native group markers surface collapsed and visual selections" {
     assert hidden_tree.contains("SEL 1 (1 hidden)")
     assert selection_hidden_count(tree) == 1u64
     assert rls_press(mut tree, terminal.KEY_ESCAPE) == .Redraw
+    assert tree.marked.len() == 0u64
+    assert tree.query == "github"
+    assert rls_press(mut tree, terminal.KEY_ESCAPE) == .Redraw
     assert tree.query == ""
-    assert tree.marked.len() == 1u64
     assert tui.lint_layout(hidden_tree.rt.view.decl, hidden_tree.rt.laid).len() == 0u64
 
     // Native groups: collapsed group keeps marked count; independent marks

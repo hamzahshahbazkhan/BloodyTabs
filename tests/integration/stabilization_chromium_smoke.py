@@ -588,6 +588,48 @@ def main():
         assert "RestoreWinA" in titles and "RestoreWinB" in titles
         print("chromium stabilization: background undo closed window active metadata verified")
 
+        # Bulk-restoring tabs from a window that disappeared must not leave
+        # unnecessary windows when another window exists; both tabs relocate
+        # into the prior focused existing window and keep the active tab.
+        victim_win = worker_eval(port, (
+            "(async()=>{const w=await chrome.windows.create({url:"
+            "'data:text/html,<title>BulkWinA</title>'});"
+            "await chrome.tabs.create({windowId:w.id,url:"
+            "'data:text/html,<title>BulkWinB</title>',active:false});"
+            "return w.id;})()"
+        ))
+        assert isinstance(victim_win, int), victim_win
+        bulk_a = h.find_title("BulkWinA")
+        bulk_b = h.find_title("BulkWinB")
+        assert bulk_a["window_id"].endswith(f":{victim_win}"), bulk_a
+        assert bulk_b["window_id"] == bulk_a["window_id"], (bulk_a, bulk_b)
+        h.command({"type": "close_tab", "tab_id": bulk_b["id"]})
+        h.command({"type": "close_tab", "tab_id": bulk_a["id"]})
+        after_bulk_close = h.wait_snapshot(
+            lambda ts: ts if all(t.get("title") not in ("BulkWinA", "BulkWinB") for t in ts) else None,
+            "bulk victim tabs closed",
+        )
+        windows_after_close = {t["window_id"] for t in after_bulk_close}
+        active_after_close = sorted(t["id"] for t in after_bulk_close if t.get("active"))
+        first_restore = h.command({"type": "restore_closed_tab"})
+        assert first_restore["payload"]["ok"] is True, first_restore
+        second_restore = h.command({"type": "restore_closed_tab"})
+        assert second_restore["payload"]["ok"] is True, second_restore
+        after_bulk_restore = h.wait_snapshot(
+            lambda ts: ts if all(any(t.get("title") == title for t in ts) for title in ("BulkWinA", "BulkWinB")) else None,
+            "bulk restored tabs present",
+        )
+        windows_after_restore = {t["window_id"] for t in after_bulk_restore}
+        assert windows_after_restore == windows_after_close, (
+            windows_after_close, windows_after_restore,
+        )
+        restored_bulk = [t for t in after_bulk_restore if t.get("title") in ("BulkWinA", "BulkWinB")]
+        assert len({t["window_id"] for t in restored_bulk}) == 1, restored_bulk
+        assert all(t.get("active") is False for t in restored_bulk), restored_bulk
+        active_after_restore = sorted(t["id"] for t in after_bulk_restore if t.get("active"))
+        assert active_after_restore == active_after_close, (active_after_close, active_after_restore)
+        print("chromium stabilization: bulk restore from vanished window reuses existing window and preserves active tab")
+
         print("all stabilization Chromium integration tests passed")
         return 0
     except Exception:

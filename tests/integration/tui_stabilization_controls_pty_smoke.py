@@ -4,7 +4,7 @@
 Covers is:idle filtering and filter composition, Search Enter focus (first
 Enter, no browser activation) versus explicit second-Enter activation, mark vs
 one marked/unmarked marker (●), toggleable visual marks, bulk close+undo restoration while keeping the active tab,
-and Ctrl+Tab / Ctrl+Shift+Tab plus bracket recent-window cycling.
+and Ctrl+Tab / Ctrl+Shift+Tab plus bracket recent-tab cycling.
 """
 
 import os
@@ -116,35 +116,50 @@ def markers_and_bulk_undo_scenario():
         s.cleanup()
 
 
-def recent_window_cycling_scenario():
+def recent_tab_cycling_scenario():
     s = Session(rows=24, cols=120)
     try:
         s.wait_for("12 tabs")
-        # Kitty-modified Tab events distinguish Ctrl+Tab / Ctrl+Shift+Tab.
+        # Make Hacker News the newest used tab without keyboard navigation
+        # ambiguity: search focus, then explicit second-Enter activation.
+        s.send(b"/")
+        type_text(s, "hacker news")
+        s.wait_for("1 of 12 tabs")
+        s.send(b"\r")
+        s.wait_for("Search result focused")
+        s.send(b"\r")
+        s.wait_for("Activated Hacker News")
+        s.send(b"\x1b")
+        s.wait_for("12 tabs")
+        # Ctrl+Tab cycles recent TABS (not windows): Hacker News -> Blood
+        # Language Guide -> Localhost across the two mock windows.
         s.send(b"\x1b[9;5u")
-        s.wait_for("Focused WINDOW 2 (local)")
-        s.wait_until(lambda _t: "WINDOW 2 (local) ACTIVE" in s.text(), "window 2 focused")
+        s.wait_for("Activated Blood Language Guide")
+        s.send(b"\x1b[9;5u")
+        s.wait_for("Activated Localhost")
+        # Ctrl+Shift+Tab reverses through the stable recency ring.
         s.send(b"\x1b[9;6u")
-        s.wait_for("Focused WINDOW 1 (local)")
-        s.wait_until(lambda _t: "WINDOW 1 (local) ACTIVE" in s.text(), "window 1 focused")
-        # Bracket fallback works with plain terminals where Ctrl+Tab is Tab.
+        s.wait_for("Activated Blood Language Guide")
+        # Bracket fallback mirrors both directions in legacy terminals.
         s.send(b"]")
-        s.wait_for("Focused WINDOW 2 (local)")
+        s.wait_for("Activated Localhost")
         s.send(b"[")
-        s.wait_for("Focused WINDOW 1 (local)")
-        # Plain Tab remains unused in normal list mode and does not change focus.
+        s.wait_for("Activated Blood Language Guide")
+        # Plain Tab remains unused in normal view and must not activate tabs.
+        before = s.text()
         s.send(b"\t")
         s.drain(0.1)
-        assert "WINDOW 1 (local) ACTIVE" in s.text(), s.text()
+        after = s.text()
+        assert "Activated" not in after.replace("Activated Blood Language Guide", ""), after
+        assert "Localhost" in after and "Blood Language Guide" in after
         s.finish()
     finally:
         s.cleanup()
 
-
 def main():
     search_is_idle_and_enter_scenario()
     markers_and_bulk_undo_scenario()
-    recent_window_cycling_scenario()
+    recent_tab_cycling_scenario()
     print("TUI stabilization controls PTY smoke test: ok")
     return 0
 

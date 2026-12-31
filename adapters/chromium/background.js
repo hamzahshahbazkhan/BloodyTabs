@@ -417,8 +417,14 @@ function mapGroupError(err, groupId = null, tabId = null) {
   return commandError(code, message, tabId, null, groupId);
 }
 
+function isNormalRestoreWindow(window) {
+  return !!window
+    && typeof window.id === 'number'
+    && (typeof window.type !== 'string' || window.type === 'normal');
+}
+
 async function captureRestoreContext() {
-  const context = { activeTabs: [], focusedWindowId: null };
+  const context = { activeTabs: [], focusedWindowId: null, windowIds: [], fallbackWindowId: null };
   try {
     const tabs = await chrome.tabs.query({});
     if (Array.isArray(tabs)) {
@@ -432,6 +438,25 @@ async function captureRestoreContext() {
     // Best-effort context; restore still succeeds if pre-state is unavailable.
   }
   try {
+    const windows = await chrome.windows.getAll({ populate: false });
+    if (Array.isArray(windows)) {
+      for (const win of windows) {
+        if (isNormalRestoreWindow(win)) context.windowIds.push(win.id);
+      }
+    }
+  } catch (_) {
+    try {
+      const windows = await chrome.windows.getAll();
+      if (Array.isArray(windows)) {
+        for (const win of windows) {
+          if (isNormalRestoreWindow(win)) context.windowIds.push(win.id);
+        }
+      }
+    } catch (_) {
+      // Best-effort context.
+    }
+  }
+  try {
     const focused = await chrome.windows.getLastFocused();
     if (focused && typeof focused.id === 'number') {
       context.focusedWindowId = focused.id;
@@ -439,7 +464,66 @@ async function captureRestoreContext() {
   } catch (_) {
     // Focus API may be unavailable in unusual host configurations.
   }
+  if (typeof context.focusedWindowId === 'number' && context.windowIds.includes(context.focusedWindowId)) {
+    context.fallbackWindowId = context.focusedWindowId;
+  } else if (context.windowIds.length > 0) {
+    context.fallbackWindowId = context.windowIds[0];
+  }
   return context;
+}
+
+async function relocateRestoredTabToExistingWindow(restored, entry, context) {
+  // A tab-shaped session entry whose original window disappeared makes
+  // Chromium/Firefox create a fresh window. When another normal window still
+  // exists, move the restored tab into the previously focused window instead
+  // of leaving an unnecessary window behind. Whole-window entries keep their
+  // restored-window semantics.
+  if (!restored || !restored.tab || !entry || !entry.tab || !context) return restored;
+  const restoredId = restored.tab.id;
+  const restoredWindow = restored.tab.windowId;
+  if (typeof restoredId !== 'number' || typeof restoredWindow !== 'number') return restored;
+  if (!Array.isArray(context.windowIds) || context.windowIds.length === 0) return restored;
+  if (context.windowIds.includes(restoredWindow)) return restored;
+  const fallbackWindow = context.fallbackWindowId;
+  if (typeof fallbackWindow !== 'number' || !context.windowIds.includes(fallbackWindow)) return restored;
+  try {
+    let targetIndex = typeof entry.tab.index === 'number' ? entry.tab.index : null;
+    try {
+      const destinationTabs = await chrome.tabs.query({ windowId: fallbackWindow });
+      if (Array.isArray(destinationTabs)) {
+        const pinnedCount = destinationTabs.filter((tab) => tab && tab.pinned === true).length;
+        if (entry.tab.pinned === true) {
+          targetIndex = pinnedCount;
+        } else if (targetIndex === null) {
+          targetIndex = destinationTabs.length;
+        } else {
+          targetIndex = Math.min(Math.max(targetIndex, pinnedCount), destinationTabs.length);
+        }
+      }
+    } catch (_) {
+      // Let the browser clamp the requested index when the query fails.
+    }
+    const moveProps = { windowId: fallbackWindow };
+    if (targetIndex !== null) moveProps.index = targetIndex;
+    await chrome.tabs.move(restoredId, moveProps);
+    try {
+      const remaining = await chrome.tabs.query({ windowId: restoredWindow });
+      if (Array.isArray(remaining) && remaining.length === 0) {
+        await chrome.windows.remove(restoredWindow);
+      }
+    } catch (_) {
+      // Window may already be gone or removal unsupported; relocation succeeded.
+    }
+    try {
+      const moved = await chrome.tabs.get(restoredId);
+      if (moved && typeof moved.id === 'number') restored.tab = moved;
+    } catch (_) {
+      // Keep the original restored payload; browser events carry final state.
+    }
+  } catch (_) {
+    // Relocation is best effort; the browser restore already succeeded.
+  }
+  return restored;
 }
 
 async function restoreBackgroundFocus(context) {
@@ -456,6 +540,9 @@ async function restoreBackgroundFocus(context) {
   }
   if (typeof context.focusedWindowId === 'number') {
     try {
+      // A second update handles browsers that refocus a newly restored window
+      // asynchronously after the restore promise resolves.
+      await chrome.windows.update(context.focusedWindowId, { focused: true });
       await chrome.windows.update(context.focusedWindowId, { focused: true });
     } catch (_) {
       // Previous focused window no longer exists; leave browser focus intact.
@@ -1617,6 +1704,7 @@ async function handleCommand(conn, type, payload, requestId) {
         await commandFailure(conn, requestId, commandError('command_failed', 'No recently closed tab or window to restore'));
         return;
       }
+      await relocateRestoredTabToExistingWindow(restored, entry, restoreContext);
       const restoredMeta = await restoreSummary(restored, browserId, fallbackKind);
       await restoreBackgroundFocus(restoreContext);
       postCommandResponse(conn, requestId, true, null, null, restoredMeta);

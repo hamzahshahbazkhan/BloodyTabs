@@ -222,13 +222,14 @@ test "domain tree navigation expand collapse and mode switches preserve flat sta
     let _ = dt_press(mut state, 'i')
     let _ = dt_press(mut state, 't')
     assert state.query == "git"
-    assert dt_press(mut state, terminal.KEY_ESCAPE) == .Redraw
-    assert state.query == ""
-    assert state.view_mode is .DomainTree
-    // Escape now clears independent marks before leaving the current view.
-    assert state.marked == ["e1"]
+    // Esc clears active marks before query/view; the search editor stays active.
     assert dt_press(mut state, terminal.KEY_ESCAPE) == .Redraw
     assert state.marked.len() == 0u64
+    assert state.searching && state.query == "git"
+    assert state.view_mode is .DomainTree
+    assert dt_press(mut state, terminal.KEY_ESCAPE) == .Redraw
+    assert state.query == ""
+    assert !state.searching
     assert state.view_mode is .DomainTree
     assert dt_press(mut state, terminal.KEY_ESCAPE) == .Redraw
     assert state.view_mode is .Flat

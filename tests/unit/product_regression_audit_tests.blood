@@ -153,6 +153,7 @@ priv fn pra_ref_compare(rows: [TabRow], tabs: [Tab], mode: SortMode, left: u64, 
             let ra = tabs[right].active == .Some(true)
             if la && !ra { .Less } else if !la && ra { .Greater } else { pra_manual_cmp(rows, tabs, left, right) }
         }
+        .Count => pra_manual_cmp(rows, tabs, left, right)
     }
 }
 
@@ -393,6 +394,7 @@ test "randomized mixed events search and sorting keep caches and ordering exact"
                 .Oldest => .Pinned
                 .Pinned => .Active
                 .Active => .Manual
+                .Count => .Manual
             }
             set_sort(mut state, next)
         } else {

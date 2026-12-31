@@ -44,6 +44,8 @@ function makeMock(options={}) {
   let activeIds = new Set(options.activeIds || []);
   const groups = options.groups || new Map();
   let nextGroupId = options.nextGroupId || 100;
+  let nextRestoreId = options.nextRestoreId || 500;
+  let recentlyClosed = [];
   const calls = { group: [], ungroup: [], move: [], update: [], remove: [], createWindow: [], restore: [] };
   const events = {
     tabs: { onCreated: makeEvent(), onUpdated: makeEvent(), onRemoved: makeEvent(), onActivated: makeEvent(), onReplaced: makeEvent(), onMoved: makeEvent(), onAttached: makeEvent(), onDetached: makeEvent() },
@@ -91,18 +93,38 @@ function makeMock(options={}) {
       async update(id, props) { if (!groups.has(id)) throw new Error(`Invalid group ID: ${id}`); Object.assign(groups.get(id), props); return clone(groups.get(id)); },
     },
     sessions: {
-      async getRecentlyClosed() { return []; },
-      async restore(id) { calls.restore.push(id); throw new Error('restore must not be called on Zen'); },
+      async getRecentlyClosed(opts={}) { const max = opts.maxResults || recentlyClosed.length; return clone(recentlyClosed.slice(0, max)); },
+      async restore(id) {
+        calls.restore.push(id);
+        const idx = recentlyClosed.findIndex(e => e.tab && e.tab.sessionId === id);
+        if (idx < 0) throw new Error('no recently closed entry');
+        const entry = recentlyClosed.splice(idx, 1)[0];
+        const restored = clone(entry.tab);
+        restored.id = nextRestoreId++;
+        restored.windowId = 1;
+        restored.index = typeof entry.tab.index === 'number' ? entry.tab.index : 1;
+        restored.active = true;
+        restored.discarded = false;
+        for (const t of tabs.values()) { if (t.windowId === restored.windowId && t.id !== restored.id) t.active = false; }
+        tabs.set(restored.id, restored);
+        activeIds.add(restored.id);
+        return { tab: clone(restored) };
+      },
     },
     windows: {
       onFocusChanged: events.windows.onFocusChanged,
       WINDOW_ID_NONE: -1,
-      async get(id) { if (![...tabs.values()].some(t=>t.windowId===id)) throw new Error(`Invalid window ID: ${id}`); return {id}; },
+      async getAll() {
+        const ids = [...new Set([...tabs.values()].map(t => t.windowId))];
+        return ids.map(id => ({ id, type: 'normal' }));
+      },
+      async get(id) { if (![...tabs.values()].some(t=>t.windowId===id)) throw new Error(`Invalid window ID: ${id}`); return {id, type:'normal'}; },
       async create(props) { calls.createWindow.push(clone(props)); return { id: 33 }; },
       async update(id, props) { return {id, ...props}; },
+      async remove(id) { for (const [k,t] of [...tabs]) if (t.windowId === id) tabs.delete(k); return true; },
     },
   };
-  return { browser, storageLocal, storageSession, tabs, groups, calls, events, runtimeEvents, alarmEvent, setActive(ids){ activeIds=new Set(ids); }, getPort(){ return connectedPort; }, get activeIds(){ return activeIds; } };
+  return { browser, storageLocal, storageSession, tabs, groups, calls, events, runtimeEvents, alarmEvent, setActive(ids){ activeIds=new Set(ids); }, setRecentlyClosed(entries){ recentlyClosed = clone(entries); }, getPort(){ return connectedPort; }, get activeIds(){ return activeIds; } };
 }
 function makeTab(id, windowId, index, title, extra={}) {
   return Object.assign({ id, windowId, index, title, url:`http://example.test/${title}`, domain:'example.test', active:false, pinned:false, discarded:false, audible:false, status:'complete', lastAccessed: 1700000000000 + id, groupId: -1 }, extra);
@@ -191,7 +213,7 @@ const flush = (ms=30) => new Promise(r => setTimeout(r, ms));
   assert(bid2.startsWith('zen-') && bid2 !== bid, 'new browser session has new browser_id');
 
   // Scenario 3: inactive workspace commands fail honestly and remove-group uses tracked members.
-  const t1 = makeTab(1,1,0,'Active');
+  const t1 = makeTab(1,1,0,'Active', {active:true});
   const t10 = makeTab(10,1,1,'Hidden', {groupId: 77});
   const t11 = makeTab(11,1,2,'Hidden2', {groupId: 77});
   const m3 = makeMock({ tabs: new Map([[1,t1],[10,t10],[11,t11]]), activeIds:[1], groups: new Map([[77,{id:77,windowId:1,title:'Hidden G',color:'blue',collapsed:false}]]) });
@@ -220,15 +242,26 @@ const flush = (ms=30) => new Promise(r => setTimeout(r, ms));
   r = await cmd(24, {type:'add_tabs_to_group', group_id:`${bid4}:grp:77`, tab_ids:[`${bid4}:tab:1`]});
   assert.strictEqual(r.payload.ok, false); assert.strictEqual(r.error.code, 'command_failed');
   assert.strictEqual(m3.calls.group.length, 0, 'unsafe browser group call was not invoked');
-  // Zen workspace/window sync makes sessions.restore unsafe: capability is
-  // advertised unsupported and direct commands fail honestly without calling
-  // the browser sessions API.
-  assert.strictEqual(port4.sent[0].payload.capabilities.restore_closed, false, 'Zen must not advertise restore_closed');
+  // Single-window Zen restore remains available (verified real behavior) and
+  // corrects background focus; multi-window restore is refused explicitly
+  // because default Zen window sync can mirror/place restored tabs wrongly.
+  assert.strictEqual(port4.sent[0].payload.capabilities.restore_closed, true, 'Zen advertises sessions restore');
+  m3.setRecentlyClosed([{ tab: makeTab(40, 1, 1, 'Closed Zen Tab', { sessionId: 'z-close-1' }) }]);
   r = await cmd(27, {type:'restore_closed_tab'});
+  assert.strictEqual(r.payload.ok, true, JSON.stringify(r));
+  assert(r.payload.restored && r.payload.restored.kind === 'tab', JSON.stringify(r));
+  assert.strictEqual(m3.calls.restore.length, 1, 'single-window Zen restore called sessions API');
+  assert(m3.calls.update.some(c => c.id === 1 && c.props && c.props.active === true), 'prior active tab restored');
+  // Add a second normal window; restore must now fail closed without calling sessions.
+  m3.tabs.set(2, makeTab(2, 2, 0, 'Second Window', { active: true }));
+  m3.calls.restore.length = 0;
+  r = await cmd(28, {type:'restore_closed_tab'});
   assert.strictEqual(r.payload.ok, false, JSON.stringify(r));
   assert.strictEqual(r.error.code, 'unsupported_capability', JSON.stringify(r));
-  assert(r.error.message.includes('Zen') && r.error.message.includes('workspace'), r.error.message);
-  assert.strictEqual(m3.calls.restore.length, 0, 'Zen restore API must not be called');
+  assert(r.error.message.includes('single window') && r.error.message.includes('workspace'), r.error.message);
+  assert.strictEqual(m3.calls.restore.length, 0, 'multi-window Zen restore must not call sessions API');
+  // Remove the second window before continuing single-window group/close checks.
+  m3.tabs.delete(2);
   r = await cmd(25, {type:'remove_tab_group', group_id:`${bid4}:grp:77`});
   assert.strictEqual(r.payload.ok, true, JSON.stringify(r));
   assert.deepStrictEqual(m3.calls.ungroup, [[10,11]], JSON.stringify(m3.calls.ungroup));

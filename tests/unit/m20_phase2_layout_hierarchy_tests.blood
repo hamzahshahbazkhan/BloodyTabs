@@ -549,6 +549,13 @@ test "M20 phase 2 expansion preserves selection marks and ACTIONS query isolatio
     assert state.outbound.len() == outbound_before
     assert state.pending.len() == pending_before
     assert state.marked.len() == 1u64
+    // First Esc clears active marks while keeping the action/search context.
+    assert p2_press(mut state, terminal.KEY_ESCAPE) == .Redraw
+    assert state.search_action_mode
+    assert state.searching
+    assert state.query == "Example"
+    assert state.marked.len() == 0u64
+    // Next Esc returns to search edit, then query clear exits search.
     assert p2_press(mut state, terminal.KEY_ESCAPE) == .Redraw
     assert !state.search_action_mode
     assert state.searching
@@ -557,10 +564,9 @@ test "M20 phase 2 expansion preserves selection marks and ACTIONS query isolatio
     assert state.query == ""
     assert !state.searching
     assert state.view_mode is .DomainTree
-    assert state.marked.len() == 1u64
+    assert state.marked.len() == 0u64
     let after = tui.TestApp.new<Msg>(100u16, 24u16)
     let _ = after.draw { mut v => draw(mut v, state) }
     assert after.contains("Example Alpha")
-    assert after.contains("●")
     assert tui.lint_layout(after.rt.view.decl, after.rt.laid).len() == 0u64
 }

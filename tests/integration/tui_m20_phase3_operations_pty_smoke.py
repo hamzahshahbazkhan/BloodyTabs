@@ -56,21 +56,20 @@ def mock_scenario():
         s.wait_for("ACTIONS")
         s.send(b"w")
         s.wait_for("Woke Wikipedia")
-        s.wait_for("ACTIONS")
+        # Completed action returns to base mode with the query filter kept.
+        s.wait_until(lambda t: "ACTIONS" not in t and "FILTER Wikipedia" in t, "wake returns base mode")
         s.wait_until(
             lambda t: not any("Wikipedia" in line and "Sleeping" in line for line in t.splitlines()),
             "Wikipedia row awake after background wake",
         )
 
         s.send(b"\x1b")
-        s.wait_for("SEARCH")
-        s.send(b"\x1b")
         s.wait_for("12 tabs")
         s.finish()
     finally:
         s.cleanup()
 
-    # Bulk wake remains explicitly rejected for multiple selected results.
+    # Bulk wake reloads eligible selected discarded tabs in the background.
     s_bulk = Session(rows=24, cols=100)
     try:
         s_bulk.wait_for("12 tabs")
@@ -85,9 +84,11 @@ def mock_scenario():
         s_bulk.send(b" ")
         s_bulk.wait_for("SEL 2")
         s_bulk.send(b"w")
-        s_bulk.wait_for("Bulk wake is not supported")
-        s_bulk.wait_for("ACTIONS")
-        assert s_bulk.text().count("Sleeping") >= 2
+        s_bulk.wait_for("Woke 2 tabs")
+        s_bulk.wait_until(lambda t: "ACTIONS" not in t and "FILTER is:discarded" in t, "bulk wake returns base")
+        assert "SEL 2" not in s_bulk.text()
+        # Only the 2 selected sleeping tabs woke; the third stays sleeping.
+        assert sum(1 for line in s_bulk.text().splitlines() if "Sleeping" in line) >= 1
         s_bulk.send(b"q")
         deadline = time.time() + 4.0
         while time.time() < deadline:

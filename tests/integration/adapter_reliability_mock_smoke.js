@@ -57,7 +57,7 @@ function makeMock() {
     onActivated: makeEvent(), onReplaced: makeEvent(), onMoved: makeEvent(),
     onAttached: makeEvent(), onDetached: makeEvent(),
   };
-  const calls = { tabUpdate: [], windowUpdate: [], restore: [] };
+  const calls = { tabUpdate: [], windowUpdate: [], windowRemove: [], restore: [] };
   let focusedWindowId = 1;
   let recentlyClosed = [];
   let restoreTab = null;
@@ -112,8 +112,24 @@ function makeMock() {
     async move(id, props) {
       moveCalls.push({ id, props: clone(props) });
       if (moveMode === 'empty') return [];
-      if (moveMode === 'object') return clone({ ...tabs.get(id), ...props });
-      if (moveMode === 'array') return [clone({ ...tabs.get(id), ...props })];
+      if (moveMode === 'object' || moveMode === 'success-object') {
+        const moved = clone({ ...tabs.get(id), ...props });
+        if (typeof props.windowId === 'number') {
+          const destHasActive = [...tabs.values()].some((t) => t.id !== id && t.windowId === props.windowId && t.active === true);
+          moved.windowId = props.windowId;
+          if (destHasActive) moved.active = false;
+        }
+        if (typeof props.index === 'number') moved.index = props.index;
+        tabs.set(id, clone(moved));
+        return clone(moved);
+      }
+      if (moveMode === 'array') {
+        const moved = clone({ ...tabs.get(id), ...props });
+        if (typeof props.windowId === 'number') moved.windowId = props.windowId;
+        if (typeof props.index === 'number') moved.index = props.index;
+        tabs.set(id, clone(moved));
+        return [clone(moved)];
+      }
       if (moveMode === 'wrong-index') return clone({ ...tabs.get(id), ...props, index: props.index + 1 });
       if (moveMode === 'wrong-window') return clone({ ...tabs.get(id), ...props, windowId: props.windowId + 1 });
       throw new Error('unexpected move mode');
@@ -126,6 +142,17 @@ function makeMock() {
     WINDOW_ID_NONE: -1,
     onFocusChanged: makeEvent(),
     async get(id) { return { id }; },
+    async getAll() {
+      const ids = [...new Set([...tabs.values()].map((t) => t.windowId))];
+      return ids.map((id) => ({ id, type: 'normal' }));
+    },
+    async remove(id) {
+      calls.windowRemove.push(id);
+      for (const [key, value] of [...tabs.entries()]) {
+        if (value.windowId === id) tabs.delete(key);
+      }
+      return true;
+    },
     async getLastFocused() { return { id: focusedWindowId }; },
     async create(props = {}) {
       if (typeof props.tabId === 'number' && tabs.has(props.tabId)) {
@@ -350,7 +377,7 @@ const flush = (ms = 30) => new Promise((resolve) => setTimeout(resolve, ms));
     assert(response && response.payload.ok === true, JSON.stringify(port.sent));
     assert.strictEqual(response.payload.restored.kind, 'tab');
     assert.deepStrictEqual(response.payload.restored.tab_ids, [`${browserId}:tab:4`]);
-    assert.strictEqual(response.payload.restored.window_id, `${browserId}:win:1`);
+    assert.strictEqual(response.payload.restored.window_id, `${browserId}:win:1`, JSON.stringify({sent:port.sent.slice(-4), calls:mock.calls, tabs:[...mock.tabs.entries()]}));
     assert(mock.calls.tabUpdate.some((c) => c.id === 1 && c.props.active === true),
       `previous active tab was not reactivated: ${JSON.stringify(mock.calls.tabUpdate)}`);
     assert(mock.calls.windowUpdate.some((c) => c.id === 1 && c.props.focused === true),
@@ -358,6 +385,31 @@ const flush = (ms = 30) => new Promise((resolve) => setTimeout(resolve, ms));
     assert.strictEqual(mock.tabs.get(1).active, true);
     assert.strictEqual(mock.tabs.get(4).pinned, true);
     assert.strictEqual(mock.tabs.get(4).windowId, 1);
+  }
+  // 5b. A tab-shaped restore whose original window disappeared must not leave
+  // an unnecessary new window when another normal window exists; relocate it
+  // into the prior focused window at the original index/pin slot.
+  {
+    const mock = makeMock();
+    mock.tabs.get(1).active = true;
+    mock.tabs.get(2).active = false;
+    mock.tabs.set(3, tab(3, 2, 0, 'Second Window', { active: true }));
+    loadAdapter(mock);
+    await flush();
+    const port = mock.port();
+    const browserId = port.sent[0].payload.browser_id;
+    mock.queueRestore(tab(4, 99, 1, 'Relocated Four', { active: true, pinned: false }), 99);
+    port.deliver({ version: 1, request_id: 450, payload: { type: 'restore_closed_tab' } });
+    await flush(120);
+    const response = port.sent.find((m) => m.request_id === 450 && m.payload.type === 'command_response');
+    assert(response && response.payload.ok === true, JSON.stringify(port.sent));
+    assert.strictEqual(response.payload.restored.window_id, `${browserId}:win:1`);
+    assert.strictEqual(mock.tabs.get(1).active, true);
+    assert.strictEqual(mock.tabs.get(4).active, false);
+    assert.strictEqual(mock.tabs.get(4).windowId, 1);
+    assert.strictEqual(mock.tabs.get(4).index, 1);
+    assert(mock.calls.windowRemove.includes(99), `empty restored window was not removed: ${JSON.stringify(mock.calls.windowRemove)}`);
+    assert(mock.calls.windowUpdate.some((c) => c.id === 1 && c.props.focused === true));
   }
   // 6. focus_window confirms via getLastFocused and emits authoritative
   // window_focused for recent-window cycling consumers.

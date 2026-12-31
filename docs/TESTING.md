@@ -159,7 +159,7 @@ runs all tiers by default for full validation.
 | `tests/unit/reliability_state_machine_tests.blood` | M17 seeded tab/group state-machine models with independent invariants plus mixed MockTransport operation load |
 | `tests/unit/move_picker_tests.blood` | Move picker presentation/navigation, destination refresh/fallback, skips, bulk lifecycle, disconnect and 5000-tab cases |
 | `tests/unit/stabilization_tests.blood` | Visual mode, discard/wake, layout and lifecycle regressions |
-| `tests/unit/stabilization_correctness_tests.blood` | Post-M20 stabilization: single/bulk/group undo background restore and focus, partial-failure history/retry, disconnected/external-close fallback, Search Enter focus vs activation in all views, `is:idle` definition/composition/views/events, hierarchical single-marker parent toggles/dedupe/whole-window marking, browser color slots/stability/mono, Ctrl+Tab/Shift+Tab/bracket recent windows and stale/disconnected refs |
+| `tests/unit/stabilization_correctness_tests.blood` | Post-M20 stabilization/recovery: single/bulk/group undo background restore and focus, relocation/relocation, Shift+U direct restore, partial-failure history/retry, bulk non-activating wake, reorder auto-Manual, Search Enter focus vs activation/return to base mode, `is:idle`, hierarchical single-marker parent toggles/dedupe/whole-window marking, browser color slots/stability/mono, Ctrl+Tab/Shift+Tab/bracket recent tabs across browsers and stale/disconnected refs, Domain Tree count sort/per-view cycles |
 | `tests/unit/reconciliation_tests.blood` | Replacement/out-of-order events, snapshots, restore confirmation |
 | `tests/unit/native_groups_tests.blood` | Native group identity, membership unknown/ungrouped/grouped, snapshot/metadata semantics, orphan/stale events, group search filters and cache invalidation |
 | `tests/unit/native_group_operations_tests.blood` | Group create/update/remove/add/remove-tabs pending lifecycle, Chromium/Gecko intermediate updates, capability gating, cross-window/browser rejection, timeouts/disconnect, closures and selection retention |
@@ -215,15 +215,34 @@ truncated frame cleanup, slow-peer isolation and healthy-peer updates.
 Post-M20 stabilization coverage additionally includes:
 `tests/unit/stabilization_correctness_tests.blood`,
 `tests/integration/tui_stabilization_controls_pty_smoke.py` (mock PTY:
-`is:idle` composition, focus-first Search Enter, `●`/blank markers with visual unmark toggle, bulk undo
-background restore, Ctrl+Tab/Shift+Tab/bracket recent-window cycling),
-updated marker/Search-Enter/help/footer expectations in M20/accessibility/
-responsive/hierarchy/search PTY fixtures, mocked adapter restore/focus/Zen
-refusal checks in `adapter_reliability_mock_smoke.py` and
+`is:idle` composition, focus-first Search Enter, `●`/blank markers with visual
+unmark toggle, bulk undo background restore, Ctrl+Tab/Shift+Tab/bracket
+recent-tab cycling), updated marker/Search-Enter/help/footer expectations in
+M20/accessibility/responsive/hierarchy/search PTY fixtures, mocked adapter
+restore/focus/Zen refusal checks in `adapter_reliability_mock_smoke.py` and
 `zen_adapter_mock_smoke.py`, and real-browser background restore/focus checks
-in `stabilization_chromium_smoke.py` and `gecko_adapter_smoke.py`. Decisions,
-root causes, marker semantics, `is:idle`, Ctrl+Tab terminal limitations and the
+in `stabilization_chromium_smoke.py` and `gecko_adapter_smoke.py` (including
+vanished-window relocation on Chromium and single-window background restore +
+multi-window honest refusal on Zen; Firefox single-window restore/focus).
+Correctness-recovery unit coverage in `stabilization_correctness_tests.blood`
+adds bulk wake, reorder auto-Manual, `U` direct restore/stale-history clearing,
+recent tabs across browser instances, and Domain Tree count sort/per-view
+cycles; existing reconciliation/adversarial suites cover stale/replaced IDs,
+duplicate events and pin/unpin transitions. Decisions, root causes, marker
+semantics, `is:idle`, Ctrl+Tab/recent-tab terminal limitations and the
 group/window capability matrix are documented in `docs/STABILIZATION.md`.
+
+Correctness-recovery validation (2026-12-31): `blood check` passed; `blood
+lint` 0 findings; `blood build` and host build passed; `blood test` 498 picked /
+434 executed / 64 cached / 0 failed; `blood test --skip-tag bench` 465 picked /
+401 executed / 64 cached / 0 failed; all 17 deterministic mock/bridge PTY
+suites passed; CI-safe release/protocol/mock/lifecycle/transport smokes passed;
+real Chromium stabilization (including vanished-window bulk restore), external
+discard/wake, stabilization TUI and search/sort TUI passed; real Firefox and
+Zen adapter smokes passed including Zen single-window background restore and
+real multi-window refusal; release search/sort + domain-tree + chronological
+benchmarks passed; `performance_baseline.py` reported startup 12.8 ms, idle
+CPU 0.00%, idle RSS 5.16 MB, input-to-render avg 2.97 ms / p95 3.39 ms.
 
 M17 stress benchmarks live in `tests/bench/reliability_stress_tests.blood`
 (`@tag("bench")`) and print `BENCH m17_stress ...`; run with

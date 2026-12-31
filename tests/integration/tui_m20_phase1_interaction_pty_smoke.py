@@ -106,13 +106,11 @@ def mock_scenario():
         s.wait_for("SEL 1")
         s.send(b"s")
         s.wait_for("Discarded GitHub")
-        s.wait_for("ACTIONS")
-        s.wait_for("Tab edit")
-        assert "github" in line_with(s, "ACTIONS")
-        # Esc from action mode returns to SEARCH editor without losing query.
-        s.send(b"\x1b")
-        s.wait_for("SEARCH")
-        s.wait_for("1 of 12 tabs")
+        # Successful action clears completed selection/marks and returns to
+        # base mode with the persistent filter still applied.
+        s.wait_until(lambda t: "ACTIONS" not in t and "FILTER github" in t, "action returns base mode")
+        assert "SEL 1" not in s.text()
+        assert "1 of 12 tabs" in s.text()
         s.send(b"\x1b")
         s.wait_for("12 tabs")
         assert "Active" in line_with(s, "Blood Language Guide")

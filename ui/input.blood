@@ -33,17 +33,17 @@ priv fn symbol_key_is(ev: terminal.Event, wanted: u32) -> bool {
     false
 }
 
-priv fn recent_window_action(mut state: AppState, ev: terminal.Event) -> Option<tui.Action> {
+priv fn recent_tab_action(mut state: AppState, ev: terminal.Event) -> Option<tui.Action> {
     let forward = tui.matches_chord(tui.chord(terminal.KEY_TAB, terminal.MOD_CTRL), ev)
         || key_is(ev, ']')
     let backward = tui.matches_chord(tui.chord(terminal.KEY_TAB, terminal.MOD_CTRL | terminal.MOD_SHIFT), ev)
         || key_is(ev, '[')
     if forward {
-        let _ = cycle_recent_window(mut state, 1i64)
+        let _ = cycle_recent_tab(mut state, 1i64)
         return .Some(.Redraw)
     }
     if backward {
-        let _ = cycle_recent_window(mut state, -1i64)
+        let _ = cycle_recent_tab(mut state, -1i64)
         return .Some(.Redraw)
     }
     .None
@@ -131,11 +131,7 @@ priv fn trigger_wake_ids(mut state: AppState, ids: Vec<str>) {
         set_status(mut state, .Error, "No tab selected")
         return
     }
-    if ids.len() > 1u64 {
-        set_status(mut state, .Warning, "Bulk wake is not supported; wake one tab at a time")
-        return
-    }
-    let _ = dispatch_activate_tab(mut state, ids[0u64].clone(), true)
+    let _ = dispatch_wake_tabs(mut state, ids)
 }
 
 priv fn search_submit_result(mut state: AppState) -> tui.Action {
@@ -213,6 +209,9 @@ priv fn search_action_dispatch(mut state: AppState, ev: terminal.Event) -> tui.A
     if key_is(ev, terminal.KEY_ESCAPE) {
         if state.visual_active {
             let _ = cancel_visual_selection(mut state)
+        } else if state.marked.len() > 0u64 {
+            let _ = clear_marked(mut state)
+            set_status(mut state, .Info, "Selection cleared · Esc edit")
         } else {
             state.search_action_mode = false
             set_status(mut state, .Info, "Search edit · Esc clear")
@@ -271,6 +270,9 @@ priv fn search_action_dispatch(mut state: AppState, ev: terminal.Event) -> tui.A
             .Redraw
         } else if key_is(ev, 'u') {
             let _ = dispatch_restore_closed(mut state)
+            .Redraw
+        } else if key_is(ev, 'U') {
+            let _ = dispatch_restore_from_browser(mut state)
             .Redraw
         } else if key_is(ev, 'H') {
             let _ = domain_tree_collapse_all(mut state)
@@ -376,6 +378,9 @@ priv fn search_action_dispatch(mut state: AppState, ev: terminal.Event) -> tui.A
             .Redraw
         } else if key_is(ev, 'u') {
             let _ = dispatch_restore_closed(mut state)
+            .Redraw
+        } else if key_is(ev, 'U') {
+            let _ = dispatch_restore_from_browser(mut state)
             .Redraw
         } else if key_is(ev, 'J') {
             let _ = dispatch_reorder_selection(mut state, 1i64)
@@ -572,6 +577,14 @@ priv fn handle_key_inner(mut state: AppState, ev: terminal.Event) -> tui.Action 
     }
     if is_ctrl_c(ev) {
         return .Quit
+    }
+    let cycle_chord = tui.matches_chord(tui.chord(terminal.KEY_TAB, terminal.MOD_CTRL), ev)
+        || tui.matches_chord(tui.chord(terminal.KEY_TAB, terminal.MOD_CTRL | terminal.MOD_SHIFT), ev)
+    let cycle_bracket = (key_is(ev, ']') || key_is(ev, '['))
+        && !state.searching && !state.help_visible && !state.move_open && !state.confirm_open
+        && !native_group_overlay_active(state) && !state.resource_view
+    if !cycle_chord && !cycle_bracket {
+        clear_recent_tab_cycle(mut state)
     }
     if ev is terminal.Event.Resize { rows, .. } {
         if rows > 0u32 {
@@ -774,7 +787,14 @@ priv fn handle_key_inner(mut state: AppState, ev: terminal.Event) -> tui.Action 
             return search_action_dispatch(mut state, ev)
         }
         if key_is(ev, terminal.KEY_ESCAPE) {
-            clear_search(mut state)
+            if state.visual_active {
+                let _ = cancel_visual_selection(mut state)
+            } else if state.marked.len() > 0u64 {
+                let _ = clear_marked(mut state)
+                set_status(mut state, .Info, "Selection cleared · Esc clear")
+            } else {
+                clear_search(mut state)
+            }
             return .Redraw
         }
         if key_is(ev, terminal.KEY_BACKSPACE) && state.query.len() == 0u64 {
@@ -845,7 +865,7 @@ priv fn handle_key_inner(mut state: AppState, ev: terminal.Event) -> tui.Action 
         enter_search(mut state)
         .Redraw
     } else if state.view_mode is .DomainTree {
-        if recent_window_action(mut state, ev) is .Some(action) {
+        if recent_tab_action(mut state, ev) is .Some(action) {
             return action
         }
         if key_is(ev, 'b') {
@@ -932,6 +952,9 @@ priv fn handle_key_inner(mut state: AppState, ev: terminal.Event) -> tui.Action 
         } else if key_is(ev, 'u') {
             let _ = dispatch_restore_closed(mut state)
             .Redraw
+        } else if key_is(ev, 'U') {
+            let _ = dispatch_restore_from_browser(mut state)
+            .Redraw
         } else if key_is(ev, 'n') {
             cycle_sort(mut state)
             .Redraw
@@ -939,7 +962,7 @@ priv fn handle_key_inner(mut state: AppState, ev: terminal.Event) -> tui.Action 
             .None
         }
     } else if state.view_mode is .NativeGroups {
-        if recent_window_action(mut state, ev) is .Some(action) {
+        if recent_tab_action(mut state, ev) is .Some(action) {
             return action
         }
         if key_is(ev, terminal.KEY_ESCAPE) {
@@ -1031,6 +1054,9 @@ priv fn handle_key_inner(mut state: AppState, ev: terminal.Event) -> tui.Action 
         } else if key_is(ev, 'u') {
             let _ = dispatch_restore_closed(mut state)
             .Redraw
+        } else if key_is(ev, 'U') {
+            let _ = dispatch_restore_from_browser(mut state)
+            .Redraw
         } else if key_is(ev, 'x') {
             let ids = native_groups_action_selection_ids(state)
             trigger_close_ids_with_context(mut state, ids, native_groups_close_scope(state))
@@ -1054,7 +1080,7 @@ priv fn handle_key_inner(mut state: AppState, ev: terminal.Event) -> tui.Action 
             .None
         }
     } else if state.visual_active {
-        if recent_window_action(mut state, ev) is .Some(action) {
+        if recent_tab_action(mut state, ev) is .Some(action) {
             return action
         }
         if key_is(ev, terminal.KEY_ESCAPE) {
@@ -1084,6 +1110,9 @@ priv fn handle_key_inner(mut state: AppState, ev: terminal.Event) -> tui.Action 
             .Redraw
         } else if key_is(ev, 'u') {
             let _ = dispatch_restore_closed(mut state)
+            .Redraw
+        } else if key_is(ev, 'U') {
+            let _ = dispatch_restore_from_browser(mut state)
             .Redraw
         } else if key_is(ev, 'J') {
             let _ = dispatch_reorder_selection(mut state, 1i64)
@@ -1116,7 +1145,7 @@ priv fn handle_key_inner(mut state: AppState, ev: terminal.Event) -> tui.Action 
         } else {
             .Quit
         }
-    } else if recent_window_action(mut state, ev) is .Some(action) {
+    } else if recent_tab_action(mut state, ev) is .Some(action) {
         action
     } else if key_is(ev, 'q') {
         .Quit
@@ -1136,6 +1165,9 @@ priv fn handle_key_inner(mut state: AppState, ev: terminal.Event) -> tui.Action 
         .Redraw
     } else if key_is(ev, 'u') {
         dispatch_restore_closed(mut state)
+        .Redraw
+    } else if key_is(ev, 'U') {
+        dispatch_restore_from_browser(mut state)
         .Redraw
     } else if key_is(ev, 'J') {
         let _ = dispatch_reorder_selection(mut state, 1i64)

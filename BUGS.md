@@ -1511,18 +1511,21 @@ general bug-fixing pass.
   not define canonical/mirror identity or operation semantics. No heuristic
   dedupe or internal-API dependency was added. See
   `docs/M14_CROSS_INSTANCE_AND_WORKSPACE_INVESTIGATION.md`.
-- **Revalidated (post-M20 stabilization restore probe):** real Zen 1.28b
-  probing shows `sessions.restore` also mirrors/duplicates restored entries
-  across synced windows and can add placeholder/extra tabs. The shared Gecko
-  adapter therefore advertises `restore_closed: false` on Zen and rejects direct
-  `restore_closed_tab` commands with an explicit `unsupported_capability`
-  explanation rather than mutating unrelated windows or claiming success.
-  Firefox restore remains supported with background active/focus correction;
-  no workspace/mirror identity or internal Zen API was invented. See
-  `docs/STABILIZATION.md`.
+- **Revalidated (post-M20 stabilization + correctness recovery restore probe):**
+  real Zen 1.28b probing shows `sessions.restore` works in single-window
+  sessions (preserving active tab/focus after adapter correction) and with
+  `zen.window-sync.enabled=false`, but with default window sync and multiple
+  windows it can place/activate a restored tab in another synced window and
+  leave an `about:blank` placeholder in the original window. Since supported
+  APIs expose no window-sync setting or mirror identity, the shared Gecko
+  adapter keeps single-window Zen restore available and refuses multi-window
+  restore with explicit `unsupported_capability`; no internal Zen API was used.
+  Firefox and Chromium restore remain supported with background active/focus
+  correction and vanished-window relocation into an existing window. See
+  `docs/STABILIZATION.md` and `docs/ZEN.md`.
 - **Status:** open — documented compatibility limitation (Milestone 11,
-  revalidated Milestone 12 Phases 3–4, post-M12 audit, M14 investigation and
-  post-M20 stabilization restore safety probe)
+  revalidated Milestone 12 Phases 3–4, post-M12 audit, M14 investigation,
+  post-M20 stabilization and correctness-recovery restore probes)
 
 ### BUG-057 — Cross-instance move/reorder targets skip tabs in other browsers
 

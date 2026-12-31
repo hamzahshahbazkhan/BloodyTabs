@@ -512,11 +512,11 @@ Browser instance
 | `gg` / `G`, Home / End | First/last visible hierarchy node |
 | `PageUp` / `PageDown` | Move one viewport with overlap |
 | `/` | Existing search/filter editor over the same search/sort caches; filters groups/tabs together; `Tab` enters search result action mode (`ACTIONS`) |
-| `n` | Cycle existing sort mode for member/ungrouped tabs |
+| `n` | Cycle sort mode for member/ungrouped tabs (manual/name A-Z/Z-A/recent/oldest/pinned/active; omits Flat-only domain/tree count) |
 | `b` | Cycle browser-instance filter (all / each instance) |
 | `Space` | Mark/unmark all descendant tabs for a Browser/Window/Group node (deduped; second pass unmarks only descendants) or toggle the selected member tab (`●` marked / blank unmarked) |
 | `v` | Start/end visual selection over visible member/ungrouped tab nodes using the same `●` mark; repeat pass over a marked range unmarks it |
-| `Ctrl+Tab` / `]` | Focus next older recent browser window (`Ctrl+Shift+Tab` / `[` reverse; brackets fallback for legacy terminals) |
+| `Ctrl+Tab` / `]` | Activate next older recently used tab across browser instances (`Ctrl+Shift+Tab` / `[` reverse; brackets fallback for legacy terminals) |
 | `c` | Create a native group from selected/marked tabs (same browser/window required) |
 | `a` | Open add-to-group picker for selected/marked tabs and an existing same-window group |
 | `d` | Remove selected/marked tabs from their native groups (ungroup only; tabs stay open) |
@@ -524,9 +524,9 @@ Browser instance
 | `C` | Change selected group color (metadata + color capability required) |
 | `z` | Toggle browser-native collapsed state via `update_tab_group` (collapse/expand flags required) |
 | `X` | Remove group / ungroup all member tabs after explicit confirmation (never closes tabs) |
-| `x` `p` `s` `m` `u` | Existing close/pin/discard/move/undo actions for effective selection, falling back to selected node tabs |
-| `w` | Wake one discarded target in the background (non-activating reload); bulk wake of multiple selected tabs is rejected explicitly |
-| `Esc` | Active overlay/search editor → visual range → independent marks → search/filter query → return to Flat mode |
+| `x` `p` `s` `m` `u` `U` | Existing close/pin/discard/move/undo/direct-browser-restore actions for effective selection, falling back to selected node tabs |
+| `w` | Wake eligible discarded target(s) in the background (non-activating reload); bulk wake supported, already-awake tabs skipped |
+| `Esc` | Priority: active overlay → visual range → independent marks → search/filter query → return to Flat mode |
 | `?` | Native Groups-specific help overlay |
 | `q` | Quit |
 
@@ -541,8 +541,10 @@ continue to work; overlay keys are modal and never leak to the underlying tree. 
 search editor, visual range, marks, query, view return), so clearing marks no
 longer leaves Native Groups as a side effect. Search result action mode (`Tab`
 while searching) reuses the same effective selection, x/p/s/m/w and group
-actions without editing the query or activating tabs. No configurable
-keybinding system or generic command palette was added in this milestone.
+actions without editing the query or activating tabs; successful completion
+clears consumed selection/marks and returns to base mode with the filter
+retained. No configurable keybinding system or generic command palette was
+added in this milestone.
 
 ### Overlays and capability gating
 
@@ -583,9 +585,10 @@ keybinding system or generic command palette was added in this milestone.
   tab entries across windows (BUG-056). Whole-group `tabGroups.move` is **not
   exposed** in M20 because no protocol capability was added and Zen remains
   unsafe; it stays a capability-gated M21 candidate with ambiguity blocking.
-- **Background wake:** `w` now sends existing `set_discarded {discarded:false}`;
+- **Background wake:** `w` sends existing `set_discarded {discarded:false}`;
   both adapters use `tabs.reload(id)` without activation/focus and confirm via
-  events. Bulk wake remains rejected; Chromium discard ID replacement/alias
+  events. Bulk eligible discarded tabs now dispatch as one background batch
+  with skipped awake/ineligible counts; Chromium discard ID replacement/alias
   handling is unchanged.
 - **Rename (`R`)** and **color (`C`)** prefill the current title/color, show
   explicit capability/metadata/ambiguous/offline errors without opening an

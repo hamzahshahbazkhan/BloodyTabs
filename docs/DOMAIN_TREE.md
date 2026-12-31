@@ -88,10 +88,13 @@ Search and sort reuse the existing flat search plan/scoring and sort modes:
 tree filtering is derived from `state.visible`, so domain names remain
 searchable through existing domain/URL matching and syntax stays unchanged.
 Empty parent groups disappear from filtered results; group counts show
-`visible of total tabs` while filtered. Domain groups sort deterministically by
-category (registrable domains, localhost, IP, scheme, unknown), then normalized
-key, then browser ID. Tabs inside each expanded group follow the current flat
-sort/search order.
+`visible of total tabs` while filtered. Group ordering follows the selected
+tree sort: `count ↓` sorts by descendant tab count descending; name A-Z/Z-A
+orders domain keys; recent/oldest use latest/earliest captured browser access
+timestamps; pinned/active sort by descendant counts; manual/domain keep the
+deterministic category (registrable, localhost, IP, scheme, unknown) → key →
+browser → id base order. Tabs inside each expanded group follow the current
+sort/search order (manual fallback for count).
 
 ## Keyboard model
 
@@ -105,18 +108,18 @@ sort/search order.
 | `Enter` | Normal view: toggle selected domain group; activate selected tab leaf. In Search: focus the result without activation/toggle; separate Enter activates after Search closes |
 | `gg` / `G` or Home / End | First / last visible tree node |
 | `PageUp` / `PageDown` | Move one tree viewport with overlap |
-| `Ctrl+Tab` / `]` | Focus next older recent window (`Ctrl+Shift+Tab` / `[` reverse; brackets fallback in legacy terminals) |
+| `Ctrl+Tab` / `]` | Activate next older recently used tab across browser instances (`Ctrl+Shift+Tab` / `[` reverse; brackets fallback in legacy terminals) |
 | `/` | Existing search/filter editor; filters domains and tabs together; `Tab` enters search result action mode (`ACTIONS`) |
-| `n` | Cycle the existing sort mode for tabs inside domains |
+| `n` | Cycle tree sort and group order: `count ↓`/name A-Z/Z-A/recent ↓/oldest ↑/pinned/active/manual |
 | `x` | Close explicit marks/visual tabs, otherwise all tabs in selected domain group (confirmation for multiple tabs) |
 | `p` | Pin/unpin explicit marks/visual tabs, otherwise all tabs in selected domain group |
 | `s` | Discard eligible explicit marks/visual tabs, otherwise all tabs in selected domain group (ineligible tabs skipped) |
 | `m` | Move explicit marks/visual tabs, otherwise all tabs in selected domain group, through the existing move picker |
 | `Space` | On a group: mark all descendant tabs (deduped) or unmark all descendant tabs only; on a leaf: toggle that tab's mark (`●` marked / blank unmarked) |
 | `v` | Start/end visual range over visible tab leaf rows using the same `●` mark; repeat pass over a marked range unmarks it; `Esc` cancels visual and preserves pre-existing marks |
-| `w` | Wake one discarded tab/leaf in the background (non-activating reload); bulk wake of multiple targets is rejected explicitly |
-| `u` | Undo last closed tab/bulk/group batch through bounded shared restore history (background restore; group membership restored where supported; partial failures retryable) |
-| `Esc` | Active modal/search editor → visual range → independent marks → search/filter query → return to Flat Mode |
+| `w` | Wake eligible discarded tab(s) in the background (non-activating reload); bulk selected/group wake supported, awake tabs skipped |
+| `u` / `U` | `u` undo last close batch through bounded shared restore history; `U` restore browser recently-closed stack directly |
+| `Esc` | Priority: active modal → visual range → independent marks → search/filter query → return to Flat Mode |
 | `t` | Toggle between Tree Mode and Flat Mode |
 | `?` | Tree-specific help overlay |
 | `q` | Quit |
@@ -135,8 +138,9 @@ never overwrites that manual set.
 
 Search result action mode (`Tab` while searching) uses the same Tree target
 selection (`Space`/`v`/`x p s m w` dispatch as actions rather than query text)
-and keeps the query/search active while operations complete. First Enter in
-Tree Search/ACTIONS commits/focuses the result without toggling a group or
+and keeps the query active while operations are pending; successful completion
+clears consumed selection/marks and returns to base mode. First Enter in Tree
+Search/ACTIONS commits/focuses the result without toggling a group or
 activating a tab; explicit Enter remains separate after Search closes.
 
 ## Group operations and safety
@@ -165,15 +169,14 @@ engine.
   shared operation semantics: successful target IDs are consumed only on
   authoritative completion, skipped/failed IDs remain selected for retry or
   inspection, and pending events never target a different browser/raw ID.
-- Single discarded tab wake now uses the M20 Phase 3 verified background
-  `set_discarded {discarded:false}` reload path: adapters reload the discarded
-  tab in place without activating it or changing window focus, and authoritative
-  `tab_discarded` confirmation clears pending state. Multiple-target wake is
-  still rejected explicitly (pressing `w` with >1 selected target reports a
-  bulk-wake warning and dispatches nothing).
-- `u` restores the last closed tab/window through the shared restore operation;
-  marks/visual selection are preserved on failure and consumed per existing
-  restore lifecycle.
+- Discarded tab wake uses the verified background `set_discarded
+  {discarded:false}` reload path: adapters reload eligible discarded tabs in
+  place without activation or focus change; authoritative `tab_discarded`
+  confirmation clears pending state. Bulk wake sends one background batch,
+  skipping already-awake/active tabs while preserving unrelated marks.
+- `u` restores the last closed tab/bulk/group batch through the shared restore
+  history (with `U` direct browser-stack fallback); marks/visual selection are
+  preserved on failure and consumed per existing restore lifecycle.
 - Pin target follows existing bulk semantics (`bulk_pin_target`): pin all when
   any tab is unpinned, otherwise unpin all.
 - Discard skips active/audible/loading/already-discarded tabs and reports

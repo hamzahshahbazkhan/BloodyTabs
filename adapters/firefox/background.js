@@ -594,8 +594,14 @@ function mapGroupError(err, groupId = null, tabId = null) {
   return commandError(code, message, tabId, null, groupId);
 }
 
+function isNormalRestoreWindow(window) {
+  return !!window
+    && typeof window.id === 'number'
+    && (typeof window.type !== 'string' || window.type === 'normal');
+}
+
 async function captureRestoreContext() {
-  const context = { activeTabs: [], focusedWindowId: null };
+  const context = { activeTabs: [], focusedWindowId: null, windowIds: [], fallbackWindowId: null };
   try {
     const tabs = await browserApi.tabs.query({});
     if (Array.isArray(tabs)) {
@@ -609,6 +615,25 @@ async function captureRestoreContext() {
     // Best-effort context; restore still succeeds if pre-state is unavailable.
   }
   try {
+    const windows = await browserApi.windows.getAll({ populate: false });
+    if (Array.isArray(windows)) {
+      for (const win of windows) {
+        if (isNormalRestoreWindow(win)) context.windowIds.push(win.id);
+      }
+    }
+  } catch (_) {
+    try {
+      const windows = await browserApi.windows.getAll();
+      if (Array.isArray(windows)) {
+        for (const win of windows) {
+          if (isNormalRestoreWindow(win)) context.windowIds.push(win.id);
+        }
+      }
+    } catch (_) {
+      // Best-effort context.
+    }
+  }
+  try {
     const focused = await browserApi.windows.getLastFocused();
     if (focused && typeof focused.id === 'number') {
       context.focusedWindowId = focused.id;
@@ -616,7 +641,66 @@ async function captureRestoreContext() {
   } catch (_) {
     // Focus API may be unavailable in unusual host configurations.
   }
+  if (typeof context.focusedWindowId === 'number' && context.windowIds.includes(context.focusedWindowId)) {
+    context.fallbackWindowId = context.focusedWindowId;
+  } else if (context.windowIds.length > 0) {
+    context.fallbackWindowId = context.windowIds[0];
+  }
   return context;
+}
+
+async function relocateRestoredTabToExistingWindow(restored, entry, context) {
+  // A tab-shaped session entry whose original window disappeared makes
+  // Chromium/Firefox create a fresh window. When another normal window still
+  // exists, move the restored tab into the previously focused window instead
+  // of leaving an unnecessary window behind. Whole-window entries keep their
+  // restored-window semantics.
+  if (!restored || !restored.tab || !entry || !entry.tab || !context) return restored;
+  const restoredId = restored.tab.id;
+  const restoredWindow = restored.tab.windowId;
+  if (typeof restoredId !== 'number' || typeof restoredWindow !== 'number') return restored;
+  if (!Array.isArray(context.windowIds) || context.windowIds.length === 0) return restored;
+  if (context.windowIds.includes(restoredWindow)) return restored;
+  const fallbackWindow = context.fallbackWindowId;
+  if (typeof fallbackWindow !== 'number' || !context.windowIds.includes(fallbackWindow)) return restored;
+  try {
+    let targetIndex = typeof entry.tab.index === 'number' ? entry.tab.index : null;
+    try {
+      const destinationTabs = await browserApi.tabs.query({ windowId: fallbackWindow });
+      if (Array.isArray(destinationTabs)) {
+        const pinnedCount = destinationTabs.filter((tab) => tab && tab.pinned === true).length;
+        if (entry.tab.pinned === true) {
+          targetIndex = pinnedCount;
+        } else if (targetIndex === null) {
+          targetIndex = destinationTabs.length;
+        } else {
+          targetIndex = Math.min(Math.max(targetIndex, pinnedCount), destinationTabs.length);
+        }
+      }
+    } catch (_) {
+      // Let the browser clamp the requested index when the query fails.
+    }
+    const moveProps = { windowId: fallbackWindow };
+    if (targetIndex !== null) moveProps.index = targetIndex;
+    await browserApi.tabs.move(restoredId, moveProps);
+    try {
+      const remaining = await browserApi.tabs.query({ windowId: restoredWindow });
+      if (Array.isArray(remaining) && remaining.length === 0) {
+        await browserApi.windows.remove(restoredWindow);
+      }
+    } catch (_) {
+      // Window may already be gone or removal unsupported; relocation succeeded.
+    }
+    try {
+      const moved = await browserApi.tabs.get(restoredId);
+      if (moved && typeof moved.id === 'number') restored.tab = moved;
+    } catch (_) {
+      // Keep the original restored payload; browser events carry final state.
+    }
+  } catch (_) {
+    // Relocation is best effort; the browser restore already succeeded.
+  }
+  return restored;
 }
 
 async function restoreBackgroundFocus(context) {
@@ -633,6 +717,9 @@ async function restoreBackgroundFocus(context) {
   }
   if (typeof context.focusedWindowId === 'number') {
     try {
+      // A second update handles browsers that refocus a newly restored window
+      // asynchronously after the restore promise resolves.
+      await browserApi.windows.update(context.focusedWindowId, { focused: true });
       await browserApi.windows.update(context.focusedWindowId, { focused: true });
     } catch (_) {
       // Previous focused window no longer exists; leave browser focus intact.
@@ -762,11 +849,11 @@ async function sendConnected(conn) {
   const browserId = await getBrowserId();
   const family = await getBrowserFamily();
   const browserName = await getBrowserName();
-  // Zen 1.28b sessions.restore mirrors/duplicates entries through workspace
-  // window sync and can add placeholder tabs in other windows. Until a
-  // workspace-safe restore API exists, advertise undo as unsupported rather
-  // than mutating unrelated windows and claiming success (BUGS.md BUG-056).
-  restoreCapability = sessionsAvailable() && family !== 'zen';
+  // Zen 1.28b with window sync enabled can mirror a restored tab into another
+  // window and add placeholder tabs when more than one window exists. Keep
+  // single-window restore available (verified) and enforce the multi-window
+  // safety check in the restore handler where current window count is known.
+  restoreCapability = sessionsAvailable();
   if (activeConnection !== conn) return;
   console.info(`BloodyTabs adapter ${EXTENSION_VERSION}: connected to host bridge (${family})`);
   postEnvelope(conn, {
@@ -1895,11 +1982,22 @@ async function handleCommand(conn, type, payload, requestId) {
   }
   if (type === 'restore_closed_tab') {
     if (await getBrowserFamily() === 'zen') {
-      await commandFailure(conn, requestId, commandError(
-        'unsupported_capability',
-        'restore is disabled on Zen because workspace/window sync duplicates restored tabs and adds placeholder tabs; manage undo in the browser UI',
-      ));
-      return;
+      let normalWindowCount = 0;
+      try {
+        const windows = await browserApi.windows.getAll({ populate: false });
+        if (Array.isArray(windows)) {
+          normalWindowCount = windows.filter(isNormalRestoreWindow).length;
+        }
+      } catch (_) {
+        normalWindowCount = 2; // Fail closed when window count cannot be verified.
+      }
+      if (normalWindowCount > 1) {
+        await commandFailure(conn, requestId, commandError(
+          'unsupported_capability',
+          'Zen restore is limited to a single window because workspace/window sync can mirror restored tabs across windows and add placeholders; disable zen.window-sync.enabled or use browser-side undo',
+        ));
+        return;
+      }
     }
     if (!sessionsAvailable()) {
       await commandFailure(conn, requestId, commandError(
@@ -1925,6 +2023,7 @@ async function handleCommand(conn, type, payload, requestId) {
         await commandFailure(conn, requestId, commandError('command_failed', 'No recently closed tab or window to restore'));
         return;
       }
+      await relocateRestoredTabToExistingWindow(restored, entry, restoreContext);
       const restoredMeta = await restoreSummary(restored, browserId, fallbackKind);
       await restoreBackgroundFocus(restoreContext);
       postCommandResponse(conn, requestId, true, null, null, restoredMeta);

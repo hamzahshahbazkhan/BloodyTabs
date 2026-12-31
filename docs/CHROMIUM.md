@@ -202,20 +202,20 @@ and awaits correlated responses plus authoritative events or snapshots:
 | Key | Operation |
 | --- | --- |
 | `Enter` | Activate selected tab and focus its window (`activate_tab`); in Search/ACTIONS first Enter only focuses the TUI result, second Enter activates |
-| `Ctrl+Tab` / `]` | Focus next older recent window (`Ctrl+Shift+Tab` / `[` reverse; modified Tab requires Kitty/modifyOtherKeys support) |
+| `Ctrl+Tab` / `]` | Activate next older recently used tab across browser instances (`Ctrl+Shift+Tab` / `[` reverse; modified Tab requires Kitty/modifyOtherKeys support; brackets always work) |
 | `x` | Close selected tab, or close confirmed marked tabs (`close_tab`) |
 | `p` | Toggle pin state, or pin/unpin all marked tabs (`set_pinned`) |
 | `m` | Open destination-window picker (`move_tab` / `move_tab_to_new_window`) |
 | `s` | Discard selected or marked eligible tabs (`set_discarded: true`) |
-| `w` | Background-wake a discarded selected tab via `tabs.reload` (`set_discarded: false`); active tab/focus preserved |
+| `w` | Background-wake discarded selected tab(s) in one batch via `tabs.reload` (`set_discarded: false`); active tab/focus preserved, awake tabs skipped |
 | `gg` / `G` | Jump to first/last visible tab result (`Home`/`End` equivalent) |
 | `PageUp` / `PageDown` | Move one derived list viewport with overlap; extend visual range |
 | `Space` | Toggle independent stable-ID multi-selection |
-| `v` | Enter/exit Vim-style visual selection range (`»` markers, distinct from `✓` Space marks; partial parents `»N/M`/`✓N/M`) |
+| `v` | Enter/exit Vim-style visual selection range using the same `●`/blank marked state as Space marks; repeat visual pass over a marked range unmarks it |
 | `Esc` | Cancel visual session, overlay/search, or clear selection |
 | `J` / `K` | Physically move selected tab down/up in Chromium order (`move_tab`) |
 | `m` → `New Window` | Create a Chromium window and move the tab (`move_tab_to_new_window`) |
-| `u` | Undo last closed tab/bulk/group batch from bounded close history (background `restore_closed_tab` via `chrome.sessions`, preserving active/focus and original window/index/pin; group membership restored where supported) |
+| `u` / `U` | `u` undo last close batch from bounded close history (background `restore_closed_tab` via `chrome.sessions`, preserving active/focus and original window/index/pin; group membership restored where supported); `U` restore browser recently-closed stack directly |
 | `r` | Toggle resource monitor dashboard; `m`/`c`/`t` sort processes by memory/CPU/PID |
 
 - Multi-selection stores protocol tab IDs, so sorting and filtering cannot
@@ -255,10 +255,10 @@ and awaits correlated responses plus authoritative events or snapshots:
   `tui_stabilization_chromium_pty_smoke.py` and
   `tui_multitab_chromium_pty_smoke.py`; deterministic mock PTY coverage is in
   `tui_move_picker_mock_pty_smoke.py`.
-- Wake (`w`) uses `activate_tab`; Chromium has no separate background-wake API.
-  Activation/focus normally reloads a discarded background tab; if the tab is
-  already active/focused and still discarded, the extension explicitly calls
-  `chrome.tabs.reload` so externally/browser-discarded active tabs wake too.
+- Wake (`w`) uses `set_discarded {discarded:false}` → `chrome.tabs.reload` in
+  the background without activation or focus change; `activate_tab` remains
+  explicit activation and reloads a still-discarded active/focused tab.
+  Bulk wake batches each eligible target; active/awake tabs are skipped.
 - Visual mode stores stable tab IDs for its range: sorting preserves selected
   IDs, search filtering never selects hidden/unrelated rows, and `v` retains
   the range while `Esc` cancels only the visual session (pre-existing Space
@@ -285,15 +285,20 @@ and awaits correlated responses plus authoritative events or snapshots:
   Chromium's `sessions` API exposes tab/window-shaped entries; no separate
   reliable closed-tab-group kind is available in tested Chromium 159, so
   multi-tab group/window-shaped entries are reported as windows with tab count.
-  Before restoring, the adapter captures active tabs per window and the focused
-  window, then re-activates prior active tabs and attempts to refocus the prior
-  window after `sessions.restore`; original window/index/pinned state and
-  restored metadata are verified in real smoke coverage. (Headless Chromium
-  keeps a newly restored window focused even after `windows.update`, a headless
+  Before restoring, the adapter captures active tabs per window, existing
+  normal windows and the focused window, then re-activates prior active tabs
+  and refocuses the prior window after `sessions.restore`; original
+  window/index/pinned state and restored metadata are verified in real smoke
+  coverage. If a tab-shaped restore makes Chrome create a new window because
+  the original window disappeared while another normal window exists, the
+  adapter relocates the tab into the prior focused existing window at its
+  original/clamped index, removes the empty created window, and preserves the
+  active tab. Whole-window entries keep window semantics. (Headless Chromium
+  keeps a newly restored window focused after `windows.update`, a headless
   focus-reporting limitation; pre-existing active tabs remain intact and normal
   headed Chromium uses the same refocus request.) Legacy adapters omitting
-  `restored` metadata fall back to their correlated
-  success response (documented limitation in `BUGS.md`).
+  `restored` metadata fall back to their correlated success response
+  (documented limitation in `BUGS.md`).
 - Discard verification checks `chrome.tabs.discard`'s result and, if Chromium
   replaces the tab ID or returns an ambiguous result, verifies the discarded
   tab in the same window by index/URL before reporting success. Chromium

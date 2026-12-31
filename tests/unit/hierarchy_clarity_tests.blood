@@ -236,10 +236,13 @@ test "domain tree renders indentation markers stable right markers and long labe
     assert !filtered.contains("└")
     assert filtered.contains("    ")
     assert tui.lint_layout(filtered.rt.view.decl, filtered.rt.laid).len() == 0u64
+    // Esc clears marks first, then a second Esc clears the filter.
+    assert hct_press(mut state, terminal.KEY_ESCAPE) == .Redraw
+    assert state.marked.len() == 0u64
+    assert state.query == "GitHub"
     assert hct_press(mut state, terminal.KEY_ESCAPE) == .Redraw
     assert state.query == ""
     assert state.domain_tree.selected_key == group_key
-    assert state.domain_tree.groups[example_gi].marked_tabs == 2u64
 
     // Empty tree state remains honest and layout-clean.
     let empty = AppState.new()
@@ -391,6 +394,9 @@ test "native groups hierarchy depth connectors group headers metadata and empty/
     assert filtered.contains("SEL 2 (2 hidden)")
     assert !filtered.contains("Alpha Shared Group Tab One")
     assert tui.lint_layout(filtered.rt.view.decl, filtered.rt.laid).len() == 0u64
+    assert hct_press(mut state, terminal.KEY_ESCAPE) == .Redraw
+    assert state.marked.len() == 0u64
+    assert state.query == "Bravo"
     assert hct_press(mut state, terminal.KEY_ESCAPE) == .Redraw
     assert state.query == ""
     assert state.native_groups_view.selected_key == native_group_view_key("chr-a", "w10", "g1")

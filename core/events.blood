@@ -399,6 +399,9 @@ priv fn clear_tabs(mut state: AppState) {
     state.windows_label = "0 windows"
     state.window_order = Vec.with_capacity<str>(4u64)
     state.recent_windows.clear()
+    state.recent_tabs.clear()
+    state.recent_tab_cycle_active = false
+    state.recent_tab_cycle_index = 0u64
     state.window_tab_counts = Vec.with_capacity<u64>(4u64)
     state.window_pinned_counts = Vec.with_capacity<u64>(4u64)
     state.active_tab_window_id = ""
@@ -551,6 +554,7 @@ pub fn retire_browser_instance(mut state: AppState, browser_id: str) -> bool {
         .None,
     )
     prune_recent_windows_for_browser(mut state, browser_id)
+    prune_recent_tabs_for_browser(mut state, browser_id)
     if state.browsers.len() == 0u64 {
         state.browser_id = ""
         state.browser_label = ""
@@ -831,6 +835,7 @@ priv fn remap_tab_references(
             state.replaced_aliases[i].new_tab_id = new_tab_id.clone()
         }
     }
+    remap_recent_tab(mut state, browser_id, old_tab_id, new_tab_id)
     for item in mut state.move_selected_ids {
         item = remap_selection_ref_for_browser(item, ambiguous_old, browser_id, old_tab_id, new_tab_id)
     }
@@ -951,6 +956,8 @@ priv fn apply_tab_closed_at(mut state: AppState, index: u64, event_tab_id: str) 
     {
         state.filter_return_id = ""
     }
+    remove_recent_tab(mut state, closed_browser, removed_id)
+    remove_recent_tab(mut state, closed_browser, event_tab_id)
     remove_deferred_discard(mut state, closed_browser, removed_id)
     remove_deferred_discard(mut state, closed_browser, event_tab_id)
     remove_deferred_closure(mut state, closed_browser, removed_id)
@@ -1568,11 +1575,16 @@ priv fn apply_envelope_inner(
             }
             prune_marked(mut state)
             prune_confirm_ids(mut state)
-            for i in 0..state.tabs.len() {
+            // Seed active tabs in reverse row order so the first active tab
+            // (the default focused cursor fallback) becomes the newest entry.
+            for reverse_i in 0..state.tabs.len() {
+                let i = state.tabs.len() - 1u64 - reverse_i
                 if state.tabs[i].active == .Some(true) {
                     let recent_browser = state.tabs[i].browser_id.clone()
                     let recent_window = state.tabs[i].window_id.clone()
-                    ensure_recent_window(mut state, recent_browser, recent_window)
+                    let recent_tab = state.tabs[i].id.clone()
+                    ensure_recent_window(mut state, recent_browser.clone(), recent_window.clone())
+                    ensure_recent_tab(mut state, recent_browser, recent_tab, recent_window)
                 }
             }
             if targeted {
@@ -1660,6 +1672,7 @@ priv fn apply_envelope_inner(
                     .Recent | .Oldest => timestamp_changed
                     .Pinned => pinned_changed
                     .Active => active_changed
+                    .Count => false
                 }
                 let query_relevant = query_relevant_for_changes(
                     state,
@@ -1768,7 +1781,8 @@ priv fn apply_envelope_inner(
             }
             state.focused_window = .Some(window_id.clone())
             if owner_browser.len() > 0u64 {
-                note_recent_window(mut state, owner_browser, window_id)
+                note_recent_window(mut state, owner_browser.clone(), window_id.clone())
+                note_recent_tab(mut state, owner_browser.clone(), active_id.clone(), window_id.clone())
                 match browser_find_index(state, owner_browser) {
                     .Some(index) => state.browsers[index].focused_window = .Some(window_id.clone()),
                     .None => ()

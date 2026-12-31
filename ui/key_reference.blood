@@ -88,7 +88,7 @@ priv fn flat_help_rows() -> [HelpEntry; 44] {
         HelpEntry { key: "k / ↑", description: "Move selection up / shrink visual" }
         HelpEntry { key: "gg / G", description: "First / last result (Home/End)" }
         HelpEntry { key: "PgUp/PgDn", description: "Page up / page down" }
-        HelpEntry { key: "Ctrl+Tab / ]", description: "Next recent window · Ctrl+Shift+Tab / [ reverse" }
+        HelpEntry { key: "Ctrl+Tab / ]", description: "Next recent tab · Ctrl+Shift+Tab / [ reverse" }
         HelpEntry { key: "", description: "Tab actions" }
         HelpEntry { key: "Enter", description: "Activate selected tab / open (search focuses first)" }
         HelpEntry { key: "x", description: "Close selected tab or marked tabs" }
@@ -96,15 +96,15 @@ priv fn flat_help_rows() -> [HelpEntry; 44] {
         HelpEntry { key: "m", description: "Move tab to window or native group" }
         HelpEntry { key: "J / K", description: "Reorder tabs in browser order" }
         HelpEntry { key: "s", description: "Discard eligible selected tabs" }
-        HelpEntry { key: "w", description: "Wake discarded tab in background (one tab)" }
-        HelpEntry { key: "u", description: "Undo last closed tab/window" }
+        HelpEntry { key: "w", description: "Wake discarded tab(s) in background (no activation)" }
+        HelpEntry { key: "u / U", description: "Undo last close batch / restore browser recently-closed" }
         HelpEntry { key: "Space", description: "Toggle mark on tab/group/window (● marked)" }
         HelpEntry { key: "v", description: "Visual range marks tabs (●); repeat unmarks range" }
         HelpEntry { key: "", description: "Search and sort" }
         HelpEntry { key: "/", description: "Search title, domain, or status" }
         HelpEntry { key: "Enter", description: "In search: focus result (no browser activation); filter kept; Enter again activates" }
         HelpEntry { key: "Tab", description: "In search: act on results (Space mark · v visual · x p s m w)" }
-        HelpEntry { key: "Esc", description: "Cancel modal/visual/marks/filter or exit view" }
+        HelpEntry { key: "Esc", description: "Priority: close modal → visual → marks → filter → view/quit" }
         HelpEntry { key: "n", description: "Sort: manual/name/domain/recent↓/oldest↑/pinned/active" }
         HelpEntry { key: "b", description: "Cycle browser-instance filter" }
         HelpEntry { key: "", description: "Search filters" }
@@ -140,7 +140,7 @@ priv fn tree_help_rows() -> [HelpEntry; 39] {
         HelpEntry { key: "Enter", description: "Toggle domain group / open leaf" }
         HelpEntry { key: "gg / G", description: "First / last visible node (Home/End)" }
         HelpEntry { key: "PgUp/PgDn", description: "Move one viewport with overlap" }
-        HelpEntry { key: "Ctrl+Tab / ]", description: "Next recent window · Ctrl+Shift+Tab / [ reverse" }
+        HelpEntry { key: "Ctrl+Tab / ]", description: "Next recent tab · Ctrl+Shift+Tab / [ reverse" }
         HelpEntry { key: "", description: "Domain actions" }
         HelpEntry { key: "x", description: "Close marked/visual tabs, or selected domain" }
         HelpEntry { key: "p", description: "Pin/unpin marked/visual tabs, or domain" }
@@ -148,17 +148,17 @@ priv fn tree_help_rows() -> [HelpEntry; 39] {
         HelpEntry { key: "m", description: "Move marked/visual tabs, or selected domain" }
         HelpEntry { key: "v", description: "Visual mark visible tab rows (●); repeat unmarks" }
         HelpEntry { key: "Space", description: "Mark/unmark whole domain group or leaf (●)" }
-        HelpEntry { key: "w", description: "Wake one discarded tab in background (bulk rejected)" }
-        HelpEntry { key: "u", description: "Undo last closed tab/window" }
+        HelpEntry { key: "w", description: "Wake discarded tab(s) in background (no activation)" }
+        HelpEntry { key: "u / U", description: "Undo last close batch / restore browser recently-closed" }
         HelpEntry { key: "", description: "Search, sort and views" }
         HelpEntry { key: "/", description: "Search domains and tabs" }
         HelpEntry { key: "Enter", description: "In search: focus result (no activation/toggle); Enter again opens" }
         HelpEntry { key: "Tab", description: "In search: act on results (Space/v · x p s m w)" }
-        HelpEntry { key: "Esc", description: "Cancel visual/marks/filter or return to flat list" }
+        HelpEntry { key: "Esc", description: "Priority: modal → visual → marks → filter → flat list" }
         HelpEntry { key: "t", description: "Return to the flat tab list" }
         HelpEntry { key: "T", description: "Switch to Native Groups view" }
         HelpEntry { key: "b", description: "Cycle browser-instance filter" }
-        HelpEntry { key: "n", description: "Cycle sort for tabs inside domains" }
+        HelpEntry { key: "n", description: "Tree sort: count↓/name/recent/oldest/pinned/active/manual" }
         HelpEntry { key: "?", description: "Toggle this help" }
         HelpEntry { key: "q / ^C", description: "Quit BloodyTabs" }
         HelpEntry { key: "", description: "Marks and legend" }
@@ -184,7 +184,7 @@ priv fn native_help_rows() -> [HelpEntry; 42] {
         HelpEntry { key: "Enter", description: "Toggle TUI fold or activate tab" }
         HelpEntry { key: "gg / G", description: "First / last visible node (Home/End)" }
         HelpEntry { key: "PgUp/PgDn", description: "Move one viewport with overlap" }
-        HelpEntry { key: "Ctrl+Tab / ]", description: "Next recent window · Ctrl+Shift+Tab / [ reverse" }
+        HelpEntry { key: "Ctrl+Tab / ]", description: "Next recent tab · Ctrl+Shift+Tab / [ reverse" }
         HelpEntry { key: "", description: "Group actions (capability-gated; tab/selection context)" }
         HelpEntry { key: "c", description: "Create group from selected/marked tabs" }
         HelpEntry { key: "a", description: "Add selected/marked tabs to group" }
@@ -195,10 +195,10 @@ priv fn native_help_rows() -> [HelpEntry; 42] {
         HelpEntry { key: "Space", description: "Mark/unmark whole group/window/browser or tab (●)" }
         HelpEntry { key: "v", description: "Visual mark visible member tabs (●); repeat unmarks" }
         HelpEntry { key: "x p s m w", description: "Close (scope shown)/pin/discard/move/wake" }
-        HelpEntry { key: "u", description: "Undo last closed tab/bulk/group (background restore)" }
-        HelpEntry { key: "n / b", description: "Cycle sort / browser-instance filter" }
+        HelpEntry { key: "u / U", description: "Undo last close batch / restore browser recently-closed" }
+        HelpEntry { key: "n / b", description: "Cycle sort (no domain/count) / browser filter" }
         HelpEntry { key: "t / T", description: "Switch to Domain Tree / flat tabs" }
-        HelpEntry { key: "Esc", description: "Cancel overlay/visual/marks/filter or return to flat" }
+        HelpEntry { key: "Esc", description: "Priority: overlay → visual → marks → filter → flat list" }
         HelpEntry { key: "?", description: "Toggle this help" }
         HelpEntry { key: "q / ^C", description: "Quit BloodyTabs" }
         HelpEntry { key: "", description: "Search filters" }
@@ -381,7 +381,7 @@ priv fn search_action_footer_hints() -> [KeyHint; 8] {
     ]
 }
 
-priv fn flat_footer_hints() -> [KeyHint; 14] {
+priv fn flat_footer_hints() -> [KeyHint; 15] {
     [
         KeyHint { key: "j/k", label: "move" }
         KeyHint { key: "/", label: "search" }
@@ -390,6 +390,7 @@ priv fn flat_footer_hints() -> [KeyHint; 14] {
         KeyHint { key: "Space", label: "mark" }
         KeyHint { key: "b", label: "filter" }
         KeyHint { key: "n", label: "sort" }
+        KeyHint { key: "u", label: "undo" }
         KeyHint { key: "q", label: "quit" }
         KeyHint { key: "x", label: "close" }
         KeyHint { key: "p", label: "pin" }

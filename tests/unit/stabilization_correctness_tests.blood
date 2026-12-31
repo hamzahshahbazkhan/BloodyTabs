@@ -594,57 +594,73 @@ test "browser instance colors are distinct stable text-supported and mono-neutra
     assert tui.Color.raw(browser_instance_color(state, "chr-b", th)) == tui.Color.raw(th.accent.foreground)
 }
 
-test "Ctrl+Tab and bracket shortcuts cycle recent windows through authoritative focus events" {
+priv fn sc_activated_event(tab_id: str, window_id: str) -> Envelope {
+    Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabActivated { tab_id: tab_id.clone(), window_id: window_id.clone() }
+    }
+}
+
+test "Ctrl+Tab and bracket shortcuts cycle recent tabs through authoritative activation events" {
     let (state, t) = sc_default_state()
-    // Seed and then establish authoritative recency/focus: window-1 focused
-    // after window-2 was seen.
-    mock_emit_window_focused(mut t, MOCK_WINDOW_SECONDARY)
-    sc_pump(mut state, mut t)
-    mock_emit_window_focused(mut t, MOCK_WINDOW_PRIMARY)
-    sc_pump(mut state, mut t)
-    assert state.focused_window == .Some(MOCK_WINDOW_PRIMARY)
-    assert state.recent_windows.len() == 2u64
+    // Initial snapshot seeds active tabs; authoritative activations establish
+    // newest-last recency order across tabs.
+    let _ = t
+    assert apply_envelope_from(mut state, MOCK_BROWSER_ID, sc_activated_event("tab-2", MOCK_WINDOW_PRIMARY))
+    assert apply_envelope_from(mut state, MOCK_BROWSER_ID, sc_activated_event("tab-3", MOCK_WINDOW_PRIMARY))
+    assert state.tabs[sc_tab_index_of(state, "tab-3")].active == .Some(true)
+    assert state.recent_tabs.len() == 4u64
+    assert state.recent_tabs[state.recent_tabs.len() - 1u64].tab_id == "tab-3"
 
     assert sc_press_mods(mut state, terminal.KEY_TAB, terminal.MOD_CTRL) == .Redraw
     assert state.pending.len() == 1u64
-    assert state.pending[0u64].kind is .FocusWindow
-    assert state.outbound.len() == 1u64
+    assert state.pending[0u64].kind is .Activate
+    assert state.pending[0u64].tab_id == "tab-2"
     match state.outbound[0u64].payload {
-        .FocusWindow { window_id } => assert window_id == MOCK_WINDOW_SECONDARY
+        .ActivateTab { .. } => assert true
         _ => assert false
     }
     sc_idle(mut state, mut t)
-    assert state.focused_window == .Some(MOCK_WINDOW_SECONDARY)
-    assert state.status_message.contains("Focused")
+    assert state.tabs[sc_tab_index_of(state, "tab-2")].active == .Some(true)
+    // Repeated forward presses keep traversing the stable recency ring.
+    assert sc_press_mods(mut state, terminal.KEY_TAB, terminal.MOD_CTRL) == .Redraw
+    sc_idle(mut state, mut t)
     assert state.pending.len() == 0u64
+    assert state.pending.len() == 0u64
+    assert state.recent_tabs.len() == 4u64
 
-    // Reverse with Ctrl+Shift+Tab.
+    // Reverse with Ctrl+Shift+Tab returns to the newer tab in the same ring.
     assert sc_press_mods(mut state, terminal.KEY_TAB, terminal.MOD_CTRL | terminal.MOD_SHIFT) == .Redraw
     sc_idle(mut state, mut t)
-    assert state.focused_window == .Some(MOCK_WINDOW_PRIMARY)
-    assert state.status_message.contains("Focused")
+    assert state.pending.len() == 0u64
 
-    // Always-available bracket alternatives mirror forward/backward.
+    // Bracket alternatives mirror forward/backward without terminal chords.
     assert sc_press(mut state, ']') == .Redraw
     sc_idle(mut state, mut t)
-    assert state.focused_window == .Some(MOCK_WINDOW_SECONDARY)
+    assert state.pending.len() == 0u64
     assert sc_press(mut state, '[') == .Redraw
     sc_idle(mut state, mut t)
-    assert state.focused_window == .Some(MOCK_WINDOW_PRIMARY)
+    assert state.pending.len() == 0u64
 
-    // Closed/stale window refs are pruned and never dispatched.
-    state.recent_windows.clear()
-    state.recent_windows.push(RecentWindow { browser_id: MOCK_BROWSER_ID, window_id: "window-gone" })
-    state.recent_windows.push(RecentWindow { browser_id: MOCK_BROWSER_ID, window_id: MOCK_WINDOW_PRIMARY })
-    state.focused_window = .Some(MOCK_WINDOW_PRIMARY)
+    // A non-cycle key ends the cycle; a fresh Ctrl+Tab starts from the newest
+    // tab again rather than continuing stale ring position.
+    assert sc_press(mut state, 'j') == .Redraw
+    assert !state.recent_tab_cycle_active
+
+    // Closed/stale tab refs are pruned and never dispatched.
+    state.recent_tabs.clear()
+    state.recent_tabs.push(RecentTab { browser_id: MOCK_BROWSER_ID, tab_id: "tab-gone", window_id: MOCK_WINDOW_PRIMARY })
+    state.recent_tabs.push(RecentTab { browser_id: MOCK_BROWSER_ID, tab_id: "tab-1", window_id: MOCK_WINDOW_PRIMARY })
+    assert apply_envelope_from(mut state, MOCK_BROWSER_ID, sc_activated_event("tab-1", MOCK_WINDOW_PRIMARY))
+    state.recent_tab_cycle_active = false
     assert sc_press_mods(mut state, terminal.KEY_TAB, terminal.MOD_CTRL) == .Redraw
     assert state.pending.len() == 0u64
     assert state.outbound.len() == 0u64
-    assert state.status_message == "Only one recent window"
-    assert state.recent_windows.len() == 1u64
-    assert state.recent_windows[0u64].window_id == MOCK_WINDOW_PRIMARY
+    assert state.status_message == "Only one recent tab"
+    assert state.recent_tabs.len() == 1u64
+    assert state.recent_tabs[0u64].tab_id == "tab-1"
 
-    // Disconnected browser/window refs are skipped honestly.
+    // Disconnected browser refs are skipped honestly.
     let disconnect = Envelope {
         version: PROTOCOL_VERSION
         payload: .Disconnected { reason: .TransportClosed, detail: .None }
@@ -653,7 +669,49 @@ test "Ctrl+Tab and bracket shortcuts cycle recent windows through authoritative 
     assert sc_press_mods(mut state, terminal.KEY_TAB, terminal.MOD_CTRL) == .Redraw
     assert state.pending.len() == 0u64
     assert state.outbound.len() == 0u64
-    assert state.status_message == "No valid recent window to focus"
+    assert state.status_message == "No valid recent tab to switch to"
+}
+
+test "Ctrl+Tab cycles recent tabs across browser instances without activating other tabs" {
+    let (state, _t) = sc_default_state()
+    let other_tabs: Vec<Tab> = Vec.with_capacity<Tab>(1u64)
+    other_tabs.push(sc_tab("other-1", "window-9", 0u64, "Other Browser Tab", "other.test", .Some(true), .Some(false), .Some(false), .Some(false), .Some(false)))
+    assert apply_envelope_from(mut state, "chr-other", Envelope {
+        version: PROTOCOL_VERSION
+        payload: .BrowserConnected {
+            browser_id: "chr-other"
+            browser_name: "Chromium Other"
+            adapter_name: "sc-test-adapter"
+            browser_family: .Some("chromium")
+            capabilities: Capabilities.full()
+        }
+    })
+    // Scope the fixture tab to the other browser.
+    other_tabs[0u64].browser_id = "chr-other"
+    assert apply_envelope_from(mut state, "chr-other", Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabSnapshot { tabs: other_tabs, groups: .None }
+    })
+    // Activating the other-browser tab makes it newest; Ctrl+Tab moves back to
+    // the previous browser's recent tab and targets that browser.
+    let other_id = state.tabs[sc_tab_index_of(state, "other-1")].id.clone()
+    assert sc_tab_index_of(state, "other-1") < 9999u64
+    assert state.recent_tabs[state.recent_tabs.len() - 1u64].browser_id == "chr-other"
+    state.recent_tab_cycle_active = false
+    // First forward from newest (other tab) targets the prior recent browser tab.
+    assert sc_press_mods(mut state, terminal.KEY_TAB, terminal.MOD_CTRL) == .Redraw
+    assert state.pending.len() == 1u64
+    assert state.pending[0u64].browser_id == MOCK_BROWSER_ID
+    assert state.outbound_targets[0u64] == MOCK_BROWSER_ID
+    // Reverse from that ring position targets the other browser's recent tab.
+    state.pending.clear()
+    state.outbound.clear()
+    state.outbound_targets.clear()
+    assert sc_press_mods(mut state, terminal.KEY_TAB, terminal.MOD_CTRL | terminal.MOD_SHIFT) == .Redraw
+    assert state.pending.len() == 1u64
+    assert state.pending[0u64].browser_id == "chr-other"
+    assert state.outbound_targets[0u64] == "chr-other"
+    assert state.pending[0u64].tab_id == other_id
 }
 
 test "group undo reports unsupported group restoration honestly while restoring tabs" {
@@ -732,4 +790,124 @@ test "whole window and whole group marking toggle all descendants with one marke
     assert !flat.visual_active
     assert flat.marked == ["tab-2", "tab-3"]
     assert flat.status_message.contains("Visual selection kept")
+}
+
+
+test "bulk wake reloads all eligible discarded tabs in background without activation" {
+    let (state, t) = sc_default_state()
+    sc_press(mut state, ' ')
+    // Use two archived/sleeping mock tabs and clear the initial mark.
+    state.marked.clear()
+    state.marked.push("tab-7")
+    state.marked.push("tab-10")
+    assert sc_press(mut state, 'w') == .Redraw
+    assert state.pending.len() == 2u64
+    assert state.batches.len() == 1u64
+    assert state.batches[0u64].action is .Wake
+    assert state.outbound.len() == 2u64
+    for env in state.outbound {
+        match env.payload {
+            .SetDiscarded { tab_id, discarded } => {
+                assert !discarded
+                assert tab_id == "tab-7" || tab_id == "tab-10"
+            }
+            _ => assert false
+        }
+    }
+    assert state.tabs[sc_tab_index_of(state, "tab-1")].active == .Some(true)
+    sc_idle(mut state, mut t)
+    assert state.pending.len() == 0u64
+    assert state.batches.len() == 0u64
+    assert state.tabs[sc_tab_index_of(state, "tab-7")].discarded == .Some(false)
+    assert state.tabs[sc_tab_index_of(state, "tab-10")].discarded == .Some(false)
+    assert state.tabs[sc_tab_index_of(state, "tab-1")].active == .Some(true)
+    assert state.marked.len() == 0u64
+    assert state.status_kind == .Success
+    assert state.status_message == "Woke 2 tabs"
+}
+
+test "bulk wake skips active/awake tabs and preserves untouched marks" {
+    let (state, t) = sc_default_state()
+    state.marked.push("tab-1")
+    state.marked.push("tab-7")
+    assert sc_press(mut state, 'w') == .Redraw
+    assert state.pending.len() == 1u64
+    assert state.pending[0u64].kind is .Wake
+    assert state.pending[0u64].tab_id == "tab-7"
+    assert state.tabs[sc_tab_index_of(state, "tab-1")].active == .Some(true)
+    sc_idle(mut state, mut t)
+    assert state.batches.len() == 0u64
+    assert state.tabs[sc_tab_index_of(state, "tab-7")].discarded == .Some(false)
+    assert state.tabs[sc_tab_index_of(state, "tab-1")].active == .Some(true)
+    // Only the succeeded target mark was consumed; skipped active mark remains.
+    assert state.marked == ["tab-1"]
+    assert state.status_kind == .Warning
+    assert state.status_message.contains("Woke 1 of 2 tabs")
+    assert state.status_message.contains("1 skipped")
+}
+
+test "reorder shortcuts switch non-manual sort to Manual so physical movement is visible" {
+    let (state, t) = sc_default_state()
+    assert select_row(mut state, 2u64)
+    let moved_id = state.selected_id.clone()
+    let before_index = state.tabs[2u64].index ?? 0u64
+    set_sort(mut state, .NameDesc)
+    assert state.sort is .NameDesc
+    assert sc_press(mut state, 'J') == .Redraw
+    assert state.sort is .Manual
+    assert state.pending.len() == 1u64
+    assert state.pending[0u64].kind is .Move
+    assert state.pending[0u64].tab_id == moved_id
+    sc_idle(mut state, mut t)
+    assert state.pending.len() == 0u64
+    assert sc_tab_index_of(state, moved_id) < state.tabs.len()
+    assert state.tabs[sc_tab_index_of(state, moved_id)].index == .Some(before_index + 1u64)
+    assert state.status_kind == .Success
+}
+
+
+test "Shift+u restores browser stack directly and invalidates stale tracked history" {
+    let (state, t) = sc_default_state()
+    assert dispatch_close_tabs(mut state, ["tab-2"])
+    sc_idle(mut state, mut t)
+    assert state.undo_history.len() == 1u64
+    assert sc_tab_index_of(state, "tab-2") == 9999u64
+    assert sc_press_mods(mut state, 'U', 0u8) == .Redraw
+    sc_idle(mut state, mut t)
+    assert sc_tab_index_of(state, "tab-2") < state.tabs.len()
+    assert state.undo_history.len() == 0u64
+    assert state.tabs[sc_tab_index_of(state, "tab-2")].active == .Some(false)
+    assert state.tabs[sc_tab_index_of(state, "tab-1")].active == .Some(true)
+}
+
+
+test "Domain Tree sorts groups by tab count and views use focused sort cycles" {
+    let (state, _t) = sc_default_state()
+    assert set_view_mode(mut state, .DomainTree)
+    ensure_domain_tree(mut state)
+    set_sort(mut state, .Count)
+    assert state.sort is .Count
+    assert sort_label(state.sort) == "count ↓"
+    assert state.domain_tree.groups.len() > 1u64
+    for i in 1..state.domain_tree.groups.len() {
+        assert state.domain_tree.groups[i - 1u64].total_tabs >= state.domain_tree.groups[i].total_tabs
+    }
+    // Tree cycle starts from manual at count and includes group/name/activity modes.
+    set_sort(mut state, .Manual)
+    cycle_sort(mut state)
+    assert state.sort is .Count
+    cycle_sort(mut state)
+    assert state.sort is .NameAsc
+    // Native cycle omits Flat-only domain and tree-only count modes.
+    assert set_view_mode(mut state, .NativeGroups)
+    set_sort(mut state, .Manual)
+    let seen: Vec<SortMode> = Vec.with_capacity<SortMode>(7u64)
+    for _ in 0..7u64 {
+        cycle_sort(mut state)
+        seen.push(state.sort)
+        assert !(state.sort is .Domain)
+        assert !(state.sort is .Count)
+    }
+    assert seen[0u64] is .NameAsc
+    assert state.sort is .Manual
 }

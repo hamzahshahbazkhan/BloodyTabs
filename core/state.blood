@@ -10,6 +10,7 @@ pub enum SortMode {
     Oldest,
     Pinned,
     Active,
+    Count,
 }
 
 @derive(Copy, Eq, Show)
@@ -172,6 +173,13 @@ pub struct RecentWindow {
     pub window_id: str,
 }
 
+@derive(Eq, Show)
+pub struct RecentTab {
+    pub browser_id: str,
+    pub tab_id: str,
+    pub window_id: str,
+}
+
 /// UI state. `visible` stores indices into `tabs`; `selected_id` is the stable
 /// protocol tab identifier so sorting and adapter updates preserve selection.
 pub struct AppState {
@@ -272,6 +280,9 @@ pub struct AppState {
     pub pending_undo_closes: Vec<PendingUndoBatch>,
     pub next_undo_batch_id: u64,
     pub recent_windows: Vec<RecentWindow>,
+    pub recent_tabs: Vec<RecentTab>,
+    pub recent_tab_cycle_active: bool,
+    pub recent_tab_cycle_index: u64,
     pub move_selected_ids: Vec<str>,
     pub move_sequences: Vec<MoveSequence>,
     pub next_move_sequence_id: u64,
@@ -388,6 +399,9 @@ pub fn AppState.new() -> AppState {
         pending_undo_closes: Vec.with_capacity<PendingUndoBatch>(4u64)
         next_undo_batch_id: 1u64
         recent_windows: Vec.with_capacity<RecentWindow>(8u64)
+        recent_tabs: Vec.with_capacity<RecentTab>(8u64)
+        recent_tab_cycle_active: false
+        recent_tab_cycle_index: 0u64
         move_sequences: Vec.with_capacity<MoveSequence>(2u64)
         next_move_sequence_id: 1u64
         metrics: .None
@@ -414,6 +428,7 @@ pub fn sort_label(sort: SortMode) -> str {
         .Oldest => "oldest ↑"
         .Pinned => "pinned"
         .Active => "active"
+        .Count => "count ↓"
     }
 }
 
@@ -1379,6 +1394,7 @@ priv fn compare_sort_indices_ranked(
                 compare_manual_order(rows, tabs, left, right)
             }
         }
+        .Count => compare_manual_order(rows, tabs, left, right)
     }
 }
 
@@ -1642,6 +1658,105 @@ pub fn prune_recent_windows_for_browser(mut state: AppState, browser_id: str) {
         } else {
             i += 1u64
         }
+    }
+}
+
+pub fn recent_tab_key(browser_id: str, tab_id: str) -> str {
+    let key = browser_id.clone()
+    key.push("|")
+    key.push(tab_id)
+    key
+}
+
+/// Record an authoritative tab activation as the most recently used tab.
+/// Recency is bounded (32 entries), deduplicates stable browser-scoped IDs, and
+/// preserves the active cycle order while a cycle-caused activation arrives.
+pub fn note_recent_tab(mut state: AppState, browser_id: str, tab_id: str, window_id: str) {
+    if browser_id.len() == 0u64 || tab_id.len() == 0u64 {
+        return
+    }
+    if state.recent_tab_cycle_active && state.recent_tab_cycle_index < state.recent_tabs.len() {
+        let expected = state.recent_tabs[state.recent_tab_cycle_index]
+        if expected.browser_id == browser_id && expected.tab_id == tab_id {
+            // Activation caused by Ctrl+Tab cycling: keep the list stable so
+            // repeated presses traverse every recent tab instead of toggling.
+            return
+        }
+    }
+    state.recent_tab_cycle_active = false
+    let i = 0u64
+    while i < state.recent_tabs.len() {
+        if state.recent_tabs[i].browser_id == browser_id && state.recent_tabs[i].tab_id == tab_id {
+            let _ = state.recent_tabs.remove(i) ?? RecentTab { browser_id: "", tab_id: "", window_id: "" }
+        } else {
+            i += 1u64
+        }
+    }
+    state.recent_tabs.push(RecentTab {
+        browser_id: browser_id.clone()
+        tab_id: tab_id.clone()
+        window_id: window_id.clone()
+    })
+    if state.recent_tabs.len() > 32u64 {
+        let _ = state.recent_tabs.remove(0u64) ?? RecentTab { browser_id: "", tab_id: "", window_id: "" }
+    }
+}
+
+pub fn ensure_recent_tab(mut state: AppState, browser_id: str, tab_id: str, window_id: str) {
+    if browser_id.len() == 0u64 || tab_id.len() == 0u64 {
+        return
+    }
+    for existing in state.recent_tabs {
+        if existing.browser_id == browser_id && existing.tab_id == tab_id {
+            return
+        }
+    }
+    state.recent_tabs.push(RecentTab {
+        browser_id: browser_id.clone()
+        tab_id: tab_id.clone()
+        window_id: window_id.clone()
+    })
+    if state.recent_tabs.len() > 32u64 {
+        let _ = state.recent_tabs.remove(0u64) ?? RecentTab { browser_id: "", tab_id: "", window_id: "" }
+    }
+}
+
+pub fn remove_recent_tab(mut state: AppState, browser_id: str, tab_id: str) {
+    let i = 0u64
+    while i < state.recent_tabs.len() {
+        if state.recent_tabs[i].browser_id == browser_id && state.recent_tabs[i].tab_id == tab_id {
+            let _ = state.recent_tabs.remove(i) ?? RecentTab { browser_id: "", tab_id: "", window_id: "" }
+            if state.recent_tab_cycle_index >= state.recent_tabs.len() && state.recent_tabs.len() > 0u64 {
+                state.recent_tab_cycle_index = state.recent_tabs.len() - 1u64
+            }
+        } else {
+            i += 1u64
+        }
+    }
+}
+
+pub fn remap_recent_tab(mut state: AppState, browser_id: str, old_tab_id: str, new_tab_id: str) {
+    for i in 0..state.recent_tabs.len() {
+        if state.recent_tabs[i].browser_id == browser_id && state.recent_tabs[i].tab_id == old_tab_id {
+            state.recent_tabs[i].tab_id = new_tab_id.clone()
+        }
+    }
+}
+
+pub fn prune_recent_tabs_for_browser(mut state: AppState, browser_id: str) {
+    let i = 0u64
+    while i < state.recent_tabs.len() {
+        if state.recent_tabs[i].browser_id == browser_id {
+            let _ = state.recent_tabs.remove(i) ?? RecentTab { browser_id: "", tab_id: "", window_id: "" }
+        } else {
+            i += 1u64
+        }
+    }
+    if state.recent_tabs.len() == 0u64 {
+        state.recent_tab_cycle_active = false
+        state.recent_tab_cycle_index = 0u64
+    } else if state.recent_tab_cycle_index >= state.recent_tabs.len() {
+        state.recent_tab_cycle_index = state.recent_tabs.len() - 1u64
     }
 }
 
@@ -2381,15 +2496,46 @@ pub fn set_sort(mut state: AppState, mode: SortMode) {
 }
 
 pub fn cycle_sort(mut state: AppState) {
-    let next: SortMode = match state.sort {
-        .Manual => .NameAsc
-        .NameAsc => .NameDesc
-        .NameDesc => .Domain
-        .Domain => .Recent
-        .Recent => .Oldest
-        .Oldest => .Pinned
-        .Pinned => .Active
-        .Active => .Manual
+    let next: SortMode = if state.view_mode is .DomainTree {
+        // Tree-specific ring includes group tab-count ordering and keeps tab
+        // ordering inside expanded domains meaningful (manual fallback).
+        match state.sort {
+            .Count => .NameAsc
+            .NameAsc => .NameDesc
+            .NameDesc => .Recent
+            .Recent => .Oldest
+            .Oldest => .Pinned
+            .Pinned => .Active
+            .Active => .Manual
+            .Manual => .Count
+            .Domain => .Count
+        }
+    } else if state.view_mode is .NativeGroups {
+        // Native hierarchy already conveys browser/window context; omit the
+        // Flat-only domain and tree-count modes from its cycle.
+        match state.sort {
+            .Manual => .NameAsc
+            .NameAsc => .NameDesc
+            .NameDesc => .Recent
+            .Recent => .Oldest
+            .Oldest => .Pinned
+            .Pinned => .Active
+            .Active => .Manual
+            .Domain => .NameAsc
+            .Count => .Manual
+        }
+    } else {
+        match state.sort {
+            .Manual => .NameAsc
+            .NameAsc => .NameDesc
+            .NameDesc => .Domain
+            .Domain => .Recent
+            .Recent => .Oldest
+            .Oldest => .Pinned
+            .Pinned => .Active
+            .Active => .Manual
+            .Count => .Manual
+        }
     }
     set_sort(mut state, next)
 }

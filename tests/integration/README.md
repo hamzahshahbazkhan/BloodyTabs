@@ -11,7 +11,7 @@ profile and unpacked extension; never use a personal profile.
 - `transport_resilience_smoke.py` — socket path safety, replaced-socket shutdown preservation, invalid-UTF-8 close/reaccept and worker reconnect after malformed frame
 - `browser_lifecycle_smoke.py` — bridge PTY disconnect grace/reconnect/retirement, stale duplicate close suppression, Native Groups updates and new-profile independence
 - `bridge_limits_smoke.py` — deterministic connection cap, rapid connect/disconnect churn, oversized/truncated frame cleanup and slow-peer isolation
-- `zen_adapter_mock_smoke.py` — deterministic Node mock of the shared Gecko adapter: Zen tracked-tab snapshot union, reconnect/background reload, browser-session ID rotation, explicit close removal and inactive-workspace operation guards (skips if `node` is unavailable)
+- `zen_adapter_mock_smoke.py` — deterministic Node mock of the shared Gecko adapter: Zen tracked-tab snapshot union, reconnect/background reload, browser-session ID rotation, explicit close removal, single-window restore focus correction, multi-window restore refusal and inactive-workspace operation guards (skips if `node` is unavailable)
 - `adapter_reliability_mock_smoke.py` / `.js` — deterministic Node VM tests for both adapters: move result validation (empty/object/array/index/window), stale queued events across connection replacement, transient negative index normalization and Gecko silent-unpin tab update (skips if `node` is unavailable)
 - `reliability_transport_stress.py` — real TUI bridge worker PTY transport stress: 200 connect/close cycles, 18 malformed/invalid-UTF-8/zero-length/truncated/oversized/bad-JSON peers with healthy-peer isolation, and `/proc` fd/thread/RSS measurements before/after
 - `tui_mock_pty_smoke.py` — mock TUI operations through a real PTY
@@ -85,7 +85,7 @@ real `bloodytabs-host`; no `geckodriver`/`web-ext` dependency. See
 - `chromium_lifecycle_smoke.py` — real Chromium service-worker target restart (same browser_id + fresh snapshot) and browser process restart (new browser_id + no old state)
 - `chromium_move_reliability_smoke.py` — real Chromium clamped pinned-boundary move rejection, grouped cross-window valid frame/ungrouped reconciliation and out-of-range clamped move success
 - `native_group_chromium_smoke.py` — real native groups: permission/no-permission capabilities, snapshots, event order, all five commands, cross-window/stale/closure/reconnect, multi-profile isolation
-- `stabilization_chromium_smoke.py` — discard/replacement/reorder, background undo with focus/pinned/window checks, window restore metadata
+- `stabilization_chromium_smoke.py` — discard/replacement/reorder, background undo with focus/pinned/window checks, window restore metadata, vanished-window bulk restore relocation
 - `external_discard_wake_chromium_smoke.py` — external active/background discard wake
 - `sort_timestamps_chromium_smoke.py` — real `lastAccessed` snapshot/event/restore timestamps
 - `chromium_metrics_smoke.py` — real Linux `/proc` resource metrics + overhead
@@ -93,7 +93,7 @@ real `bloodytabs-host`; no `geckodriver`/`web-ext` dependency. See
 - `tui_search_sort_chromium_pty_smoke.py` — search/filter/sort PTY
 - `tui_operations_chromium_pty_smoke.py` — tab operations PTY
 - `tui_stabilization_chromium_pty_smoke.py` — visual/discard/reorder/undo PTY
-- `tui_stabilization_controls_pty_smoke.py` — mock PTY for `is:idle`, focus-first Search Enter, `✓`/`»` markers, bulk undo and recent-window cycling
+- `tui_stabilization_controls_pty_smoke.py` — mock PTY for `is:idle`, focus-first Search Enter, `●` single-marker visual unmark, bulk undo and recent-tab cycling
 - `tui_multitab_chromium_pty_smoke.py` — visual bulk operations PTY
 - `tui_domain_tree_chromium_pty_smoke.py` — Domain Tree grouping/group ops PTY
 - `tui_metrics_chromium_pty_smoke.py` — resource dashboard PTY

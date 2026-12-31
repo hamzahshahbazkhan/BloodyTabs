@@ -16,10 +16,11 @@ modals or clearing a persistent browser filter. The first Enter in Search
 TUI result in Flat, Domain Tree or Native Groups without activating a browser
 tab or toggling a tree/group node; the persistent filter stays active. Explicit
 activation is the documented second Enter in the normal list/tree/native view
-(type → Enter focus → Enter activate/open). Esc clears the active search/query
-and restores the full list while preserving the selected tab ID and independent
-marks. `Tab` enters the distinct **search result action mode** described below.
-Selection is always associated with stable tab IDs, never row indices.
+(type → Enter focus → Enter activate/open). Esc clears active visual/marks
+before the query/editor (priority modal → visual → marks → filter → view/quit),
+restoring the selected tab ID when the query clears. `Tab` enters the distinct
+**search result action mode** described below. Selection is always associated
+with stable tab IDs, never row indices.
 
 Plain terms fuzzy-match case-insensitively across:
 
@@ -132,8 +133,9 @@ characters to the query.
   selection machinery. Actions operate on effective marks/visual selection, or
   the selected result when none is selected.
 - Actions: `x` close (bulk confirmation), `p` pin/unpin, `s` discard/sleep
-  eligible tabs, `m` move overlay, `w` background-wake one discarded tab, `u` restore
-  closed tab/window in Flat, and `n`/`b` sort/browser-filter remain available;
+  eligible tabs, `m` move overlay, `w` background-wake eligible discarded tabs
+  (single or bulk), `u`/`U` restore closed tab/window in Flat, and `n`/`b`
+  sort/browser-filter remain available;
   Domain Tree/Native Groups also retain their normal target fallback and group
   actions. Existing capability, ownership, pending, partial-failure, retry and
   selection-consumption rules are unchanged. Non-activation actions never send
@@ -142,24 +144,25 @@ characters to the query.
 - Enter keeps the focus-only contract: it commits/focuses the selected result
   and retains the filter without activating a browser tab or toggling a
   Tree/Native group; explicit activation is the separate Enter in the normal
-  view after Search closes. Tab or Esc in action mode returns to ordinary Search
-  editing with the query/marks preserved; if a visual range is active, Esc
-  cancels the visual range first (current Escape priority). Esc in ordinary
-  Search editing clears the query/exits Search. Nested modals (Help, Move,
-  close confirmation, Native group overlays) consume their own keys first and
-  return to action mode when dismissed.
+  view after Search closes. Successful actions clear completed selection/marks
+  and return to base mode while keeping the persistent filter. Tab returns to
+  Search editing. Esc priority is active visual range → active marks → return
+  to Search editing/query clear; clear issues state precisely without activating
+  a tab. Nested modals (Help, Move, close confirmation, Native group overlays)
+  consume their own keys first and return to action mode when dismissed.
 - Discoverability lives in Help (`Tab` row in Flat/Tree/Native Help), the
-  `ACTIONS` row, the action footer and prompts. Bulk wake of multiple selected
-  tabs is rejected explicitly; single-tab wake now reloads in the background
-  without activation/focus (verified on Chromium, Firefox and Zen in M20
-  Phase 3). Move targets from Flat include same-window native groups and
-  `+ New Group`; mixed-window/cross-browser/ambiguous/pending targets are not
-  offered.
+  `ACTIONS` row, the action footer and prompts. Bulk wake of multiple eligible
+  discarded tabs now reloads them in one background batch without activation/
+  focus change; already-awake tabs are skipped explicitly. Move targets from
+  Flat include same-window native groups and `+ New Group`;
+  mixed-window/cross-browser/ambiguous/pending targets are not offered.
 
 ## Sorting modes
 
-`n` cycles deterministically through:
-`manual → name A-Z → name Z-A → domain → recent ↓ → oldest ↑ → pinned → active → manual`.
+`n` cycles per view without changing physical tab order:
+Flat: `manual → name A-Z → name Z-A → domain → recent ↓ → oldest ↑ → pinned → active → manual`;
+Domain Tree: `count ↓ → name A-Z → name Z-A → recent ↓ → oldest ↑ → pinned → active → manual`;
+Native Groups omits the Flat-only `domain` mode and tree-only `count ↓` mode.
 
 | Mode | Ordering |
 | --- | --- |
@@ -170,6 +173,7 @@ characters to the query.
 | Oldest (`oldest ↑`) | Oldest → newest by `last_accessed_ms`; missing timestamps last |
 | Pinned | Pinned tabs first, then manual order |
 | Active | Active tabs first, then manual order |
+| Count (`count ↓`) | Domain Tree group ordering by descendant tab count descending (tabs inside groups use manual order) |
 
 Every mode uses physical manual order (window order then browser tab index, then
 arrival order) as its final deterministic tie-breaker. Equal timestamps
@@ -216,15 +220,15 @@ have matching tabs, and group rows show `visible of total tabs` when the filter
 hides some tabs. Existing `domain:`/plain-text/URL matching searches the full
 host (including subdomains), while Tree Mode displays the browser-scoped
 registrable domain as the folder and keeps the full host on leaf rows. `n`
-cycles the same sort modes for tabs inside expanded domain groups; groups
-themselves remain in deterministic domain-category/key order. See
-`docs/DOMAIN_TREE.md` for complete tree semantics. Native Groups likewise keeps
-browser/window/group hierarchy order deterministic while child tabs follow the
-shared visible/sort order. Context-aware per-view sorts (domain/group/count/
-activity/name) were evaluated in M19 Phase 7 and deliberately deferred to an
-approved M20/M21 product decision: the shared view-only sort model remains the
-default, physical browser order is never mutated, and no per-view sort labels/
-defaults were added without maintainer approval.
+cycles Tree sort modes for expanded tabs and group ordering: `count ↓`,
+name A-Z/Z-A, recent, oldest, pinned, active and manual. Domain groups sort by
+the selected mode (name asc/desc, tab count descending, latest/earliest
+activity, pinned/active descendant counts, then deterministic domain-category/
+key tie-breakers). Native Groups keeps browser/window/group hierarchy order
+deterministic while child tabs follow the shared visible/sort order and its
+cycle omits Flat-only domain and tree-only count modes. Sorting is view-only,
+physical browser order is never mutated, and cached aggregate fields keep
+large-tab sorting fast. See `docs/DOMAIN_TREE.md` for complete tree semantics.
 
 ## Window sections and visual hierarchy
 

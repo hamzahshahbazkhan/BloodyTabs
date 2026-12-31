@@ -28,6 +28,7 @@ pub enum BulkAction {
     Close,
     Pin,
     Discard,
+    Wake,
 }
 
 @derive(Copy, Eq, Show)
@@ -267,6 +268,7 @@ pub fn bulk_verb(action: BulkAction, target_pin: bool) -> str {
         .Close => "Closed"
         .Pin => if target_pin { "Pinned" } else { "Unpinned" }
         .Discard => "Discarded"
+        .Wake => "Woke"
     }
 }
 
@@ -592,6 +594,9 @@ priv fn finalize_batch(mut state: AppState, index: u64) {
     if batch.action is .Discard && batch.ok == 0u64 && batch.failed == 0u64 && batch.skipped == batch.total && batch.total > 0u64
         && batch.skipped_unsupported == 0u64 && batch.skipped_disconnected == 0u64 {
         msg.push("No eligible tabs to discard (active, audible, loading, or already discarded)")
+    } else if batch.action is .Wake && batch.ok == 0u64 && batch.failed == 0u64 && batch.skipped == batch.total && batch.total > 0u64
+        && batch.skipped_unsupported == 0u64 && batch.skipped_disconnected == 0u64 {
+        msg.push("No eligible tabs to wake (already awake or discard state unknown)")
     } else if batch.failed == 0u64 && batch.skipped == 0u64 {
         msg.push(verb)
         msg.push(" ")
@@ -635,6 +640,7 @@ priv fn finalize_batch(mut state: AppState, index: u64) {
     }
     set_status(mut state, kind, msg)
     if batch.ok > 0u64 {
+        leave_search_on_action_completion(mut state)
         remove_selection_ids(mut state, batch.succeeded_ids)
         if state.visual_active && batch.visual_session != 0u64 && batch.visual_session == state.visual_session {
             keep_visual_as_marks_and_exit(mut state)
@@ -659,6 +665,7 @@ priv fn refresh_batch_status(mut state: AppState, batch_id: u64) {
         .Close => "Closing"
         .Pin => if batch.target_pin { "Pinning" } else { "Unpinning" }
         .Discard => "Discarding"
+        .Wake => "Waking"
     }
     let msg = "${verb} "
     std.text.push_u64(mut msg, batch.pending)
@@ -1528,7 +1535,14 @@ priv fn finish_pending_at(
     }
     match outcome {
         .Success => {
+            leave_search_on_action_completion(mut state)
             if op.kind is .Restore {
+                // A direct browser-stack restore (Shift+u/fallback) consumes
+                // the browser's recent entry; tracked close history would now
+                // point at the wrong stack entry, so clear it on success.
+                if op.undo_batch_id == 0u64 && state.active_undo is .None {
+                    state.undo_history.clear()
+                }
                 if state.visual_active && op.visual_session != 0u64 && op.visual_session == state.visual_session {
                     exit_visual_selection(mut state)
                 }
@@ -2515,6 +2529,86 @@ pub fn dispatch_discard_tabs(mut state: AppState, ids: Vec<str>) -> bool {
 }
 
 
+pub fn dispatch_wake_tabs(mut state: AppState, ids: Vec<str>) -> bool {
+    if state.browsers.len() <= 1u64 {
+        if !require_ready(mut state, .Wake) {
+            return true
+        }
+    } else if !can_start_pending(state) {
+        set_status(mut state, .Error, "Too many pending operations")
+        return true
+    }
+    if ids.len() == 0u64 {
+        set_status(mut state, .Error, "No tab selected")
+        return true
+    }
+    if all_tabs_pending_for(state, .Wake, ids) {
+        return true
+    }
+    let batch_id = if ids.len() > 1u64 { new_batch(mut state, .Wake, false, ids.len()) } else { 0u64 }
+    for tab_id in ids {
+        let index = match find_tab_index(state, tab_id) {
+            .Some(i) => i
+            .None => {
+                if batch_id != 0u64 {
+                    batch_add_outcome(mut state, batch_id, tab_id, .Failure)
+                } else {
+                    set_status(mut state, .Error, "Wake failed: tab no longer exists")
+                }
+                continue
+            }
+        }
+        let title = tab_title(state, tab_id)
+        let tab_browser = browser_id_for_tab_index(state, index)
+        if state.browsers.len() > 1u64 && !check_tab_browser_ready(mut state, tab_browser, .Wake, "Wake", title, batch_id, tab_id) {
+            continue
+        }
+        if state.tabs[index].discarded != .Some(true) {
+            if batch_id != 0u64 {
+                batch_add_outcome(mut state, batch_id, tab_id, .Skipped)
+            } else if state.tabs[index].discarded == .Some(false) {
+                set_status(mut state, .Info, "Selected tab is already awake")
+            } else {
+                set_status(mut state, .Warning, "Cannot wake ${title}: discard state is unknown")
+            }
+            continue
+        }
+        if has_pending_for(state, .Wake, tab_id) {
+            if batch_id != 0u64 {
+                batch_add_outcome(mut state, batch_id, tab_id, .Skipped)
+            } else {
+                set_status(mut state, .Info, "Wake already pending")
+            }
+            continue
+        }
+        if batch_id == 0u64 {
+            set_status(mut state, .Pending, "Waking ${title}…")
+        }
+        match begin_pending(
+            mut state,
+            .SetDiscarded { tab_id: tab_id.clone(), discarded: false },
+            .Wake,
+            tab_id,
+            title,
+            false,
+            "",
+            0u64,
+            batch_id,
+        ) {
+            .Some(_) => ()
+            .None => if batch_id != 0u64 {
+                batch_add_outcome(mut state, batch_id, tab_id, .Skipped)
+            } else {
+                set_status(mut state, .Error, "Too many pending operations")
+            }
+        }
+    }
+    if batch_id != 0u64 {
+        refresh_batch_status(mut state, batch_id)
+    }
+    true
+}
+
 pub fn dispatch_focus_window(mut state: AppState, browser_id: str, window_id: str) -> bool {
     if window_id.len() == 0u64 {
         set_status(mut state, .Error, "No window to focus")
@@ -2564,67 +2658,82 @@ pub fn dispatch_focus_window(mut state: AppState, browser_id: str, window_id: st
     true
 }
 
-pub fn cycle_recent_window(mut state: AppState, direction: i64) -> bool {
+pub fn cycle_recent_tab(mut state: AppState, direction: i64) -> bool {
     if direction == 0i64 {
         return false
     }
-    let valid_newest: Vec<RecentWindow> = Vec.with_capacity<RecentWindow>(state.recent_windows.len())
-    for i in 0..state.recent_windows.len() {
-        let index = state.recent_windows.len() - 1u64 - i
-        let candidate = state.recent_windows[index].clone()
-        let browser_ok = browser_is_connected(state, candidate.browser_id)
-        let window_ok = window_exists_for_browser(state, candidate.browser_id, candidate.window_id)
-        let caps_ok = match browser_capabilities(state, candidate.browser_id) {
-            .Some(caps) => caps.focus_window
-            .None => false
+    // Prune closed, stale, disconnected and non-activatable refs while keeping
+    // bounded oldest->newest recency order.
+    let valid: Vec<RecentTab> = Vec.with_capacity<RecentTab>(state.recent_tabs.len())
+    for candidate in state.recent_tabs {
+        if candidate.browser_id.len() == 0u64 || candidate.tab_id.len() == 0u64 {
+            continue
         }
-        if browser_ok && window_ok && caps_ok {
-            valid_newest.push(candidate)
+        if !browser_is_connected(state, candidate.browser_id) {
+            continue
+        }
+        if !operation_supported_for_browser(state, candidate.browser_id, .Activate) {
+            continue
+        }
+        if find_tab_index_for_browser(state, candidate.browser_id, candidate.tab_id) is .Some(_) {
+            valid.push(candidate.clone())
         }
     }
-    // Persist pruned order (oldest -> newest) and avoid stale refs.
-    let kept: Vec<RecentWindow> = Vec.with_capacity<RecentWindow>(valid_newest.len())
-    for i in 0..valid_newest.len() {
-        kept.push(valid_newest[valid_newest.len() - 1u64 - i].clone())
-    }
-    state.recent_windows = kept
-    if valid_newest.len() == 0u64 {
-        set_status(mut state, .Info, "No valid recent window to focus")
+    state.recent_tabs = valid
+    let count = state.recent_tabs.len()
+    if count == 0u64 {
+        state.recent_tab_cycle_active = false
+        state.recent_tab_cycle_index = 0u64
+        set_status(mut state, .Info, "No valid recent tab to switch to")
         return true
     }
-    if valid_newest.len() == 1u64 {
-        let only = valid_newest[0u64]
-        let current_browser = current_browser_id(state)
-        let current_window = active_window_id(state)
-        if only.browser_id == current_browser && only.window_id == current_window {
-            set_status(mut state, .Info, "Only one recent window")
+    if !state.recent_tab_cycle_active {
+        state.recent_tab_cycle_active = true
+        state.recent_tab_cycle_index = count - 1u64
+    } else if state.recent_tab_cycle_index >= count {
+        state.recent_tab_cycle_index = count - 1u64
+    }
+    if count == 1u64 {
+        let only = state.recent_tabs[0u64]
+        let only_active = match find_tab_index_for_browser(state, only.browser_id, only.tab_id) {
+            .Some(index) => state.tabs[index].active == .Some(true)
+            .None => false
+        }
+        if only_active {
+            state.recent_tab_cycle_active = false
+            set_status(mut state, .Info, "Only one recent tab")
             return true
         }
-        return dispatch_focus_window(mut state, only.browser_id, only.window_id)
     }
-    let current_browser = current_browser_id(state)
-    let current_window = active_window_id(state)
-    let current_index: Option<u64> = .None
-    for i in 0..valid_newest.len() {
-        let candidate = valid_newest[i]
-        if candidate.browser_id == current_browser && candidate.window_id == current_window {
-            current_index = .Some(i)
-            break
-        }
+    // Ctrl+Tab moves to the next older used tab; Ctrl+Shift+Tab reverses
+    // through the same ring. The active tab starts at the newest end.
+    let step: i64 = if direction > 0i64 { -1i64 } else { 1i64 }
+    let start = state.recent_tab_cycle_index.to_i64()
+    let count_i = count.to_i64()
+    let mut_next = (start + step) % count_i
+    if mut_next < 0i64 {
+        mut_next += count_i
     }
-    let count = valid_newest.len()
-    let target_index = match current_index {
-        .Some(index) => {
-            if direction > 0i64 {
-                if index + 1u64 < count { index + 1u64 } else { 0u64 }
-            } else {
-                if index > 0u64 { index - 1u64 } else { count - 1u64 }
-            }
-        }
-        .None => 0u64
+    let target_index = mut_next.to_u64()
+    let target = state.recent_tabs[target_index].clone()
+    state.recent_tab_cycle_index = target_index
+    let target_ref = selection_ref_for_browser(state, target.browser_id, target.tab_id)
+    let _ = dispatch_activate_tab(mut state, target_ref, false)
+    true
+}
+
+pub fn clear_recent_tab_cycle(mut state: AppState) {
+    if state.recent_tab_cycle_active {
+        state.recent_tab_cycle_active = false
     }
-    let target = valid_newest[target_index]
-    dispatch_focus_window(mut state, target.browser_id, target.window_id)
+}
+
+pub fn leave_search_on_action_completion(mut state: AppState) {
+    if state.searching || state.search_action_mode {
+        state.searching = false
+        state.search_action_mode = false
+        state.g_prefix = false
+    }
 }
 
 pub fn dispatch_restore_closed(mut state: AppState) -> bool {
@@ -2653,10 +2762,27 @@ pub fn dispatch_restore_closed(mut state: AppState) -> bool {
         advance_undo(mut state)
         return true
     }
+    dispatch_restore_from_browser(mut state)
+}
+
+/// Restore the browser's own most-recently-closed entry, bypassing tracked
+/// BloodyTabs undo history (Shift+u). Useful when history is empty or an
+/// external close invalidated it; still runs in the background.
+pub fn dispatch_restore_from_browser(mut state: AppState) -> bool {
+    if state.active_undo is .Some(_) {
+        set_status(mut state, .Info, "Restore already pending")
+        return true
+    }
+    for op in state.pending {
+        if op.kind is .Restore {
+            set_status(mut state, .Info, "Restore already pending")
+            return true
+        }
+    }
     if !require_ready(mut state, .Restore) {
         return true
     }
-    set_status(mut state, .Pending, "Restoring closed tab/window…")
+    set_status(mut state, .Pending, "Restoring browser closed tab/window…")
     let _ = begin_pending(
         mut state,
         .RestoreClosedTab,

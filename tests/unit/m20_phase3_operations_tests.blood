@@ -288,16 +288,27 @@ test "M20 Phase 3 wake is capability-gated and bulk wake remains rejected" {
     assert state.status_kind is .Error
     assert state.status_message.contains("does not support waking tabs")
 
+    // Bulk wake now dispatches only eligible discarded tabs in one background
+    // batch and never activates them.
     let bulk_t = p3_mock_transport(MockOptions.standard())
     let bulk = AppState.new()
     p3_pump(mut bulk, mut bulk_t)
     bulk.marked.push("tab-7")
     bulk.marked.push("tab-10")
+    bulk.marked.push("tab-1")
     assert p3_press(mut bulk, 'w') == .Redraw
-    assert bulk.outbound.len() == 0u64
-    assert bulk.pending.len() == 0u64
-    assert bulk.status_kind is .Warning
-    assert bulk.status_message.contains("Bulk wake is not supported")
+    assert bulk.pending.len() == 2u64
+    assert bulk.batches.len() == 1u64
+    assert bulk.batches[0u64].action is .Wake
+    assert bulk.pending[0u64].kind is .Wake
+    assert bulk.pending[1u64].kind is .Wake
+    assert bulk.outbound.len() == 2u64
+    for env in bulk.outbound {
+        match env.payload {
+            .SetDiscarded { discarded, .. } => assert !discarded
+            _ => assert false
+        }
+    }
 }
 
 test "M20 Phase 3 Native footer hides group actions without actionable context" {

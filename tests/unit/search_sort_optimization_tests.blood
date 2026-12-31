@@ -178,6 +178,7 @@ priv fn sso_ref_compare(rows: [TabRow], tabs: [Tab], mode: SortMode, left: u64, 
             let ra = tabs[right].active == .Some(true)
             if la && !ra { .Less } else if !la && ra { .Greater } else { sso_ref_manual(rows, tabs, left, right) }
         }
+        .Count => sso_ref_manual(rows, tabs, left, right)
     }
 }
 

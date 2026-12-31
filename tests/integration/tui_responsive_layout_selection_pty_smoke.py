@@ -264,17 +264,30 @@ def search_visual_selection_scenario():
         footer = footer_line(s)
         assert "SEARCH" in footer and "Esc clear" in footer
         assert "j/k move" not in footer and "…" not in footer
+        # Esc clears active marks first, keeping search/filter active.
+        s.send(b"\x1b")
+        s.wait_for("Selection cleared")
+        s.wait_until(lambda t: "SEL 1" not in t and "SEARCH" in footer_line(s) and "1 of 12 tabs" in t, "mark cleared before query")
         s.send(b"\x1b")
         s.wait_for("12 tabs")
-        s.wait_until(lambda t: "SEL 1" in t and "(1 hidden)" not in t, "hidden mark visible again")
 
         # Empty filtered state explains retained hidden selections.
+        s.send(b" ")
+        s.wait_for("SEL 1")
         s.send(b"/")
         type_text(s, "zzzz")
         s.wait_for("No tabs match")
         s.wait_for("SEL 1 (1 hidden) kept")
+        # First Esc clears the mark while keeping the empty search/filter; next
+        # Esc clears query and restores the full list.
+        s.send(b"\x1b")
+        s.wait_for("Selection cleared")
+        s.wait_until(lambda t: "SEL 1" not in t and "No tabs match" in t, "mark cleared before empty query")
         s.send(b"\x1b")
         s.wait_for("12 tabs")
+        s.send(b"\x1b[H")
+        s.wait_for("Blood Language Guide")
+        s.send(b" ")
         s.wait_for("SEL 1")
 
         # Visual range stays distinct from the independent mark.

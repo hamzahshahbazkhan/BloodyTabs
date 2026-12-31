@@ -135,8 +135,10 @@ profiles.
 - Discard uses `tabs.discard()` and verifies that `discarded` actually became
   true. Active/audible/loading tabs are rejected before dispatch, and an active
   tab that silently ignores discard is reported as a clear failure rather than
-  false success. Wake uses activation/focus and reloads if the tab remains
-  discarded.
+  false success. Background wake uses `set_discarded {discarded:false}` →
+  `tabs.reload` without activation/focus change; bulk wake batches eligible
+  discarded tabs and skips awake tabs. Explicit activation reloads a still
+  discarded tab.
 - On Zen, operations that would mutate a tab outside the active workspace
   through its inactive-workspace tab ID (pin, move, move to new window, create
   group, add to group) are rejected with `command_failed` after checking
@@ -146,16 +148,22 @@ profiles.
   metadata exists but no members are accessible, the adapter fails honestly
   instead of returning success.
 - Activation uses `tabs.update({active:true})`, focuses the window, and reloads
-  a still-discarded tab. Deactivation of the active tab is never relied upon.
+  a still-discarded tab. Background wake uses `set_discarded {discarded:false}`
+  → `tabs.reload` without activation/focus change; bulk wake batches eligible
+  tabs and skips awake ones. Deactivation of the active tab is never relied upon.
 - `restore_closed_tab` uses `sessions.getRecentlyClosed`/`sessions.restore` with
   the captured `sessionId` and returns restore metadata (`tab`/`window` and
-  restored IDs) where Gecko exposes it. It captures active tabs per window and
-  the focused window before restore, re-activates previous active tabs and
-  refocuses the prior window afterwards so restored content stays in the
-  background (verified real Firefox 162). On Zen, `restore_closed` is
-  advertised false and direct restore commands fail with a clear explanation
-  because workspace/window sync duplicates/placeholder-mirrors restored tabs
-  (BUG-056).
+  restored IDs) where Gecko exposes it. It captures active tabs per window,
+  existing normal windows and the focused window before restore, re-activates
+  previous active tabs and refocuses the prior window afterwards so restored
+  content stays in the background (verified real Firefox 162). Tab-shaped
+  restores that create a new window after the original disappeared relocate
+  into the prior focused existing window at the original/clamped index and
+  remove the empty created window; whole-window entries keep window semantics.
+  On Zen, single-window restore is supported and verified in the background;
+  multi-window restore is refused honestly with `unsupported_capability`
+  because default workspace/window sync can mirror restored tabs across windows
+  and add placeholder tabs (BUG-056).
 - `tabs.onReplaced` is registered defensively but is a no-op in verified Gecko
   builds; the adapter does not depend on it.
 - Move validation and lifecycle (M16, verified on real Firefox 162.0.2 and Zen

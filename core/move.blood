@@ -404,6 +404,7 @@ priv fn finalize_move_sequence(mut state: AppState, idx: u64) {
     }
     set_status(mut state, status_kind, msg)
     if seq.moved > 0u64 {
+        leave_search_on_action_completion(mut state)
         remove_selection_ids(mut state, seq.succeeded_ids)
         if state.visual_active && seq.visual_session != 0u64 && seq.visual_session == state.visual_session {
             keep_visual_as_marks_and_exit(mut state)
@@ -852,6 +853,12 @@ pub fn dispatch_move_tabs_new_window_for_browser(
 }
 
 priv fn dispatch_reorder_single(mut state: AppState, tab_id: str, delta: i64) -> bool {
+    if state.sort != .Manual {
+        // Physical reordering is only visible in manual/window order; switch
+        // back to Manual automatically instead of silently appearing to do
+        // nothing under a global sort.
+        set_sort(mut state, .Manual)
+    }
     let tab_index = match find_tab_index(state, tab_id) {
         .Some(i) => i
         .None => {
@@ -913,6 +920,9 @@ pub fn dispatch_reorder_selected(mut state: AppState, delta: i64) -> bool {
 }
 
 pub fn dispatch_reorder_selection(mut state: AppState, delta: i64) -> bool {
+    if state.sort != .Manual {
+        set_sort(mut state, .Manual)
+    }
     if has_active_move_sequence(state) {
         set_status(mut state, .Info, "Move operation already pending")
         return true

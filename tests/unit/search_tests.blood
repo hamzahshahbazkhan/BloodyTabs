@@ -395,8 +395,10 @@ test "overlay key priority blocks normal tab actions and Esc cancels top interac
     assert state.outbound.len() == 0u64
     assert state.tabs.len() == 12u64
     assert search_press(mut state, terminal.KEY_ESCAPE) == .Redraw
-    assert state.query == ""
-    assert state.marked.len() == 1u64
+    assert state.searching && state.query == "x"
+    assert state.marked.len() == 0u64
+    assert search_press(mut state, terminal.KEY_ESCAPE) == .Redraw
+    assert !state.searching && state.query == ""
 
     // Help overlay blocks normal actions; Esc closes help only.
     assert search_press(mut state, '?') == .Redraw

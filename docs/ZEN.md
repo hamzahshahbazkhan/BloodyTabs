@@ -162,17 +162,22 @@ the extension so the new permission/API is visible—updating only the native
 host does not reload the extension. Without `tabGroups`, membership-based group
 commands still work while metadata/update/remove are reported unsupported.
 
-## Undo/restore safety (post-M20 stabilization)
+## Undo/restore safety (post-M20 stabilization + correctness recovery)
 
 Real Zen 1.28b probing confirmed that `sessions.restore` interacts with Zen's
-workspace/window-sync mirroring: restoring an entry can mirror/duplicate tabs
-across synced windows and add placeholder/extra tabs, with different IDs and
-inconsistent window membership. Because supported WebExtension APIs expose no
-workspace/mirror identity to undo such effects safely, the shared Gecko adapter
-now reports `restore_closed: false` on Zen and rejects direct
-`restore_closed_tab` commands with `unsupported_capability` plus an explicit
-message directing users to browser-side undo. This avoids silently claiming
-success or mutating unrelated synced windows. Firefox restore behavior is
-unaffected. Focus/window cycling via `focus_window`, markers, search and
+workspace/window-sync mirroring: with default window sync and more than one
+window, restoring a closed tab can place it in another window, activate it,
+leave an `about:blank` placeholder in the original window, and update mirror
+entries inconsistently (reproduced on Zen 1.28b with two synced windows). With
+a single window, or with `zen.window-sync.enabled=false`, restore behavior was
+verified to recreate the tab in its original window/index. Supported
+WebExtension APIs expose no workspace/window-sync setting or mirror identity,
+so the shared Gecko adapter keeps single-window Zen restore available (with
+background active/focus correction) and fails closed for multi-window Zen with
+`unsupported_capability` and an explicit explanation; it never silently claims
+success or mutates unrelated synced windows. Whole-window session entries are
+not relocated; tab-shaped restores use the shared relocation logic only where
+safe. Focus via `focus_window`, recent-tab switching, markers, search and
 `is:idle` work through the same core; Zen workspace mirror caveats in BUG-056
-and BUG-065 remain open/experimental.
+and BUG-065 remain open/experimental. Disabling `zen.window-sync.enabled` is
+the deterministic recommendation for multi-window restore/group workflows.

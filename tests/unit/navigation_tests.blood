@@ -227,13 +227,16 @@ test "navigation respects filtered results and restores cursor after clearing se
     assert state.selected_id == "tab-2"
     assert state.filter_return_id == "tab-5"
     assert state.marked == ["tab-5"]
-    // Clearing the search restores the original tab as cursor target and
-    // leaves the independent mark untouched.
+    // Esc clears the active mark first while keeping search/filter active, then
+    // clears query and restores the original tab as cursor target.
+    assert nav_press(mut state, terminal.KEY_ESCAPE) == .Redraw
+    assert state.searching
+    assert state.query == "github"
+    assert state.marked.len() == 0u64
     assert nav_press(mut state, terminal.KEY_ESCAPE) == .Redraw
     assert state.query == ""
     assert state.selected_id == "tab-5"
     assert state.selected_slot == 4u64
-    assert state.marked == ["tab-5"]
     assert state.filter_return_id == ""
 
     // Clearing via editing the query back to empty also restores the cursor.
