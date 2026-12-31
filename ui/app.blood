@@ -42,28 +42,6 @@ priv fn columns_for(state: AppState, width: u16) -> Columns {
     }
 }
 
-priv fn status_color(status: TabStatus, th: tui.Theme) -> tui.Color {
-    match status {
-        .Active => th.ok.foreground
-        .Idle => th.text.foreground
-        .Sleeping => th.faint.foreground
-        .Audible => th.accent.foreground
-        .Loading => th.warn.foreground
-        .Unknown => th.faint.foreground
-    }
-}
-
-priv fn status_live(status: TabStatus) -> bool {
-    match status {
-        .Active => true
-        .Audible => true
-        .Loading => true
-        .Idle => false
-        .Sleeping => false
-        .Unknown => false
-    }
-}
-
 priv fn pick_filter_text(state: AppState, tier: WidthTier, max_w: u64) -> str {
     if max_w == 0u64 {
         return ""
@@ -651,7 +629,7 @@ priv fn draw_tab_row(
                 v.text(row.cpu_label, width: .fixed(6), height: .fixed(1), foreground: cpu_fg, align: .End)
             }
             if cols.show_status {
-                v.text(status_text(row.status), width: .fixed(9), height: .fixed(1), cut: .Right, foreground: status_color(row.status, th), bold: status_live(row.status))
+                v.text(status_text(row.status), width: .fixed(9), height: .fixed(1), cut: .Right, foreground: tab_status_color(row.status, th), bold: tab_status_live(row.status))
             }
         }
         v.on_click(.SelectRow(tab_index))

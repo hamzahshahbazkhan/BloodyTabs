@@ -25,6 +25,28 @@ pub fn pin_glyph(pinned: bool, ascii: bool) -> str {
 pub fn cursor_color(th: tui.Theme) -> tui.Color { th.accent.foreground }
 pub fn pin_color(th: tui.Theme) -> tui.Color { th.warn.foreground }
 
+pub fn tab_status_color(status: TabStatus, th: tui.Theme) -> tui.Color {
+    match status {
+        .Active => th.ok.foreground
+        .Idle => th.text.foreground
+        .Sleeping => th.faint.foreground
+        .Audible => th.accent.foreground
+        .Loading => th.warn.foreground
+        .Unknown => th.faint.foreground
+    }
+}
+
+pub fn tab_status_live(status: TabStatus) -> bool {
+    match status {
+        .Active => true
+        .Audible => true
+        .Loading => true
+        .Idle => false
+        .Sleeping => false
+        .Unknown => false
+    }
+}
+
 pub fn width_tier(width: u16) -> WidthTier {
     if width >= 100u16 {
         .Wide
