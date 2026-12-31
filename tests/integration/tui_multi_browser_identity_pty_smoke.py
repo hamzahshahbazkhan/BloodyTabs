@@ -389,7 +389,7 @@ def main():
 
         # Move picker source/destination browser qualification and isolation.
         send(b"m")
-        wait_for("MOVE 1 TAB TO")
+        wait_for("Move 1 tab")
         wait_for("FROM WINDOW chr1:10")
         wait_for("WINDOW chr1:20")
         wait_for("+ New Window")

@@ -97,7 +97,7 @@ def main():
         # Help overlay is tree-specific and closes with ?.
         send(b"?")
         wait_for("Domain Tree shortcuts")
-        wait_for("Return to the flat tab list")
+        wait_for("Tab cat · j/k")
         send(b"?")
         wait_absent("Domain Tree shortcuts")
         # Search filters domains/tabs and updates visible/total domain count.
@@ -123,7 +123,7 @@ def main():
         wait_absent("1 marked")
         # Move picker opens for the group and Esc cancels without leaving Tree Mode.
         send(b"m")
-        wait_for("MOVE 1 TAB TO")
+        wait_for("Move 1 tab")
         send(b"\x1b")
         wait_for("Domain tree")
         # Esc in tree returns to flat list; existing flat view remains intact.

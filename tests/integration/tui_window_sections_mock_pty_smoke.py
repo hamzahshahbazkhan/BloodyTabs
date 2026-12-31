@@ -103,7 +103,7 @@ def main():
         send(b"j")
         wait_until(lambda _t: "Hacker News" in selected_line(), "tab-3 selected")
         send(b"m")
-        wait_for("MOVE 1 TAB TO")
+        wait_for("Move 1 tab")
         send(b"\r")
         wait_for("Moved Hacker News")
         wait_until(lambda _t: "7 tabs" in header_line("Window 1"), "window 1 count after move")

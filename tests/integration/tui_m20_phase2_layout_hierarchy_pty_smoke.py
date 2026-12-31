@@ -102,7 +102,7 @@ def mock_scenario():
 
         # New Window picker uses one-cell ASCII '+' and keeps cursor alignment.
         s.send(b"m")
-        s.wait_for("MOVE 1 TAB TO")
+        s.wait_for("Move 1 tab")
         s.wait_for("+ New Window")
         assert "＋" not in s.text(), s.text()
         s.send(b"G")
@@ -367,7 +367,7 @@ def bridge_scenario():
         wait_for("Browser filter: Chromium Alpha Profile")
         wait_for("Alpha Shared One")
         send(b"m")
-        wait_for("MOVE 1 TAB TO")
+        wait_for("Move 1 tab")
         wait_for("FROM WINDOW chr1:10")
         wait_for("+ New Window")
         assert "＋" not in screen.text(), screen.text()
