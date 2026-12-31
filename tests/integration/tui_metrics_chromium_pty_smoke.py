@@ -128,7 +128,7 @@ def main():
         )
         wait_for("connected")
         wait_for("about:blank")
-        wait_for("LINK connected")
+        wait_for("Chromium")
 
         send(b"r")
         wait_for("RESOURCE MONITOR")
@@ -168,7 +168,7 @@ def main():
         send(b"r")
         wait_for("Idx")
         wait_for("about:blank")
-        wait_for("LINK connected")
+        wait_for("Chromium")
         assert "RESOURCE MONITOR" not in screen.text()
         print("chromium tui metrics: sorting, resize and return to tabs verified")
 

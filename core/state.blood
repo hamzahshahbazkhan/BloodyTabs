@@ -53,6 +53,7 @@ pub struct WindowSection {
     pub window_id: str
     pub browser_id: str
     pub label: str
+    pub display_label: str
     pub count_text: str
     pub pinned_text: str
     pub start_slot: u64
@@ -300,6 +301,7 @@ pub struct AppState {
     pub next_control_request_id: u64,
     pub visible_has_memory_metrics: bool,
     pub visible_has_cpu_metrics: bool,
+    pub has_group_membership: bool,
 }
 
 pub fn AppState.new() -> AppState {
@@ -420,11 +422,12 @@ pub fn AppState.new() -> AppState {
         next_control_request_id: 1_000_000_000u64
         visible_has_memory_metrics: false
         visible_has_cpu_metrics: false
+        has_group_membership: false
     }
     state
 }
 
-pub fn sort_label(sort: SortMode) -> str {
+priv fn sort_label(sort: SortMode) -> str {
     match sort {
         .Manual => "manual"
         .NameAsc => "name A-Z"
@@ -741,8 +744,13 @@ pub fn refresh_rows(mut state: AppState) {
     let next_browser_rank = state.browsers.len()
     let multi_browser = state.browsers.len() > 1u64
     let tab_id_owners: Map<str, str> = Map.new<str, str>()
+    state.has_group_membership = state.native_groups.len() > 0u64
     for i in 0..state.tabs.len() {
         let tab = state.tabs[i]
+        match tab.group_id {
+            .Some(group_id) => if group_id.len() > 0u64 { state.has_group_membership = true }
+            .None => ()
+        }
         if !state.tab_indices.contains(tab.id) {
             state.tab_indices.insert(tab.id.clone(), i)
         }
@@ -1582,6 +1590,19 @@ pub fn window_display_label(state: AppState, browser_id: str, window_id: str) ->
     label
 }
 
+/// Sentence-case UI header label for a window boundary. Preserves the opaque
+/// browser-local identifier and multi-browser badge qualification while
+/// omitting the legacy "(local)" suffix.
+pub fn window_header_label(state: AppState, browser_id: str, window_id: str) -> str {
+    let label = "Window "
+    if state.browsers.len() > 1u64 && browser_id.len() > 0u64 {
+        label.push(browser_badge_code(state, browser_id))
+        label.push(":")
+    }
+    label.push(short_window_id(window_id))
+    label
+}
+
 pub fn display_window_id(scoped_key: str) -> str {
     let bytes: [u8] = scoped_key
     for i in 0..bytes.len() {
@@ -1897,6 +1918,7 @@ pub fn rebuild_window_view(mut state: AppState) {
             seen_window[rank] = true
         }
         let label = window_display_label(state, browser_id, window_id)
+        let display_label = window_header_label(state, browser_id, window_id)
         let count_text = format_window_count_text(visible_count, total_count)
         let pinned_text = if pinned_count > 0u64 { format_pinned_text(pinned_count) } else { "" }
         let active = browser_active_window.len() > 0u64 && window_id == browser_active_window
@@ -1906,6 +1928,7 @@ pub fn rebuild_window_view(mut state: AppState) {
             window_id: window_id.clone()
             browser_id: browser_id.clone()
             label
+            display_label
             count_text
             pinned_text
             start_slot

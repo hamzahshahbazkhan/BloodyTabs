@@ -336,7 +336,7 @@ def main():
         send(b"\x1b")
         wait_for("NATIVE GROUPS")
         send(b" ")
-        wait_for("SEL 1")
+        wait_for("1 marked")
         send(b"d")
         remove_cmd = a.wait_for(lambda m: m.get("payload", {}).get("type") == "remove_tabs_from_group", label="remove_tabs_from_group")
         assert remove_cmd["payload"]["tab_ids"] == ["chr-a:tab:1"], remove_cmd
@@ -347,13 +347,13 @@ def main():
             "error": {"code": "command_failed", "message": "remove simulated failure"},
         })
         wait_for("remove simulated failure")
-        wait_for("SEL 1")
+        wait_for("1 marked")
         # Clear selection: Escape clears independent marks while staying in
         # Native Groups, then Escape returns to the flat list.
         send(b"\x1b")
         wait_for("Selection cleared")
         wait_for("NATIVE GROUPS")
-        assert "SEL 1" not in screen.text()
+        assert "1 marked" not in screen.text()
         send(b"\x1b")
         wait_for("Idx")
         send(b"T")

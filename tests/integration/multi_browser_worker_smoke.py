@@ -240,7 +240,7 @@ def main():
         probe.close()
         drain(0.3)
         assert "2/2 connected" in screen.text(), screen.text()
-        assert "LINK disconnected" not in screen.text(), screen.text()
+        assert "disconnected" not in screen.text(), screen.text()
 
         # Browser cycle: all -> A -> B -> all.
         send_key(b"b")
@@ -302,7 +302,7 @@ def main():
         a.close()
         drain(0.4)
         assert "1/2 connected" in screen.text(), screen.text()
-        assert "LINK disconnected" not in screen.text(), screen.text()
+        assert "disconnected" not in screen.text(), screen.text()
         a2.close()
         wait_for("disconnected")
 

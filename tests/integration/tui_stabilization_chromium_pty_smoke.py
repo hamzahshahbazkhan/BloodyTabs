@@ -159,7 +159,7 @@ def main():
         def dot_lines():
             return [
                 line for line in screen.text().splitlines()
-                if "●" in line
+                if "●" in line and "BloodyTabs" not in line
             ]
 
         def title_order(titles):
@@ -167,8 +167,9 @@ def main():
             return sorted(titles, key=lambda title: text.find(title))
 
         def row_has_title(title):
+            pattern = re.compile(r"(?:^|\s)(\d{2})\s+" + re.escape(title) + r"(?:\s|$)")
             for line in screen.text().splitlines():
-                if title in line and any(status in line for status in ("Active", "Idle", "Sleeping", "Audible", "Loading")):
+                if pattern.search(line) and "Title" not in line:
                     return True
             return False
 
@@ -176,7 +177,7 @@ def main():
             pattern = re.compile(r"(?:^|\s)(\d{2})\s+" + re.escape(title) + r"(?:\s|$)")
             for line in screen.text().splitlines():
                 match = pattern.search(line)
-                if match and any(status in line for status in ("Active", "Idle", "Sleeping", "Audible", "Loading")):
+                if match and "Title" not in line:
                     return int(match.group(1))
             return None
 

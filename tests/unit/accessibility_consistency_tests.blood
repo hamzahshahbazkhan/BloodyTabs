@@ -16,14 +16,14 @@ test "shared cursor and pin glyphs have readable ascii alternatives" {
 
 test "shared chrome width reserves padding without underflow" {
     assert chrome_content_width(0u16) == 0u64
-    assert chrome_content_width(4u16) == 0u64
-    assert chrome_content_width(5u16) == 1u64
-    assert chrome_content_width(80u16) == 76u64
+    assert chrome_content_width(2u16) == 0u64
+    assert chrome_content_width(3u16) == 1u64
+    assert chrome_content_width(80u16) == 78u64
 }
 
 test "shared symbols provide complete ascii fallbacks" {
-    assert brand_title(false) == "◆ BLOODYTABS"
-    assert brand_title(true) == "BLOODYTABS"
+    assert brand_title(false) == "BloodyTabs"
+    assert brand_title(true) == "BloodyTabs"
     assert window_bar_glyph(false) == "▌"
     assert window_bar_glyph(true) == "|"
     assert sort_suffix(true, false) == " ↑"
@@ -40,7 +40,7 @@ test "shared symbols provide complete ascii fallbacks" {
     assert feedback_symbol(.Warning, true) == "!"
     assert feedback_symbol(.Error, false) == "✗"
     assert feedback_symbol(.Error, true) == "x"
-    assert text_cells(brand_title(false)) == 12u64
+    assert text_cells(brand_title(false)) == 10u64
     assert text_cells(window_bar_glyph(false)) == 1u64
     assert text_cells(feedback_symbol(.Success, false)) == 1u64
 }
@@ -55,11 +55,11 @@ test "semantic theme roles and typography helpers resolve consistently" {
     assert tui.Color.raw(text_role_color(.Warning, th)) == tui.Color.raw(th.warn.foreground)
     assert tui.Color.raw(text_role_color(.Error, th)) == tui.Color.raw(th.danger.foreground)
     assert tui.Color.raw(text_role_color(.Focus, th)) == tui.Color.raw(th.accent.foreground)
-    assert tui.Color.raw(text_role_color(.Mark, th)) == tui.Color.raw(th.warn.foreground)
-    assert tui.Color.raw(text_role_color(.VisualMark, th)) == tui.Color.raw(th.danger.foreground)
+    assert tui.Color.raw(text_role_color(.Mark, th)) == tui.Color.raw(th.link.foreground)
+    assert tui.Color.raw(text_role_color(.VisualMark, th)) == tui.Color.raw(th.link.foreground)
     assert tui.Color.raw(text_role_color(.Active, th)) == tui.Color.raw(th.ok.foreground)
-    assert tui.Color.raw(text_role_color(.Sleeping, th)) == tui.Color.raw(th.faint.foreground)
-    assert tui.Color.raw(text_role_color(.Audible, th)) == tui.Color.raw(th.accent.foreground)
+    assert tui.Color.raw(text_role_color(.Sleeping, th)) == tui.Color.raw(th.quiet.foreground)
+    assert tui.Color.raw(text_role_color(.Audible, th)) == tui.Color.raw(th.warn.foreground)
     assert tui.Color.raw(text_role_color(.Loading, th)) == tui.Color.raw(th.warn.foreground)
     assert tui.Color.raw(text_role_color(.Pinned, th)) == tui.Color.raw(th.warn.foreground)
     assert tui.Color.raw(surface_role_color(.Base, th)) == tui.Color.raw(th.base)
@@ -108,7 +108,7 @@ test "layout metrics share width tiers padding and safe budget math" {
     assert screen_padding().left == 1u8 && screen_padding().right == 1u8
     let tiny = layout_metrics(20u16)
     assert tiny.tier is .Tiny && tiny.tiny && tiny.compact
-    assert tiny.content_w == 16u64
+    assert tiny.content_w == 18u64
     let compact = layout_metrics(44u16)
     assert compact.tier is .Compact && compact.compact && !compact.tiny
     let standard = layout_metrics(60u16)
@@ -278,8 +278,8 @@ test "leaf marks and visual ranges share one marked/unmarked shape without color
     assert state.marked == ["tab-1", "tab-3"]
     let flat = tui.TestApp.new<Msg>(100u16, 30u16)
     let _ = flat.draw { mut v => draw(mut v, state) }
-    assert flat.contains("VISUAL")
-    assert flat.contains("SEL 3")
+    assert flat.contains("VISUAL · 3 selected")
+    assert !flat.contains("SEL 3")
     let flat_tab1 = act_row_containing(flat, 30u16, "Blood Language Guide")
     let flat_tab2 = act_row_containing(flat, 30u16, "GitHub")
     let flat_tab3 = act_row_containing(flat, 30u16, "Hacker News")
@@ -291,8 +291,8 @@ test "leaf marks and visual ranges share one marked/unmarked shape without color
     // Monochrome capability keeps the same shape distinction (no color cue).
     let mono = tui.TestApp.new_mono<Msg>(100u16, 30u16)
     let _ = mono.draw { mut v => draw(mut v, state) }
-    assert mono.contains("VISUAL")
-    assert mono.contains("SEL 3")
+    assert mono.contains("VISUAL · 3 selected")
+    assert !mono.contains("SEL 3")
     assert act_row_containing(mono, 30u16, "Blood Language Guide").contains("●")
     assert act_row_containing(mono, 30u16, "GitHub").contains("●")
     assert act_row_containing(mono, 30u16, "Hacker News").contains("●")

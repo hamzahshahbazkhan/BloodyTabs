@@ -178,7 +178,7 @@ def move_short_resize_scenario():
     s = Session(rows=24, cols=100)
     try:
         s.wait_for("12 tabs")
-        s.wait_for("WINDOW 1")
+        s.wait_for("Window 1")
         s.send(b"m")
         s.wait_for("MOVE 1 TAB TO")
         s.wait_for("FROM WINDOW 1")
@@ -247,9 +247,9 @@ def move_short_resize_scenario():
         s.send(b"\r")
         s.wait_absent("MOVE 1 TAB TO")
         s.wait_for("Moved to new window")
-        s.wait_for("WINDOW 3")
-        s.wait_until(lambda _t: "7 tabs" in s.header_line("WINDOW 1"), "source window count updated")
-        s.wait_until(lambda _t: "1 tab" in s.header_line("WINDOW 3"), "new window contains moved tab")
+        s.wait_for("Window 3")
+        s.wait_until(lambda _t: "7 tabs" in s.header_line("Window 1"), "source window count updated")
+        s.wait_until(lambda _t: "1 tab" in s.header_line("Window 3"), "new window contains moved tab")
         s.finish()
     finally:
         s.cleanup()
@@ -258,7 +258,7 @@ def move_short_resize_scenario():
 def move_invisible_scenario():
     s = Session(rows=2, cols=80)
     try:
-        s.wait_for("WINDOW 1")
+        s.wait_for("Window 1")
         s.send(b"m")
         s.wait_until(lambda t: "╭" in t and "╰" in t, "modal border visible at 80x2")
         assert "WINDOW 2" not in s.text()
@@ -270,15 +270,15 @@ def move_invisible_scenario():
         s.wait_for("Destination is not visible")
         s.wait_for("MOVE 1 TAB TO")
         s.wait_for("WINDOW 2")
-        s.wait_until(lambda _t: "8 tabs" in s.header_line("WINDOW 1"), "tab was not moved")
+        s.wait_until(lambda _t: "8 tabs" in s.header_line("Window 1"), "tab was not moved")
         # Shrink again and prove Esc still dismisses the modal.
         s.resize(rows=2, cols=80)
         s.send(b"\x1b")
         s.resize(rows=24, cols=100)
         s.wait_for("Move cancelled")
         s.wait_absent("MOVE 1 TAB TO")
-        s.wait_until(lambda _t: "8 tabs" in s.header_line("WINDOW 1"), "source window intact after cancel")
-        s.wait_until(lambda _t: "4 tabs" in s.header_line("WINDOW 2"), "destination window intact after cancel")
+        s.wait_until(lambda _t: "8 tabs" in s.header_line("Window 1"), "source window intact after cancel")
+        s.wait_until(lambda _t: "4 tabs" in s.header_line("Window 2"), "destination window intact after cancel")
         s.finish()
     finally:
         s.cleanup()

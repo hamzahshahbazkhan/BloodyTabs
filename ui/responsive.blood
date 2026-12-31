@@ -27,7 +27,8 @@ priv fn mark_glyph(marked: bool, ascii: bool) -> str {
 }
 
 pub fn brand_title(ascii: bool) -> str {
-    if ascii { "BLOODYTABS" } else { "◆ BLOODYTABS" }
+    let _ = ascii
+    "BloodyTabs"
 }
 
 pub fn window_bar_glyph(ascii: bool) -> str {
@@ -53,6 +54,12 @@ pub fn feedback_symbol(kind: StatusKind, ascii: bool) -> str {
     }
 }
 
+priv fn connection_glyph(connected: bool, ascii: bool) -> str {
+    if connected {
+        if ascii { "*" } else { "●" }
+    } else if ascii { "o" } else { "○" }
+}
+
 pub const ROOT_PAD_X: u16 = 1u16
 
 /// Root horizontal padding shared by layout calculations and the root renderer.
@@ -60,10 +67,11 @@ pub fn screen_padding() -> tui.Insets {
     tui.Insets.x(ROOT_PAD_X.to_u8())
 }
 
-/// Space available after the root and row horizontal padding.
+/// Space available inside the root horizontal padding. Top-level rows use that
+/// inset directly instead of adding a second horizontal padding layer.
 pub fn chrome_content_width(width: u16) -> u64 {
     let inset = ROOT_PAD_X * 2u16
-    if width > inset + 2u16 { (width - inset - 2u16).to_u64() } else { 0u64 }
+    if width > inset { (width - inset).to_u64() } else { 0u64 }
 }
 
 /// Semantic presentation roles inherit the terminal's configured theme.
@@ -197,6 +205,13 @@ pub struct FooterCursor {
     pub used: u64,
     pub avail: u64,
     pub count: u64,
+    pub gap: u64,
+}
+
+/// Compact widths keep hints dense; normal/wide command bars use three cells
+/// between whole key hints for faster visual scanning.
+pub fn footer_hint_gap(width: u16) -> u64 {
+    if width >= 60u16 { 3u64 } else { 1u64 }
 }
 
 pub fn footer_cursor(width: u16) -> FooterCursor {
@@ -205,6 +220,7 @@ pub fn footer_cursor(width: u16) -> FooterCursor {
         used: 0u64
         avail
         count: 0u64
+        gap: footer_hint_gap(width)
     }
 }
 
@@ -212,7 +228,7 @@ priv fn footer_take(mut cursor: FooterCursor, width: u64) -> bool {
     if cursor.avail == 0u64 {
         return false
     }
-    let gap = if cursor.count > 0u64 { 1u64 } else { 0u64 }
+    let gap = if cursor.count > 0u64 { cursor.gap } else { 0u64 }
     if cursor.used + gap + width > cursor.avail {
         return false
     }
@@ -275,17 +291,47 @@ pub fn selection_summary_text(state: AppState, include_hidden: bool) -> str {
     if count == 0u64 {
         return ""
     }
-    let text = "SEL "
+    let text = ""
     std.text.push_u64(mut text, count)
+    text.push(" marked")
     if include_hidden {
         let hidden = selection_hidden_count(state)
         if hidden > 0u64 {
-            text.push(" (")
+            text.push(" · ")
             std.text.push_u64(mut text, hidden)
-            text.push(" hidden)")
+            text.push(" hidden")
         }
     }
     text
+}
+
+/// Readable context-bar sort names with direction where meaningful.
+pub fn sort_context_label(sort: SortMode) -> str {
+    match sort {
+        .Manual => "Manual order"
+        .NameAsc => "Name A-Z"
+        .NameDesc => "Name Z-A"
+        .Domain => "Domain ↑"
+        .Recent => "Recently used ↓"
+        .Oldest => "Oldest first ↑"
+        .Pinned => "Pinned first"
+        .Active => "Active first"
+        .Count => "Tab count ↓"
+    }
+}
+
+pub fn sort_context_label_compact(sort: SortMode) -> str {
+    match sort {
+        .Manual => "Manual"
+        .NameAsc => "Name A-Z"
+        .NameDesc => "Name Z-A"
+        .Domain => "Domain ↑"
+        .Recent => "Recent ↓"
+        .Oldest => "Oldest ↑"
+        .Pinned => "Pinned"
+        .Active => "Active"
+        .Count => "Count ↓"
+    }
 }
 
 priv fn count_digits(count: u64) -> u64 {

@@ -176,10 +176,10 @@ class Session:
         return ""
 
     def wait_usable(self, timeout=5.0):
-        first = self.wait_until(lambda t: "BLOODYTABS" in t, "first frame", timeout)
+        first = self.wait_until(lambda t: "BloodyTabs" in t, "first frame", timeout)
         usable = self.wait_until(
             lambda t: "12 tabs" in t
-            and "LINK connected" in t
+            and "Mock Chromium" in t
             and "Blood Language Guide" in self.selected_line(),
             "usable tab list",
             timeout,
@@ -290,19 +290,19 @@ def lifecycle_and_soak():
                 "stress search cleared",
             )
         sort_labels = [
-            "name A-Z",
-            "name Z-A",
-            "domain",
-            "recent ↓",
-            "oldest ↑",
-            "pinned",
-            "active",
-            "manual",
+            "Name A-Z",
+            "Name Z-A",
+            "Domain ↑",
+            "Recently used ↓",
+            "Oldest first ↑",
+            "Pinned first",
+            "Active first",
+            "Manual order",
         ]
         for _ in range(4):
             for label in sort_labels:
                 s.send(b"n")
-                s.wait_for(f"SORT {label}")
+                s.wait_for(label)
         for _ in range(20):
             s.send(b"gg")
             s.wait_until(lambda t: "Blood Language Guide" in s.selected_line(), "stress visual anchor")

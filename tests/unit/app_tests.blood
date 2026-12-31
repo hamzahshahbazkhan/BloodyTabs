@@ -36,27 +36,27 @@ test "initial screen renders branded header, full table, count, and key bar" {
     let state = app_mock_state()
     let app = tui.TestApp.new<Msg>(100u16, 30u16)
     let _ = app.draw { mut v => draw(mut v, state) }
-    assert app.contains("BLOODYTABS")
-    assert app.contains("MOCK DATA")
+    assert app.contains("BloodyTabs")
+    assert app.contains("Mock data")
     assert app.contains("12 tabs")
-    assert app.contains("mock fixture")
-    assert app.contains("LINK connected")
-    assert app.contains("Idx")
+    assert !app.contains("mock fixture")
+    assert app.contains("Mock Chromium")
+    assert !app.contains("Idx")
     assert app.contains("Title")
     assert app.contains("Domain")
     assert !app.contains("Memory")
     assert !app.contains("CPU")
-    assert app.contains("Status")
+    assert app.contains("State")
     assert app.contains("Blood Language Guide")
     assert app.contains("docs.blood-lang.org")
     assert !app.contains("148 MB")
     assert !app.contains("2.4%")
     assert app.contains("Active")
     assert app.contains("▸")
-    assert app.contains("j/k")
-    assert app.contains("search")
-    assert app.contains("sort")
-    assert app.contains("help")
+    assert app.contains("j/k Rows")
+    assert app.contains("Search")
+    assert app.contains("Sort")
+    assert app.contains("Help")
     assert tui.lint_layout(app.rt.view.decl, app.rt.laid).len() == 0u64
 }
 
@@ -154,7 +154,9 @@ test "wide summary uses maintained product label instead of stale milestone" {
     let state = app_mock_state()
     let app = tui.TestApp.new<Msg>(150u16, 30u16)
     let _ = app.draw { mut v => draw(mut v, state) }
-    assert app.contains("Tabs  Domains  Groups  Resources")
+    assert app.contains("t Domains")
+    assert app.contains("T Groups")
+    assert app.contains("r Resources")
     assert !app.contains("Milestone 6")
     assert !app.contains("Milestone")
     assert tui.lint_layout(app.rt.view.decl, app.rt.laid).len() == 0u64
@@ -209,7 +211,7 @@ test "sorting by name keeps the selected record and updates the header" {
     assert state.visible[state.selected_slot] == 4u64
     let _ = app.draw { mut v => draw(mut v, state) }
     assert app.contains("Title ↑")
-    assert app.contains("name A-Z")
+    assert app.contains("Name A-Z")
     let asc_text = app.text()
     let first = asc_text.find("Blood Language Guide") ?? std.u64.MAX
     let last = asc_text.find("YouTube Music") ?? std.u64.MAX
@@ -223,20 +225,20 @@ test "sorting by name keeps the selected record and updates the header" {
     assert state.visible[state.selected_slot] == 4u64
     let _ = app.draw { mut v => draw(mut v, state) }
     assert app.contains("Title ↓")
-    assert app.contains("name Z-A")
+    assert app.contains("Name Z-A")
 
     assert press_key(mut state, 'n') == .Redraw
     assert state.sort == .Domain
     let _ = app.draw { mut v => draw(mut v, state) }
-    assert app.contains("domain")
+    assert app.contains("Domain ↑")
     assert press_key(mut state, 'n') == .Redraw
     assert state.sort == .Recent
     let _ = app.draw { mut v => draw(mut v, state) }
-    assert app.contains("recent ↓")
+    assert app.contains("Recently used ↓")
     assert press_key(mut state, 'n') == .Redraw
     assert state.sort == .Oldest
     let _ = app.draw { mut v => draw(mut v, state) }
-    assert app.contains("oldest ↑")
+    assert app.contains("Oldest first ↑")
     assert press_key(mut state, 'n') == .Redraw
     assert state.sort == .Pinned
     assert press_key(mut state, 'n') == .Redraw
@@ -299,8 +301,8 @@ test "resize keeps layout valid, adapts columns, and keeps selection visible" {
     app.resize(52u16, 12u16)
     let _ = app.draw { mut v => draw(mut v, state) }
     assert tui.lint_layout(app.rt.view.decl, app.rt.laid).len() == 0u64
-    assert app.contains("BLOODYTABS")
-    assert !app.contains("Domain")
+    assert app.contains("BloodyTabs")
+    assert !app.row(2u64).contains("Domain")
     assert !app.contains("Memory")
     assert app.contains("Rust std::collections")
     assert app.contains("▸")
@@ -317,7 +319,7 @@ test "resize keeps layout valid, adapts columns, and keeps selection visible" {
     app.resize(44u16, 8u16)
     let _ = app.draw { mut v => draw(mut v, state) }
     assert tui.lint_layout(app.rt.view.decl, app.rt.laid).len() == 0u64
-    assert app.contains("BLOODYTABS")
+    assert app.contains("BloodyTabs")
     assert app.contains("Rust std::collections")
 
     assert press_key(mut state, '?') == .Redraw
@@ -368,8 +370,6 @@ test "TUI consumes adapter frames, handles malformed frames and disconnection" {
     assert state.tabs.len() == 13u64
     let app = tui.TestApp.new<Msg>(100u16, 30u16)
     let _ = app.draw { mut v => draw(mut v, state) }
-    assert app.contains("CHROMIUM")
-    assert app.contains("chromium adapter")
     assert app.contains("Adapter Injected Tab")
     assert tui.lint_layout(app.rt.view.decl, app.rt.laid).len() == 0u64
 

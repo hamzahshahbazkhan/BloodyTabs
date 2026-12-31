@@ -76,7 +76,7 @@ def main():
             drain(0.15)
 
         wait_for("12 tabs")
-        wait_for("LINK connected")
+        wait_for("Mock Chromium")
         # Enter Domain Tree Mode: separate view with registrable groups.
         send(b"t")
         wait_for("DOMAIN TREE")

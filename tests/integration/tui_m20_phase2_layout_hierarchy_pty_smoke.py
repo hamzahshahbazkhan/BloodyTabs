@@ -60,14 +60,14 @@ def mock_scenario():
         # No permanent idle search row; normal footer has the first hints.
         assert "Search tabs" not in s.text(), s.text()
         assert "SEARCH" not in s.text() and "FILTER" not in s.text(), s.text()
-        s.wait_for("j/k move")
+        s.wait_for("/ Search")
 
         # Active search docks in the bottom slot and replaces footer hints.
         s.send(b"/")
         s.wait_for("SEARCH")
         s.wait_for("Type to filter")
         assert "SEARCH" in footer_line(s), footer_line(s)
-        assert "j/k move" not in footer_line(s), footer_line(s)
+        assert "/ Search" not in footer_line(s), footer_line(s)
         assert "Search tabs" not in s.text(), s.text()
         s.resize(rows=12, cols=44)
         s.wait_for("SEARCH")
@@ -89,7 +89,7 @@ def mock_scenario():
         s.wait_for("Search result focused")
         assert "Activated GitHub" not in s.text()
         assert "FILTER github" in footer_line(s), footer_line(s)
-        assert "j/k move" not in footer_line(s), footer_line(s)
+        assert "/ Search" not in footer_line(s), footer_line(s)
         s.send(b"\r")
         s.wait_for("Activated GitHub")
         s.send(b"\x1b")
@@ -160,7 +160,7 @@ def mock_scenario():
         for glyph in ("├", "└", "│"):
             assert glyph not in s.text(), s.text()
         s.send(b"t")
-        s.wait_for("Idx")
+        s.wait_for("Window 1")
 
         # Native Groups: default browser-only collapsed rows, H/L all branches,
         # filter auto-reveal and restoration; no connector lines.
@@ -188,7 +188,7 @@ def mock_scenario():
         for glyph in ("├", "└", "│"):
             assert glyph not in s.text(), s.text()
         s.send(b"T")
-        s.wait_for("Idx")
+        s.wait_for("Window 1")
         s.finish()
     finally:
         s.cleanup()
@@ -319,13 +319,13 @@ def bridge_scenario():
         assert "Search tabs" not in screen.text(), screen.text()
         assert "SEARCH" not in screen.text() and "FILTER" not in screen.text(), screen.text()
         wait_for("BROWSERS Chromium Alpha Profile [chr1] ● · Firefox Bravo Profile [ffx2] ●")
-        wait_for("WINDOW chr1:10")
-        wait_for("WINDOW chr1:20")
-        wait_for("WINDOW ffx2:10")
-        wait_for("WINDOW ffx2:20")
+        wait_for("Window chr1:10")
+        wait_for("Window chr1:20")
+        wait_for("Window ffx2:10")
+        wait_for("Window ffx2:20")
         wait_for("[chr1] Alpha Shared One", present=False)
         wait_for("[ffx2] Bravo Shared One", present=False)
-        assert "WINDOW 10" not in screen.text(), screen.text()
+        assert "Window 10" not in screen.text(), screen.text()
         assert "Memory" not in screen.text() and "CPU" not in screen.text(), screen.text()
 
         # Real per-tab metrics show columns only when visible rows have them.

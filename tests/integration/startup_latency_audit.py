@@ -151,7 +151,7 @@ class TuiProc:
                 if self.first_output is None:
                     self.first_output = now
                 self.raw.extend(chunk)
-                if self.initial_frame is None and b"BLOODYTABS" in self.raw:
+                if self.initial_frame is None and b"BloodyTabs" in self.raw:
                     self.initial_frame = now
                 for needle in self.needles:
                     if needle not in self.populated and needle in self.raw:

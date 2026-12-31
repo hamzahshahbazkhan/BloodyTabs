@@ -492,7 +492,8 @@ test "disconnection is delivered, blocks new commands, and leaves TUI responsive
 
     let app = tui.TestApp.new<Msg>(100u16, 30u16)
     let _ = app.draw { mut v => draw(mut v, state) }
-    assert app.contains("LINK disconnected")
+    assert app.contains("Mock Chromium")
+    assert app.contains("disconnected")
     assert app.contains("Blood Language Guide")
     assert tui.lint_layout(app.rt.view.decl, app.rt.laid).len() == 0u64
 

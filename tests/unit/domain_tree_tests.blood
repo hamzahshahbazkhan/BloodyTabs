@@ -493,7 +493,8 @@ test "domain tree group marks and close operate on all domain tabs even when fil
     assert dt_press(mut state, ' ') == .Redraw
     assert state.marked.len() == 1u64
     assert !state.marked.contains(leaf_id)
-    assert state.status_message == "1 selected"
+    assert effective_selection_count(state) == 1u64
+    assert state.status_message == ""
     // Reset selection to the group with h, then filter to one visible tab.
     assert dt_press(mut state, 'h') == .Redraw
     state.marked.clear()

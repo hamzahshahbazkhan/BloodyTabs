@@ -276,7 +276,7 @@ class ChromiumProfile:
 
 
 def enter_native_groups(s, tabs_count_hint):
-    s.wait_for("connected")
+    s.wait_for("Chromium")
     s.wait_for("tabs")
     s.send(b"T")
     s.wait_for("NATIVE GROUPS")

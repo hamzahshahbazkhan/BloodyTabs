@@ -298,8 +298,9 @@ test "M20 phase 2 window labels clarify local IDs omit non-manual headers and us
     assert state.window_sections[1u64].label == "WINDOW 20 (local)"
     let manual = tui.TestApp.new<Msg>(100u16, 24u16)
     let _ = manual.draw { mut v => draw(mut v, state) }
-    assert manual.contains("WINDOW 10 (local)")
-    assert manual.contains("WINDOW 20 (local)")
+    assert manual.contains("Window 10")
+    assert manual.contains("Window 20")
+    assert !manual.contains("(local)")
     assert tui.lint_layout(manual.rt.view.decl, manual.rt.laid).len() == 0u64
 
     set_sort(mut state, .NameAsc)
@@ -307,8 +308,8 @@ test "M20 phase 2 window labels clarify local IDs omit non-manual headers and us
     assert state.display_rows.len() == state.visible.len()
     let sorted = tui.TestApp.new<Msg>(100u16, 24u16)
     let _ = sorted.draw { mut v => draw(mut v, state) }
-    assert !sorted.contains("WINDOW 10")
-    assert !sorted.contains("WINDOW 20")
+    assert !sorted.contains("Window 10")
+    assert !sorted.contains("Window 20")
     assert sorted.contains("Win")
     assert tui.lint_layout(sorted.rt.view.decl, sorted.rt.laid).len() == 0u64
 

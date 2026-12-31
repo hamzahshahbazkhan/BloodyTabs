@@ -251,7 +251,7 @@ def main():
         )
         assert_no_double_arrows()
         send(b" ")
-        wait_for("SEL 2")
+        wait_for("2 marked")
         wait_for("●")
         wait_until(
             lambda _t: "▸      - Long Work Group Name" in selected_line() and "●" in selected_line(),
@@ -259,7 +259,7 @@ def main():
         )
         send(b"h")
         wait_for("Alpha Shared Group Tab One", present=False)
-        wait_for("SEL 2")
+        wait_for("2 marked")
         wait_until(
             lambda _t: "▸      + Long Work Group Name" in selected_line() and "●" in selected_line(),
             "collapsed group marker and count",
@@ -283,11 +283,11 @@ def main():
         wait_for("●")
         send(b"\x1b")
         wait_for("Visual selection cancelled")
-        wait_for("SEL 2")
+        wait_for("2 marked")
         send(b"h")
         send(b" ")
         wait_for("Deselected 2 tabs")
-        wait_for("SEL 2", present=False)
+        wait_for("2 marked", present=False)
         wait_until(lambda _t: "▸      - Long Work Group Name" in selected_line(), "group still selected")
         assert_no_double_arrows()
 
@@ -304,7 +304,7 @@ def main():
         assert_no_double_arrows()
         wait_for("b filter")
         send(b" ")
-        wait_for("SEL 1")
+        wait_for("1 marked")
         wait_for("●")
         wait_until(lambda _t: "▸ + [ffx2] bravo.test" in selected_line(), "first collapsed tree group selected")
         send(b"l")
@@ -322,7 +322,7 @@ def main():
         wait_until(lambda _t: "▸ - [ffx2] bravo.test" in selected_line(), "tree group selected")
         send(b" ")
         wait_for("Deselected 1 tab")
-        wait_for("SEL 1", present=False)
+        wait_for("1 marked", present=False)
         send(b"/")
         type_text("shared")
         wait_for("2 of 5 domains")
@@ -352,10 +352,9 @@ def main():
             assert "▸ ▾" not in screen.text() and "▸ ▸" not in screen.text(), screen.text()
         resize(24, 100)
         wait_for("DOMAIN TREE")
-        wait_for("T groups")
-        wait_for("b filter")
+        wait_for("T Groups")
         resize(24, 80)
-        wait_for("T groups")
+        wait_for("T Groups")
         assert "…" not in footer_line(), footer_line()
         resize(20, 60)
         wait_for("j/k move")
@@ -408,7 +407,7 @@ def main():
 
         # Shared Flat/Resource presentation remains layout-safe after hierarchy.
         send(b"T")
-        wait_for("Idx")
+        wait_for("Window chr1:10")
         send(b"r")
         wait_for("RESOURCE MONITOR")
         wait_for("b filter")
@@ -418,7 +417,7 @@ def main():
         resize(24, 100)
         wait_for("RESOURCE")
         send(b"r")
-        wait_for("Idx")
+        wait_for("Window chr1:10")
 
         send(b"q")
         deadline = time.time() + 5.0

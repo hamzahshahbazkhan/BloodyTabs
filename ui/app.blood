@@ -25,23 +25,25 @@ struct Columns {
 priv fn columns_for(state: AppState, width: u16) -> Columns {
     let multi_window = state.window_order.len() > 1u64
     let show_window = if state.sort is .Manual {
-        width >= 108u16 && multi_window
+        // Manual window boundaries already carry ownership; avoid a redundant
+        // per-row window column.
+        false
     } else {
         // Non-manual global sorts omit repeated window header rows; keep an
         // explicit cached window column so ownership remains visible.
         width >= 60u16 && multi_window
     }
     Columns {
-        show_index: width >= 28u16 && state.sort is .Manual
+        show_index: width >= 120u16 && state.sort is .Manual
         show_status: width >= 36u16
         show_pin: width >= 48u16
         show_domain: width >= 74u16
         show_window
         show_memory: width >= 62u16 && state.visible_has_memory_metrics
         show_cpu: width >= 54u16 && state.visible_has_cpu_metrics
-        show_group: width >= 60u16
-        show_group_title: width >= 100u16 && state.native_groups.len() > 0u64
-        domain_w: 22u16
+        show_group: width >= 60u16 && state.has_group_membership
+        show_group_title: width >= 100u16 && state.has_group_membership
+        domain_w: if width >= 100u16 { 24u16 } else { 22u16 }
         window_w: if state.browsers.len() > 1u64 { 10u16 } else { 6u16 }
     }
 }
@@ -73,259 +75,265 @@ priv fn pick_filter_text(state: AppState, tier: WidthTier, max_w: u64) -> str {
     ""
 }
 
-priv fn header_filter_budget(
-    avail: u64,
-    used: u64,
-    show_brand: bool,
-    reserve_link: bool,
-    link_text: str,
-) -> u64 {
-    let gap = if show_brand { 2u64 } else { 1u64 }
-    let reserve = if reserve_link && link_text.len() > 0u64 {
-        1u64 + text_cells(link_text) + 2u64
-    } else {
-        0u64
-    }
-    let fixed = used + gap + 2u64 + reserve
-    layout_remaining(avail, fixed)
-}
-
 priv fn draw_header(mut v: tui.View<Msg>, state: AppState, show_state: bool) {
     let th = v.theme()
     let width = v.width()
     let layout = layout_metrics(width)
-    let tier = layout.tier
     let avail = layout.content_w
-    let brand = if width >= 40u16 { brand_title(false) } else { "BLOODYTABS" }
-    let show_brand = width >= 32u16
-    // Badges add one cell of horizontal padding on each side when a background
-    // is set; account for that in every packing calculation.
-    let badge_pad = 2u64
-    let window_context = ""
-    if width < 60u16 && !state.resource_view && state.view_mode is .Flat && !(state.sort is .Manual) && state.selected_slot < state.visible.len() {
+    let brand = brand_title(false)
+    let brand_w = text_cells(brand)
+    let connected = any_browser_connected(state)
+    let dot = connection_glyph(connected, false)
+    let single_browser = state.browsers.len() <= 1u64
+    let identity = if single_browser {
+        if state.browsers.len() == 1u64 {
+            browser_identity_label(state, current_browser_id(state))
+        } else if state.browser_id.len() > 0u64 {
+            browser_safe_name(state, state.browser_id)
+        } else {
+            ""
+        }
+    } else {
+        ""
+    }
+    let conn_label = state.connection_label.clone()
+    let conn_primary = ""
+    let conn_suffix = ""
+    if single_browser {
+        if identity.len() > 0u64 {
+            conn_primary = identity.clone()
+            if !connected {
+                conn_suffix = conn_label.clone()
+            }
+        } else if conn_label.len() > 0u64 {
+            conn_primary = conn_label.clone()
+        } else if connected {
+            conn_primary = "connected"
+        } else {
+            conn_primary = "offline"
+        }
+    } else if conn_label.len() > 0u64 {
+        conn_primary = conn_label.clone()
+    } else if connected {
+        conn_primary = "connected"
+    } else {
+        conn_primary = "offline"
+    }
+    let mode_marker = if state.adapter_badge == "MOCK DATA" { "Mock data" } else { "" }
+    let show_mode = mode_marker.len() > 0u64 && width >= 100u16
+
+    let need_header_filter = state.browsers.len() > 1u64 && state.browser_filter_compact.len() > 0u64
+        && (show_state || width < 40u16 || state.resource_view)
+    let header_filter = if need_header_filter {
+        if width < 40u16 && state.browser_filter_tiny.len() > 0u64 {
+            state.browser_filter_tiny.clone()
+        } else if width >= 80u16 && state.resource_view && !show_state
+            && state.browser_filter_full.len() > 0u64
+            && text_cells(state.browser_filter_full) + 16u64 <= avail
+        {
+            state.browser_filter_full.clone()
+        } else if state.browser_filter_compact.len() > 0u64 {
+            state.browser_filter_compact.clone()
+        } else {
+            state.browser_filter_tiny.clone()
+        }
+    } else {
+        ""
+    }
+    let window_context = if width < 60u16 && !state.resource_view && state.view_mode is .Flat
+        && !(state.sort is .Manual) && state.selected_slot < state.visible.len()
+    {
         let index = state.visible[state.selected_slot]
         if index < state.rows.len() {
-            window_context.push("Win ")
-            window_context.push(safe_text(state.rows[index].window_label))
-        }
-    }
-    let window_w = if window_context.len() > 0u64 { text_cells(window_context) + badge_pad + 1u64 } else { 0u64 }
-    let show_window_context = window_w > 0u64 && window_w <= avail
-    let reserved_window = if show_window_context { window_w } else { 0u64 }
-    let used = reserved_window + if show_brand { text_cells(brand) + badge_pad } else { 0u64 }
-    if used > avail && show_brand {
-        show_brand = false
-        used = reserved_window
-    }
-    let any_badge = false
-    let multi = state.browsers.len() > 1u64
-    let need_link = show_state || width < 40u16
-    let link_text = if need_link { link_badge_text(state, tier) } else { "" }
-    let sel_count = effective_selection_count(state)
-    let need_sel = show_state && sel_count > 0u64
-    let need_filter = multi && (width < 110u16 || show_state || state.resource_view)
-
-    let show_filter = false
-    let filter_text = ""
-    if need_filter {
-        let reserve_link = need_link && link_text.len() > 0u64
-        filter_text = pick_filter_text(
-            state,
-            tier,
-            header_filter_budget(avail, used, show_brand, reserve_link, link_text),
-        )
-        if filter_text.len() == 0u64 && show_brand {
-            show_brand = false
-            used = reserved_window
-            filter_text = pick_filter_text(
-                state,
-                tier,
-                header_filter_budget(avail, used, show_brand, reserve_link, link_text),
-            )
-        }
-        if filter_text.len() == 0u64 {
-            filter_text = pick_filter_text(
-                state,
-                tier,
-                header_filter_budget(avail, used, show_brand, false, link_text),
-            )
-        }
-        if filter_text.len() > 0u64 {
-            let gap = if show_brand { 2u64 } else { 1u64 }
-            show_filter = true
-            used += gap + text_cells(filter_text) + badge_pad
-            any_badge = true
-        }
-    }
-
-    let show_link = false
-    if need_link {
-        let w = text_cells(link_text)
-        let gap = if any_badge { 1u64 } else if show_brand { 2u64 } else { 1u64 }
-        if layout_fits(avail, used, gap, w + badge_pad) {
-            show_link = true
-            used += gap + w + badge_pad
-            any_badge = true
-        }
-    }
-    let show_sel = false
-    let sel_full = if need_sel { selection_summary_text(state, true) } else { "" }
-    let sel_short = if need_sel { selection_summary_text(state, false) } else { "" }
-    let sel_text = ""
-    if need_sel {
-        let gap = if any_badge { 1u64 } else if show_brand { 2u64 } else { 1u64 }
-        let full_w = text_cells(sel_full)
-        if layout_fits(avail, used, gap, full_w + badge_pad) {
-            show_sel = true
-            sel_text = sel_full.clone()
-            used += gap + full_w + badge_pad
-            any_badge = true
+            let text = "Win "
+            text.push(safe_text(state.rows[index].window_label))
+            text
         } else {
-            let short_w = text_cells(sel_short)
-            if layout_fits(avail, used, gap, short_w + badge_pad) {
-                show_sel = true
-                sel_text = sel_short.clone()
-                used += gap + short_w + badge_pad
-                any_badge = true
+            ""
+        }
+    } else {
+        ""
+    }
+
+    let ctx_w = 2u64 + text_cells(conn_primary)
+    let suffix_w = if conn_suffix.len() > 0u64 { 3u64 + text_cells(conn_suffix) } else { 0u64 }
+    let mode_w = if show_mode { 3u64 + text_cells(mode_marker) } else { 0u64 }
+    let filter_w = text_cells(header_filter)
+    let filter_reserve = if filter_w > 0u64 { filter_w + 3u64 } else { 0u64 }
+    let right_w = ctx_w + suffix_w + mode_w + filter_reserve
+    let show_brand = brand_w + 1u64 + right_w <= avail
+    if !show_brand && show_mode {
+        show_mode = false
+        right_w -= mode_w
+    }
+    if !show_brand && conn_suffix.len() > 0u64 {
+        conn_suffix = ""
+        right_w -= suffix_w
+    }
+    if brand_w + 1u64 + right_w > avail {
+        if connected {
+            conn_primary = "on"
+        } else {
+            conn_primary = "off"
+        }
+        right_w = 2u64 + text_cells(conn_primary) + filter_reserve
+    }
+    let show_brand = brand_w + 1u64 + right_w <= avail
+
+    let active_tabs = !state.resource_view && state.view_mode is .Flat
+    let active_domains = !state.resource_view && state.view_mode is .DomainTree
+    let active_groups = !state.resource_view && state.view_mode is .NativeGroups
+    let active_resources = state.resource_view
+
+    let show_header_sel = show_state && !state.visual_active && effective_selection_count(state) > 0u64
+    let sel_text = if show_header_sel { selection_summary_text(state, width >= 70u16) } else { "" }
+    let sel_w = if show_header_sel { text_cells(sel_text) } else { 0u64 }
+    if show_header_sel && brand_w + 1u64 + right_w + 2u64 + sel_w > avail {
+        sel_text = selection_summary_text(state, false)
+        sel_w = text_cells(sel_text)
+    }
+    let win_ctx_w = text_cells(window_context)
+    let win_reserve = if win_ctx_w > 0u64 { 2u64 + win_ctx_w } else { 0u64 }
+    let sel_reserve = if show_header_sel && sel_w > 0u64 { 2u64 + sel_w } else { 0u64 }
+    let nav_base = if show_brand { brand_w } else { 0u64 }
+    let nav_space = layout_remaining(avail, nav_base + right_w + win_reserve + sel_reserve + 1u64)
+    let nav_full_w = text_cells("Tabs   t Domains   T Groups   r Resources")
+    let nav_short_w = text_cells("Tabs  Domains  Groups  Resources")
+    let nav_tight_w = text_cells("Tabs Domains Groups Resources")
+    let nav_mode = 0u8
+    let show_tabs = false
+    let show_domains = false
+    let show_groups = false
+    let show_resources = false
+    if show_brand {
+        if nav_space >= 3u64 + nav_full_w {
+            nav_mode = 1u8
+        } else if nav_space >= 2u64 + nav_short_w {
+            nav_mode = 2u8
+        } else if nav_space >= 2u64 + nav_tight_w {
+            nav_mode = 3u8
+        } else if nav_space >= 6u64 {
+            let budget = nav_space - 2u64
+            let chosen_w = 0u64
+            if active_tabs && 4u64 <= budget {
+                show_tabs = true
+                chosen_w = 4u64
+            } else if active_domains && 7u64 <= budget {
+                show_domains = true
+                chosen_w = 7u64
+            } else if active_groups && 6u64 <= budget {
+                show_groups = true
+                chosen_w = 6u64
+            } else if active_resources && 9u64 <= budget {
+                show_resources = true
+                chosen_w = 9u64
+            }
+            if chosen_w > 0u64 {
+                if !show_tabs && chosen_w + 2u64 + 4u64 <= budget {
+                    show_tabs = true
+                    chosen_w += 2u64 + 4u64
+                }
+                if !show_domains && chosen_w + 2u64 + 7u64 <= budget {
+                    show_domains = true
+                    chosen_w += 2u64 + 7u64
+                }
+                if !show_groups && chosen_w + 2u64 + 6u64 <= budget {
+                    show_groups = true
+                    chosen_w += 2u64 + 6u64
+                }
+                if !show_resources && chosen_w + 2u64 + 9u64 <= budget {
+                    show_resources = true
+                    chosen_w += 2u64 + 9u64
+                }
+                if chosen_w > 0u64 {
+                    nav_mode = 4u8
+                }
             }
         }
     }
-    let show_visual = false
-    if state.visual_active {
-        let w = text_cells("VISUAL")
-        let gap = if any_badge { 1u64 } else if show_brand { 2u64 } else { 1u64 }
-        if used + gap + w + badge_pad <= avail {
-            show_visual = true
-            used += gap + w + badge_pad
-            any_badge = true
-        }
+
+    let active_style = tui.Style {
+        foreground: accent_text(th)
+        background: selected_surface(th)
+        bold: true
     }
-    let mode_text = ""
-    if state.resource_view {
-        mode_text = "RESOURCES"
-    } else if state.view_mode is .DomainTree {
-        mode_text = "TREE"
-    } else if state.view_mode is .NativeGroups {
-        mode_text = "GROUPS"
-    }
-    let show_mode = false
-    if mode_text.len() > 0u64 {
-        let w = text_cells(mode_text)
-        let gap = if any_badge { 1u64 } else if show_brand { 2u64 } else { 1u64 }
-        if layout_fits(avail, used, gap, w + badge_pad) {
-            show_mode = true
-            used += gap + w + badge_pad
-            any_badge = true
-        }
-    }
-    let show_browsers = false
-    let connected = browser_connected_count(state)
-    let browser_text = state.browser_count_label.clone()
-    if state.browsers.len() > 1u64 && browser_text.len() > 0u64 {
-        let w = text_cells(browser_text)
-        let gap = if any_badge { 1u64 } else if show_brand { 2u64 } else { 1u64 }
-        if layout_fits(avail, used, gap, w + badge_pad) {
-            show_browsers = true
-            used += gap + w + badge_pad
-            any_badge = true
-        }
-    }
-    let adapter_text = state.adapter_badge.clone()
-    let show_adapter = false
-    if adapter_text.len() > 0u64 && width >= 40u16 {
-        let w = text_cells(adapter_text)
-        let gap = if any_badge { 1u64 } else if show_brand { 2u64 } else { 1u64 }
-        if layout_fits(avail, used, gap, w + badge_pad) {
-            show_adapter = true
-            used += gap + w + badge_pad
-            any_badge = true
-        }
-    }
-    let navigation = "Tabs  Domains  Groups  Resources"
-    let show_tagline = false
-    if width >= 80u16 && show_brand {
-        let w = text_cells(navigation)
-        if used + w + 2u64 <= avail {
-            show_tagline = true
-            used += w + 2u64
-        }
-    }
-    v.row_keyed("header", width: .Fill, height: .fixed(1), background: raised_surface(th), padding: .x(1), gap: 1, align: .Center) { mut v =>
-        if show_brand {
-            v.badge(brand, tui.Style {
-                foreground: base_surface(th)
-                background: accent_text(th)
-                bold: true
-            })
-        }
-        if show_tagline {
+    let inactive_style = role_style(.Secondary, th)
+    let key_style = muted_role_style(.Secondary, th)
+    let sep_style = role_style(.Muted, th)
+    v.row_keyed("header", width: .Fill, height: .fixed(1), background: raised_surface(th), gap: 0, align: .Center) { mut v =>
+        if show_brand || nav_mode != 0u8 || win_ctx_w > 0u64 || (show_header_sel && sel_w > 0u64) {
             v.rich { mut v =>
-                v.span("Tabs", tui.Style { foreground: if !state.resource_view && state.view_mode is .Flat { accent_text(th) } else { secondary_text(th) }, bold: !state.resource_view && state.view_mode is .Flat })
-                v.span("  ", tui.Style {})
-                v.span("Domains", tui.Style { foreground: if !state.resource_view && state.view_mode is .DomainTree { accent_text(th) } else { secondary_text(th) }, bold: !state.resource_view && state.view_mode is .DomainTree })
-                v.span("  ", tui.Style {})
-                v.span("Groups", tui.Style { foreground: if !state.resource_view && state.view_mode is .NativeGroups { accent_text(th) } else { secondary_text(th) }, bold: !state.resource_view && state.view_mode is .NativeGroups })
-                v.span("  ", tui.Style {})
-                v.span("Resources", tui.Style { foreground: if state.resource_view { accent_text(th) } else { secondary_text(th) }, bold: state.resource_view })
+                if show_brand {
+                    v.span(brand, strong_role_style(.Accent, th))
+                }
+                if nav_mode == 1u8 || nav_mode == 2u8 || nav_mode == 3u8 || nav_mode == 4u8 {
+                    let nav_sep = if nav_mode == 1u8 { "   " } else if nav_mode == 3u8 { " " } else { "  " }
+                    if show_brand { v.span(nav_sep, sep_style) }
+                    let nav_drawn = false
+                    if nav_mode == 4u8 {
+                        if show_tabs {
+                            v.span("Tabs", if active_tabs { active_style } else { inactive_style })
+                            nav_drawn = true
+                        }
+                        if show_domains {
+                            if nav_drawn { v.span("  ", sep_style) }
+                            v.span("Domains", if active_domains { active_style } else { inactive_style })
+                            nav_drawn = true
+                        }
+                        if show_groups {
+                            if nav_drawn { v.span("  ", sep_style) }
+                            v.span("Groups", if active_groups { active_style } else { inactive_style })
+                            nav_drawn = true
+                        }
+                        if show_resources {
+                            if nav_drawn { v.span("  ", sep_style) }
+                            v.span("Resources", if active_resources { active_style } else { inactive_style })
+                            nav_drawn = true
+                        }
+                    } else {
+                        v.span("Tabs", if active_tabs { active_style } else { inactive_style })
+                        v.span(nav_sep, sep_style)
+                        if nav_mode == 1u8 { v.span("t ", key_style) }
+                        v.span("Domains", if active_domains { active_style } else { inactive_style })
+                        v.span(nav_sep, sep_style)
+                        if nav_mode == 1u8 { v.span("T ", key_style) }
+                        v.span("Groups", if active_groups { active_style } else { inactive_style })
+                        v.span(nav_sep, sep_style)
+                        if nav_mode == 1u8 { v.span("r ", key_style) }
+                        v.span("Resources", if active_resources { active_style } else { inactive_style })
+                    }
+                }
+                if win_ctx_w > 0u64 {
+                    if show_brand || nav_mode != 0u8 { v.span("  ", sep_style) }
+                    v.span(window_context, strong_role_style(.Primary, th))
+                }
+                if show_header_sel && sel_w > 0u64 {
+                    if show_brand || nav_mode != 0u8 || win_ctx_w > 0u64 { v.span("  ", sep_style) }
+                    v.span(sel_text, tui.Style { foreground: text_role_color(.Mark, th), bold: true })
+                }
             }
         }
         v.spacer(.Fill, .fixed(1))
-        if show_visual {
-            v.badge("VISUAL", tui.Style {
-                foreground: base_surface(th)
-                background: error_text(th)
+        v.rich { mut v =>
+            if filter_w > 0u64 {
+                v.span(header_filter, tui.Style { foreground: text_role_color(.Warning, th), bold: true })
+                v.span("   ", sep_style)
+            }
+            v.span(dot, tui.Style {
+                foreground: if connected { success_text(th) } else { warning_text(th) }
                 bold: true
             })
-        }
-        if show_mode {
-            v.badge(mode_text, tui.Style {
-                foreground: base_surface(th)
-                background: accent_text(th)
-                bold: true
-            })
-        }
-        if show_link {
-            let fg = if state.connected { success_text(th) } else { warning_text(th) }
-            v.badge(link_text, tui.Style {
-                foreground: base_surface(th)
-                background: fg
-                bold: true
-            })
-        }
-        if show_sel {
-            v.badge(sel_text, tui.Style {
-                foreground: base_surface(th)
-                background: error_text(th)
-                bold: true
-            })
-        }
-        if show_filter {
-            v.badge(filter_text, tui.Style {
-                foreground: base_surface(th)
-                background: warning_text(th)
-                bold: true
-            })
-        }
-        if show_window_context {
-            v.badge(window_context, tui.Style {
-                foreground: base_surface(th)
-                background: accent_text(th)
-                bold: true
-            })
-        }
-        if show_browsers {
-            v.badge(browser_text, tui.Style {
-                foreground: base_surface(th)
-                background: if connected > 0u64 { success_text(th) } else { warning_text(th) }
-                bold: true
-            })
-        }
-        if show_adapter {
-            v.badge(adapter_text, tui.Style {
-                foreground: base_surface(th)
-                background: warning_text(th)
-                bold: true
-            })
+            v.span(" ", role_style(.Secondary, th))
+            let primary_role = if connected || (single_browser && identity.len() > 0u64) { TextRole.Primary } else { TextRole.Warning }
+            v.span(safe_text(conn_primary), role_style(primary_role, th))
+            if conn_suffix.len() > 0u64 {
+                v.span(" · ", role_style(.Secondary, th))
+                v.span(safe_text(conn_suffix), role_style(.Warning, th))
+            }
+            if show_mode && mode_marker.len() > 0u64 {
+                v.span(" · ", role_style(.Secondary, th))
+                v.span(mode_marker, muted_role_style(.Secondary, th))
+            }
         }
     }
 }
@@ -334,7 +342,7 @@ priv fn draw_search(mut v: tui.View<Msg>, state: AppState) {
     let th = v.theme()
     let width = v.width()
     if state.searching && state.search_action_mode {
-        v.row_keyed("search_actions", width: .Fill, height: .fixed(1), background: selected_surface(th), padding: .x(1), gap: 1) { mut v =>
+        v.row_keyed("search_actions", width: .Fill, height: .fixed(1), background: selected_surface(th), gap: 1) { mut v =>
             v.text("ACTIONS", foreground: accent_text(th), bold: true)
             v.rich(width: .Fill) { mut v =>
                 v.span(safe_text(state.query), strong_role_style(.Primary, th))
@@ -352,7 +360,7 @@ priv fn draw_search(mut v: tui.View<Msg>, state: AppState) {
         return
     }
     if state.searching {
-        v.row_keyed("search_active", width: .Fill, height: .fixed(1), background: selected_surface(th), padding: .x(1), gap: 1) { mut v =>
+        v.row_keyed("search_active", width: .Fill, height: .fixed(1), background: selected_surface(th), gap: 1) { mut v =>
             v.text("SEARCH", foreground: accent_text(th), bold: true)
             v.rich(width: .Fill) { mut v =>
                 if state.query.len() == 0 {
@@ -386,7 +394,7 @@ priv fn draw_search(mut v: tui.View<Msg>, state: AppState) {
         let hidden_cursor = state.filter_return_id.len() > 0u64
             || (state.view_mode is .DomainTree && state.domain_tree.return_key.len() > 0u64)
             || (state.view_mode is .NativeGroups && state.native_groups_view.return_key.len() > 0u64)
-        v.row_keyed("search_filtered", width: .Fill, height: .fixed(1), background: raised_surface(th), padding: .x(1), gap: 1) { mut v =>
+        v.row_keyed("search_filtered", width: .Fill, height: .fixed(1), background: raised_surface(th), gap: 1) { mut v =>
             v.text("FILTER", foreground: accent_text(th), bold: true)
             v.rich(width: .Fill) { mut v =>
                 v.span(safe_text(state.query), strong_role_style(.Primary, th))
@@ -425,170 +433,119 @@ priv fn draw_summary(mut v: tui.View<Msg>, state: AppState) {
     let width = v.width()
     let layout = layout_metrics(width)
     let tier = layout.tier
-    let sep = "  "
-    let sep_w = 2u64
-    let compact = layout.compact
     let avail = layout.content_w
-    let used = 0u64
-    let any = false
-    let show_tabs = false
-    let show_link = false
-    let show_sel = false
-    let show_sort = false
-    let show_browser = false
-    let show_windows = false
-    let show_source = false
-    let show_selection_feedback = false
-    let sel_text = ""
-    let link_text = ""
-    let browser_text = ""
-    let tabs_w = if compact {
-        text_cells(state.tabs_label)
-    } else {
-        text_cells(state.tabs_label)
-    }
-    if used + tabs_w <= avail {
-        show_tabs = true
-        used += tabs_w
-        any = true
-    }
-    if compact && tier is .Compact {
-        link_text = link_badge_text(state, .Compact)
-        let w = text_cells(link_text)
-        let need = if any { sep_w } else { 0u64 }
-        if used + need + w <= avail {
-            show_link = true
-            used += need + w
-            any = true
-        }
-    } else if !compact {
-        link_text = link_badge_text(state, tier)
-        let w = text_cells(link_text)
-        let need = if any { sep_w } else { 0u64 }
-        if used + need + w <= avail {
-            show_link = true
-            used += need + w
-            any = true
-        }
-        if state.browsers.len() > 1u64 && width >= 110u16 {
-            let need = if any { sep_w } else { 0u64 }
-            let budget = layout_item_budget(avail, used, need)
-            browser_text = pick_filter_text(state, tier, budget)
-            if browser_text.len() > 0u64 {
-                show_browser = true
-                used += need + text_cells(browser_text)
-                any = true
-            }
-        }
-    }
+    let tabs_text = state.tabs_label.clone()
+    let windows_text = state.windows_label.clone()
+    let tabs_w = text_cells(tabs_text)
+    let windows_w = text_cells(windows_text)
+    let visual = state.visual_active
     let sel_count = effective_selection_count(state)
-    if sel_count > 0u64 {
-        let full = selection_summary_text(state, true)
-        let short = selection_summary_text(state, false)
-        let need = if any { sep_w } else { 0u64 }
-        if used + need + text_cells(full) <= avail {
-            show_sel = true
-            sel_text = full.clone()
-            used += need + text_cells(full)
-            any = true
-        } else if used + need + text_cells(short) <= avail {
-            show_sel = true
-            sel_text = short.clone()
-            used += need + text_cells(short)
-            any = true
-        }
-    }
-    let selection_detail = if state.visual_active {
-        "VISUAL · ${sel_count} selected"
+    let sort_full = if tier is .Compact || tier is .Tiny {
+        sort_context_label_compact(state.sort)
     } else {
+        sort_context_label(state.sort)
+    }
+    let sel_full = if !visual && sel_count > 0u64 { selection_summary_text(state, true) } else { "" }
+    let sel_short = if !visual && sel_count > 0u64 { selection_summary_text(state, false) } else { "" }
+    let sel_full_w = text_cells(sel_full)
+    let sel_short_w = text_cells(sel_short)
+
+    let right_sel = ""
+    let right_sort = ""
+    let position_text = if width >= 100u16 && !(state.sort is .Manual && width >= 120u16)
+        && state.visible.len() > 0u64
+    {
+        let text = ""
+        std.text.push_u64(mut text, std.num.min<u64>(state.selected_slot + 1u64, state.visible.len()))
+        text.push("/")
+        std.text.push_u64(mut text, state.visible.len())
+        text
+    } else {
+        ""
+    }
+    let sort_with_position = if position_text.len() > 0u64 {
+        let text = position_text.clone()
+        text.push(" · ")
+        text.push(sort_full)
+        text
+    } else {
+        sort_full.clone()
+    }
+    let sort_total_w = text_cells(sort_with_position)
+    if sel_full_w > 0u64 && layout_fits(avail, tabs_w, 2u64, sel_full_w + 3u64 + sort_total_w) {
+        right_sel = sel_full
+        right_sort = sort_with_position
+    } else if sel_short_w > 0u64 && layout_fits(avail, tabs_w, 2u64, sel_short_w + 3u64 + sort_total_w) {
+        right_sel = sel_short
+        right_sort = sort_with_position
+    } else if sel_full_w > 0u64 && layout_fits(avail, tabs_w, 2u64, sel_full_w) {
+        right_sel = sel_full
+    } else if sel_short_w > 0u64 && layout_fits(avail, tabs_w, 2u64, sel_short_w) {
+        right_sel = sel_short
+    } else if layout_fits(avail, tabs_w, 2u64, sort_total_w) {
+        right_sort = sort_with_position
+    }
+    let right_w = if right_sel.len() > 0u64 && right_sort.len() > 0u64 {
+        text_cells(right_sel) + 3u64 + text_cells(right_sort)
+    } else if right_sel.len() > 0u64 {
+        text_cells(right_sel)
+    } else {
+        text_cells(right_sort)
+    }
+    let left_budget = if right_w > 0u64 {
+        layout_remaining(avail, right_w + 2u64)
+    } else {
+        avail
+    }
+    let summary_filter_allowed = state.browsers.len() > 1u64 && state.browser_filter_full.len() > 0u64
+        && !(width < 40u16)
+    let filter_budget = layout_item_budget(left_budget, tabs_w, 3u64)
+    let filter_text = if summary_filter_allowed && filter_budget > 0u64 {
+        pick_filter_text(state, tier, filter_budget)
+    } else {
+        ""
+    }
+    let filter_w = text_cells(filter_text)
+    let after_filter = if filter_w > 0u64 { tabs_w + 3u64 + filter_w } else { tabs_w }
+    let show_windows = after_filter + 3u64 + windows_w <= left_budget
+    let detail = if visual {
+        let text = "VISUAL · "
+        std.text.push_u64(mut text, sel_count)
+        text.push(" selected")
+        text
+    } else if state.selection_feedback && state.status_message.len() > 0u64 {
         state.status_message.clone()
+    } else {
+        ""
     }
-    if state.selection_feedback && selection_detail.len() > 0u64 {
-        let need = if any { sep_w } else { 0u64 }
-        let w = text_cells(selection_detail)
-        if used + need + w <= avail {
-            show_selection_feedback = true
-            used += need + w
-            any = true
-        }
-    }
-    if !compact {
-        let sort_value = sort_label(state.sort)
-        let sort_w = 5u64 + text_cells(sort_value)
-        let need = if any { sep_w } else { 0u64 }
-        if used + need + sort_w <= avail {
-            show_sort = true
-            used += need + sort_w
-            any = true
-        }
-        let win_w = text_cells(state.windows_label)
-        let need = if any { sep_w } else { 0u64 }
-        if used + need + win_w <= avail {
-            show_windows = true
-            used += need + win_w
-            any = true
-        }
-        let source_w = 7u64 + text_cells(state.source_label)
-        let need = if any { sep_w } else { 0u64 }
-        if used + need + source_w <= avail {
-            show_source = true
-            used += need + source_w
-            any = true
-        }
-    } else if tier is .Compact {
-        let sort_value = sort_label(state.sort)
-        let sort_w = 5u64 + text_cells(sort_value)
-        let need = if any { sep_w } else { 0u64 }
-        if used + need + sort_w <= avail {
-            show_sort = true
-            used += need + sort_w
-            any = true
-        }
-    }
-    v.row_keyed("summary", width: .Fill, height: .fixed(1), gap: 3, padding: .x(1)) { mut v =>
+    v.row_keyed("summary", width: .Fill, height: .fixed(1), gap: 2) { mut v =>
         v.rich(width: .Fill, height: .fixed(1), cut: .Right) { mut v =>
-            let drawn = false
-            if show_tabs {
-                v.span(state.tabs_label, strong_role_style(.Accent, th))
-                drawn = true
-            }
-            if show_link {
-                if drawn { v.span(sep, role_style(.Secondary, th)) }
-                let link_fg = if state.connected { success_text(th) } else { warning_text(th) }
-                v.span(link_text, tui.Style { foreground: link_fg, bold: true })
-                drawn = true
-            }
-            if show_browser {
-                if drawn { v.span(sep, role_style(.Secondary, th)) }
-                v.span(browser_text, strong_role_style(.Accent, th))
-                drawn = true
-            }
-            if show_sel {
-                if drawn { v.span(sep, role_style(.Secondary, th)) }
-                v.span(sel_text, strong_role_style(.Error, th))
-                drawn = true
-            }
-            if show_selection_feedback {
-                if drawn { v.span(sep, role_style(.Secondary, th)) }
-                v.span(safe_text(selection_detail), role_style(.Accent, th))
-                drawn = true
-            }
-            if show_sort {
-                if drawn { v.span(sep, role_style(.Secondary, th)) }
-                v.span("SORT ", strong_role_style(.Secondary, th))
-                v.span(sort_label(state.sort), role_style(.Primary, th))
-                drawn = true
+            v.span(tabs_text, role_style(.Primary, th))
+            if filter_w > 0u64 {
+                v.span(" · ", role_style(.Muted, th))
+                v.span(safe_text(filter_text), role_style(.Warning, th))
             }
             if show_windows {
-                if drawn { v.span(sep, role_style(.Secondary, th)) }
-                v.span(state.windows_label, role_style(.Primary, th))
-                drawn = true
+                v.span(" · ", role_style(.Muted, th))
+                v.span(windows_text, role_style(.Secondary, th))
             }
-            if show_source {
-                if drawn { v.span(sep, role_style(.Secondary, th)) }
-                v.span("SOURCE ", strong_role_style(.Secondary, th))
-                v.span(safe_text(state.source_label), role_style(.Warning, th))
-                drawn = true
+            if detail.len() > 0u64 {
+                if show_windows || filter_w > 0u64 { v.span(" · ", role_style(.Muted, th)) } else { v.span("  ", role_style(.Muted, th)) }
+                let detail_role = if visual { TextRole.Mark } else { TextRole.Accent }
+                v.span(safe_text(detail), role_style(detail_role, th))
+            }
+        }
+        if right_w > 0u64 {
+            v.rich { mut v =>
+                if right_sel.len() > 0u64 {
+                    v.span(right_sel, strong_role_style(.Mark, th))
+                }
+                if right_sel.len() > 0u64 && right_sort.len() > 0u64 {
+                    v.span(" · ", role_style(.Muted, th))
+                }
+                if right_sort.len() > 0u64 {
+                    v.span(right_sort, role_style(.Secondary, th))
+                }
             }
         }
     }
@@ -596,43 +553,43 @@ priv fn draw_summary(mut v: tui.View<Msg>, state: AppState) {
 
 priv fn draw_table_header(mut v: tui.View<Msg>, state: AppState, cols: Columns) {
     let th = v.theme()
-    v.row_keyed("table_header", width: .Fill, height: .fixed(1), background: raised_surface(th), padding: .x(1), gap: 1) { mut v =>
-        v.text(" ", width: .fixed(1), height: .fixed(1), foreground: secondary_text(th), bold: true)
-        v.text(" ", width: .fixed(1), height: .fixed(1), foreground: secondary_text(th), bold: true)
+    v.row_keyed("table_header", width: .Fill, height: .fixed(1), background: raised_surface(th), gap: 1) { mut v =>
+        v.text(" ", width: .fixed(1), height: .fixed(1), foreground: muted_text(th))
+        v.text(" ", width: .fixed(1), height: .fixed(1), foreground: muted_text(th))
         if cols.show_pin {
-            v.text("★", width: .fixed(1), height: .fixed(1), foreground: secondary_text(th), bold: true)
+            v.text(" ", width: .fixed(1), height: .fixed(1), foreground: muted_text(th))
         }
         if cols.show_group {
-            v.text("G", width: .fixed(1), height: .fixed(1), foreground: secondary_text(th))
+            v.text("G", width: .fixed(1), height: .fixed(1), foreground: muted_text(th))
         }
         if cols.show_index {
-            v.text("Idx", width: .fixed(4), height: .fixed(1), foreground: secondary_text(th), bold: true, align: .End)
+            v.text("Idx", width: .fixed(4), height: .fixed(1), foreground: secondary_text(th), align: .End)
         }
         match state.sort {
-            .NameAsc => v.text_with_suffix("Title", sort_suffix(true, false), width: .Fill, height: .fixed(1), foreground: accent_text(th), bold: true)
-            .NameDesc => v.text_with_suffix("Title", sort_suffix(false, false), width: .Fill, height: .fixed(1), foreground: accent_text(th), bold: true)
-            _ => v.text("Title", width: .Fill, height: .fixed(1), foreground: secondary_text(th), bold: true)
+            .NameAsc => v.text_with_suffix("Title", sort_suffix(true, false), width: .Fill, height: .fixed(1), foreground: accent_text(th))
+            .NameDesc => v.text_with_suffix("Title", sort_suffix(false, false), width: .Fill, height: .fixed(1), foreground: accent_text(th))
+            _ => v.text("Title", width: .Fill, height: .fixed(1), foreground: secondary_text(th))
         }
         if cols.show_domain {
             match state.sort {
-                .Domain => v.text_with_suffix("Domain", sort_suffix(true, false), width: .fixed(cols.domain_w), height: .fixed(1), foreground: accent_text(th), bold: true)
-                _ => v.text("Domain", width: .fixed(cols.domain_w), height: .fixed(1), foreground: secondary_text(th), bold: true)
+                .Domain => v.text_with_suffix("Domain", sort_suffix(true, false), width: .fixed(cols.domain_w), height: .fixed(1), foreground: accent_text(th))
+                _ => v.text("Domain", width: .fixed(cols.domain_w), height: .fixed(1), foreground: secondary_text(th))
             }
         }
         if cols.show_group_title {
-            v.text("Group", width: .fixed(14), height: .fixed(1), foreground: secondary_text(th), bold: true)
+            v.text("Group", width: .fixed(14), height: .fixed(1), foreground: secondary_text(th))
         }
         if cols.show_window {
-            v.text("Win", width: .fixed(cols.window_w), height: .fixed(1), foreground: secondary_text(th), bold: true)
+            v.text("Win", width: .fixed(cols.window_w), height: .fixed(1), foreground: secondary_text(th))
         }
         if cols.show_memory {
-            v.text("Memory", width: .fixed(8), height: .fixed(1), foreground: secondary_text(th), bold: true, align: .End)
+            v.text("Memory", width: .fixed(8), height: .fixed(1), foreground: secondary_text(th), align: .End)
         }
         if cols.show_cpu {
-            v.text("CPU", width: .fixed(6), height: .fixed(1), foreground: secondary_text(th), bold: true, align: .End)
+            v.text("CPU", width: .fixed(6), height: .fixed(1), foreground: secondary_text(th), align: .End)
         }
         if cols.show_status {
-            v.text("Status", width: .fixed(9), height: .fixed(1), foreground: secondary_text(th), bold: true)
+            v.text("State", width: .fixed(9), height: .fixed(1), foreground: secondary_text(th))
         }
     }
 }
@@ -653,15 +610,24 @@ priv fn draw_tab_row(
     let marker_color = selection_marker_color(visual, th)
     let hover_bg = if selected { tui.Color.default() } else { overlay_surface(th) }
     v.indexed(tab_index) { mut v =>
-        v.row_keyed("row", width: .Fill, height: .fixed(1), gap: 1, padding: .x(1), selected: selected, hover_background: hover_bg) { mut v =>
+        v.row_keyed("row", width: .Fill, height: .fixed(1), gap: 1, selected: selected, hover_background: hover_bg) { mut v =>
             v.text(cursor_glyph(selected, false), width: .fixed(1), height: .fixed(1), foreground: cursor_color(th), bold: true)
             v.text(marker_glyph, width: .fixed(1), height: .fixed(1), foreground: marker_color, bold: independent || visual)
             if cols.show_pin {
                 v.text(pin_glyph(row.pinned, false), width: .fixed(1), height: .fixed(1), foreground: pin_color(th), bold: true)
             }
             if cols.show_group {
-                let group_marker = match row.group_membership { .Grouped => "G", .Ungrouped => " ", .Unknown => "?" }
-                v.text(group_marker, width: .fixed(1), height: .fixed(1), foreground: native_group_foreground(row.group_color, th))
+                let group_marker = match row.group_membership {
+                    .Grouped => "G"
+                    .Ungrouped => "·"
+                    .Unknown => "?"
+                }
+                let group_fg = match row.group_membership {
+                    .Grouped => native_group_foreground(row.group_color, th)
+                    .Ungrouped => muted_text(th)
+                    .Unknown => warning_text(th)
+                }
+                v.text(group_marker, width: .fixed(1), height: .fixed(1), foreground: group_fg)
             }
             if cols.show_index {
                 v.text(row.index_label, width: .fixed(4), height: .fixed(1), foreground: if selected { primary_text(th) } else { secondary_text(th) }, align: .End)
@@ -706,24 +672,29 @@ priv fn draw_window_header(
     let bar_fg = if section.active { accent_text(th) } else { secondary_text(th) }
     let node_index = state.tabs.len() + line_pos
     v.indexed(node_index) { mut v =>
-        v.row_keyed("window_header", width: .Fill, height: .fixed(1), background: background, padding: .x(1), gap: 1) { mut v =>
+        v.row_keyed("window_header", width: .Fill, height: .fixed(1), background: background, gap: 1) { mut v =>
             v.text(window_bar_glyph(false), width: .fixed(1), height: .fixed(1), foreground: bar_fg, bold: true)
-            let browser_fg = browser_instance_color(state, section.browser_id, th)
-            v.text_untrusted(section.label, foreground: browser_fg, bold: true)
-            if section.active && width >= 24u16 {
-                v.text("ACTIVE", foreground: success_text(th), bold: true)
+            let label_fg = if state.browsers.len() > 1u64 {
+                browser_instance_color(state, section.browser_id, th)
+            } else {
+                primary_text(th)
             }
-            if width >= 80u16 {
-                v.spacer(.Fill, .fixed(1))
+            v.text_untrusted(section.display_label, foreground: label_fg, bold: true)
+            if section.active && width >= 24u16 {
+                v.text("·", foreground: muted_text(th))
+                v.text("Active", foreground: success_text(th), bold: true)
+            }
+            if section.continued && width >= 52u16 {
+                v.text("·", foreground: muted_text(th))
+                v.text("continued", foreground: secondary_text(th))
             }
             if width >= 36u16 {
-                v.text(section.count_text, foreground: primary_text(th))
-            }
-            if width >= 52u16 && section.continued {
-                v.text("continued", foreground: warning_text(th), dim: true)
-            }
-            if width >= 68u16 && section.pinned_text.len() > 0u64 {
-                v.text(section.pinned_text, foreground: warning_text(th))
+                v.spacer(.Fill, .fixed(1))
+                v.text_untrusted(section.count_text, foreground: secondary_text(th))
+                if width >= 58u16 && section.pinned_text.len() > 0u64 {
+                    v.text("·", foreground: muted_text(th))
+                    v.text_untrusted(section.pinned_text, foreground: warning_text(th))
+                }
             }
         }
     }
@@ -955,7 +926,8 @@ priv fn native_footer_allows_tab_group_action(state: AppState, require_grouped_t
 priv fn draw_footer(mut v: tui.View<Msg>, state: AppState) {
     let th = v.theme()
     let width = v.width()
-    v.row_keyed("shortcuts", width: .Fill, height: .fixed(1), background: sunken_surface(th), padding: .x(1), gap: 1, clip: true) { mut v =>
+    let hint_gap = footer_hint_gap(width)
+    v.row_keyed("shortcuts", width: .Fill, height: .fixed(1), background: sunken_surface(th), gap: hint_gap.to_u8(), clip: true) { mut v =>
         let roster = footer_roster_text(state, width)
         let cursor = footer_cursor(width)
         if roster.len() > 0u64 && cursor.avail > text_cells(roster) + 2u64 {
@@ -1064,7 +1036,11 @@ priv fn draw_footer(mut v: tui.View<Msg>, state: AppState) {
             let _ = draw_footer_hints_fit(mut v, filtered_footer_hints(), mut cursor, th)
             "? help"
         } else {
-            let _ = draw_footer_hints_fit(mut v, flat_footer_hints(), mut cursor, th)
+            if state.browsers.len() > 1u64 {
+                let _ = draw_footer_hints_fit(mut v, flat_multi_footer_hints(), mut cursor, th)
+            } else {
+                let _ = draw_footer_hints_fit(mut v, flat_footer_hints(), mut cursor, th)
+            }
             "? help"
         }
         if cursor.count == 0u64 && roster.len() == 0u64 {
@@ -1083,7 +1059,7 @@ priv fn draw_status(mut v: tui.View<Msg>, state: AppState) {
     let width = v.width()
     let mark = feedback_symbol(state.status_kind, false)
     let fg = status_text_color(state.status_kind, th)
-    v.row_keyed("status", width: .Fill, height: .fixed(1), background: raised_surface(th), padding: .x(1), gap: 1) { mut v =>
+    v.row_keyed("status", width: .Fill, height: .fixed(1), background: raised_surface(th), gap: 1) { mut v =>
         v.text(mark, width: .fixed(1), height: .fixed(1), foreground: fg, bold: true)
         v.text_untrusted(state.status_message, width: .Fill, height: .fixed(1), cut: .Right, foreground: fg, bold: state.status_kind is .Error || state.status_kind is .Pending)
         if width >= 44u16 && state.pending.len() > 0u64 {

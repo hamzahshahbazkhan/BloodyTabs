@@ -273,7 +273,7 @@ def main():
             "YouTube Music",
         ]
         send(b"n")
-        wait_for("SORT name A-Z")
+        wait_for("Name A-Z")
         text = screen.text()
         positions = [text.find(t) for t in expected_name_asc]
         assert all(p >= 0 for p in positions), positions
@@ -281,14 +281,13 @@ def main():
         assert "YouTube Music" in selected_line()
 
         send(b"n")
-        wait_for("SORT name Z-A")
+        wait_for("Name Z-A")
         text = screen.text()
         positions = [text.find(t) for t in reversed(expected_name_asc)]
         assert all(p >= 0 for p in positions), positions
         assert positions == sorted(positions), positions
 
         send(b"n")
-        wait_for("SORT domain")
         wait_for("Domain ↑")
         text = screen.text()
         # Domain asc: lower port origin tabs first (sorted by title), higher port
@@ -309,17 +308,15 @@ def main():
         assert max(positions_a) < min(positions_b) < positions_none[0]
 
         send(b"n")
-        wait_for("SORT recent")
-        wait_for("recent ↓")
+        wait_for("Recently used ↓")
         assert "YouTube Music" in selected_line()
 
         send(b"n")
-        wait_for("SORT oldest")
-        wait_for("oldest ↑")
+        wait_for("Oldest first ↑")
         assert "YouTube Music" in selected_line()
 
         send(b"n")
-        wait_for("SORT pinned")
+        wait_for("Pinned first")
         wait_for("★")
         text = screen.text()
         pinned_pos = text.find("YouTube Music")
@@ -329,14 +326,14 @@ def main():
         assert "YouTube Music" in selected_line()
 
         send(b"n")
-        wait_for("SORT active")
+        wait_for("Active first")
         text = screen.text()
         # GitHub Pull Requests was activated through search focus + second Enter above.
         active_pos = text.find("GitHub Pull Requests")
         assert selected_line().find("YouTube Music") >= 0
         # Pinned YouTube Music is still selected even after sort change.
         send(b"n")
-        wait_for("SORT manual")
+        wait_for("Manual order")
         assert "YouTube Music" in selected_line()
 
         # Switching views normalizes unsupported sort modes immediately and
@@ -345,44 +342,44 @@ def main():
         send(b"t")
         wait_for("DOMAIN TREE")
         send(b"n")
-        wait_for("SORT count ↓")
+        wait_for("Tab count ↓")
         send(b"t")
         wait_for("5 tabs")
-        wait_for("SORT manual")
-        assert "SORT count" not in screen.text()
+        wait_for("Manual order")
+        assert "Tab count" not in screen.text()
         manual_after = sorted(expected_name_asc, key=lambda title: screen.text().find(title))
         assert manual_after == manual_before, (manual_before, manual_after)
 
         # Flat-only Domain sort normalizes when entering Domain Tree.
         send(b"n")
-        wait_for("SORT name A-Z")
+        wait_for("Name A-Z")
         send(b"n")
-        wait_for("SORT name Z-A")
+        wait_for("Name Z-A")
         send(b"n")
-        wait_for("SORT domain")
+        wait_for("Domain ↑")
         send(b"t")
         wait_for("DOMAIN TREE")
-        wait_for("SORT manual")
-        assert "SORT domain" not in screen.text()
+        wait_for("Manual order")
+        assert "Domain ↑" not in screen.text()
 
         # Domain Tree Count normalizes when switching to Native Groups, whose
         # sort cycle contains only shared supported modes.
         send(b"n")
-        wait_for("SORT count ↓")
+        wait_for("Tab count ↓")
         send(b"T")
         wait_for("NATIVE GROUPS")
-        wait_for("SORT manual")
-        assert "SORT count" not in screen.text()
-        for label in ("name A-Z", "name Z-A", "recent", "oldest", "pinned", "active", "manual"):
+        wait_for("Manual order")
+        assert "Tab count" not in screen.text()
+        for label in ("Name A-Z", "Name Z-A", "Recently used ↓", "Oldest first ↑", "Pinned first", "Active first", "Manual order"):
             send(b"n")
-            wait_for("SORT " + label)
-            assert "SORT count" not in screen.text() and "SORT domain" not in screen.text()
+            wait_for(label)
+            assert "Tab count" not in screen.text() and "Domain ↑" not in screen.text()
         send(b"T")
         wait_for("5 tabs")
-        wait_for("SORT manual")
+        wait_for("Manual order")
         send(b"t")
         wait_for("DOMAIN TREE")
-        wait_for("SORT manual")
+        wait_for("Manual order")
 
         # Return to Flat and make GitHub Issues the previously selected/active
         # tab. A new query ("git") still matches it, but GitHub Pull Requests

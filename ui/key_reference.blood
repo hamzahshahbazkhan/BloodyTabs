@@ -114,7 +114,7 @@ priv fn flat_help_rows() -> [HelpEntry; 44] {
         HelpEntry { key: "is:", description: "is:grouped · is:ungrouped" }
         HelpEntry { key: "domain:", description: "domain:github.com matches domain" }
         HelpEntry { key: "window:", description: "window:2 short or full window id" }
-        HelpEntry { key: "window IDs", description: "Local opaque browser IDs ((local) or [chrN] scoped), not ordinals" }
+        HelpEntry { key: "window IDs", description: "Local opaque browser IDs in Window labels (Window 1 / Window chr1:1), not ordinals" }
         HelpEntry { key: "group:", description: "group:title · untitled · color" }
         HelpEntry { key: "AND", description: "Multiple terms/operators are ANDed" }
         HelpEntry { key: "", description: "Marks and legend" }
@@ -168,7 +168,7 @@ priv fn tree_help_rows() -> [HelpEntry; 39] {
         HelpEntry { key: "", description: "Domain Tree notes" }
         HelpEntry { key: "grouping", description: "Curated registrable-domain heuristic" }
         HelpEntry { key: "collapse", description: "Branches start collapsed; filter auto-reveals; H/L all" }
-        HelpEntry { key: "window IDs", description: "Local opaque browser IDs ((local) or [chrN] scoped), not ordinals" }
+        HelpEntry { key: "window IDs", description: "Local opaque browser IDs in Window labels (Window 1 / Window chr1:1), not ordinals" }
         HelpEntry { key: "scope", description: "Group actions cover filtered tabs; close confirms scope" }
         HelpEntry { key: "leaves", description: "Full host/status shown on leaf rows" }
     ]
@@ -216,7 +216,7 @@ priv fn native_help_rows() -> [HelpEntry; 42] {
         HelpEntry { key: "", description: "Expansion vs native state" }
         HelpEntry { key: "collapse", description: "Branches start collapsed; filter auto-reveals; H/L all" }
         HelpEntry { key: "h/l/Enter", description: "TUI expansion only; browser unchanged" }
-        HelpEntry { key: "window IDs", description: "Local opaque browser IDs ((local) or [chrN] scoped), not ordinals" }
+        HelpEntry { key: "window IDs", description: "Local opaque browser IDs in Window labels (Window 1 / Window chr1:1), not ordinals" }
         HelpEntry { key: "z", description: "Sends update_tab_group collapsed state" }
     ]
 }
@@ -381,23 +381,45 @@ priv fn search_action_footer_hints() -> [KeyHint; 8] {
     ]
 }
 
-priv fn flat_footer_hints() -> [KeyHint; 15] {
+priv fn flat_footer_hints() -> [KeyHint; 16] {
     [
-        KeyHint { key: "j/k", label: "move" }
-        KeyHint { key: "/", label: "search" }
-        KeyHint { key: "Enter", label: "open" }
-        KeyHint { key: "?", label: "help" }
-        KeyHint { key: "Space", label: "mark" }
-        KeyHint { key: "b", label: "filter" }
-        KeyHint { key: "n", label: "sort" }
-        KeyHint { key: "u", label: "undo" }
-        KeyHint { key: "q", label: "quit" }
-        KeyHint { key: "x", label: "close" }
-        KeyHint { key: "p", label: "pin" }
-        KeyHint { key: "r/t/T", label: "views" }
-        KeyHint { key: "m", label: "move" }
-        KeyHint { key: "s", label: "sleep" }
-        KeyHint { key: "w", label: "wake" }
+        KeyHint { key: "/", label: "Search" }
+        KeyHint { key: "Space", label: "Mark" }
+        KeyHint { key: "Enter", label: "Open" }
+        KeyHint { key: "m", label: "Move" }
+        KeyHint { key: "n", label: "Sort" }
+        KeyHint { key: "?", label: "Help" }
+        KeyHint { key: "q", label: "Quit" }
+        KeyHint { key: "j/k", label: "Rows" }
+        KeyHint { key: "b", label: "Filter" }
+        KeyHint { key: "x", label: "Close" }
+        KeyHint { key: "p", label: "Pin" }
+        KeyHint { key: "u", label: "Undo" }
+        KeyHint { key: "s", label: "Sleep" }
+        KeyHint { key: "w", label: "Wake" }
+        KeyHint { key: "v", label: "Visual" }
+        KeyHint { key: "r/t/T", label: "Views" }
+    ]
+}
+
+priv fn flat_multi_footer_hints() -> [KeyHint; 16] {
+    [
+        KeyHint { key: "/", label: "Search" }
+        KeyHint { key: "Space", label: "Mark" }
+        KeyHint { key: "Enter", label: "Open" }
+        KeyHint { key: "b", label: "Filter" }
+        KeyHint { key: "n", label: "Sort" }
+        KeyHint { key: "?", label: "Help" }
+        KeyHint { key: "q", label: "Quit" }
+        KeyHint { key: "m", label: "Move" }
+        KeyHint { key: "j/k", label: "Rows" }
+        KeyHint { key: "x", label: "Close" }
+        KeyHint { key: "p", label: "Pin" }
+        KeyHint { key: "u", label: "Undo" }
+        KeyHint { key: "v", label: "Visual" }
+        KeyHint { key: "r/t/T", label: "Views" }
+        KeyHint { key: "s", label: "Sleep" }
+        KeyHint { key: "w", label: "Wake" }
     ]
 }
 

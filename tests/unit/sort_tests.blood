@@ -383,11 +383,11 @@ test "chronological sort labels and help document direction clearly" {
     let app = tui.TestApp.new<Msg>(100u16, 34u16)
     set_sort(mut state, .Recent)
     let _ = app.draw { mut v => draw(mut v, state) }
-    assert app.contains("recent ↓")
+    assert app.contains("Recently used ↓")
     assert tui.lint_layout(app.rt.view.decl, app.rt.laid).len() == 0u64
     set_sort(mut state, .Oldest)
     let _ = app.draw { mut v => draw(mut v, state) }
-    assert app.contains("oldest ↑")
+    assert app.contains("Oldest first ↑")
     assert tui.lint_layout(app.rt.view.decl, app.rt.laid).len() == 0u64
     assert sort_press_help(mut state) == .Redraw
     let _ = app.draw { mut v => draw(mut v, state) }

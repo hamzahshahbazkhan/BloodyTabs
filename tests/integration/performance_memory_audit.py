@@ -64,7 +64,7 @@ def fresh_scale_audit():
         s = open_bridge()
         try:
             s.send_raw(frame_bytes(connected_envelope(browser_id)))
-            s.wait_until(lambda t: "0 tabs" in t and "LINK connected" in t, "empty connected")
+            s.wait_until(lambda t: "0 tabs" in t and "Fake Chromium" in t, "empty connected")
             s.pump(0.05)
             base = proc_mem_kb(s.pid)
             tabs = make_tabs(n, title_prefix=f"Memory Tab {n}", browser_id=browser_id)
@@ -102,7 +102,7 @@ def transition_audit():
     s = open_bridge()
     try:
         s.send_raw(frame_bytes(connected_envelope(browser_id)))
-        s.wait_until(lambda t: "0 tabs" in t and "LINK connected" in t, "transition empty")
+        s.wait_until(lambda t: "0 tabs" in t and "Fake Chromium" in t, "transition empty")
         s.pump(0.05)
         print(f"AUDIT mem_transition stage=empty_connected {mem_line('', s.pid).strip()}")
 
@@ -159,7 +159,7 @@ def reconnect_audit():
     s = open_bridge()
     try:
         s.send_raw(frame_bytes(connected_envelope(browser_id)))
-        s.wait_until(lambda t: "0 tabs" in t and "LINK connected" in t, "reconnect empty")
+        s.wait_until(lambda t: "0 tabs" in t and "Fake Chromium" in t, "reconnect empty")
         s.pump(0.05)
         initial = proc_mem_kb(s.pid)
         print(f"AUDIT mem_reconnect stage=initial {mem_line('', s.pid).strip()}")
@@ -167,13 +167,13 @@ def reconnect_audit():
             tabs = make_tabs(5000, title_prefix=f"Reconnect {cycle}", browser_id=browser_id)
             snapshot_raw = frame_bytes(snapshot_envelope(tabs))
             s.close_socket()
-            s.wait_for("LINK disconnected", timeout=5.0)
+            s.wait_for("disconnected", timeout=5.0)
             s.connect_socket()
             s.send_raw(frame_bytes(connected_envelope(browser_id)))
             start = time.perf_counter()
             s.send_raw(snapshot_raw)
             s.wait_until(
-                lambda t, c=cycle: "LINK connected" in t and "5000 tabs" in t and f"Reconnect {c} 0" in t,
+                lambda t, c=cycle: "Fake Chromium" in t and "5000 tabs" in t and f"Reconnect {c} 0" in t,
                 f"reconnect cycle {cycle}",
                 timeout=20.0,
             )

@@ -165,7 +165,7 @@ def main():
             "tabs": [tab("chr-healthy", "1", "10", 0, "Healthy Initial", "healthy.test", True)],
         }})
         wait_for("Healthy Initial")
-        wait_for("LINK connected")
+        wait_for("Healthy Chromium")
         fds_steady = proc_fd_count(pid)
         threads_steady = proc_thread_count(pid)
         rss_steady = proc_rss_kb(pid)
@@ -206,7 +206,7 @@ def main():
                     "tab": tab("chr-healthy", "1", "10", 0, title, "healthy.test", True),
                 }})
                 wait_for(title)
-                assert "LINK connected" in screen.text(), screen.text()
+                assert "Healthy Chromium" in screen.text(), screen.text()
         malformed_ms = (time.perf_counter() - malformed_start) * 1000.0
         drain(0.3)
         fds_final = proc_fd_count(pid)

@@ -181,7 +181,7 @@ def normal_accessibility_scenario():
         s.wait_for("VISUAL")
         s.send(b"j")
         s.wait_for("VISUAL · 3 selected")
-        s.wait_for("SEL 3")
+        assert "SEL 3" not in s.text()
         tab1 = s.row_containing("Blood Language Guide")
         tab2 = s.row_containing("GitHub")
         tab3 = s.row_containing("Hacker News")
@@ -192,7 +192,7 @@ def normal_accessibility_scenario():
         # Exiting visual mode keeps the same marked state (unmarked range marks).
         s.send(b"v")
         s.wait_for("Visual selection kept")
-        s.wait_until(lambda t: "SEL 3" in t, "visual kept as marks")
+        s.wait_until(lambda t: "3 marked" in t, "visual kept as marks")
         assert "●" in s.row_containing("GitHub")
         assert "●" in s.row_containing("Hacker News")
         s.send(b"\x1b")
@@ -249,7 +249,7 @@ def no_color_scenario():
         s.send(b"v")
         s.send(b"j")
         s.wait_for("VISUAL · 3 selected")
-        s.wait_for("SEL 3")
+        assert "SEL 3" not in s.text()
         assert "●" in s.row_containing("Blood Language Guide")
         assert "●" in s.row_containing("GitHub")
         assert "●" in s.row_containing("Hacker News")
@@ -407,7 +407,7 @@ def unicode_width_scenario():
         ]:
             resize(new_rows, new_cols)
             if new_cols >= 32:
-                assert "BLOODYTABS" in screen.text(), screen.text()
+                assert "BloodyTabs" in screen.text(), screen.text()
             assert screen.text().strip(), "empty screen after resize"
         wait_for("日本語のタブ")
         send(b"q")

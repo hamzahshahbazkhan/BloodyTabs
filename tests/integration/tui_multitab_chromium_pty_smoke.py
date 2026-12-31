@@ -165,7 +165,7 @@ def main():
         def dot_lines():
             return [
                 line for line in screen.text().splitlines()
-                if "●" in line
+                if "●" in line and "BloodyTabs" not in line
             ]
 
         def search_select(text):

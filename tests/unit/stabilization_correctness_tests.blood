@@ -165,12 +165,7 @@ priv fn sc_native_tab_node(state: AppState, tab_index: u64) -> u64 {
 priv fn sc_header_line(state: AppState) -> str {
     let app = tui.TestApp.new<Msg>(120u16, 24u16)
     let _ = app.draw { mut v => draw(mut v, state) }
-    for i in 0..24u64 {
-        if app.row(i).contains("SORT ") {
-            return app.row(i)
-        }
-    }
-    ""
+    app.row(1u64)
 }
 
 priv fn sc_str_order(a: str, b: str) -> Ordering {
@@ -737,7 +732,7 @@ test "hierarchical selection uses one marked state and parent toggles dedupe and
     let group_row = sc_row_containing(partial, 30u16, "Work")
     assert group_row.contains("●")
     assert !group_row.contains("✓") && !group_row.contains("»")
-    assert partial.contains("SEL 2")
+    assert partial.contains("2 marked")
 
     // Parent group Space selects all descendants without duplicating the
     // already-marked tab, then a second Space deselects only descendants.
@@ -1169,11 +1164,11 @@ test "view switches normalize unsupported sort modes with matching labels and or
     assert set_view_mode(mut tree_to_flat, .DomainTree)
     set_sort(mut tree_to_flat, .Count)
     assert tree_to_flat.sort is .Count
-    assert sc_header_line(tree_to_flat).contains("SORT count ↓")
+    assert sc_header_line(tree_to_flat).contains("Tab count ↓")
     assert set_view_mode(mut tree_to_flat, .Flat)
     assert tree_to_flat.sort is .Manual
     let flat_header = sc_header_line(tree_to_flat)
-    assert flat_header.contains("SORT manual")
+    assert flat_header.contains("Manual order")
     assert !flat_header.contains("count")
     assert sc_visible_matches_sort(tree_to_flat)
     let (fresh_flat, _t1b) = sc_default_state()
@@ -1186,7 +1181,7 @@ test "view switches normalize unsupported sort modes with matching labels and or
     assert set_view_mode(mut tree_to_native, .NativeGroups)
     assert tree_to_native.sort is .Manual
     let native_header = sc_header_line(tree_to_native)
-    assert native_header.contains("SORT manual")
+    assert native_header.contains("Manual order")
     assert !native_header.contains("count")
     assert sc_visible_matches_sort(tree_to_native)
 
@@ -1194,11 +1189,11 @@ test "view switches normalize unsupported sort modes with matching labels and or
     let (flat_to_tree, _t3) = sc_default_state()
     set_sort(mut flat_to_tree, .Domain)
     assert flat_to_tree.sort is .Domain
-    assert sc_header_line(flat_to_tree).contains("SORT domain")
+    assert sc_header_line(flat_to_tree).contains("Domain ↑")
     assert set_view_mode(mut flat_to_tree, .DomainTree)
     assert flat_to_tree.sort is .Manual
     let tree_header = sc_header_line(flat_to_tree)
-    assert tree_header.contains("SORT manual")
+    assert tree_header.contains("Manual order")
     assert !tree_header.contains("domain")
     assert sc_visible_matches_sort(flat_to_tree)
 
@@ -1206,7 +1201,7 @@ test "view switches normalize unsupported sort modes with matching labels and or
     set_sort(mut flat_to_native, .Domain)
     assert set_view_mode(mut flat_to_native, .NativeGroups)
     assert flat_to_native.sort is .Manual
-    assert sc_header_line(flat_to_native).contains("SORT manual")
+    assert sc_header_line(flat_to_native).contains("Manual order")
     assert !sc_header_line(flat_to_native).contains("domain")
     assert sc_visible_matches_sort(flat_to_native)
 
@@ -1215,29 +1210,29 @@ test "view switches normalize unsupported sort modes with matching labels and or
     let (repeated, _t5) = sc_default_state()
     assert set_view_mode(mut repeated, .NativeGroups)
     set_sort(mut repeated, .NameDesc)
-    assert sc_header_line(repeated).contains("SORT name Z-A")
+    assert sc_header_line(repeated).contains("Name Z-A")
     assert sc_visible_matches_sort(repeated)
     assert set_view_mode(mut repeated, .Flat)
     assert repeated.sort is .NameDesc
-    assert sc_header_line(repeated).contains("SORT name Z-A")
+    assert sc_header_line(repeated).contains("Name Z-A")
     assert sc_visible_matches_sort(repeated)
     assert set_view_mode(mut repeated, .DomainTree)
     assert repeated.sort is .NameDesc
-    assert sc_header_line(repeated).contains("SORT name Z-A")
+    assert sc_header_line(repeated).contains("Name Z-A")
     assert sc_visible_matches_sort(repeated)
     assert set_view_mode(mut repeated, .Flat)
     set_sort(mut repeated, .Domain)
     assert repeated.sort is .Domain
     assert set_view_mode(mut repeated, .NativeGroups)
     assert repeated.sort is .Manual
-    assert sc_header_line(repeated).contains("SORT manual")
+    assert sc_header_line(repeated).contains("Manual order")
     assert !sc_header_line(repeated).contains("domain")
     assert set_view_mode(mut repeated, .DomainTree)
     assert repeated.sort is .Manual
-    assert sc_header_line(repeated).contains("SORT manual")
+    assert sc_header_line(repeated).contains("Manual order")
     assert set_view_mode(mut repeated, .Flat)
     assert repeated.sort is .Manual
-    assert sc_header_line(repeated).contains("SORT manual")
+    assert sc_header_line(repeated).contains("Manual order")
 
     // E. Returning to a previous view does not resurrect the reset mode.
     let (returning, _t6) = sc_default_state()
@@ -1247,13 +1242,13 @@ test "view switches normalize unsupported sort modes with matching labels and or
     assert returning.sort is .Manual
     assert set_view_mode(mut returning, .DomainTree)
     assert returning.sort is .Manual
-    assert sc_header_line(returning).contains("SORT manual")
+    assert sc_header_line(returning).contains("Manual order")
     set_sort(mut returning, .Count)
     assert set_view_mode(mut returning, .NativeGroups)
     assert returning.sort is .Manual
     assert set_view_mode(mut returning, .Flat)
     assert returning.sort is .Manual
-    assert sc_header_line(returning).contains("SORT manual")
+    assert sc_header_line(returning).contains("Manual order")
 }
 
 test "per-view sort cycles only visit supported modes with agreeing labels and order" {
@@ -1264,13 +1259,13 @@ test "per-view sort cycles only visit supported modes with agreeing labels and o
         assert flat.sort == expected
         assert sort_mode_supported_for_view(.Flat, flat.sort)
         assert !(flat.sort is .Count)
-        assert sc_header_line(flat).contains("SORT ${sort_label(flat.sort)}")
+        assert sc_header_line(flat).contains(sort_context_label(flat.sort))
         assert sc_visible_matches_sort(flat)
     }
     // Directly requesting an unsupported Flat mode normalizes immediately.
     set_sort(mut flat, .Count)
     assert flat.sort is .Manual
-    assert sc_header_line(flat).contains("SORT manual")
+    assert sc_header_line(flat).contains("Manual order")
 
     let (tree, _t2) = sc_default_state()
     assert set_view_mode(mut tree, .DomainTree)
@@ -1280,12 +1275,12 @@ test "per-view sort cycles only visit supported modes with agreeing labels and o
         assert tree.sort == expected
         assert sort_mode_supported_for_view(.DomainTree, tree.sort)
         assert !(tree.sort is .Domain)
-        assert sc_header_line(tree).contains("SORT ${sort_label(tree.sort)}")
+        assert sc_header_line(tree).contains(sort_context_label(tree.sort))
         assert sc_visible_matches_sort(tree)
     }
     set_sort(mut tree, .Domain)
     assert tree.sort is .Manual
-    assert sc_header_line(tree).contains("SORT manual")
+    assert sc_header_line(tree).contains("Manual order")
 
     let (native, _t3) = sc_default_state()
     assert set_view_mode(mut native, .NativeGroups)
@@ -1296,12 +1291,12 @@ test "per-view sort cycles only visit supported modes with agreeing labels and o
         assert sort_mode_supported_for_view(.NativeGroups, native.sort)
         assert !(native.sort is .Domain)
         assert !(native.sort is .Count)
-        assert sc_header_line(native).contains("SORT ${sort_label(native.sort)}")
+        assert sc_header_line(native).contains(sort_context_label(native.sort))
         assert sc_visible_matches_sort(native)
     }
     set_sort(mut native, .Count)
     assert native.sort is .Manual
-    assert sc_header_line(native).contains("SORT manual")
+    assert sc_header_line(native).contains("Manual order")
     set_sort(mut native, .Domain)
     assert native.sort is .Manual
 }

@@ -158,8 +158,8 @@ test "multi browser identity labels cache window qualification and lifecycle ref
     assert app.contains("[chr1]")
     assert app.contains("[chr2]")
     assert app.contains("[ffx3]")
-    assert app.contains("WINDOW chr1:1")
-    assert app.contains("WINDOW chr2:1")
+    assert app.contains("Window chr1:1")
+    assert app.contains("Window chr2:1")
     assert state.browsers[1u64].identity_label == before
     assert tui.lint_layout(app.rt.view.decl, app.rt.laid).len() == 0u64
 
@@ -278,7 +278,7 @@ test "multi browser filter indicator hidden counts and width tiers persist" {
         }
         if size.0 == 80u16 && size.1 == 7u16 {
             assert app.contains("B:chr1 2 hidden")
-            assert app.contains("LINK 3/3 connected")
+            assert app.contains("3/3 connected")
         }
     }
 
@@ -538,8 +538,8 @@ test "multi browser window qualification in tree native hierarchy and move picke
     assert single_targets[0u64].label == "WINDOW 2 (local)"
     let after = tui.TestApp.new<Msg>(100u16, 24u16)
     let _ = after.draw { mut v => draw(mut v, state) }
-    assert after.contains("WINDOW 1")
-    assert !after.contains("WINDOW chr")
+    assert after.contains("Window 1")
+    assert !after.contains("Window chr")
     assert tui.lint_layout(after.rt.view.decl, after.rt.laid).len() == 0u64
 }
 
@@ -561,9 +561,9 @@ test "multi browser filter keeps marks selection visual views and footers intact
     assert browser_filter_hidden_tab_count(state) == 2u64
     let app80 = tui.TestApp.new<Msg>(80u16, 24u16)
     let _ = app80.draw { mut v => draw(mut v, state) }
-    assert app80.contains("BROWSER Chromium Profile A (on) · 2 hidden")
-    assert app80.contains("SEL 1 (1 hidden)")
-    assert app80.contains("b filter")
+    assert app80.contains("B:chr1 2 hidden")
+    assert app80.contains("1 marked · 1 hidden")
+    assert app80.contains("b Filter")
     assert tui.lint_layout(app80.rt.view.decl, app80.rt.laid).len() == 0u64
     assert mbi_press(mut state, 'b') == .Redraw
     assert state.browser_filter_id == "ffx-b"

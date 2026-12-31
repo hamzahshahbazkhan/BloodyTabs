@@ -207,7 +207,7 @@ def main():
         send(b" ")
         send(b"j")
         send(b" ")
-        wait_for("2 selected")
+        wait_for("2 marked")
         send(b"x")
         wait_for("Close 2 selected tabs?")
         send(b"\r")

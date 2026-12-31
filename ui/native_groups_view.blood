@@ -22,7 +22,7 @@ priv fn ng_scroll_start(state: AppState, body_rows: u64) -> u64 {
 pub fn draw_native_groups_header(mut v: tui.View<Msg>, state: AppState) {
     let th = v.theme()
     let width = v.width()
-    v.row_keyed("ng_header", width: .Fill, height: .fixed(1), background: raised_surface(th), padding: .x(1), gap: 1) { mut v =>
+    v.row_keyed("ng_header", width: .Fill, height: .fixed(1), background: raised_surface(th), gap: 1) { mut v =>
         if width >= 40u16 {
             v.text("NATIVE GROUPS", foreground: accent_text(th), bold: true)
         } else {
@@ -32,7 +32,7 @@ pub fn draw_native_groups_header(mut v: tui.View<Msg>, state: AppState) {
         if width >= 100u16 {
             v.text("G grouped · U ungrouped · ? unknown · h/l/H/L TUI branches", foreground: muted_text(th), dim: true)
         } else if width >= 74u16 {
-            v.text("browser › window › group › tabs · indentation · h/l/H/L", foreground: muted_text(th), dim: true)
+            v.text("browser › window › group › tabs", foreground: muted_text(th), dim: true)
         }
     }
 }
@@ -117,7 +117,7 @@ pub fn draw_native_groups_body(mut v: tui.View<Msg>, state: AppState, body_rows:
                     let fold_fg = if collapsed { warning_text(th) } else { accent_text(th) }
                     let marker = if show_markers { selection_marker_text(browser.marked_tabs, browser.visual_tabs, marker_w) } else { "" }
                     v.indexed(pos) { mut v =>
-                        v.row_keyed("ng_browser", width: .Fill, height: .fixed(1), gap: 1, padding: .x(1), selected: chosen, background: parent_bg, hover_background: hover) { mut v =>
+                        v.row_keyed("ng_browser", width: .Fill, height: .fixed(1), gap: 1, selected: chosen, background: parent_bg, hover_background: hover) { mut v =>
                             v.text(cursor_glyph(chosen, false), width: .fixed(1), height: .fixed(1), foreground: cursor_color(th), bold: true)
                             v.text(fold, width: .fixed(1), height: .fixed(1), foreground: fold_fg, bold: true)
                             let browser_fg = browser_instance_color(state, browser.browser_id, th)
@@ -144,7 +144,7 @@ pub fn draw_native_groups_body(mut v: tui.View<Msg>, state: AppState, body_rows:
                     let prefix = hierarchy_prefix(node.branch, node.depth, compact_indent)
                     let prefix_w = text_cells(prefix).to_u16()
                     v.indexed(pos) { mut v =>
-                        v.row_keyed("ng_window", width: .Fill, height: .fixed(1), gap: 1, padding: .x(1), selected: chosen, background: parent_bg, hover_background: hover) { mut v =>
+                        v.row_keyed("ng_window", width: .Fill, height: .fixed(1), gap: 1, selected: chosen, background: parent_bg, hover_background: hover) { mut v =>
                             v.text(cursor_glyph(chosen, false), width: .fixed(1), height: .fixed(1), foreground: cursor_color(th), bold: true)
                             if prefix_w > 0u16 {
                                 v.text(prefix, width: .fixed(prefix_w), height: .fixed(1), foreground: muted_text(th), dim: true)
@@ -174,7 +174,7 @@ pub fn draw_native_groups_body(mut v: tui.View<Msg>, state: AppState, body_rows:
                     let prefix = hierarchy_prefix(node.branch, node.depth, compact_indent)
                     let prefix_w = text_cells(prefix).to_u16()
                     v.indexed(pos) { mut v =>
-                        v.row_keyed("ng_group", width: .Fill, height: .fixed(1), gap: 1, padding: .x(1), selected: chosen, background: parent_bg, hover_background: hover) { mut v =>
+                        v.row_keyed("ng_group", width: .Fill, height: .fixed(1), gap: 1, selected: chosen, background: parent_bg, hover_background: hover) { mut v =>
                             v.text(cursor_glyph(chosen, false), width: .fixed(1), height: .fixed(1), foreground: cursor_color(th), bold: true)
                             if prefix_w > 0u16 {
                                 v.text(prefix, width: .fixed(prefix_w), height: .fixed(1), foreground: muted_text(th), dim: true)
@@ -212,7 +212,7 @@ pub fn draw_native_groups_body(mut v: tui.View<Msg>, state: AppState, body_rows:
                     let prefix = hierarchy_prefix(node.branch, node.depth, compact_indent)
                     let prefix_w = text_cells(prefix).to_u16()
                     v.indexed(pos) { mut v =>
-                        v.row_keyed("ng_tab", width: .Fill, height: .fixed(1), gap: 1, padding: .x(1), selected: chosen, hover_background: hover) { mut v =>
+                        v.row_keyed("ng_tab", width: .Fill, height: .fixed(1), gap: 1, selected: chosen, hover_background: hover) { mut v =>
                             v.text(cursor_glyph(chosen, false), width: .fixed(1), height: .fixed(1), foreground: cursor_color(th), bold: true)
                             if prefix_w > 0u16 {
                                 v.text(prefix, width: .fixed(prefix_w), height: .fixed(1), foreground: muted_text(th), dim: true)
@@ -296,7 +296,7 @@ priv fn draw_native_group_picker_target_row(
     th: tui.Theme,
 ) {
     let fg = if target.disabled { muted_text(th) } else { primary_text(th) }
-    v.row_keyed("ng_pick_target", width: .Fill, height: .fixed(1), padding: .x(1), gap: 1, background: if chosen { selected_surface(th) } else { overlay_surface(th) }) { mut v =>
+    v.row_keyed("ng_pick_target", width: .Fill, height: .fixed(1), gap: 1, background: if chosen { selected_surface(th) } else { overlay_surface(th) }) { mut v =>
         v.text(cursor_glyph(chosen, false), width: .fixed(1), height: .fixed(1), foreground: cursor_color(th), bold: true)
         let label = if target.disabled {
             let text = target.label.clone()

@@ -45,11 +45,11 @@ pub fn text_role_color(role: TextRole, th: tui.Theme) -> tui.Color {
         .Error => th.danger.foreground
         .Link => th.link.foreground
         .Focus => th.accent.foreground
-        .Mark => th.warn.foreground
-        .VisualMark => th.danger.foreground
+        .Mark => th.link.foreground
+        .VisualMark => th.link.foreground
         .Active => th.ok.foreground
-        .Sleeping => th.faint.foreground
-        .Audible => th.accent.foreground
+        .Sleeping => th.quiet.foreground
+        .Audible => th.warn.foreground
         .Loading => th.warn.foreground
         .Pinned => th.warn.foreground
     }

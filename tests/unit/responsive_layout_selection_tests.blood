@@ -186,7 +186,7 @@ test "responsive layout tiers footer cursor and selection markers are determinis
     assert res2.body_rows == 1u64
 
     let cursor = footer_cursor(44u16)
-    assert cursor.avail == 40u64
+    assert cursor.avail == 42u64
     assert footer_place_hint(mut cursor, KeyHint { key: "j/k", label: "move" })
     assert cursor.count == 1u64 && cursor.used == 8u64
     assert footer_place_hint(mut cursor, KeyHint { key: "/", label: "search" })
@@ -195,8 +195,16 @@ test "responsive layout tiers footer cursor and selection markers are determinis
     assert cursor.count == 3u64 && cursor.used == 28u64
     assert footer_place_hint(mut cursor, KeyHint { key: "?", label: "help" })
     assert cursor.count == 4u64 && cursor.used == 35u64
-    assert !footer_place_hint(mut cursor, KeyHint { key: "q", label: "quit" })
-    assert cursor.count == 4u64
+    assert footer_place_hint(mut cursor, KeyHint { key: "q", label: "quit" })
+    assert cursor.count == 5u64 && cursor.used == 42u64
+    assert !footer_place_hint(mut cursor, KeyHint { key: "x", label: "close" })
+    assert cursor.count == 5u64
+    let normal_cursor = footer_cursor(80u16)
+    assert normal_cursor.avail == 78u64
+    assert normal_cursor.gap == 3u64
+    assert footer_place_hint(mut normal_cursor, KeyHint { key: "/", label: "Search" })
+    assert footer_place_hint(mut normal_cursor, KeyHint { key: "Space", label: "Mark" })
+    assert normal_cursor.count == 2u64 && normal_cursor.used == 21u64
 
     assert selection_marker_text(0u64, 0u64, 4u64) == ""
     assert selection_marker_text(2u64, 0u64, 4u64) == "●"
@@ -214,66 +222,76 @@ test "footer adapts by whole-hint priority across widths and modal states" {
     let wide = tui.TestApp.new<Msg>(150u16, 30u16)
     let _ = wide.draw { mut v => draw(mut v, state) }
     let wide_footer = wide.row(29u64)
-    assert wide_footer.contains("j/k move")
-    assert wide_footer.contains("/ search")
-    assert wide_footer.contains("Space mark")
-    assert wide_footer.contains("s sleep")
-    assert wide_footer.contains("w wake")
+    assert wide_footer.contains("/ Search")
+    assert wide_footer.contains("Space Mark")
+    assert wide_footer.contains("Enter Open")
+    assert wide_footer.contains("m Move")
+    assert wide_footer.contains("n Sort")
+    assert wide_footer.contains("? Help")
+    assert wide_footer.contains("q Quit")
+    assert wide_footer.contains("j/k Rows")
+    assert wide_footer.contains("s Sleep")
+    assert wide_footer.contains("w Wake")
     assert !wide_footer.contains("…")
 
     let normal = tui.TestApp.new<Msg>(100u16, 24u16)
     let _ = normal.draw { mut v => draw(mut v, state) }
     let normal_footer = normal.row(23u64)
-    assert normal_footer.contains("j/k move")
-    assert normal_footer.contains("/ search")
-    assert normal_footer.contains("Enter open")
-    assert normal_footer.contains("? help")
-    assert normal_footer.contains("q quit")
-    assert normal_footer.contains("Space mark")
-    assert normal_footer.contains("n sort")
+    assert normal_footer.contains("/ Search")
+    assert normal_footer.contains("Space Mark")
+    assert normal_footer.contains("Enter Open")
+    assert normal_footer.contains("m Move")
+    assert normal_footer.contains("n Sort")
+    assert normal_footer.contains("? Help")
+    assert normal_footer.contains("q Quit")
+    assert normal_footer.contains("j/k Rows")
+    assert normal_footer.contains("b Filter")
     assert !normal_footer.contains("…")
 
     let medium = tui.TestApp.new<Msg>(80u16, 24u16)
     let _ = medium.draw { mut v => draw(mut v, state) }
     let medium_footer = medium.row(23u64)
-    assert medium_footer.contains("j/k move")
-    assert medium_footer.contains("/ search")
-    assert medium_footer.contains("Enter open")
-    assert medium_footer.contains("? help")
-    assert medium_footer.contains("Space mark")
-    assert medium_footer.contains("n sort")
-    assert !medium_footer.contains("w wake")
+    assert medium_footer.contains("/ Search")
+    assert medium_footer.contains("Space Mark")
+    assert medium_footer.contains("Enter Open")
+    assert medium_footer.contains("m Move")
+    assert medium_footer.contains("n Sort")
+    assert medium_footer.contains("? Help")
+    assert medium_footer.contains("q Quit")
+    assert !medium_footer.contains("j/k Rows")
     assert !medium_footer.contains("…")
 
     let compact = tui.TestApp.new<Msg>(60u16, 20u16)
     let _ = compact.draw { mut v => draw(mut v, state) }
     let compact_footer = compact.row(19u64)
-    assert compact_footer.contains("j/k move")
-    assert compact_footer.contains("/ search")
-    assert compact_footer.contains("Enter open")
-    assert compact_footer.contains("? help")
-    assert compact_footer.contains("Space mark")
+    assert compact_footer.contains("/ Search")
+    assert compact_footer.contains("Space Mark")
+    assert compact_footer.contains("Enter Open")
+    assert compact_footer.contains("m Move")
+    assert compact_footer.contains("n Sort")
+    assert !compact_footer.contains("? Help")
     assert !compact_footer.contains("…")
 
     let narrow = tui.TestApp.new<Msg>(44u16, 12u16)
     let _ = narrow.draw { mut v => draw(mut v, state) }
     let narrow_footer = narrow.row(11u64)
-    assert narrow_footer.contains("j/k move")
-    assert narrow_footer.contains("/ search")
-    assert narrow_footer.contains("Enter open")
-    assert narrow_footer.contains("? help")
-    assert !narrow_footer.contains("q quit")
+    assert narrow_footer.contains("/ Search")
+    assert narrow_footer.contains("Space Mark")
+    assert narrow_footer.contains("Enter Open")
+    assert narrow_footer.contains("m Move")
+    assert !narrow_footer.contains("n Sort")
+    assert !narrow_footer.contains("q Quit")
     assert !narrow_footer.contains("…")
 
     let tiny = tui.TestApp.new<Msg>(20u16, 24u16)
     let _ = tiny.draw { mut v => draw(mut v, state) }
     let tiny_footer = tiny.row(23u64)
-    assert tiny_footer.contains("j/k move")
+    assert tiny_footer.contains("/ Search")
     assert !tiny_footer.contains("…")
 
     let ultra = tui.TestApp.new<Msg>(10u16, 24u16)
     let _ = ultra.draw { mut v => draw(mut v, state) }
-    assert ultra.row(23u64).contains("? help")
+    assert ultra.row(23u64).contains("/ Search")
     assert !ultra.row(23u64).contains("…")
 
     // Search / visual / modal footers select their own applicable hints.
@@ -370,8 +388,10 @@ test "mode footers expose only applicable keys at responsive widths" {
     assert native_footer.contains("Space mark")
     assert native_footer.contains("v visual")
     assert native_footer.contains("x p s m w act")
-    assert native_footer.contains("n/b sort/filter")
     assert !native_footer.contains("…")
+    let native_wide = tui.TestApp.new<Msg>(150u16, 24u16)
+    let _ = native_wide.draw { mut v => draw(mut v, native) }
+    assert native_wide.row(23u64).contains("n/b sort/filter")
 
     let native_44 = tui.TestApp.new<Msg>(44u16, 12u16)
     let _ = native_44.draw { mut v => draw(mut v, native) }
@@ -409,52 +429,54 @@ test "responsive summary header columns and status retain essential state" {
     let wide = tui.TestApp.new<Msg>(100u16, 30u16)
     let _ = wide.draw { mut v => draw(mut v, state) }
     assert wide.contains("12 tabs")
-    assert wide.contains("LINK connected")
-    assert wide.contains("SORT manual")
     assert wide.contains("2 windows")
-    assert wide.contains("SOURCE mock fixture")
-    assert wide.contains("MOCK DATA")
+    assert wide.contains("Manual order")
+    assert wide.contains("Mock Chromium")
+    assert wide.contains("Mock data")
+    assert !wide.contains("LINK ")
+    assert !wide.contains("SORT ")
+    assert !wide.contains("SOURCE ")
 
     let medium = tui.TestApp.new<Msg>(80u16, 24u16)
     let _ = medium.draw { mut v => draw(mut v, state) }
     assert medium.contains("12 tabs")
-    assert medium.contains("LINK connected")
-    assert medium.contains("SORT manual")
     assert medium.contains("2 windows")
+    assert medium.contains("Manual order")
+    assert medium.contains("Mock Chromium")
     assert !medium.row(23u64).contains("…")
 
     let standard = tui.TestApp.new<Msg>(60u16, 20u16)
     let _ = standard.draw { mut v => draw(mut v, state) }
     let std_summary = standard.row(1u64)
     assert std_summary.contains("12 tabs")
-    assert std_summary.contains("LINK connected")
-    assert std_summary.contains("SORT manual")
+    assert std_summary.contains("2 windows")
+    assert std_summary.contains("Manual order")
     assert !std_summary.contains("…")
     assert !standard.contains("CPU")
-    assert standard.contains("Status")
+    assert standard.contains("State")
     assert !standard.contains("Memory")
 
     let compact = tui.TestApp.new<Msg>(44u16, 12u16)
     let _ = compact.draw { mut v => draw(mut v, state) }
     let compact_summary = compact.row(1u64)
     assert compact_summary.contains("12 tabs")
-    assert compact_summary.contains("LINK online")
-    assert compact_summary.contains("SORT manual")
+    assert compact_summary.contains("2 windows")
+    assert compact_summary.contains("Manual")
     assert !compact_summary.contains("…")
 
     let tiny = tui.TestApp.new<Msg>(20u16, 24u16)
     let _ = tiny.draw { mut v => draw(mut v, state) }
-    assert tiny.row(0u64).contains("LINK on")
+    assert tiny.row(0u64).contains("● on")
     assert tiny.row(1u64).contains("12 tabs")
     assert tiny.contains("Title")
     assert !tiny.contains("Idx")
-    assert !tiny.contains("Status")
+    assert !tiny.contains("State")
 
     let tiny_short = tui.TestApp.new<Msg>(20u16, 5u16)
     let _ = tiny_short.draw { mut v => draw(mut v, state) }
-    assert tiny_short.row(0u64).contains("LINK on")
-    assert tiny_short.contains("WINDOW 1")
-    assert !tiny_short.contains("ACTIVE")
+    assert tiny_short.row(0u64).contains("● on")
+    assert tiny_short.contains("Window 1")
+    assert !tiny_short.contains("Active")
     assert !tiny_short.row(0u64).contains("…")
 
     // Disconnected state remains explicit across tiers.
@@ -465,14 +487,16 @@ test "responsive summary header columns and status retain essential state" {
     })
     let d80 = tui.TestApp.new<Msg>(80u16, 8u16)
     let _ = d80.draw { mut v => draw(mut v, disconnected) }
-    assert d80.row(0u64).contains("LINK disconnected")
+    assert d80.row(0u64).contains("Mock Chromium")
+    assert d80.row(0u64).contains("disconnected")
     let d44 = tui.TestApp.new<Msg>(44u16, 12u16)
     let _ = d44.draw { mut v => draw(mut v, disconnected) }
-    assert d44.contains("LINK offline")
+    assert d44.contains("Mock Chromium")
+    assert d44.contains("disconnected")
     assert !d44.row(2u64).contains("…")
     let d20 = tui.TestApp.new<Msg>(20u16, 5u16)
     let _ = d20.draw { mut v => draw(mut v, disconnected) }
-    assert d20.row(0u64).contains("LINK off")
+    assert d20.row(0u64).contains("○ off")
 
     // Status feedback survives short heights; pending count stays visible at
     // 44 columns.
@@ -484,7 +508,7 @@ test "responsive summary header columns and status retain essential state" {
     let _ = s4.draw { mut v => draw(mut v, short) }
     assert s4.contains("Pinning 2 selected tabs")
     assert s4.contains("…")
-    assert s4.row(0u64).contains("LINK connected")
+    assert s4.row(0u64).contains("Mock Chromium")
     assert !s4.contains("j/k move")
 
     let tiny_status = rls_mock_state()
@@ -504,8 +528,8 @@ test "responsive summary header columns and status retain essential state" {
     set_terminal_rows(mut short_sel, 7u16)
     let sel7 = tui.TestApp.new<Msg>(80u16, 7u16)
     let _ = sel7.draw { mut v => draw(mut v, short_sel) }
-    assert sel7.row(0u64).contains("SEL 1")
-    assert sel7.row(0u64).contains("LINK connected")
+    assert sel7.row(0u64).contains("1 marked")
+    assert sel7.row(0u64).contains("Mock Chromium")
     assert !sel7.row(0u64).contains("…")
 
     let pending = rls_mock_state()
@@ -543,9 +567,12 @@ test "responsive summary header columns and status retain essential state" {
 test "flat layout quiets idle tabs and shows membership while sorting keeps ownership" {
     let state = rls_mock_state()
     state.rows[1u64].group_membership = .Grouped
+    state.has_group_membership = true
     let app = tui.TestApp.new<Msg>(100u16, 30u16)
     let _ = app.draw { mut v => draw(mut v, state) }
-    assert app.row(0u64).contains("Tabs  Domains  Groups  Resources")
+    assert app.row(0u64).contains("t Domains")
+    assert app.row(0u64).contains("T Groups")
+    assert app.row(0u64).contains("r Resources")
     assert app.row(5u64).contains("G")
     assert !app.row(5u64).contains("Idle")
     assert app.contains("Active")
@@ -566,11 +593,11 @@ test "selection feedback preserves viewport and context at standard height" {
     assert tab_list_viewport_rows(state) == before
     let app = tui.TestApp.new<Msg>(80u16, 24u16)
     let _ = app.draw { mut v => draw(mut v, state) }
-    assert app.contains("SEL 1")
+    assert app.contains("1 marked")
     assert app.contains("12 tabs")
-    assert app.contains("SORT manual")
+    assert app.contains("Manual order")
     assert rls_resize(mut state, 44u32, 24u32) == .Redraw
-    assert tab_list_viewport_rows(state) == before - 1u64
+    assert tab_list_viewport_rows(state) == before
     assert rls_resize(mut state, 80u32, 24u32) == .Redraw
     assert tab_list_viewport_rows(state) == before
     assert rls_press(mut state, ' ') == .Redraw
@@ -588,7 +615,8 @@ test "narrow globally sorted list keeps selected window ownership" {
     assert rls_press(mut state, 'n') == .Redraw
     let app = tui.TestApp.new<Msg>(44u16, 12u16)
     let _ = app.draw { mut v => draw(mut v, state) }
-    assert app.row(0u64).contains("Win chr1:1")
+    assert app.contains("Win")
+    assert app.contains("chr1:1")
     assert tui.lint_layout(app.rt.view.decl, app.rt.laid).len() == 0u64
 }
 
@@ -662,7 +690,7 @@ test "selection identity survives sort filter browser filter and duplicate ids" 
     assert selection_hidden_count(state) == 1u64
     let app80 = tui.TestApp.new<Msg>(80u16, 24u16)
     let _ = app80.draw { mut v => draw(mut v, state) }
-    assert app80.contains("SEL 1 (1 hidden)")
+    assert app80.contains("1 marked · 1 hidden")
     assert app80.contains("1 of 12 tabs")
     assert rls_press(mut state, terminal.KEY_ESCAPE) == .Redraw
     assert state.marked.len() == 0u64
@@ -681,7 +709,7 @@ test "selection identity survives sort filter browser filter and duplicate ids" 
     let empty44 = tui.TestApp.new<Msg>(44u16, 12u16)
     let _ = empty44.draw { mut v => draw(mut v, state) }
     assert empty44.contains("No tabs match")
-    assert empty44.contains("SEL 1 (1 hidden) kept")
+    assert empty44.contains("1 marked · 1 hidden")
     assert tui.lint_layout(empty44.rt.view.decl, empty44.rt.laid).len() == 0u64
     // Esc clears the mark first; another Esc leaves search and restores cursor.
     assert rls_press(mut state, terminal.KEY_ESCAPE) == .Redraw
@@ -707,8 +735,8 @@ test "selection identity survives sort filter browser filter and duplicate ids" 
     assert selection_hidden_count(multi) == 1u64
     let m80 = tui.TestApp.new<Msg>(80u16, 24u16)
     let _ = m80.draw { mut v => draw(mut v, multi) }
-    assert m80.contains("SEL 1 (1 hidden)")
-    assert m80.contains("BROWSER Chromium Profile A")
+    assert m80.contains("1 marked · 1 hidden")
+    assert m80.contains("B:chr1 2 hidden")
     // Clearing the browser filter cycle restores B's original cursor.
     assert cycle_browser_filter(mut multi)
     assert multi.browser_filter_id == "chr-b"
@@ -751,7 +779,7 @@ test "tree and native group markers surface collapsed and visual selections" {
     assert tree.domain_tree.groups[0u64].marked_tabs == 1u64
     let tree80 = tui.TestApp.new<Msg>(80u16, 24u16)
     let _ = tree80.draw { mut v => draw(mut v, tree) }
-    assert tree80.contains("SEL 1")
+    assert tree80.contains("1 marked")
     assert tree80.contains("●")
     assert tui.lint_layout(tree80.rt.view.decl, tree80.rt.laid).len() == 0u64
 
@@ -762,7 +790,7 @@ test "tree and native group markers surface collapsed and visual selections" {
     assert tree.domain_tree.visible_groups == 1u64
     let hidden_tree = tui.TestApp.new<Msg>(80u16, 24u16)
     let _ = hidden_tree.draw { mut v => draw(mut v, tree) }
-    assert hidden_tree.contains("SEL 1 (1 hidden)")
+    assert hidden_tree.contains("1 marked · 1 hidden")
     assert selection_hidden_count(tree) == 1u64
     assert rls_press(mut tree, terminal.KEY_ESCAPE) == .Redraw
     assert tree.marked.len() == 0u64
@@ -784,7 +812,7 @@ test "tree and native group markers surface collapsed and visual selections" {
     assert rls_press(mut native, 'h') == .Redraw
     let native60 = tui.TestApp.new<Msg>(60u16, 20u16)
     let _ = native60.draw { mut v => draw(mut v, native) }
-    assert native60.contains("SEL 2")
+    assert native60.contains("2 marked")
     assert native60.contains("●")
     assert tui.lint_layout(native60.rt.view.decl, native60.rt.laid).len() == 0u64
 
@@ -802,7 +830,7 @@ test "tree and native group markers surface collapsed and visual selections" {
     let mixed_app = tui.TestApp.new<Msg>(60u16, 20u16)
     let _ = mixed_app.draw { mut v => draw(mut v, mixed) }
     assert mixed_app.contains("●")
-    assert mixed_app.contains("SEL 2")
+    assert mixed_app.contains("VISUAL · 2 selected")
     assert mixed.marked.len() == 1u64
     assert mixed.visual_selected.len() == 1u64
     assert tui.lint_layout(mixed_app.rt.view.decl, mixed_app.rt.laid).len() == 0u64
@@ -823,7 +851,7 @@ test "selection lifecycle reconciliation and resize keep visible identity consis
     assert state.marked == ["tab-2-new"]
     let app = tui.TestApp.new<Msg>(80u16, 24u16)
     let _ = app.draw { mut v => draw(mut v, state) }
-    assert app.contains("SEL 1")
+    assert app.contains("1 marked")
     assert app.contains("●")
     assert tui.lint_layout(app.rt.view.decl, app.rt.laid).len() == 0u64
 
@@ -838,7 +866,7 @@ test "selection lifecycle reconciliation and resize keep visible identity consis
     assert state.selected_id != "tab-2-new"
     let after = tui.TestApp.new<Msg>(80u16, 24u16)
     let _ = after.draw { mut v => draw(mut v, state) }
-    assert !after.contains("SEL ")
+    assert !after.contains(" marked")
 
     // Resize while selection is active keeps cursor/marks and layout valid.
     let resizing = rls_mock_state()
@@ -849,18 +877,18 @@ test "selection lifecycle reconciliation and resize keep visible identity consis
     let chosen_id = resizing.selected_id.clone()
     let r100 = tui.TestApp.new<Msg>(100u16, 24u16)
     let _ = r100.draw { mut v => draw(mut v, resizing) }
-    assert r100.contains("SEL 1")
+    assert r100.contains("1 marked")
     assert rls_resize(mut resizing, 60u32, 20u32) == .Redraw
     let r60 = tui.TestApp.new<Msg>(60u16, 20u16)
     let _ = r60.draw { mut v => draw(mut v, resizing) }
-    assert r60.contains("SEL 1")
+    assert r60.contains("1 marked")
     assert r60.contains("●")
     assert resizing.selected_id == chosen_id
     assert tui.lint_layout(r60.rt.view.decl, r60.rt.laid).len() == 0u64
     assert rls_resize(mut resizing, 44u32, 12u32) == .Redraw
     let r44 = tui.TestApp.new<Msg>(44u16, 12u16)
     let _ = r44.draw { mut v => draw(mut v, resizing) }
-    assert r44.contains("SEL 1")
+    assert r44.contains("1 marked")
     assert r44.contains("●")
     assert resizing.selected_id == chosen_id
     assert tui.lint_layout(r44.rt.view.decl, r44.rt.laid).len() == 0u64
@@ -868,6 +896,75 @@ test "selection lifecycle reconciliation and resize keep visible identity consis
     let r120 = tui.TestApp.new<Msg>(120u16, 30u16)
     let _ = r120.draw { mut v => draw(mut v, resizing) }
     assert resizing.selected_id == chosen_id
-    assert r120.contains("SEL 1")
+    assert r120.contains("1 marked")
     assert tui.lint_layout(r120.rt.view.decl, r120.rt.laid).len() == 0u64
+}
+
+test "standard 80 column target layout preserves body capacity and removes legacy labels" {
+    let state = rls_mock_state()
+    let app = tui.TestApp.new<Msg>(80u16, 24u16)
+    let _ = app.draw { mut v => draw(mut v, state) }
+    assert app.row(0u64).contains("BloodyTabs")
+    assert app.row(0u64).contains("Tabs")
+    assert app.row(0u64).contains("t Domains")
+    assert app.row(0u64).contains("T Groups")
+    assert app.row(0u64).contains("r Resources")
+    assert app.row(0u64).contains("Mock Chromium")
+    assert !app.row(0u64).contains("BLOODYTABS")
+    assert app.row(1u64).contains("12 tabs · 2 windows")
+    assert app.row(1u64).contains("Manual order")
+    assert !app.text().contains("LINK ")
+    assert !app.text().contains("SORT ")
+    assert !app.text().contains("SOURCE ")
+    assert !app.text().contains("SEL ")
+    assert app.row(2u64).contains("Title")
+    assert app.row(2u64).contains("Domain")
+    assert app.row(2u64).contains("State")
+    assert !app.row(2u64).contains("G")
+    assert !app.row(2u64).contains("Idx")
+    assert app.row(3u64).contains("Window 1 · Active")
+    assert app.row(3u64).contains("8 tabs")
+    assert app.row(3u64).contains("2 pinned")
+    assert app.row(4u64).contains("Blood Language Guide")
+    assert app.row(4u64).contains("docs.blood-lang.org")
+    assert app.row(4u64).contains("Active")
+    let footer = app.row(23u64)
+    assert footer.contains("/ Search")
+    assert footer.contains("Space Mark")
+    assert footer.contains("Enter Open")
+    assert footer.contains("m Move")
+    assert footer.contains("n Sort")
+    assert footer.contains("? Help")
+    assert footer.contains("q Quit")
+    assert !footer.contains("j/k Rows")
+    assert tab_list_viewport_rows(state) == 20u64
+    assert tui.lint_layout(app.rt.view.decl, app.rt.laid).len() == 0u64
+}
+
+test "empty group column hides unless membership is meaningful and index hides behind position indicator" {
+    let state = rls_mock_state()
+    let flat100 = tui.TestApp.new<Msg>(100u16, 30u16)
+    let _ = flat100.draw { mut v => draw(mut v, state) }
+    assert !flat100.row(2u64).contains("G")
+    assert !flat100.contains("Idx")
+    assert flat100.row(1u64).contains("1/12")
+    assert rls_press(mut state, 'j') == .Redraw
+    let moved = tui.TestApp.new<Msg>(100u16, 30u16)
+    let _ = moved.draw { mut v => draw(mut v, state) }
+    assert moved.row(1u64).contains("2/12")
+
+    let grouped = rls_mock_state()
+    grouped.rows[1u64].group_membership = .Grouped
+    grouped.has_group_membership = true
+    let group_app = tui.TestApp.new<Msg>(100u16, 30u16)
+    let _ = group_app.draw { mut v => draw(mut v, grouped) }
+    assert group_app.row(2u64).contains("G")
+    assert group_app.row(5u64).contains("GitHub")
+    assert group_app.row(5u64).contains("G")
+
+    let wide = tui.TestApp.new<Msg>(140u16, 40u16)
+    let _ = wide.draw { mut v => draw(mut v, state) }
+    assert wide.contains("Idx")
+    assert !wide.row(1u64).contains("/12")
+    assert !wide.row(2u64).contains("Win")
 }

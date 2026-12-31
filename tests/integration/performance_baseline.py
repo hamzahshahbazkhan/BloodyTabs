@@ -98,7 +98,7 @@ def main():
             raise AssertionError(f"timed out waiting for {text!r}\n{screen.text()}")
 
         wait_for("12 tabs")
-        wait_for("LINK connected")
+        wait_for("Mock Chromium")
         startup_ms = (time.perf_counter() - started) * 1000.0
         # Let initial render settle before measuring idle usage.
         drain(1.0)

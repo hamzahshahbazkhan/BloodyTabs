@@ -79,14 +79,14 @@ def mock_scenario():
         s_bulk.send(b"\t")
         s_bulk.wait_for("ACTIONS")
         s_bulk.send(b" ")
-        s_bulk.wait_for("SEL 1")
+        s_bulk.wait_for("1 marked")
         s_bulk.send(b"j")
         s_bulk.send(b" ")
-        s_bulk.wait_for("SEL 2")
+        s_bulk.wait_for("2 marked")
         s_bulk.send(b"w")
         s_bulk.wait_for("Woke 2 tabs")
         s_bulk.wait_until(lambda t: "ACTIONS" not in t and "FILTER is:discarded" in t, "bulk wake returns base")
-        assert "SEL 2" not in s_bulk.text()
+        assert "2 marked" not in s_bulk.text()
         # Only the 2 selected sleeping tabs woke; the third stays sleeping.
         assert sum(1 for line in s_bulk.text().splitlines() if "Sleeping" in line) >= 1
         s_bulk.send(b"q")
@@ -116,14 +116,14 @@ def mock_scenario():
         s.send(b"j")
         s.wait_for("Terminal Graphics Protocols")
         s.send(b" ")
-        s.wait_for("2 selected")
+        s.wait_for("2 marked")
         s.send(b"m")
         s.wait_for("MOVE 2 TABS TO")
         s.wait_for("+ New Group")
         s.wait_for("+ New Window")
         s.send(b"\x1b")
         s.wait_for("Move cancelled")
-        s.wait_until(lambda t: "SEL 2" in t and "VISUAL" not in t, "marks preserved after picker cancel")
+        s.wait_until(lambda t: "2 marked" in t and "VISUAL" not in t, "marks preserved after picker cancel")
 
         # Create a new native group from the Flat move picker.
         s.send(b"m")
@@ -135,7 +135,7 @@ def mock_scenario():
         )
         s.send(b"\r")
         s.wait_for("Created group")
-        s.wait_until(lambda t: "SEL " not in t, "marks consumed after group creation")
+        s.wait_until(lambda t: " marked" not in t, "marks consumed after group creation")
 
         # Add another ungrouped tab to the new group via the Flat group target.
         s.send(b"\x1b[H")

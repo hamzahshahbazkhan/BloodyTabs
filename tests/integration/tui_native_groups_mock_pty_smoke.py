@@ -142,7 +142,7 @@ def main():
     s = PtySession()
     try:
         s.wait_for("12 tabs")
-        s.wait_for("LINK connected")
+        s.wait_for("Mock Chromium")
 
         # Mode switching: Flat -> Domain Tree (t) -> Native Groups (T) -> Flat (T)
         s.send(b"t")
@@ -188,7 +188,7 @@ def main():
         s.send(b" ")
         s.send(b"j")
         s.send(b" ")
-        s.wait_for("2 selected")
+        s.wait_for("2 marked")
         s.send(b"T")
         s.wait_for("NATIVE GROUPS")
         s.send(b"L")
@@ -293,7 +293,7 @@ def main():
         # Narrow terminal layout smoke (separate process).
         narrow = PtySession(rows=12, cols=44)
         try:
-            narrow.wait_for("WINDOW 1")
+            narrow.wait_for("Window 1")
             narrow.send(b"T")
             narrow.wait_for("NATIVE GROUPS")
             narrow.send(b"j")

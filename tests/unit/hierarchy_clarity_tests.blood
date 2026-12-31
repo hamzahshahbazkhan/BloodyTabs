@@ -232,7 +232,7 @@ test "domain tree renders indentation markers stable right markers and long labe
     assert state.domain_tree.visible_groups == 1u64
     let filtered = tui.TestApp.new<Msg>(100u16, 30u16)
     let _ = filtered.draw { mut v => draw(mut v, state) }
-    assert filtered.contains("SEL 2 (2 hidden)")
+    assert filtered.contains("2 marked · 2 hidden")
     assert !filtered.contains("└")
     assert filtered.contains("    ")
     assert tui.lint_layout(filtered.rt.view.decl, filtered.rt.laid).len() == 0u64
@@ -391,7 +391,7 @@ test "native groups hierarchy depth connectors group headers metadata and empty/
     assert state.query == "Bravo"
     let filtered = tui.TestApp.new<Msg>(150u16, 30u16)
     let _ = filtered.draw { mut v => draw(mut v, state) }
-    assert filtered.contains("SEL 2 (2 hidden)")
+    assert filtered.contains("2 marked · 2 hidden")
     assert !filtered.contains("Alpha Shared Group Tab One")
     assert tui.lint_layout(filtered.rt.view.decl, filtered.rt.laid).len() == 0u64
     assert hct_press(mut state, terminal.KEY_ESCAPE) == .Redraw

@@ -278,7 +278,7 @@ def mark_tab(s, query, title):
 
 
 def enter_native_groups(s, reconnect=False):
-    s.wait_for("connected", seconds=25.0 if reconnect else 15.0)
+    s.wait_for("BloodyTabs", seconds=25.0 if reconnect else 15.0)
     s.wait_for("tabs")
     s.send(b"T")
     s.wait_for("NATIVE GROUPS")

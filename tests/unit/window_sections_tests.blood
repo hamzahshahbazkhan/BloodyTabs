@@ -500,14 +500,14 @@ test "window headers render compactly with active markers and degrade on narrow 
     let state = ws_sample_state()
     let app = tui.TestApp.new<Msg>(100u16, 30u16)
     let _ = app.draw { mut v => draw(mut v, state) }
-    assert app.contains("WINDOW 12 (local)")
-    assert app.contains("WINDOW 42 (local)")
-    assert app.contains("ACTIVE")
+    assert app.contains("Window 12")
+    assert app.contains("Window 42")
+    assert app.contains("Active")
     assert app.contains("2 tabs")
     assert app.contains("1 pinned")
     assert tui.lint_layout(app.rt.view.decl, app.rt.laid).len() == 0u64
     // Header line is decorative, not a selectable tab row.
-    assert app.row(3u64).contains("WINDOW 12 (local)")
+    assert app.row(3u64).contains("Window 12")
     assert !app.row(3u64).contains("▸")
 
     // Interleaved sorting shows a continuation label rather than a misleading
@@ -524,7 +524,7 @@ test "window headers render compactly with active markers and degrade on narrow 
     // Non-manual global sorts omit repeated window header/separator rows and
     // expose window ownership in the cached Win column instead.
     assert !app.contains("continued")
-    assert !app.contains("WINDOW 12")
+    assert !app.contains("Window 12")
     assert app.contains("Win")
     assert tui.lint_layout(app.rt.view.decl, app.rt.laid).len() == 0u64
 
@@ -532,12 +532,12 @@ test "window headers render compactly with active markers and degrade on narrow 
     let manual = ws_state(move sorted_tabs_copy)
     let narrow = tui.TestApp.new<Msg>(44u16, 14u16)
     let _ = narrow.draw { mut v => draw(mut v, manual) }
-    assert narrow.contains("WINDOW 12 (local)")
-    assert narrow.contains("ACTIVE")
+    assert narrow.contains("Window 12")
+    assert narrow.contains("Active")
     assert tui.lint_layout(narrow.rt.view.decl, narrow.rt.laid).len() == 0u64
     let tiny = tui.TestApp.new<Msg>(26u16, 10u16)
     let _ = tiny.draw { mut v => draw(mut v, manual) }
-    assert tiny.contains("WINDOW")
+    assert tiny.contains("Window")
     assert tui.lint_layout(tiny.rt.view.decl, tiny.rt.laid).len() == 0u64
 
     // Resize keeps the selected tab visible and headers valid.
@@ -547,7 +547,7 @@ test "window headers render compactly with active markers and degrade on narrow 
     resized.resize(52u16, 10u16)
     let _ = resized.draw { mut v => draw(mut v, sorted) }
     assert resized.contains("Delta")
-    assert !resized.contains("WINDOW")
+    assert !resized.contains("Window")
     assert tui.lint_layout(resized.rt.view.decl, resized.rt.laid).len() == 0u64
 }
 

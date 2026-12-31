@@ -156,7 +156,7 @@ priv fn draw_resource_dashboard(mut v: tui.View<Msg>, state: AppState, body_rows
         if body_rows >= 1u64 {
             let status = resource_status_label(state)
             let status_fg = resource_status_color(status, th)
-            v.row_keyed("res_title", width: .Fill, height: .fixed(1), background: raised_surface(th), padding: .x(1), gap: 1) { mut v =>
+            v.row_keyed("res_title", width: .Fill, height: .fixed(1), background: raised_surface(th), gap: 1) { mut v =>
                 if width >= 60u16 {
                     v.text("RESOURCE MONITOR", foreground: accent_text(th), bold: true)
                 } else if width >= 32u16 {
@@ -164,7 +164,7 @@ priv fn draw_resource_dashboard(mut v: tui.View<Msg>, state: AppState, body_rows
                 } else {
                     v.text("RES", foreground: accent_text(th), bold: true)
                 }
-                if width >= 40u16 && state.browsers.len() > 0u64 {
+                if width >= 70u16 && state.browsers.len() > 0u64 {
                     v.text_untrusted(browser_safe_name(state, current_browser_id(state)), foreground: accent_text(th), bold: true)
                 } else if width >= 28u16 && state.browsers.len() > 0u64 {
                     v.text_untrusted(browser_badge_code(state, current_browser_id(state)), foreground: accent_text(th), bold: true)
@@ -172,14 +172,14 @@ priv fn draw_resource_dashboard(mut v: tui.View<Msg>, state: AppState, body_rows
                 v.text(status, foreground: status_fg, bold: true)
                 if width >= 70u16 {
                     v.spacer(.Fill, .fixed(1))
-                    v.text_untrusted("SOURCE ${state.source_label}", foreground: secondary_text(th), dim: true)
+                    v.text_untrusted(safe_text(state.source_label), foreground: muted_text(th), dim: true)
                 }
             }
         }
         if body_rows >= 2u64 {
             let cpu = browser_cpu_label(state)
             let mem = browser_memory_label(state)
-            v.row_keyed("res_browser_metrics", width: .Fill, height: .fixed(1), padding: .x(1), gap: 2) { mut v =>
+            v.row_keyed("res_browser_metrics", width: .Fill, height: .fixed(1), gap: 2) { mut v =>
                 if compact {
                     v.rich(width: .Fill, height: .fixed(1), cut: .Right) { mut v =>
                         v.span("CPU ", strong_role_style(.Secondary, th))
@@ -201,7 +201,7 @@ priv fn draw_resource_dashboard(mut v: tui.View<Msg>, state: AppState, body_rows
             let count = process_count_label(state)
             let updated = updated_label(state)
             let sort = process_sort_label(state.process_sort)
-            v.row_keyed("res_process_summary", width: .Fill, height: .fixed(1), padding: .x(1), gap: 2) { mut v =>
+            v.row_keyed("res_process_summary", width: .Fill, height: .fixed(1), gap: 2) { mut v =>
                 if compact {
                     v.rich(width: .Fill, height: .fixed(1), cut: .Right) { mut v =>
                         v.span("PROC ", strong_role_style(.Secondary, th))
@@ -226,12 +226,12 @@ priv fn draw_resource_dashboard(mut v: tui.View<Msg>, state: AppState, body_rows
             }
         }
         if body_rows >= 4u64 {
-            v.row_keyed("res_divider", width: .Fill, height: .fixed(1), padding: .x(1)) { mut v =>
+            v.row_keyed("res_divider", width: .Fill, height: .fixed(1)) { mut v =>
                 v.divider(foreground: border_color(th))
             }
         }
         if body_rows >= 5u64 {
-            v.row_keyed("res_process_header", width: .Fill, height: .fixed(1), background: raised_surface(th), padding: .x(1), gap: 1) { mut v =>
+            v.row_keyed("res_process_header", width: .Fill, height: .fixed(1), background: raised_surface(th), gap: 1) { mut v =>
                 let header_text = if width >= 60u16 {
                     "PROCESSES · shared process-tree metrics, not per-tab"
                 } else if width >= 40u16 {
@@ -262,7 +262,7 @@ priv fn draw_resource_dashboard(mut v: tui.View<Msg>, state: AppState, body_rows
                 } else {
                     if width >= 40u16 { "No process measurements available (N/A)" } else { "No process metrics (N/A)" }
                 }
-                v.row_keyed("res_empty", width: .Fill, height: .fixed(1), padding: .x(1)) { mut v =>
+                v.row_keyed("res_empty", width: .Fill, height: .fixed(1)) { mut v =>
                     v.text(message, width: .Fill, height: .fixed(1), cut: .Right, foreground: secondary_text(th), dim: true)
                 }
             } else {
@@ -279,7 +279,7 @@ priv fn draw_resource_dashboard(mut v: tui.View<Msg>, state: AppState, body_rows
                         }
                         .None => ""
                     }
-                    v.row_keyed("process_row", width: .Fill, height: .fixed(1), padding: .x(1), gap: 1, selected: selected) { mut v =>
+                    v.row_keyed("process_row", width: .Fill, height: .fixed(1), gap: 1, selected: selected) { mut v =>
                         v.text_untrusted(label, width: .Fill, height: .fixed(1), cut: .Right, foreground: primary_text(th), bold: selected)
                     }
                 }
@@ -293,7 +293,7 @@ priv fn draw_resource_dashboard(mut v: tui.View<Msg>, state: AppState, body_rows
             } else {
                 "Per-tab: N/A"
             }
-            v.row_keyed("res_note_1", width: .Fill, height: .fixed(1), padding: .x(1)) { mut v =>
+            v.row_keyed("res_note_1", width: .Fill, height: .fixed(1)) { mut v =>
                 v.text(note1, width: .Fill, height: .fixed(1), cut: .Right, foreground: muted_text(th), dim: true)
             }
         }
@@ -305,7 +305,7 @@ priv fn draw_resource_dashboard(mut v: tui.View<Msg>, state: AppState, body_rows
             } else {
                 "Totals: RSS/CPU"
             }
-            v.row_keyed("res_note_2", width: .Fill, height: .fixed(1), padding: .x(1)) { mut v =>
+            v.row_keyed("res_note_2", width: .Fill, height: .fixed(1)) { mut v =>
                 v.text(note2, width: .Fill, height: .fixed(1), cut: .Right, foreground: muted_text(th), dim: true)
             }
         }

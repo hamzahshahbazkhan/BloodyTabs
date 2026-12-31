@@ -316,7 +316,7 @@ def main():
             start = time.perf_counter()
             s.send_raw(snapshot_raw)
             s.wait_until(
-                lambda t, count=n: f"{count} tabs" in t and "LINK connected" in t and "IPC Snapshot" in s.selected_line(),
+                lambda t, count=n: f"{count} tabs" in t and "Fake Chromium" in t and "IPC Snapshot" in s.selected_line(),
                 f"snapshot {n} rendered",
                 timeout=20.0,
             )
@@ -462,13 +462,13 @@ def main():
             snapshot_raw = frame_bytes(snapshot_envelope(reconnect_tabs))
             marker = f"IPC Reconnect {i} 0"
             s.close_socket()
-            s.wait_for("LINK disconnected", timeout=5.0)
+            s.wait_for("disconnected", timeout=5.0)
             start = time.perf_counter()
             s.connect_socket()
             s.send_raw(connected_raw)
             s.send_raw(snapshot_raw)
             s.wait_until(
-                lambda t, m=marker: "LINK connected" in t and "1000 tabs" in t and m in s.selected_line(),
+                lambda t, m=marker: "Fake Chromium" in t and "1000 tabs" in t and m in s.selected_line(),
                 f"reconnect {i}",
                 timeout=10.0,
             )

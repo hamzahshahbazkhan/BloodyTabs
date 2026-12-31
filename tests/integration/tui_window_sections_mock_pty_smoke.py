@@ -83,18 +83,18 @@ def main():
             return ""
 
         wait_for("12 tabs")
-        wait_for("WINDOW 1")
-        wait_for("WINDOW 2")
-        wait_for("ACTIVE")
-        wait_until(lambda _t: "8 tabs" in header_line("WINDOW 1"), "window 1 tab count")
-        wait_until(lambda _t: "4 tabs" in header_line("WINDOW 2"), "window 2 tab count")
-        assert "WINDOW" not in selected_line()
+        wait_for("Window 1")
+        wait_for("Window 2")
+        wait_for("Active")
+        wait_until(lambda _t: "8 tabs" in header_line("Window 1"), "window 1 tab count")
+        wait_until(lambda _t: "4 tabs" in header_line("Window 2"), "window 2 tab count")
+        assert "Window" not in selected_line()
         assert "Blood Language Guide" in selected_line()
 
         # Navigation skips decorative headers and stays tab-based.
         send(b"G")
         wait_until(lambda _t: "Rust std::collections" in selected_line(), "last tab selected")
-        assert "WINDOW" not in selected_line()
+        assert "Window" not in selected_line()
         send(b"gg")
         wait_until(lambda _t: "Blood Language Guide" in selected_line(), "first tab selected")
 
@@ -106,35 +106,35 @@ def main():
         wait_for("MOVE 1 TAB TO")
         send(b"\r")
         wait_for("Moved Hacker News")
-        wait_until(lambda _t: "7 tabs" in header_line("WINDOW 1"), "window 1 count after move")
-        wait_until(lambda _t: "5 tabs" in header_line("WINDOW 2"), "window 2 count after move")
+        wait_until(lambda _t: "7 tabs" in header_line("Window 1"), "window 1 count after move")
+        wait_until(lambda _t: "5 tabs" in header_line("Window 2"), "window 2 count after move")
 
         # Global Name sort omits repeated window header/separator rows and
         # exposes ownership through the cached Win column instead.
         send(b"n")
-        wait_for("SORT name A-Z")
+        wait_for("Name A-Z")
         wait_for("Win")
-        wait_until(lambda _t: "WINDOW 1" not in screen.text() and "WINDOW 2" not in screen.text(), "global sort hides window headers")
+        wait_until(lambda _t: "Window 1" not in screen.text() and "Window 2" not in screen.text(), "global sort hides window headers")
         assert "continued" not in screen.text()
         # Return to Manual sort so window headers/filter boundaries are testable.
         for _ in range(8):
-            if "SORT manual" in screen.text():
+            if "Manual order" in screen.text():
                 break
             send(b"n")
-        wait_for("SORT manual")
-        wait_for("WINDOW 1")
-        wait_for("WINDOW 2")
+        wait_for("Manual order")
+        wait_for("Window 1")
+        wait_for("Window 2")
 
         # Filtering removes an entire window header without fabricating extras.
         send(b"/")
         send(b"window:1")
         wait_for("7 of 12 tabs")
-        wait_until(lambda _t: "WINDOW 2" not in screen.text(), "window 2 header filtered out")
-        assert "WINDOW 1" in screen.text()
+        wait_until(lambda _t: "Window 2" not in screen.text(), "window 2 header filtered out")
+        assert "Window 1" in screen.text()
         assert selected_line() != ""
         send(b"\x1b")
         wait_for("12 tabs")
-        wait_for("WINDOW 2")
+        wait_for("Window 2")
 
         # Activating a window-2 tab updates the ACTIVE marker text.
         send(b"/")
@@ -146,13 +146,13 @@ def main():
         send(b"\r")
         wait_for("Search result focused")
         assert "Activated Proton Mail" not in screen.text()
-        assert "ACTIVE" not in header_line("WINDOW 2")
+        assert "Active" not in header_line("Window 2")
         send(b"\r")
         wait_for("Activated Proton Mail")
         send(b"\x1b")
         wait_for("12 tabs")
-        wait_until(lambda _t: "ACTIVE" in header_line("WINDOW 2"), "window 2 marked active")
-        assert "ACTIVE" not in header_line("WINDOW 1")
+        wait_until(lambda _t: "Active" in header_line("Window 2"), "window 2 marked active")
+        assert "Active" not in header_line("Window 1")
 
         send(b"q")
         drain(0.5)

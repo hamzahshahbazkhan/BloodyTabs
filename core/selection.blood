@@ -504,14 +504,12 @@ pub fn start_or_exit_visual(mut state: AppState) -> bool {
             if count == 0u64 {
                 set_selection_status(mut state, "Visual selection unmarked · selection cleared")
             } else {
-                let msg = "Visual selection unmarked · ${count} selected"
-                set_selection_status(mut state, msg)
+                set_selection_status(mut state, "Visual selection unmarked")
             }
         } else if count == 0u64 {
             set_selection_status(mut state, "Visual selection ended")
         } else {
-            let msg = "Visual selection kept · ${count} selected"
-            set_selection_status(mut state, msg)
+            set_selection_status(mut state, "Visual selection kept")
         }
         refresh_selection_visibility_counts(mut state)
         return true
@@ -580,8 +578,10 @@ pub fn toggle_mark_tab(mut state: AppState, tab_id: str) -> bool {
     }
     if count == 0u64 {
         set_selection_status(mut state, "Selection cleared")
-    } else {
+    } else if state.visual_active {
         set_selection_status(mut state, "${count} selected")
+    } else {
+        set_selection_status(mut state, "")
     }
     refresh_selection_visibility_counts(mut state)
     true

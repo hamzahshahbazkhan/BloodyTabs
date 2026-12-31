@@ -84,7 +84,7 @@ def markers_and_bulk_undo_scenario():
     try:
         s.wait_for("12 tabs")
         s.send(b" ")
-        s.wait_for("SEL 1")
+        s.wait_for("1 marked")
         assert "●" in line_containing(s, "Blood Language Guide"), s.text()
         s.send(b"\x1b")
         s.wait_for("Selection cleared")
@@ -115,7 +115,7 @@ def markers_and_bulk_undo_scenario():
         s.send(b" ")
         s.send(b"j")
         s.send(b" ")
-        s.wait_for("SEL 2")
+        s.wait_for("2 marked")
         s.send(b"x")
         s.wait_for("Close 2 selected tabs?")
         s.send(b"\r")
@@ -178,55 +178,55 @@ def sort_view_consistency_scenario():
     s = Session(rows=30, cols=130)
     try:
         s.wait_for("12 tabs")
-        s.wait_for("SORT manual")
+        s.wait_for("Manual order")
         # Domain Tree Count -> Flat must normalize to Manual and drop count label.
         s.send(b"t")
         s.wait_for("DOMAIN TREE")
         s.send(b"n")
-        s.wait_for("SORT count ↓")
+        s.wait_for("Tab count ↓")
         s.send(b"t")
         s.wait_for("Idx")
         s.wait_until(
-            lambda t: "SORT manual" in t and "SORT count" not in t,
+            lambda t: "Manual order" in t and "Tab count" not in t,
             "Count normalized on Flat",
         )
         # Flat-only Domain mode -> Domain Tree must normalize to Manual.
         s.send(b"n")
-        s.wait_for("SORT name A-Z")
+        s.wait_for("Name A-Z")
         s.send(b"n")
-        s.wait_for("SORT name Z-A")
+        s.wait_for("Name Z-A")
         s.send(b"n")
-        s.wait_for("SORT domain")
+        s.wait_for("Domain ↑")
         s.send(b"t")
         s.wait_for("DOMAIN TREE")
         s.wait_until(
-            lambda t: "SORT manual" in t and "SORT domain" not in t,
+            lambda t: "Manual order" in t and "Domain ↑" not in t,
             "Domain normalized on Domain Tree",
         )
         # Domain Tree Count -> Native Groups must normalize to Manual.
         s.send(b"n")
-        s.wait_for("SORT count ↓")
+        s.wait_for("Tab count ↓")
         s.send(b"T")
         s.wait_for("NATIVE GROUPS")
         s.wait_until(
-            lambda t: "SORT manual" in t and "SORT count" not in t,
+            lambda t: "Manual order" in t and "Tab count" not in t,
             "Count normalized on Native Groups",
         )
         # Native cycle contains only supported shared modes.
-        for label in ("name A-Z", "name Z-A", "recent ↓", "oldest ↑", "pinned", "active", "manual"):
+        for label in ("Name A-Z", "Name Z-A", "Recently used ↓", "Oldest first ↑", "Pinned first", "Active first", "Manual order"):
             s.send(b"n")
-            s.wait_for("SORT " + label)
-            assert "SORT count" not in s.text() and "SORT domain" not in s.text(), s.text()
+            s.wait_for(label)
+            assert "Tab count" not in s.text() and "Domain ↑" not in s.text(), s.text()
         # Repeated view switches do not resurrect unsupported modes.
         s.send(b"T")
         s.wait_for("Idx")
-        s.wait_for("SORT manual")
+        s.wait_for("Manual order")
         s.send(b"T")
         s.wait_for("NATIVE GROUPS")
-        s.wait_for("SORT manual")
+        s.wait_for("Manual order")
         s.send(b"t")
         s.wait_for("DOMAIN TREE")
-        s.wait_for("SORT manual")
+        s.wait_for("Manual order")
         s.finish()
     finally:
         s.cleanup()

@@ -86,7 +86,7 @@ def main():
             return title in selected_line()
 
         wait_for("12 tabs")
-        wait_for("LINK connected")
+        wait_for("Mock Chromium")
         wait_until(lambda _t: selected_has("Blood Language Guide"), "initial cursor")
 
         # G / gg first and last navigation.

@@ -103,13 +103,13 @@ def mock_scenario():
         s.wait_for("Tab edit")
         assert "github" in line_with(s, "ACTIONS")
         s.send(b" ")
-        s.wait_for("SEL 1")
+        s.wait_for("1 marked")
         s.send(b"s")
         s.wait_for("Discarded GitHub")
         # Successful action clears completed selection/marks and returns to
         # base mode with the persistent filter still applied.
         s.wait_until(lambda t: "ACTIONS" not in t and "FILTER github" in t, "action returns base mode")
-        assert "SEL 1" not in s.text()
+        assert "1 marked" not in s.text()
         assert "1 of 12 tabs" in s.text()
         s.send(b"\x1b")
         s.wait_for("12 tabs")
@@ -139,7 +139,7 @@ def mock_scenario():
     try:
         s2.wait_for("12 tabs")
         s2.send(b" ")
-        s2.wait_for("SEL 1")
+        s2.wait_for("1 marked")
         s2.send(b"j")
         s2.send(b"v")
         s2.wait_for("VISUAL")
@@ -147,23 +147,23 @@ def mock_scenario():
         s2.wait_for("VISUAL · 3 selected")
         s2.send(b"\x1b")
         s2.wait_for("Visual selection cancelled")
-        s2.wait_until(lambda t: "SEL 1" in t and "VISUAL" not in t, "visual cancel keeps mark")
+        s2.wait_until(lambda t: "1 marked" in t and "VISUAL" not in t, "visual cancel keeps mark")
         s2.send(b"/")
         type_text(s2, "github")
         s2.wait_for("1 of 12 tabs")
         s2.send(b"\r")
         s2.wait_for("FILTER github")
-        s2.wait_for("SEL 1")
+        s2.wait_for("1 marked")
         # First Esc clears marks, filter remains; second clears query.
         s2.send(b"\x1b")
         s2.wait_for("Selection cleared")
-        s2.wait_until(lambda t: "SEL 1" not in t and "FILTER github" in t, "marks clear before filter")
+        s2.wait_until(lambda t: "1 marked" not in t and "FILTER github" in t, "marks clear before filter")
         s2.send(b"\x1b")
         s2.wait_for("12 tabs")
         s2.wait_absent("FILTER github")
         # Short height still dismisses active search with Esc.
         s2.resize(rows=5, cols=80)
-        s2.wait_for("LINK connected")
+        s2.wait_for("Mock Chromium")
         s2.send(b"/")
         s2.wait_for("SEARCH")
         s2.send(b"\x1b")
@@ -297,7 +297,7 @@ def bridge_scenario():
         send(b"l")  # first child leaf
         wait_until(lambda t: "Alpha Shared One" in selected_line_helper(screen), "first chr1 leaf selected")
         send(b" ")
-        wait_for("SEL 1")
+        wait_for("1 marked")
         send(b"j")
         send(b"v")
         wait_for("VISUAL")
@@ -306,14 +306,14 @@ def bridge_scenario():
         wait_until(lambda _t: "●" in selected_line_helper(screen), "marked visual leaf row")
         send(b"\x1b")
         wait_for("Visual selection cancelled")
-        wait_until(lambda t: "SEL 1" in t and "VISUAL" not in t and "DOMAIN TREE" in t, "visual cancel preserves mark in tree")
+        wait_until(lambda t: "1 marked" in t and "VISUAL" not in t and "DOMAIN TREE" in t, "visual cancel preserves mark in tree")
 
         # Move to Firefox leaf, mark duplicate raw tab id, then pin both marks.
         send(b"j")  # Firefox group row
         send(b"l")  # first Firefox leaf
         wait_until(lambda t: "Bravo Shared One" in selected_line_helper(screen), "Firefox leaf selected")
         send(b" ")
-        wait_until(lambda t: "SEL 2" in t, "cross-browser marks selected")
+        wait_until(lambda t: "2 marked" in t, "cross-browser marks selected")
         assert a.count_payload("activate_tab") == 0
         assert b.count_payload("activate_tab") == 0
         send(b"p")
@@ -323,13 +323,13 @@ def bridge_scenario():
         assert cmd_b["payload"]["tab_id"] == "dup" and cmd_b["payload"]["pinned"] is True, cmd_b
         assert a.count_payload("activate_tab") == 0 and b.count_payload("activate_tab") == 0
         # Marks remain while pending; completion consumes both and updates state.
-        assert "SEL 2" in screen.text()
+        assert "2 marked" in screen.text()
         a.send({"version": 1, "payload": {"type": "tab_pinned", "tab_id": "dup", "pinned": True}})
         a.send({"version": 1, "request_id": cmd_a["request_id"], "payload": {"type": "command_response", "ok": True}})
         b.send({"version": 1, "payload": {"type": "tab_pinned", "tab_id": "dup", "pinned": True}})
         b.send({"version": 1, "request_id": cmd_b["request_id"], "payload": {"type": "command_response", "ok": True}})
         wait_for("Pinned 2 tabs")
-        wait_until(lambda t: "SEL " not in t, "selection consumed after pin completion")
+        wait_until(lambda t: " marked" not in t, "selection consumed after pin completion")
         assert "DOMAIN TREE" in screen.text()
         # Esc clears/keeps view predictably: no marks/query -> Flat.
         send(b"\x1b")

@@ -139,8 +139,8 @@ def wide_scenario():
     s = Session(30, 140)
     try:
         s.wait_for("12 tabs")
-        s.wait_for("WINDOW 1")
-        s.wait_for("WINDOW 2")
+        s.wait_for("Window 1")
+        s.wait_for("Window 2")
         s.wait_until(lambda _t: "Blood Language Guide" in s.selected_line(), "initial cursor")
 
         # Unified destination presentation and full navigation key set.
@@ -179,8 +179,8 @@ def wide_scenario():
         s.wait_for("Move cancelled")
         s.wait_gone("MOVE 1 TAB TO", "picker closed")
         s.wait_until(lambda _t: "Blood Language Guide" in s.selected_line(), "cursor preserved after cancel")
-        s.wait_until(lambda _t: "8 tabs" in s.header_line("WINDOW 1"), "window 1 unchanged")
-        s.wait_until(lambda _t: "4 tabs" in s.header_line("WINDOW 2"), "window 2 unchanged")
+        s.wait_until(lambda _t: "8 tabs" in s.header_line("Window 1"), "window 1 unchanged")
+        s.wait_until(lambda _t: "4 tabs" in s.header_line("Window 2"), "window 2 unchanged")
 
         # Single-tab move to an existing window; headers update.
         s.send(b"j")
@@ -192,8 +192,8 @@ def wide_scenario():
         s.wait_until(lambda _t: "WINDOW 2" in s.picker_selected_line(), "default destination")
         s.send(b"\r")
         s.wait_for("Moved Hacker News")
-        s.wait_until(lambda _t: "7 tabs" in s.header_line("WINDOW 1"), "window 1 count after move")
-        s.wait_until(lambda _t: "5 tabs" in s.header_line("WINDOW 2"), "window 2 count after move")
+        s.wait_until(lambda _t: "7 tabs" in s.header_line("Window 1"), "window 1 count after move")
+        s.wait_until(lambda _t: "5 tabs" in s.header_line("Window 2"), "window 2 count after move")
         s.wait_until(lambda _t: "Hacker News" in s.selected_line(), "moved tab cursor identity")
 
         # Cancel during a visual bulk move preserves visual selection.
@@ -211,7 +211,7 @@ def wide_scenario():
         s.send(b"\x1b")
         s.wait_for("Move cancelled")
         s.wait_until(
-            lambda t: "VISUAL" in t and "SEL 2" in t and sum("●" in line for line in t.splitlines()) == 2,
+            lambda t: "VISUAL · 2 selected" in t and "SEL" not in t and sum("●" in line and "★" in line for line in t.splitlines()) == 2,
             "visual selection preserved after picker cancel",
         )
 
@@ -224,10 +224,10 @@ def wide_scenario():
         s.send(b"\r")
         s.wait_for("Moved 2 tabs to new window")
         s.wait_gone("VISUAL", "visual mode cleared after move")
-        s.wait_for("WINDOW 3")
-        s.wait_until(lambda _t: "5 tabs" in s.header_line("WINDOW 1"), "window 1 after bulk move")
-        s.wait_until(lambda _t: "5 tabs" in s.header_line("WINDOW 2"), "window 2 after bulk move")
-        s.wait_until(lambda _t: "2 tabs" in s.header_line("WINDOW 3"), "new window count")
+        s.wait_for("Window 3")
+        s.wait_until(lambda _t: "5 tabs" in s.header_line("Window 1"), "window 1 after bulk move")
+        s.wait_until(lambda _t: "5 tabs" in s.header_line("Window 2"), "window 2 after bulk move")
+        s.wait_until(lambda _t: "2 tabs" in s.header_line("Window 3"), "new window count")
         s.finish()
     finally:
         s.cleanup()
@@ -236,7 +236,7 @@ def wide_scenario():
 def narrow_scenario():
     s = Session(20, 40)
     try:
-        s.wait_for("WINDOW 1")
+        s.wait_for("Window 1")
         s.wait_for("Blood Language")
         s.send(b"m")
         s.wait_for("MOVE 1 TAB TO")
