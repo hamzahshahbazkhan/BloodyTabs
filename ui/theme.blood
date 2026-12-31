@@ -49,7 +49,7 @@ pub fn text_role_color(role: TextRole, th: tui.Theme) -> tui.Color {
         .VisualMark => th.link.foreground
         .Active => th.ok.foreground
         .Sleeping => th.quiet.foreground
-        .Audible => th.warn.foreground
+        .Audible => th.title.foreground
         .Loading => th.warn.foreground
         .Pinned => th.warn.foreground
     }

@@ -1222,7 +1222,7 @@ priv fn draw_tab_row(
                 v.text(row.cpu_label, width: .fixed(6), height: .fixed(1), foreground: cpu_fg, align: .End)
             }
             if cols.show_status {
-                v.text(status_text(row.status), width: .fixed(9), height: .fixed(1), cut: .Right, foreground: tab_status_color(row.status, th), bold: tab_status_live(row.status))
+                v.text(status_text(row.status), width: .fixed(9), height: .fixed(1), cut: .Right, foreground: tab_status_color(row.status, th, state.custom_theme_colors), bold: tab_status_live(row.status))
             }
         }
         v.on_click(.SelectRow(tab_index))
@@ -1467,17 +1467,58 @@ priv fn key_hint(mut v: tui.View<Msg>, key: str, label: str, th: tui.Theme) {
     }
 }
 
+priv fn footer_hint_key(state: AppState, fallback: str) -> view str from { state, fallback } {
+    if fallback == "/" {
+        if state.help_searching { return fallback }
+        return configured_key_label(state, "search", fallback)
+    }
+    if fallback == "Space" { return configured_key_label(state, "mark", fallback) }
+    if fallback == "v" { return configured_key_label(state, "visual", fallback) }
+    if fallback == "n" { return configured_key_label(state, "sort_next", fallback) }
+    if fallback == "N" { return configured_key_label(state, "sort_picker", fallback) }
+    if fallback == "s" { return configured_key_label(state, "sleep_wake", fallback) }
+    if fallback == "m" { return configured_key_label(state, "move", fallback) }
+    if fallback == "i" { return configured_key_label(state, "details", fallback) }
+    if fallback == "m/s" { return state.footer_move_sleep_key }
+    if fallback == "x p s m" { return state.footer_selection_action_keys }
+    if fallback == "n/b" { return state.footer_sort_filter_key }
+    fallback
+}
+
+priv fn footer_take_key(mut cursor: FooterCursor, width: u64) -> bool {
+    if cursor.avail == 0u64 { return false }
+    let gap = if cursor.count > 0u64 { cursor.gap } else { 0u64 }
+    if cursor.used + gap + width > cursor.avail { return false }
+    cursor.used += gap + width
+    cursor.count += 1u64
+    true
+}
+
+priv fn footer_hint_fits_key(cursor: FooterCursor, key: str, label: str, reserve_width: u64) -> bool {
+    let width = text_cells(key) + 1u64 + text_cells(label)
+    let gap = if cursor.count > 0u64 { cursor.gap } else { 0u64 }
+    if cursor.avail == 0u64 || cursor.used + gap + width > cursor.avail { return false }
+    if reserve_width > 0u64 {
+        let after = cursor.used + gap + width
+        if after + cursor.gap + reserve_width > cursor.avail { return false }
+    }
+    true
+}
+
 priv fn draw_footer_hints_fit(
     mut v: tui.View<Msg>,
+    state: AppState,
     hints: [KeyHint],
     mut cursor: FooterCursor,
     th: tui.Theme,
 ) -> bool {
     let all = for hint in hints {
-        if !footer_place_hint(mut cursor, hint) {
+        let key = footer_hint_key(state, hint.key)
+        let width = text_cells(key) + 1u64 + text_cells(hint.label)
+        if !footer_take_key(mut cursor, width) {
             break false
         }
-        key_hint(mut v, hint.key, hint.label, th)
+        key_hint(mut v, key, hint.label, th)
     } else {
         true
     }
@@ -1577,6 +1618,7 @@ priv fn footer_can_mark(state: AppState) -> bool {
 
 priv fn draw_footer_hints_split(
     mut v: tui.View<Msg>,
+    state: AppState,
     hints: [KeyHint],
     allowed: [bool],
     tail_start: u64,
@@ -1589,7 +1631,8 @@ priv fn draw_footer_hints_split(
         let tail_idx = 0u64
         for tail_hint in hints {
             if tail_idx >= tail_start && tail_hint.key != "q" {
-                tail_w += text_cells(tail_hint.key) + 1u64 + text_cells(tail_hint.label)
+                let key = footer_hint_key(state, tail_hint.key)
+                tail_w += text_cells(key) + 1u64 + text_cells(tail_hint.label)
                 tail_count += 1u64
             }
             tail_idx += 1u64
@@ -1615,15 +1658,16 @@ priv fn draw_footer_hints_split(
             idx += 1u64
             continue
         }
-        if !footer_hint_fits(cursor, hint, reserve) {
+        let key = footer_hint_key(state, hint.key)
+        if !footer_hint_fits_key(cursor, key, hint.label, reserve) {
             if cursor.count == 0u64 && reserve > 0u64 && reserve <= cursor.avail {
                 stopped = true
                 idx += 1u64
                 continue
             }
-            if cursor.count == 0u64 && footer_hint_fits(cursor, hint, 0u64) {
-                let _ = footer_place_hint(mut cursor, hint)
-                key_hint(mut v, hint.key, hint.label, th)
+            if cursor.count == 0u64 && footer_hint_fits_key(cursor, key, hint.label, 0u64) {
+                let _ = footer_take_key(mut cursor, text_cells(key) + 1u64 + text_cells(hint.label))
+                key_hint(mut v, key, hint.label, th)
                 idx += 1u64
                 stopped = true
                 continue
@@ -1632,15 +1676,16 @@ priv fn draw_footer_hints_split(
             idx += 1u64
             continue
         }
-        let _ = footer_place_hint(mut cursor, hint)
-        key_hint(mut v, hint.key, hint.label, th)
+        let _ = footer_take_key(mut cursor, text_cells(key) + 1u64 + text_cells(hint.label))
+        key_hint(mut v, key, hint.label, th)
         idx += 1u64
     }
     idx = 0u64
     for hint in hints {
         if idx >= tail_start {
-            if footer_place_hint(mut cursor, hint) {
-                key_hint(mut v, hint.key, hint.label, th)
+            let key = footer_hint_key(state, hint.key)
+            if footer_take_key(mut cursor, text_cells(key) + 1u64 + text_cells(hint.label)) {
+                key_hint(mut v, key, hint.label, th)
             }
         }
         idx += 1u64
@@ -1660,11 +1705,11 @@ priv fn draw_filter_chrome_hints(mut v: tui.View<Msg>, state: AppState, width: u
         if state.browsers.len() > 1u64 {
             let hints = visual_multi_footer_hints()
             let allowed: [bool; 5] = [true, true, true, true, true]
-            draw_footer_hints_split(mut v, hints, allowed, 4u64, mut cursor, th)
+            draw_footer_hints_split(mut v, state, hints, allowed, 4u64, mut cursor, th)
         } else {
             let hints = visual_footer_hints()
             let allowed: [bool; 4] = [true, true, true, true]
-            draw_footer_hints_split(mut v, hints, allowed, 3u64, mut cursor, th)
+            draw_footer_hints_split(mut v, state, hints, allowed, 3u64, mut cursor, th)
         }
         return
     }
@@ -1676,7 +1721,7 @@ priv fn draw_filter_chrome_hints(mut v: tui.View<Msg>, state: AppState, width: u
         let can_wake = selection_hint_supports(state, .Wake)
         let hints = marked_filtered_footer_hints(state)
         let allowed: [bool; 6] = [can_close, can_sleep || can_wake, can_pin, can_move, true, true]
-        draw_footer_hints_split(mut v, hints, allowed, 5u64, mut cursor, th)
+        draw_footer_hints_split(mut v, state, hints, allowed, 5u64, mut cursor, th)
         return
     }
     let can_mark = footer_can_mark(state)
@@ -1684,11 +1729,11 @@ priv fn draw_filter_chrome_hints(mut v: tui.View<Msg>, state: AppState, width: u
     if state.browsers.len() > 1u64 {
         let hints = filtered_multi_footer_hints()
         let allowed: [bool; 6] = [true, can_mark, can_open, true, true, true]
-        draw_footer_hints_split(mut v, hints, allowed, 5u64, mut cursor, th)
+        draw_footer_hints_split(mut v, state, hints, allowed, 5u64, mut cursor, th)
     } else {
         let hints = filtered_footer_hints()
         let allowed: [bool; 5] = [true, can_mark, can_open, true, true]
-        draw_footer_hints_split(mut v, hints, allowed, 4u64, mut cursor, th)
+        draw_footer_hints_split(mut v, state, hints, allowed, 4u64, mut cursor, th)
     }
 }
 
@@ -1701,11 +1746,11 @@ priv fn draw_marked_footer(mut v: tui.View<Msg>, state: AppState, mut cursor: Fo
     if state.query.len() > 0u64 {
         let hints = marked_filtered_footer_hints(state)
         let allowed: [bool; 6] = [can_close, can_sleep || can_wake, can_pin, can_move, true, true]
-        draw_footer_hints_split(mut v, hints, allowed, 5u64, mut cursor, th)
+        draw_footer_hints_split(mut v, state, hints, allowed, 5u64, mut cursor, th)
     } else {
         let hints = marked_footer_hints(state)
         let allowed: [bool; 6] = [can_close, can_sleep || can_wake, can_pin, can_move, true, true]
-        draw_footer_hints_split(mut v, hints, allowed, 5u64, mut cursor, th)
+        draw_footer_hints_split(mut v, state, hints, allowed, 5u64, mut cursor, th)
     }
 }
 
@@ -1718,24 +1763,24 @@ priv fn draw_normal_flat_footer(mut v: tui.View<Msg>, state: AppState, width: u1
         if width < 60u16 {
             let hints = flat_multi_narrow_footer_hints()
             let allowed: [bool; 8] = [true, can_mark, can_open, can_move, true, true, true, true]
-            draw_footer_hints_split(mut v, hints, allowed, 6u64, mut cursor, th)
+            draw_footer_hints_split(mut v, state, hints, allowed, 6u64, mut cursor, th)
         } else if width >= 112u16 {
             let hints = flat_multi_wide_footer_hints(state)
             let allowed: [bool; 9] = [true, true, can_mark, can_open, can_move || can_sleep_wake, true, true, true, true]
-            draw_footer_hints_split(mut v, hints, allowed, 7u64, mut cursor, th)
+            draw_footer_hints_split(mut v, state, hints, allowed, 7u64, mut cursor, th)
         } else {
             let hints = flat_multi_footer_hints(state)
             let allowed: [bool; 8] = [true, true, can_mark, can_open, can_move || can_sleep_wake, true, true, true]
-            draw_footer_hints_split(mut v, hints, allowed, 6u64, mut cursor, th)
+            draw_footer_hints_split(mut v, state, hints, allowed, 6u64, mut cursor, th)
         }
     } else if width >= 96u16 {
         let hints = flat_wide_footer_hints(state)
         let allowed: [bool; 8] = [true, can_mark, can_open, can_move || can_sleep_wake, true, true, true, true]
-        draw_footer_hints_split(mut v, hints, allowed, 6u64, mut cursor, th)
+        draw_footer_hints_split(mut v, state, hints, allowed, 6u64, mut cursor, th)
     } else {
         let hints = flat_footer_hints(state)
         let allowed: [bool; 7] = [true, can_mark, can_open, can_move || can_sleep_wake, true, true, true]
-        draw_footer_hints_split(mut v, hints, allowed, 5u64, mut cursor, th)
+        draw_footer_hints_split(mut v, state, hints, allowed, 5u64, mut cursor, th)
     }
 }
 
@@ -1745,11 +1790,11 @@ priv fn draw_filtered_flat_footer(mut v: tui.View<Msg>, state: AppState, mut cur
     if state.browsers.len() > 1u64 {
         let hints = filtered_multi_footer_hints()
         let allowed: [bool; 6] = [true, can_mark, can_open, true, true, true]
-        draw_footer_hints_split(mut v, hints, allowed, 5u64, mut cursor, th)
+        draw_footer_hints_split(mut v, state, hints, allowed, 5u64, mut cursor, th)
     } else {
         let hints = filtered_footer_hints()
         let allowed: [bool; 5] = [true, can_mark, can_open, true, true]
-        draw_footer_hints_split(mut v, hints, allowed, 4u64, mut cursor, th)
+        draw_footer_hints_split(mut v, state, hints, allowed, 4u64, mut cursor, th)
     }
 }
 
@@ -1757,11 +1802,11 @@ priv fn draw_visual_footer(mut v: tui.View<Msg>, state: AppState, mut cursor: Fo
     if state.browsers.len() > 1u64 {
         let hints = visual_multi_footer_hints()
         let allowed: [bool; 5] = [true, true, true, true, true]
-        draw_footer_hints_split(mut v, hints, allowed, 4u64, mut cursor, th)
+        draw_footer_hints_split(mut v, state, hints, allowed, 4u64, mut cursor, th)
     } else {
         let hints = visual_footer_hints()
         let allowed: [bool; 4] = [true, true, true, true]
-        draw_footer_hints_split(mut v, hints, allowed, 3u64, mut cursor, th)
+        draw_footer_hints_split(mut v, state, hints, allowed, 3u64, mut cursor, th)
     }
 }
 
@@ -1816,42 +1861,42 @@ priv fn draw_footer(mut v: tui.View<Msg>, state: AppState) {
             cursor.avail = cursor.avail - text_cells(roster) - 2u64
         }
         let fallback = if state.help_visible {
-            let _ = draw_footer_hints_fit(mut v, help_footer_hints(state.help_searching), mut cursor, th)
+            let _ = draw_footer_hints_fit(mut v, state, help_footer_hints(state.help_searching), mut cursor, th)
             if state.help_searching { "Esc exit search" } else { "Esc/? close" }
         } else if state.move_open {
-            let _ = draw_footer_hints_fit(mut v, move_footer_hints(), mut cursor, th)
+            let _ = draw_footer_hints_fit(mut v, state, move_footer_hints(), mut cursor, th)
             "Esc cancel"
         } else if state.confirm_open {
-            let _ = draw_footer_hints_fit(mut v, confirm_footer_hints(), mut cursor, th)
+            let _ = draw_footer_hints_fit(mut v, state, confirm_footer_hints(), mut cursor, th)
             "Esc cancel"
         } else if native_group_overlay_active(state) {
             match state.group_overlay.kind {
                 .Create => {
-                    let _ = draw_footer_hints_fit(mut v, ng_create_footer_hints(), mut cursor, th)
+                    let _ = draw_footer_hints_fit(mut v, state, ng_create_footer_hints(), mut cursor, th)
                 }
                 .Rename => {
-                    let _ = draw_footer_hints_fit(mut v, ng_rename_footer_hints(), mut cursor, th)
+                    let _ = draw_footer_hints_fit(mut v, state, ng_rename_footer_hints(), mut cursor, th)
                 }
                 .Color => {
-                    let _ = draw_footer_hints_fit(mut v, ng_color_footer_hints(), mut cursor, th)
+                    let _ = draw_footer_hints_fit(mut v, state, ng_color_footer_hints(), mut cursor, th)
                 }
                 .AddPicker => {
-                    let _ = draw_footer_hints_fit(mut v, ng_add_footer_hints(), mut cursor, th)
+                    let _ = draw_footer_hints_fit(mut v, state, ng_add_footer_hints(), mut cursor, th)
                 }
                 .RemoveConfirm => {
-                    let _ = draw_footer_hints_fit(mut v, ng_remove_footer_hints(), mut cursor, th)
+                    let _ = draw_footer_hints_fit(mut v, state, ng_remove_footer_hints(), mut cursor, th)
                 }
                 .None => ()
             }
             "Esc cancel"
         } else if state.searching && state.search_action_mode {
-            let _ = draw_footer_hints_fit(mut v, search_action_footer_hints(state), mut cursor, th)
+            let _ = draw_footer_hints_fit(mut v, state, search_action_footer_hints(state), mut cursor, th)
             "Tab edit"
         } else if state.searching {
-            let _ = draw_footer_hints_fit(mut v, search_footer_hints(), mut cursor, th)
+            let _ = draw_footer_hints_fit(mut v, state, search_footer_hints(), mut cursor, th)
             "Esc clear"
         } else if state.resource_view {
-            let _ = draw_footer_hints_fit(mut v, resource_footer_hints(), mut cursor, th)
+            let _ = draw_footer_hints_fit(mut v, state, resource_footer_hints(), mut cursor, th)
             "? help"
         } else if state.visual_active {
             draw_visual_footer(mut v, state, mut cursor, th)
@@ -1864,19 +1909,19 @@ priv fn draw_footer(mut v: tui.View<Msg>, state: AppState) {
             "? help"
         } else if state.view_mode is .DomainTree {
             if state.query.len() > 0u64 {
-                let _ = draw_footer_hints_fit(mut v, tree_footer_hints_filtered(state), mut cursor, th)
+                let _ = draw_footer_hints_fit(mut v, state, tree_footer_hints_filtered(state), mut cursor, th)
             } else {
-                let _ = draw_footer_hints_fit(mut v, tree_footer_hints_clear(state), mut cursor, th)
+                let _ = draw_footer_hints_fit(mut v, state, tree_footer_hints_clear(state), mut cursor, th)
             }
             "? help"
         } else if state.view_mode is .NativeGroups {
             if state.query.len() > 0u64 {
-                let _ = draw_footer_hints_fit(mut v, native_filtered_footer_hints(), mut cursor, th)
+                let _ = draw_footer_hints_fit(mut v, state, native_filtered_footer_hints(), mut cursor, th)
             } else if width < 60u16 {
-                let _ = draw_footer_hints_fit(mut v, native_compact_footer_hints(), mut cursor, th)
+                let _ = draw_footer_hints_fit(mut v, state, native_compact_footer_hints(), mut cursor, th)
             } else {
-                let _ = draw_footer_hints_fit(mut v, native_primary_footer_hints(), mut cursor, th)
-                let _ = draw_footer_hints_fit(mut v, native_secondary_footer_hints(state), mut cursor, th)
+                let _ = draw_footer_hints_fit(mut v, state, native_primary_footer_hints(), mut cursor, th)
+                let _ = draw_footer_hints_fit(mut v, state, native_secondary_footer_hints(state), mut cursor, th)
                 let _ = draw_native_group_capability_hints(mut v, state, mut cursor, th)
             }
             "? help"

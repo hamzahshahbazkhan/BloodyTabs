@@ -9,6 +9,7 @@ pub struct UserConfig {
     pub keymap: Map<str, str>
     pub browser_colors: Map<str, tui.Color>
     pub window_colors: Map<str, tui.Color>
+    pub custom_theme_colors: bool
 }
 
 priv fn config_directory() -> str needs { std.sys.Env } {
@@ -63,12 +64,16 @@ priv fn apply_user_color(mut theme: tui.Theme, key: str, raw: str) -> bool {
                 "primary" => theme.text.foreground = color
                 "secondary" => theme.quiet.foreground = color
                 "muted" => theme.faint.foreground = color
+                "background" => theme.base = color
+                "surface" => { theme.sunken = color; theme.raised = color; theme.overlay = color }
+                "selection" => theme.selected = color
+                "border" => { theme.border = color; theme.border_focus = color }
                 "accent" | "cursor" => theme.accent.foreground = color
                 "marked" => theme.link.foreground = color
                 "active" => theme.ok.foreground = color
-                "idle" => theme.text.foreground = color
-                "sleeping" => theme.quiet.foreground = color
-                "audible" => theme.warn.foreground = color
+                "idle" => theme.faint.foreground = color
+                "sleeping" => theme.faint.foreground = color
+                "audible" => theme.title.foreground = color
                 "warning" => theme.warn.foreground = color
                 "error" => theme.danger.foreground = color
                 _ => return false
@@ -201,6 +206,8 @@ priv fn apply_display_config(mut config: UserConfig, path: str) needs { std.sys.
         if section == "colors" {
             if !apply_user_color(mut config.theme, key, value) {
                 std.sys.Stdio.eprintln("BloodyTabs config: ${path}: invalid [colors].${key}; expected #RRGGBB (ignored)")
+            } else {
+                config.custom_theme_colors = true
             }
         } else if section == "keys" {
             apply_user_key(mut config, move key, value, path)
@@ -237,6 +244,7 @@ pub fn load_user_config(depth: terminal.ColorDepth) -> UserConfig needs { std.sy
         keymap: Map.new<str, str>()
         browser_colors: Map.new<str, tui.Color>()
         window_colors: Map.new<str, tui.Color>()
+        custom_theme_colors: false
     }
     let directory = config_directory()
     if directory.len() == 0u64 { return config }

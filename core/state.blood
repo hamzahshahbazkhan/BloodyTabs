@@ -188,8 +188,12 @@ pub struct RecentTab {
 pub struct AppState {
     pub ascii_markers: bool,
     pub keymap: Map<str, str>,
+    pub footer_move_sleep_key: str,
+    pub footer_selection_action_keys: str,
+    pub footer_sort_filter_key: str,
     pub browser_colors: Map<str, tui.Color>,
     pub window_colors: Map<str, tui.Color>,
+    pub custom_theme_colors: bool,
     pub tabs: Vec<Tab>,
     pub tab_indices: Map<str, u64>,
     pub scoped_tab_indices: Map<str, u64>,
@@ -329,8 +333,12 @@ pub fn AppState.new() -> AppState {
     let state = AppState {
         ascii_markers: false
         keymap: Map.new<str, str>()
+        footer_move_sleep_key: "m/s"
+        footer_selection_action_keys: "x p s m"
+        footer_sort_filter_key: "n/b"
         browser_colors: Map.new<str, tui.Color>()
         window_colors: Map.new<str, tui.Color>()
+        custom_theme_colors: false
         tabs: Vec.with_capacity(16u64)
         tab_indices: Map.new<str, u64>()
         scoped_tab_indices: Map.new<str, u64>()

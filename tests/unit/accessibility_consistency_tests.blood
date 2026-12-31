@@ -59,7 +59,7 @@ test "semantic theme roles and typography helpers resolve consistently" {
     assert tui.Color.raw(text_role_color(.VisualMark, th)) == tui.Color.raw(th.link.foreground)
     assert tui.Color.raw(text_role_color(.Active, th)) == tui.Color.raw(th.ok.foreground)
     assert tui.Color.raw(text_role_color(.Sleeping, th)) == tui.Color.raw(th.quiet.foreground)
-    assert tui.Color.raw(text_role_color(.Audible, th)) == tui.Color.raw(th.warn.foreground)
+    assert tui.Color.raw(text_role_color(.Audible, th)) == tui.Color.raw(th.title.foreground)
     assert tui.Color.raw(text_role_color(.Loading, th)) == tui.Color.raw(th.warn.foreground)
     assert tui.Color.raw(text_role_color(.Pinned, th)) == tui.Color.raw(th.warn.foreground)
     assert tui.Color.raw(surface_role_color(.Base, th)) == tui.Color.raw(th.base)

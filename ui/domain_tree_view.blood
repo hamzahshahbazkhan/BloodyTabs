@@ -158,7 +158,7 @@ pub fn draw_domain_tree_body(mut v: tui.View<Msg>, state: AppState, body_rows: u
                             v.text_untrusted(row.domain, width: .fixed(24), height: .fixed(1), cut: .Right, foreground: secondary_text(th))
                         }
                         if width >= 60u16 {
-                            v.text(status_text(row.status), width: .fixed(9), height: .fixed(1), cut: .Right, foreground: tab_status_color(row.status, th), bold: tab_status_live(row.status))
+                            v.text(status_text(row.status), width: .fixed(9), height: .fixed(1), cut: .Right, foreground: tab_status_color(row.status, th, state.custom_theme_colors), bold: tab_status_live(row.status))
                         }
                     }
                 }

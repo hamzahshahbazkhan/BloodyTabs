@@ -319,6 +319,10 @@ it does not accept multiline values or arrays. The supported settings are:
 ```toml
 # theme.toml
 [colors]
+background = "#0B0B0A"
+surface = "#171614"
+selection = "#171614"
+border = "#39342E"
 accent = "#65A9FF"
 primary = "#E6EAF0"
 secondary = "#AAB4C3"
@@ -355,11 +359,12 @@ details = "I"
 Every color must be a quoted `#RRGGBB` value. Unsupported or invalid
 settings are ignored with a startup diagnostic. `NO_COLOR` and detected
 terminal color limits continue to control color output; defaults remain in
-effect when files or settings are absent. `[keys]` accepts one printable ASCII
+effect when files or settings are absent. `COLORTERM=truecolor` enables RGB
+output when `NO_COLOR` is unset. `[keys]` accepts one printable ASCII
 character per command: `search`, `mark`, `visual`, `sort_next`, `sort_picker`,
 `sleep_wake`, `move`, and `details`. Built-in/reserved keys and duplicate
 bindings are rejected with a startup diagnostic. Remaps update contextual Help
-entries. Search and title text entry keep literal input.
+entries and footer hints. Search and title text entry keep literal input.
 
 `[browsers]` keys are exact browser instance IDs. `[windows]` keys combine the
 exact browser instance ID and window ID as `browser-id|window-id`; quote keys

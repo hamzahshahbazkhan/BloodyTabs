@@ -10,6 +10,18 @@ priv fn usage() -> str {
     "BloodyTabs 0.1.0\n\nUsage:\n  bloodytabs [--mock | --multi | --chromium] [--socket PATH]\n  bloodytabs --help\n\nAdapters:\n  --mock       Use the built-in synthetic mock adapter (default)\n  --multi      Connect to browser native-host bridges (Chromium/Firefox/Zen)\n  --chromium   Legacy alias for --multi\n\nEnvironment:\n  BLOODYTABS_ADAPTER=mock|multi|chromium\n  BLOODYTABS_SOCKET=/path/to/bridge.sock\n  BLOODYTABS_DISCONNECT_GRACE_MS=30000\n  BLOODYTABS_MAX_BRIDGE_CONNECTIONS=16\n  BLOODYTABS_MAX_BRIDGE_QUEUED_BYTES=2097152\n"
 }
 
+priv fn configured_terminal_caps() -> terminal.Caps needs { std.sys.Env } {
+    let caps = terminal.caps_from_env()
+    match std.sys.Env.var("NO_COLOR") {
+        .Some(_) => caps.color = .Mono
+        .None => match std.sys.Env.var("COLORTERM") {
+            .Some(value) if value == "truecolor" || value == "24bit" => caps.color = .Truecolor
+            _ => ()
+        }
+    }
+    caps
+}
+
 priv fn parse_mode(args: Vec<str>) -> AdapterMode needs { std.sys.Env } {
     let mode = match std.sys.Env.var("BLOODYTABS_ADAPTER") {
         .Some(value) => if value == "chromium" || value == "multi" || value == "multi-browser" {
@@ -123,7 +135,7 @@ fn run_app() -> u8 needs {
 
     // Keyboard-first: leave terminal mouse tracking off so native text
     // selection works. The optional broad mouse layer remains deferred.
-    let caps = terminal.caps_from_env()
+    let caps = configured_terminal_caps()
     let user_config = load_user_config(caps.color)
     let config = tui.RunConfig { title: "BloodyTabs", mouse: false }
     let rt = tui.Runtime.new<Msg>(80u16, 24u16, ui.tokens.Theme.Dark, caps, config)
@@ -137,6 +149,10 @@ fn run_app() -> u8 needs {
     state.keymap = user_config.keymap
     state.browser_colors = user_config.browser_colors
     state.window_colors = user_config.window_colors
+    state.custom_theme_colors = user_config.custom_theme_colors
+    state.footer_move_sleep_key = "${configured_key_label(state, "move", "m")}/${configured_key_label(state, "sleep_wake", "s")}"
+    state.footer_selection_action_keys = "x p ${configured_key_label(state, "sleep_wake", "s")} ${configured_key_label(state, "move", "m")}"
+    state.footer_sort_filter_key = "${configured_key_label(state, "sort_next", "n")}/b"
 
     let status = match mode {
         .Mock => {

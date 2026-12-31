@@ -109,7 +109,8 @@ pub fn native_group_foreground(color: Option<TabGroupColor>, th: tui.Theme) -> t
     }
 }
 
-pub fn tab_status_color(status: TabStatus, th: tui.Theme) -> tui.Color {
+pub fn tab_status_color(status: TabStatus, th: tui.Theme, custom_colors: bool = false) -> tui.Color {
+    if custom_colors && (status is .Idle || status is .Sleeping) { return muted_text(th) }
     text_role_color(tab_status_role(status), th)
 }
 
@@ -567,6 +568,16 @@ pub fn browser_instance_color(state: AppState, browser_id: str, th: tui.Theme) -
         return accent_text(th)
     }
     let slot = browser_color_slot(state, browser_id)
+    if state.custom_theme_colors {
+        return match slot {
+            0u8 => accent_text(th)
+            1u8 => success_text(th)
+            2u8 => warning_text(th)
+            3u8 => link_text(th)
+            4u8 => secondary_text(th)
+            _ => error_text(th)
+        }
+    }
     if th.depth is .C16 {
         return match slot {
             0u8 => link_text(th)

@@ -9,6 +9,29 @@ test "user theme colors accept only six digit RGB values" {
 
 test "user semantic colors map onto readable terminal roles" {
     let theme = tui.Theme.from(.Dark, .Truecolor)
+    assert apply_user_color(mut theme, "background", "#0B0B0A")
+    assert theme.base == tui.Color.hex(0x0B0B0Au32)
+    assert apply_user_color(mut theme, "surface", "#171614")
+    assert theme.sunken == tui.Color.hex(0x171614u32)
+    assert theme.raised == tui.Color.hex(0x171614u32)
+    assert theme.overlay == tui.Color.hex(0x171614u32)
+    assert apply_user_color(mut theme, "selection", "#171614")
+    assert theme.selected == tui.Color.hex(0x171614u32)
+    assert apply_user_color(mut theme, "border", "#39342E")
+    assert theme.border == tui.Color.hex(0x39342Eu32)
+    assert theme.border_focus == tui.Color.hex(0x39342Eu32)
+    assert apply_user_color(mut theme, "primary", "#D8D0C1")
+    assert theme.text.foreground == tui.Color.hex(0xD8D0C1u32)
+    assert apply_user_color(mut theme, "idle", "#918A7E")
+    assert theme.faint.foreground == tui.Color.hex(0x918A7Eu32)
+    assert theme.text.foreground == tui.Color.hex(0xD8D0C1u32)
+    assert tab_status_color(.Idle, theme, true) == tui.Color.hex(0x918A7Eu32)
+    assert tab_status_color(.Sleeping, theme, true) == tui.Color.hex(0x918A7Eu32)
+    assert apply_user_color(mut theme, "warning", "#D8B56A")
+    assert theme.warn.foreground == tui.Color.hex(0xD8B56Au32)
+    assert apply_user_color(mut theme, "audible", "#E6C98A")
+    assert theme.title.foreground == tui.Color.hex(0xE6C98Au32)
+    assert theme.warn.foreground == tui.Color.hex(0xD8B56Au32)
     assert apply_user_color(mut theme, "accent", "#123456")
     assert theme.accent.foreground == tui.Color.hex(0x123456u32)
     assert apply_user_color(mut theme, "error", "#abcdef")
@@ -28,6 +51,27 @@ test "configured key labels remap only the named command" {
     assert remapped_command_code(state, 120u32) == 120u32
     assert configured_key_label(state, "search", "/") == "f"
     assert configured_key_label(state, "details", "i") == "i"
+}
+
+test "footer key hints follow configured keys and preserve defaults" {
+    let defaults = AppState.new()
+    assert footer_hint_key(defaults, "/") == "/"
+    assert footer_hint_key(defaults, "Space") == "Space"
+    assert footer_hint_key(defaults, "m/s") == "m/s"
+    let state = AppState.new()
+    state.keymap.insert("search", "f")
+    state.keymap.insert("mark", ",")
+    state.keymap.insert("sort_next", "o")
+    state.keymap.insert("move", "M")
+    state.keymap.insert("sleep_wake", "S")
+    state.footer_move_sleep_key = "M/S"
+    state.footer_selection_action_keys = "x p S M"
+    state.footer_sort_filter_key = "o/b"
+    assert footer_hint_key(state, "/") == "f"
+    assert footer_hint_key(state, "Space") == ","
+    assert footer_hint_key(state, "m/s") == "M/S"
+    assert footer_hint_key(state, "x p s m") == "x p S M"
+    assert footer_hint_key(state, "n/b") == "o/b"
 }
 
 test "ASCII marker preference uses one cell marker glyphs" {
@@ -51,4 +95,20 @@ test "stable browser and window colors override only their matching IDs" {
     let mono = tui.Theme.from(.Dark, .Mono)
     assert browser_instance_color(state, "browser-a", mono) == primary_text(mono)
     assert browser_window_color(state, "browser-a", "window-7", primary_text(mono), mono) == primary_text(mono)
+}
+
+test "custom theme browser accents use semantic roles instead of default blue" {
+    let state = AppState.new()
+    let first = BrowserInstance.new(BrowserDescriptor { id: "browser-a", family: "chromium", name: "A", adapter_name: "mock" }, .None)
+    let second = BrowserInstance.new(BrowserDescriptor { id: "browser-b", family: "firefox", name: "B", adapter_name: "mock" }, .None)
+    state.browsers.push(first)
+    state.browsers.push(second)
+    state.browsers[0u64].color_slot = 0u8
+    state.browsers[1u64].color_slot = 1u8
+    state.custom_theme_colors = true
+    let theme = tui.Theme.from(.Dark, .Truecolor)
+    theme.accent.foreground = tui.Color.hex(0xB9805Eu32)
+    theme.ok.foreground = tui.Color.hex(0x96BA82u32)
+    assert browser_instance_color(state, "browser-a", theme) == tui.Color.hex(0xB9805Eu32)
+    assert browser_instance_color(state, "browser-b", theme) == tui.Color.hex(0x96BA82u32)
 }
