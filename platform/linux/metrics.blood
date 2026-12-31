@@ -22,6 +22,7 @@ pub struct ProcessBaseline {
 
 @derive(Eq, Show)
 pub struct LinuxMetricsCollector {
+    pub host_pid: u64
     pub root_pid: u64
     pub last_sample_ms: u64
     pub has_last_sample: bool
@@ -114,7 +115,7 @@ pub fn parse_children_pids(text: str) -> Vec<u64> {
     pids
 }
 
-priv fn collect_task_children(pid: u64, mut pids: Vec<u64>) needs { std.sys.Fs } {
+priv fn collect_task_children(pid: u64, excluded_pid: u64, mut pids: Vec<u64>) needs { std.sys.Fs } {
     let task_path = "/proc/${pid}/task"
     let tasks: Vec<std.sys.DirEntry> = try {
         std.sys.Fs.list(task_path)?
@@ -127,7 +128,7 @@ priv fn collect_task_children(pid: u64, mut pids: Vec<u64>) needs { std.sys.Fs }
                 let children_path = "/proc/${pid}/task/${tid}/children"
                 match read_proc_text(children_path) {
                     .Some(text) => for child in parse_children_pids(text) {
-                        if !pids.contains(child) && pids.len() < 4096u64 {
+                        if child != excluded_pid && !pids.contains(child) && pids.len() < 4096u64 {
                             pids.push(child)
                         }
                     }
@@ -253,6 +254,21 @@ priv fn read_self_parent_pid() -> u64 needs { std.sys.Fs } {
     }
 }
 
+priv fn read_self_pid() -> u64 needs { std.sys.Fs } {
+    match read_proc_text("/proc/self/stat") {
+        .Some(text) => {
+            let bytes: [u8] = text
+            let end = 0u64
+            while end < bytes.len() && bytes[end] != 32u8 { end += 1u64 }
+            match parse_decimal_u64(text[0..end]) {
+                .Some(pid) => pid
+                .None => 0u64
+            }
+        }
+        .None => 0u64
+    }
+}
+
 priv fn discover_page_size() -> u64 needs { std.sys.Fs } {
     let result: Result<Vec<u8>, std.sys.IoError> = try {
         .Ok(std.sys.Fs.read("/proc/self/auxv")?)
@@ -270,6 +286,7 @@ priv fn discover_page_size() -> u64 needs { std.sys.Fs } {
 
 pub fn LinuxMetricsCollector.new() -> LinuxMetricsCollector needs { std.sys.Fs } {
     LinuxMetricsCollector {
+        host_pid: read_self_pid()
         root_pid: read_self_parent_pid()
         last_sample_ms: 0u64
         has_last_sample: false
@@ -316,7 +333,7 @@ pub fn LinuxMetricsCollector.collect(mut c: LinuxMetricsCollector, now_ms: u64) 
         let pid = pids[cursor]
         // Linux records a forked child under the specific thread that created
         // it. Walking only task/<leader>/children misses those process trees.
-        collect_task_children(pid, mut pids)
+        collect_task_children(pid, c.host_pid, mut pids)
         cursor += 1u64
     }
 
