@@ -1,5 +1,16 @@
 namespace bloodytabs
 
+test "shared cursor and pin glyphs have readable ascii alternatives" {
+    assert cursor_glyph(true, false) == "▸"
+    assert cursor_glyph(true, true) == ">"
+    assert cursor_glyph(false, true) == " "
+    assert pin_glyph(true, false) == "★"
+    assert pin_glyph(true, true) == "*"
+    assert pin_glyph(false, true) == " "
+    assert text_cells(cursor_glyph(true, false)) == 1u64
+    assert text_cells(pin_glyph(true, false)) == 1u64
+}
+
 priv fn act_mock_state() -> AppState {
     let transport = MockTransport.new_default()
     let _ = transport.connect()

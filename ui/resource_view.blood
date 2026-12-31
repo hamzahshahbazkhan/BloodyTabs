@@ -117,7 +117,7 @@ priv fn updated_label(state: AppState) -> str {
 
 priv fn format_process_line(process: ProcessMetrics, selected: bool, now_ms: u64) -> str {
     let line = ""
-    line.push(if selected { "▸" } else { " " })
+    line.push(cursor_glyph(selected, false))
     line.push(" ")
     std.text.push_u64(mut line, process.pid)
     line.push("  ")
@@ -135,7 +135,7 @@ priv fn format_process_line(process: ProcessMetrics, selected: bool, now_ms: u64
 
 priv fn format_process_line_compact(process: ProcessMetrics, selected: bool, now_ms: u64) -> str {
     let line = ""
-    line.push(if selected { "▸" } else { " " })
+    line.push(cursor_glyph(selected, false))
     line.push(" ")
     std.text.push_u64(mut line, process.pid)
     line.push(" ")

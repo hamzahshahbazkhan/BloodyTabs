@@ -627,10 +627,10 @@ priv fn draw_tab_row(
     let hover_bg = if selected { tui.Color.default() } else { th.overlay }
     v.indexed(tab_index) { mut v =>
         v.row_keyed("row", width: .Fill, height: .fixed(1), gap: 1, padding: .x(1), selected: selected, hover_background: hover_bg) { mut v =>
-            v.text(if selected { "▸" } else { " " }, width: .fixed(1), height: .fixed(1), foreground: th.accent.foreground, bold: true)
+            v.text(cursor_glyph(selected, false), width: .fixed(1), height: .fixed(1), foreground: cursor_color(th), bold: true)
             v.text(marker_glyph, width: .fixed(1), height: .fixed(1), foreground: marker_color, bold: independent || visual)
             if cols.show_pin {
-                v.text(if row.pinned { "★" } else { " " }, width: .fixed(1), height: .fixed(1), foreground: th.warn.foreground, bold: true)
+                v.text(pin_glyph(row.pinned, false), width: .fixed(1), height: .fixed(1), foreground: pin_color(th), bold: true)
             }
             if cols.show_index {
                 v.text(row.index_label, width: .fixed(4), height: .fixed(1), foreground: if selected { th.text.foreground } else { th.quiet.foreground }, align: .End)
@@ -1168,7 +1168,7 @@ priv fn draw_move_target_row(
     let count_text = if target.count_text.len() > 0u64 { target.count_text } else { " " }
     let pinned_text = if target.pinned_text.len() > 0u64 { target.pinned_text } else { " " }
     v.row_keyed("move_target", width: .Fill, height: .fixed(1), padding: .x(1), gap: 1, background: if chosen { th.selected } else { th.overlay }) { mut v =>
-        v.text(if chosen { "▸" } else { " " }, width: .fixed(1), height: .fixed(1), foreground: th.accent.foreground, bold: true)
+        v.text(cursor_glyph(chosen, false), width: .fixed(1), height: .fixed(1), foreground: cursor_color(th), bold: true)
         v.text_untrusted(target.label, width: .fixed(label_w), height: .fixed(1), cut: .Right, foreground: label_fg, bold: chosen)
         if show_active {
             let active_text = if target.active { "ACTIVE" } else { " " }

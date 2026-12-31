@@ -104,7 +104,7 @@ pub fn draw_domain_tree_body(mut v: tui.View<Msg>, state: AppState, body_rows: u
                 let marker = if show_markers { selection_marker_text(group.marked_tabs, group.visual_tabs, marker_w) } else { "" }
                 v.indexed(pos) { mut v =>
                     v.row_keyed("tree_group", width: .Fill, height: .fixed(1), gap: 1, padding: .x(1), selected: chosen, background: if chosen { tui.Color.default() } else { th.raised }, hover_background: if chosen { tui.Color.default() } else { th.overlay }) { mut v =>
-                        v.text(if chosen { "▸" } else { " " }, width: .fixed(1), height: .fixed(1), foreground: th.accent.foreground, bold: true)
+                        v.text(cursor_glyph(chosen, false), width: .fixed(1), height: .fixed(1), foreground: cursor_color(th), bold: true)
                         v.text(fold, width: .fixed(1), height: .fixed(1), foreground: fold_fg, bold: true)
                         let group_label = if group.display_label.len() > 0u64 {
                             group.display_label.clone()
@@ -148,10 +148,10 @@ pub fn draw_domain_tree_body(mut v: tui.View<Msg>, state: AppState, body_rows: u
                 let branch_w = text_cells(branch).to_u16()
                 v.indexed(pos) { mut v =>
                     v.row_keyed("tree_tab", width: .Fill, height: .fixed(1), gap: 1, padding: .x(1), selected: chosen, hover_background: if chosen { tui.Color.default() } else { th.overlay }) { mut v =>
-                        v.text(if chosen { "▸" } else { " " }, width: .fixed(1), height: .fixed(1), foreground: th.accent.foreground, bold: true)
+                        v.text(cursor_glyph(chosen, false), width: .fixed(1), height: .fixed(1), foreground: cursor_color(th), bold: true)
                         v.text(branch, width: .fixed(branch_w), height: .fixed(1), foreground: th.faint.foreground, dim: true)
                         v.text(leaf_marker, width: .fixed(1), height: .fixed(1), foreground: if visual { th.danger.foreground } else { th.warn.foreground }, bold: marked || visual)
-                        v.text(if row.pinned { "★" } else { " " }, width: .fixed(1), height: .fixed(1), foreground: th.warn.foreground, bold: true)
+                        v.text(pin_glyph(row.pinned, false), width: .fixed(1), height: .fixed(1), foreground: pin_color(th), bold: true)
                         let leaf_title = row_display_title(state, row)
                         v.text_untrusted(leaf_title, width: .Fill, height: .fixed(1), cut: .Right, foreground: th.text.foreground, bold: chosen)
                         if width >= 80u16 {

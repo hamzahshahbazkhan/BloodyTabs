@@ -11,6 +11,20 @@ pub enum WidthTier {
     Tiny,
 }
 
+/// Shared glyphs keep cursor and pin markers consistent across views. The
+/// ASCII variants are available for a future terminal preference.
+pub fn cursor_glyph(selected: bool, ascii: bool) -> str {
+    if !selected { " " } else if ascii { ">" } else { "▸" }
+}
+
+pub fn pin_glyph(pinned: bool, ascii: bool) -> str {
+    if !pinned { " " } else if ascii { "*" } else { "★" }
+}
+
+/// Semantic presentation roles inherit the terminal's configured theme.
+pub fn cursor_color(th: tui.Theme) -> tui.Color { th.accent.foreground }
+pub fn pin_color(th: tui.Theme) -> tui.Color { th.warn.foreground }
+
 pub fn width_tier(width: u16) -> WidthTier {
     if width >= 100u16 {
         .Wide
