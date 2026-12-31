@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Deterministic PTY regression test for M20 Phase 3 operations consistency.
 
-Mock scenario: non-activating background wake through search ACTIONS,
+Mock scenario: non-activating background wake through search Actions,
 bulk-wake rejection, Flat move-picker New Group and existing native-group
 destinations, and explicit Native group close-confirmation scope.
 
@@ -46,18 +46,18 @@ def mock_scenario():
         s.wait_for("12 tabs")
         assert "Sleeping" in line_with(s, "Wikipedia")
 
-        # Background wake through search ACTIONS updates the row without
+        # Background wake through search Actions updates the row without
         # activating it or editing the search query.
         s.send(b"/")
         type_text(s, "Wikipedia")
         s.wait_for("1 of 12 tabs")
         s.wait_for("Wikipedia")
         s.send(b"\t")
-        s.wait_for("ACTIONS")
+        s.wait_for("Actions  ")
         s.send(b"w")
         s.wait_for("Woke Wikipedia")
         # Completed action returns to base mode with the query filter kept.
-        s.wait_until(lambda t: "ACTIONS" not in t and "FILTER Wikipedia" in t, "wake returns base mode")
+        s.wait_until(lambda t: "Actions  " not in t and "Filter  Wikipedia" in t, "wake returns base mode")
         s.wait_until(
             lambda t: not any("Wikipedia" in line and "Sleeping" in line for line in t.splitlines()),
             "Wikipedia row awake after background wake",
@@ -77,7 +77,7 @@ def mock_scenario():
         type_text(s_bulk, "is:discarded")
         s_bulk.wait_for("3 of 12 tabs")
         s_bulk.send(b"\t")
-        s_bulk.wait_for("ACTIONS")
+        s_bulk.wait_for("Actions  ")
         s_bulk.send(b" ")
         s_bulk.wait_for("1 marked")
         s_bulk.send(b"j")
@@ -85,7 +85,7 @@ def mock_scenario():
         s_bulk.wait_for("2 marked")
         s_bulk.send(b"w")
         s_bulk.wait_for("Woke 2 tabs")
-        s_bulk.wait_until(lambda t: "ACTIONS" not in t and "FILTER is:discarded" in t, "bulk wake returns base")
+        s_bulk.wait_until(lambda t: "Actions  " not in t and "Filter  is:discarded" in t, "bulk wake returns base")
         assert "2 marked" not in s_bulk.text()
         # Only the 2 selected sleeping tabs woke; the third stays sleeping.
         assert sum(1 for line in s_bulk.text().splitlines() if "Sleeping" in line) >= 1

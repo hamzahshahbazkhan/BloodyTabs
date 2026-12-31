@@ -81,7 +81,7 @@ priv fn help_vertical_viewport_rows(state: AppState) -> u64 {
     if content_rows < 4u64 { 0u64 } else { content_rows - 3u64 }
 }
 
-priv fn flat_help_rows() -> [HelpEntry; 44] {
+priv fn flat_help_rows() -> [HelpEntry; 45] {
     [
         HelpEntry { key: "", description: "Navigation" }
         HelpEntry { key: "j / ↓", description: "Move selection down / extend visual" }
@@ -101,11 +101,12 @@ priv fn flat_help_rows() -> [HelpEntry; 44] {
         HelpEntry { key: "Space", description: "Toggle mark on tab/group/window (● marked)" }
         HelpEntry { key: "v", description: "Visual range marks tabs (●); repeat unmarks range" }
         HelpEntry { key: "", description: "Search and sort" }
-        HelpEntry { key: "/", description: "Search title, domain, or status" }
+        HelpEntry { key: "/", description: "Search title, domain, or status; edit active filter" }
         HelpEntry { key: "Enter", description: "In search: focus result (no browser activation); filter kept; Enter again activates" }
         HelpEntry { key: "Tab", description: "In search: act on results (Space mark · v visual · x p s m w)" }
         HelpEntry { key: "Esc", description: "Priority: close modal → visual → marks → filter → view/quit" }
         HelpEntry { key: "n", description: "Sort: manual/name/domain/recent↓/oldest↑/pinned/active" }
+        HelpEntry { key: "S", description: "Choose sorting from picker" }
         HelpEntry { key: "b", description: "Cycle browser-instance filter" }
         HelpEntry { key: "", description: "Search filters" }
         HelpEntry { key: "fields", description: "title/URL/domain/browser/window/status" }
@@ -130,7 +131,7 @@ priv fn flat_help_rows() -> [HelpEntry; 44] {
     ]
 }
 
-priv fn tree_help_rows() -> [HelpEntry; 39] {
+priv fn tree_help_rows() -> [HelpEntry; 40] {
     [
         HelpEntry { key: "", description: "Tree navigation" }
         HelpEntry { key: "j / ↓", description: "Move down one visible tree node" }
@@ -159,6 +160,7 @@ priv fn tree_help_rows() -> [HelpEntry; 39] {
         HelpEntry { key: "T", description: "Switch to Native Groups view" }
         HelpEntry { key: "b", description: "Cycle browser-instance filter" }
         HelpEntry { key: "n", description: "Tree sort: count↓/name/recent/oldest/pinned/active/manual" }
+        HelpEntry { key: "S", description: "Choose sorting from picker" }
         HelpEntry { key: "?", description: "Toggle this help" }
         HelpEntry { key: "q / ^C", description: "Quit BloodyTabs" }
         HelpEntry { key: "", description: "Marks and legend" }
@@ -174,7 +176,7 @@ priv fn tree_help_rows() -> [HelpEntry; 39] {
     ]
 }
 
-priv fn native_help_rows() -> [HelpEntry; 42] {
+priv fn native_help_rows() -> [HelpEntry; 43] {
     [
         HelpEntry { key: "", description: "Navigation and folding" }
         HelpEntry { key: "j / ↓", description: "Move down one hierarchy node" }
@@ -197,6 +199,7 @@ priv fn native_help_rows() -> [HelpEntry; 42] {
         HelpEntry { key: "x p s m w", description: "Close (scope shown)/pin/discard/move/wake" }
         HelpEntry { key: "u / U", description: "Undo last close batch / restore browser recently-closed" }
         HelpEntry { key: "n / b", description: "Cycle sort (no domain/count) / browser filter" }
+        HelpEntry { key: "S", description: "Choose sorting from picker" }
         HelpEntry { key: "t / T", description: "Switch to Domain Tree / flat tabs" }
         HelpEntry { key: "Esc", description: "Priority: overlay → visual → marks → filter → flat list" }
         HelpEntry { key: "?", description: "Toggle this help" }
@@ -393,6 +396,33 @@ priv fn flat_footer_hints() -> [KeyHint; 7] {
     ]
 }
 
+priv fn flat_wide_footer_hints() -> [KeyHint; 8] {
+    [
+        KeyHint { key: "/", label: "Search" }
+        KeyHint { key: "Space", label: "Mark" }
+        KeyHint { key: "Enter", label: "Open" }
+        KeyHint { key: "m", label: "Move" }
+        KeyHint { key: "n", label: "Sort" }
+        KeyHint { key: "S", label: "Choose" }
+        KeyHint { key: "?", label: "Help" }
+        KeyHint { key: "q", label: "Quit" }
+    ]
+}
+
+priv fn flat_multi_wide_footer_hints() -> [KeyHint; 9] {
+    [
+        KeyHint { key: "/", label: "Search" }
+        KeyHint { key: "b", label: "Filter" }
+        KeyHint { key: "Space", label: "Mark" }
+        KeyHint { key: "Enter", label: "Open" }
+        KeyHint { key: "m", label: "Move" }
+        KeyHint { key: "n", label: "Sort" }
+        KeyHint { key: "S", label: "Choose" }
+        KeyHint { key: "?", label: "Help" }
+        KeyHint { key: "q", label: "Quit" }
+    ]
+}
+
 priv fn flat_multi_footer_hints() -> [KeyHint; 8] {
     [
         KeyHint { key: "/", label: "Search" }
@@ -445,7 +475,7 @@ priv fn marked_filtered_footer_hints() -> [KeyHint; 7] {
 
 priv fn filtered_footer_hints() -> [KeyHint; 5] {
     [
-        KeyHint { key: "/", label: "Edit filter" }
+        KeyHint { key: "/", label: "Edit" }
         KeyHint { key: "Space", label: "Mark" }
         KeyHint { key: "Enter", label: "Open" }
         KeyHint { key: "Esc", label: "Clear filter" }
@@ -455,7 +485,7 @@ priv fn filtered_footer_hints() -> [KeyHint; 5] {
 
 priv fn filtered_multi_footer_hints() -> [KeyHint; 6] {
     [
-        KeyHint { key: "/", label: "Edit filter" }
+        KeyHint { key: "/", label: "Edit" }
         KeyHint { key: "Space", label: "Mark" }
         KeyHint { key: "Enter", label: "Open" }
         KeyHint { key: "Esc", label: "Clear filter" }
@@ -483,7 +513,7 @@ priv fn visual_footer_hints() -> [KeyHint; 4] {
     ]
 }
 
-priv fn tree_footer_hints_clear() -> [KeyHint; 11] {
+priv fn tree_footer_hints_clear() -> [KeyHint; 12] {
     [
         KeyHint { key: "j/k", label: "move" }
         KeyHint { key: "h/l", label: "fold" }
@@ -496,10 +526,11 @@ priv fn tree_footer_hints_clear() -> [KeyHint; 11] {
         KeyHint { key: "Space", label: "mark" }
         KeyHint { key: "v", label: "visual" }
         KeyHint { key: "x p s m", label: "act" }
+        KeyHint { key: "S", label: "sort" }
     ]
 }
 
-priv fn tree_footer_hints_filtered() -> [KeyHint; 11] {
+priv fn tree_footer_hints_filtered() -> [KeyHint; 12] {
     [
         KeyHint { key: "j/k", label: "move" }
         KeyHint { key: "h/l", label: "fold" }
@@ -512,6 +543,7 @@ priv fn tree_footer_hints_filtered() -> [KeyHint; 11] {
         KeyHint { key: "Space", label: "mark" }
         KeyHint { key: "v", label: "visual" }
         KeyHint { key: "x p s m", label: "act" }
+        KeyHint { key: "S", label: "sort" }
     ]
 }
 
@@ -539,10 +571,11 @@ priv fn native_filtered_footer_hints() -> [KeyHint; 7] {
     ]
 }
 
-priv fn native_secondary_footer_hints() -> [KeyHint; 2] {
+priv fn native_secondary_footer_hints() -> [KeyHint; 3] {
     [
         KeyHint { key: "x p s m w", label: "act" }
         KeyHint { key: "n/b", label: "sort/filter" }
+        KeyHint { key: "S", label: "sort" }
     ]
 }
 

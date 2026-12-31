@@ -201,23 +201,23 @@ test "help overlay scrolls with internal legend and clamps across resizes" {
     assert bottom.contains("group:")
     assert bottom.contains("Marks and legend")
     assert bottom.contains("Marked tab/group/window")
-    assert bottom.contains("▸ / ★")
     assert !bottom.contains("Toggle this help")
     assert !bottom.contains("Quit BloodyTabs")
     assert tui.lint_layout(bottom.rt.view.decl, bottom.rt.laid).len() == 0u64
     assert hc_press(mut state, terminal.KEY_PAGE_DOWN) == .Redraw
-    assert state.help_scroll == 25u64
+    assert state.help_scroll == 26u64
     let last = tui.TestApp.new<Msg>(100u16, 24u16)
     let _ = last.draw { mut v => draw(mut v, state) }
     assert last.contains("Toggle this help")
     assert last.contains("Quit BloodyTabs")
     assert last.contains("Marked tab/group/window")
+    assert last.contains("▸ / ★")
     assert hc_press(mut state, terminal.KEY_PAGE_DOWN) == .None
     assert hc_press(mut state, 'j') == .None
     assert hc_press(mut state, 'k') == .Redraw
-    assert state.help_scroll == 24u64
-    assert hc_press(mut state, terminal.KEY_END) == .Redraw
     assert state.help_scroll == 25u64
+    assert hc_press(mut state, terminal.KEY_END) == .Redraw
+    assert state.help_scroll == 26u64
     assert hc_press_shift(mut state, 'G') == .None
     assert hc_press(mut state, terminal.KEY_HOME) == .Redraw
     assert state.help_scroll == 0u64
@@ -225,7 +225,7 @@ test "help overlay scrolls with internal legend and clamps across resizes" {
     // Resize while Help is open clamps scroll to the new viewport and preserves
     // a visible compact fallback; scrolling again returns to the top.
     assert hc_press(mut state, terminal.KEY_END) == .Redraw
-    assert state.help_scroll == 25u64
+    assert state.help_scroll == 26u64
     assert hc_resize(mut state, 80u32, 4u32) == .Redraw
     assert state.help_scroll == 0u64
     let tiny = tui.TestApp.new<Msg>(80u16, 4u16)
@@ -332,15 +332,19 @@ test "search hints render consistently across modes and search Enter copy matche
     let active100 = tui.TestApp.new<Msg>(100u16, 24u16)
     let _ = active100.draw { mut v => draw(mut v, state) }
     assert active100.contains("Type to filter")
-    assert active100.contains("is: domain: window: group:")
-    assert active100.contains("Enter focus")
+    assert active100.contains("12 matches")
+    assert active100.contains("Enter Focus first")
     assert !active100.contains("Enter apply")
     let active60 = tui.TestApp.new<Msg>(60u16, 20u16)
     let _ = active60.draw { mut v => draw(mut v, state) }
-    assert active60.contains("Filter · is:domain:window:group:")
+    assert active60.contains("Search")
+    assert active60.contains("12 matches")
+    assert active60.contains("Enter Focus")
+    assert active60.contains("Tab Act")
     let active44 = tui.TestApp.new<Msg>(44u16, 12u16)
     let _ = active44.draw { mut v => draw(mut v, state) }
-    assert active44.contains("is:domain:window:group:")
+    assert active44.contains("Search")
+    assert active44.contains("12 matches")
     assert tui.lint_layout(active44.rt.view.decl, active44.rt.laid).len() == 0u64
 
     // No-match and invalid-filter states share the syntax hint across modes.
@@ -348,7 +352,7 @@ test "search hints render consistently across modes and search Enter copy matche
     let flat_empty = tui.TestApp.new<Msg>(60u16, 20u16)
     let _ = flat_empty.draw { mut v => draw(mut v, state) }
     assert flat_empty.contains("No tabs match")
-    assert flat_empty.contains(search_syntax_hint())
+    assert flat_empty.contains("Try a different title or domain.")
     assert tui.lint_layout(flat_empty.rt.view.decl, flat_empty.rt.laid).len() == 0u64
     assert hc_press(mut state, terminal.KEY_ESCAPE) == .Redraw
     assert hc_press(mut state, '/') == .Redraw
@@ -365,8 +369,8 @@ test "search hints render consistently across modes and search Enter copy matche
     hc_type(mut tree, "zzzz")
     let tree_empty = tui.TestApp.new<Msg>(60u16, 20u16)
     let _ = tree_empty.draw { mut v => draw(mut v, tree) }
-    assert tree_empty.contains("No domains or tabs match")
-    assert tree_empty.contains(search_syntax_hint())
+    assert tree_empty.contains("No tabs match")
+    assert tree_empty.contains("Try a different title or domain.")
     assert tui.lint_layout(tree_empty.rt.view.decl, tree_empty.rt.laid).len() == 0u64
 
     let native = hc_state()
@@ -375,8 +379,8 @@ test "search hints render consistently across modes and search Enter copy matche
     hc_type(mut native, "zzzz")
     let native_empty = tui.TestApp.new<Msg>(60u16, 20u16)
     let _ = native_empty.draw { mut v => draw(mut v, native) }
-    assert native_empty.contains("No native groups or tabs match")
-    assert native_empty.contains(search_syntax_hint())
+    assert native_empty.contains("No tabs match")
+    assert native_empty.contains("Try a different title or domain.")
     assert tui.lint_layout(native_empty.rt.view.decl, native_empty.rt.laid).len() == 0u64
 
     // Enter focuses the selected result without browser activation and keeps
@@ -386,13 +390,13 @@ test "search hints render consistently across modes and search Enter copy matche
     hc_type(mut flat, "github")
     let flat_search = tui.TestApp.new<Msg>(100u16, 24u16)
     let _ = flat_search.draw { mut v => draw(mut v, flat) }
-    assert flat_search.contains("Enter focus")
+    assert flat_search.contains("Enter Focus first")
     assert hc_press(mut flat, terminal.KEY_ENTER) == .Redraw
     assert !flat.searching
     assert flat.query == "github"
     assert flat.pending.len() == 0u64
     assert flat.selected_id == "tab-2"
-    assert flat.status_message.contains("Search result focused")
+    assert flat.status_message == ""
     // Explicit activation remains a separate second Enter in the list.
     assert hc_press(mut flat, terminal.KEY_ENTER) == .Redraw
     assert flat.pending.len() == 1u64
@@ -405,12 +409,12 @@ test "search hints render consistently across modes and search Enter copy matche
     assert hc_press(mut flat_tree, terminal.KEY_END) == .Redraw
     let tree_search = tui.TestApp.new<Msg>(100u16, 24u16)
     let _ = tree_search.draw { mut v => draw(mut v, flat_tree) }
-    assert tree_search.contains("Enter focus")
+    assert tree_search.contains("Enter Focus first")
     assert hc_press(mut flat_tree, terminal.KEY_ENTER) == .Redraw
     assert !flat_tree.searching
     assert flat_tree.query == "github"
     assert flat_tree.pending.len() == 0u64
-    assert flat_tree.status_message.contains("Search result focused")
+    assert flat_tree.status_message == ""
 
     let flat_native = hc_state()
     assert set_view_mode(mut flat_native, .NativeGroups)
@@ -419,10 +423,10 @@ test "search hints render consistently across modes and search Enter copy matche
     assert hc_press(mut flat_native, terminal.KEY_END) == .Redraw
     let native_search = tui.TestApp.new<Msg>(100u16, 24u16)
     let _ = native_search.draw { mut v => draw(mut v, flat_native) }
-    assert native_search.contains("Enter focus")
+    assert native_search.contains("Enter Focus first")
     assert hc_press(mut flat_native, terminal.KEY_ENTER) == .Redraw
     assert !flat_native.searching
     assert flat_native.query == "github"
     assert flat_native.pending.len() == 0u64
-    assert flat_native.status_message.contains("Search result focused")
+    assert flat_native.status_message == ""
 }

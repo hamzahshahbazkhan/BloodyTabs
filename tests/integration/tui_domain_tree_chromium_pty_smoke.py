@@ -224,7 +224,7 @@ def main():
         ]
         log = open(os.path.join(root, "chromium.log"), "w", encoding="utf-8")
         proc = subprocess.Popen(cmd, env=cenv, stdout=log, stderr=subprocess.STDOUT, preexec_fn=os.setsid)
-        wait_for("connected")
+        wait_for("Chromium")
         wait_for("about:blank")
         for _ in range(80):
             try:

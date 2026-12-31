@@ -254,6 +254,9 @@ priv fn close_interaction_overlays(mut state: AppState) {
     if native_group_overlay_active(state) {
         clear_native_group_overlay(mut state)
     }
+    if state.sort_picker_open {
+        close_sort_picker(mut state)
+    }
     state.g_prefix = false
     state.suppress_enter_until_event = false
 }

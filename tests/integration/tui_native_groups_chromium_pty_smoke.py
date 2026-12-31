@@ -294,7 +294,7 @@ def enter_native_groups(s, tabs_count_hint):
 
 
 def wait_query_idle(s):
-    s.wait_absent("SEARCH ", 6.0)
+    s.wait_absent("Search  ", 6.0)
     assert "Search tabs" not in s.screen.text(), s.screen.text()
 
 
@@ -311,7 +311,7 @@ def search_select_tab(s, query, title):
     s.send(b"L")
     s.send(b"/")
     s.type_text(query)
-    s.wait_for("SEARCH " + query)
+    s.wait_for("Search  " + query)
     s.wait_for(title)
     # Move to the matching visible node so clearing the query keeps it selected.
     s.send(b"\x1b[H")
@@ -325,7 +325,7 @@ def select_group(s, title):
     s.send(b"L")
     s.send(b"/")
     s.type_text(query)
-    s.wait_for("SEARCH " + query)
+    s.wait_for("Search  " + query)
     s.wait_for(title)
     s.send(b"\x1b[H")
     s.send(b"\x1b[B")

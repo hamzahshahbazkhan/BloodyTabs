@@ -261,11 +261,11 @@ def search_visual_selection_scenario():
         s.wait_for("1 of 12 tabs")
         s.wait_for("1 marked · 1 hidden")
         footer = footer_line(s)
-        assert "SEARCH" in footer and "Esc clear" in footer
+        assert "Search  github▌" in footer and "Esc Clear marks" in footer
         assert "/ Search" not in footer and "…" not in footer
         # Esc clears active marks first, keeping search/filter active.
         s.send(b"\x1b")
-        s.wait_until(lambda t: "1 marked" not in t and "SEARCH" in footer_line(s) and "1 of 12 tabs" in t, "mark cleared before query")
+        s.wait_until(lambda t: "1 marked" not in t and "Search  github▌" in footer_line(s) and "1 of 12 tabs" in t, "mark cleared before query")
         s.send(b"\x1b")
         s.wait_for("12 tabs")
 
@@ -308,9 +308,10 @@ def search_visual_selection_scenario():
         s.resize(rows=20, cols=60)
         assert "Search tabs" not in s.text()
         s.send(b"/")
-        s.wait_for("Filter · is:domain:window:group:")
+        s.wait_for("Search  ▌")
+        s.wait_for("12 matches")
         footer = footer_line(s)
-        assert "SEARCH" in footer and "…" not in footer
+        assert "Search  ▌" in footer and "…" not in footer
         assert "/ Search" not in footer
         type_text(s, "is:zzz")
         s.wait_for("Invalid filter")

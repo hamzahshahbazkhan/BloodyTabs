@@ -62,25 +62,41 @@ safe asynchronous operations and minimal runtime overhead.
   and `window:` operators. `is:idle` requires browser-reported inactive state
   (`active: false`) that is not discarded, audible or loading; missing/unknown
   active state is not idle, recently-used inactive tabs remain idle, and
-  disconnected lifecycle does not fabricate idle. Backspace edits the query and
-  exits empty search; first Enter in Search focuses the highlighted TUI result
-  (Flat/Tree/Native, including `ACTIONS`) without activating a browser tab and
-  keeps the filter; a separate second Enter in the normal list explicitly
-  activates/opens it. `Tab` enters distinct `ACTIONS` mode so
-  Space/`v`/`x p s m w` operate on search results without activating them or
-  editing the query; successful actions clear completed selection/marks and
-  return to base mode while retaining the filter. Esc clears active
-  visual/marks before query/view/mode/quit, with priority documented in Help.
-- **Deterministic Escape cascade:** modal/active search editor → active visual
-  range → independent Space marks → persistent search/filter query → current
-  view return → application quit; clearing marks leaves the current view/query
-  intact and cancelling visual/modal never clears unrelated marks.
-- **Sorting modes:** Flat: Manual, Name A-Z/Z-A, Domain, Recent (newest first),
-  Oldest (oldest first), Pinned and Active; Domain Tree adds group tab-count
-  sorting (`count ↓`) and sorts domain groups by the selected mode; Native
-  Groups omits Flat-only domain/tree-only count modes. Switching to a view that
-  does not support the active sort normalizes it immediately to Manual (shared
-  modes are preserved), so the displayed sort always matches actual ordering;
+  disconnected lifecycle does not fabricate idle. Search is a responsive
+  sentence-case bottom command bar with live singular/plural match counts,
+  cell-aware caret scrolling for long/CJK/combining queries, and matching
+  `Enter Focus first` / `Tab Actions` hints. Invalid filters are distinguished
+  from no-match/empty/browser-filter/disconnected states and unambiguous `is:`
+  corrections are suggested (for example `is:pin` → `Try is:pinned`). Backspace
+  edits the query and exits empty search; first Enter in Search focuses the
+  highlighted TUI result (Flat/Tree/Native, including result actions) without
+  activating a browser tab and keeps the persistent `Filter` bar; a separate
+  second Enter in the normal list explicitly activates/opens it. `Tab` toggles
+  the distinct `Actions` result mode so Space/`v`/`x p s m w` operate on search
+  results without activating them or editing the query; successful actions
+  clear completed selection/marks and return to base mode while retaining the
+  filter. Esc clears active visual/marks before query/view/mode/quit, with
+  priority documented in Help and the command bar always shows the next actual
+  Escape action.
+- **Deterministic Escape cascade:** modal/sort picker/active search editor →
+  active visual range → independent Space marks → persistent search/filter
+  query → current view return → application quit; clearing marks leaves the
+  current view/query intact and cancelling visual/modal never clears unrelated
+  marks.
+- **Sorting modes and picker:** Flat: Manual, Name A-Z/Z-A, Domain, Recent
+  (newest first), Oldest (oldest first), Pinned and Active; Domain Tree adds
+  group tab-count sorting (`count ↓`) and sorts domain groups by the selected
+  mode; Native Groups omits Flat-only domain/tree-only count modes. `n` still
+  cycles the supported modes per view; uppercase `S` opens a centered **Sort
+  tabs** picker with separate applied (`✓`) and highlighted (`▸`) markers,
+  `j`/`k`/arrows/Home/End/PageUp/PageDown navigation, Enter to apply once and
+  Esc to cancel. Navigating the picker never reorders the list or issues
+  browser commands; applying preserves stable selected tab identity, marks,
+  query/filter and hierarchy state. The picker scrolls internally on short
+  terminals and is never opened from Resource Monitor or text-entry/search
+  editing contexts (where `S` remains text). Switching to a view that does not
+  support the active sort normalizes it immediately to Manual (shared modes
+  are preserved), so the displayed sort always matches actual ordering;
   returning does not resurrect a normalized-away mode. Deterministic ties and
   missing values last.
 - **Recent-tab switching:** `Ctrl+Tab` (Kitty/modifyOtherKeys) and `]` move to
@@ -294,8 +310,8 @@ all supported widths; `b` is listed in applicable footers and Help.
 | `j`/`k` or arrows | Move selection down/up; in visual mode extend/shrink range |
 | `gg` / `G` | Jump to first/last visible result (Home/End also work) |
 | `PageUp` / `PageDown` | Move one list viewport with overlap; extends visual range |
-| `/` | Search/filter with live syntax hints; Backspace edits and exits empty search; first Enter in Search focuses the top-ranked visible TUI result (even if a previous selection still matches) without browser activation and keeps the filter; explicit second Enter in the normal list activates; Esc clears and restores cursor |
-| `Tab` | In active Search: enter `ACTIONS` result mode (`Space`/`v`/`x p s m w` act on results without activation or query edits); `Tab`/Esc returns to search editing; Enter focuses the top-ranked visible result without activation |
+| `/` | Open the Search bottom command bar or edit an active `Filter`; live match count and caret scrolling; Backspace edits and exits empty search; first Enter in Search focuses the top-ranked visible TUI result (even if a previous selection still matches) without browser activation and keeps the filter; explicit second Enter in the normal list activates; Esc clears and restores cursor |
+| `Tab` | In active Search: toggle `Actions` result mode (`Space`/`v`/`x p s m w` act on results without activation or query edits); `Tab` returns to search editing; Enter focuses the top-ranked visible result without activation |
 | `Enter` | Activate selected tab and focus its browser window (explicit activation; Search Enter only focuses) |
 | `Ctrl+Tab` / `]` | Activate next older recently used tab across browser instances (`Ctrl+Shift+Tab` / `[` reverse); Ctrl+Tab requires Kitty/modifyOtherKeys modified-Tab support, brackets always work; plain Tab is never treated as Ctrl+Tab |
 | `x` | Close selected tab(s); confirms multi-selection close and labels group/window/browser/domain scope when acting on a node |
@@ -307,6 +323,7 @@ all supported widths; `b` is listed in applicable footers and Help.
 | `Space` | Toggle independent multi-selection mark |
 | `v` | Toggle visual selection mode; direct `x p s m w u J/K` act on range |
 | `n` | Cycle view sort mode (Flat: manual/name/domain/recent ↓/oldest ↑/pinned/active; Tree includes count ↓; Native omits domain/count) |
+| `S` | Open the **Sort tabs** picker for the current supported modes (`j`/`k`, arrows, Home/End, PageUp/PageDown, Enter apply, Esc cancel); ignored in Resource Monitor and text-entry/search editing where `S` is text |
 | `b` | Cycle browser-instance filter (all / each connected/known instance; also in Tree/Resource views) |
 | `u` / `U` | `u` undo last close batch from bounded blood history; `U` restore browser's own most-recently-closed entry directly (clears stale tracked history on success); background restore preserves active tab/focus and original placement, with group repair where supported and honest Zen multi-window refusal |
 | `r` | Toggle resource monitor dashboard (`m`/`c`/`t` sort processes; `b` cycles browser-instance filter) |

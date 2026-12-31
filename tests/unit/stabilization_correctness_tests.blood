@@ -487,7 +487,7 @@ test "search Enter focuses the TUI result without activation across Flat Tree an
     assert flat.selected_id == "tab-2"
     assert flat.pending.len() == 0u64
     assert flat.outbound.len() == 0u64
-    assert flat.status_message.contains("Search result focused")
+    assert flat.status_message == ""
     assert sc_press(mut flat, terminal.KEY_ENTER) == .Redraw
     assert flat.pending.len() == 1u64
     assert flat.pending[0u64].kind is .Activate
@@ -504,7 +504,7 @@ test "search Enter focuses the TUI result without activation across Flat Tree an
     assert tree.query == "github"
     assert tree.pending.len() == 0u64
     assert tree.outbound.len() == 0u64
-    assert tree.status_message.contains("Search result focused")
+    assert tree.status_message == ""
     assert sc_press(mut tree, '/') == .Redraw
     assert sc_press(mut tree, terminal.KEY_TAB) == .Redraw
     assert tree.search_action_mode
@@ -523,7 +523,7 @@ test "search Enter focuses the TUI result without activation across Flat Tree an
     assert native.query == "github"
     assert native.pending.len() == 0u64
     assert native.outbound.len() == 0u64
-    assert native.status_message.contains("Search result focused")
+    assert native.status_message == ""
     assert sc_press(mut native, '/') == .Redraw
     assert sc_press(mut native, terminal.KEY_TAB) == .Redraw
     assert native.search_action_mode
@@ -562,7 +562,7 @@ test "Domain Tree search Enter focuses top-ranked leaf not matching old selectio
     assert state.marked == ["old"]
     assert state.pending.len() == 0u64
     assert state.outbound.len() == 0u64
-    assert state.status_message.contains("Search result focused")
+    assert state.status_message == ""
     assert sc_press(mut state, terminal.KEY_ENTER) == .Redraw
     assert state.pending.len() == 1u64
     assert state.pending[0u64].kind is .Activate
@@ -599,7 +599,7 @@ test "Native Groups search Enter focuses top-ranked leaf not matching old select
     assert state.marked == ["old"]
     assert state.pending.len() == 0u64
     assert state.outbound.len() == 0u64
-    assert state.status_message.contains("Search result focused")
+    assert state.status_message == ""
     assert sc_press(mut state, terminal.KEY_ENTER) == .Redraw
     assert state.pending.len() == 1u64
     assert state.pending[0u64].kind is .Activate

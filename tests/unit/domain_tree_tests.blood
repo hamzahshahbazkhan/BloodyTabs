@@ -349,7 +349,7 @@ test "domain tree renders hierarchy responsive layout and empty states without l
     rebuild_visible(mut state)
     let empty_filter = tui.TestApp.new<Msg>(80u16, 24u16)
     let _ = empty_filter.draw { mut v => draw(mut v, state) }
-    assert empty_filter.contains("No domains or tabs match")
+    assert empty_filter.contains("No tabs match")
     assert tui.lint_layout(empty_filter.rt.view.decl, empty_filter.rt.laid).len() == 0u64
     clear_search(mut state)
     let empty = dt_state_with_tabs(Vec.with_capacity<Tab>(0u64), "b1")

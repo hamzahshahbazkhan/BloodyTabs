@@ -135,20 +135,20 @@ test "M20 phase 2 removes idle search row and docks active search/filter without
     assert state.searching
     let active = tui.TestApp.new<Msg>(100u16, 24u16)
     let _ = active.draw { mut v => draw(mut v, state) }
-    assert active.contains("SEARCH")
+    assert active.contains("Search")
     assert active.contains("Type to filter")
-    assert active.contains("Enter focus")
-    assert active.contains("Esc clear")
+    assert active.contains("Enter Focus")
+    assert active.contains("Esc Clear")
     assert !active.contains("j/k move")
     assert tui.lint_layout(active.rt.view.decl, active.rt.laid).len() == 0u64
     // Active search remaining narrow/short must not collide with header/status.
     let active44 = tui.TestApp.new<Msg>(44u16, 12u16)
     let _ = active44.draw { mut v => draw(mut v, state) }
-    assert active44.contains("SEARCH")
+    assert active44.contains("Search")
     assert tui.lint_layout(active44.rt.view.decl, active44.rt.laid).len() == 0u64
     let active20 = tui.TestApp.new<Msg>(20u16, 5u16)
     let _ = active20.draw { mut v => draw(mut v, state) }
-    assert active20.contains("SEARCH")
+    assert active20.contains("1")
     assert tui.lint_layout(active20.rt.view.decl, active20.rt.laid).len() == 0u64
 
     p2_type(mut state, "Alpha")
@@ -158,7 +158,7 @@ test "M20 phase 2 removes idle search row and docks active search/filter without
     state.status_kind = .Info
     let filtered = tui.TestApp.new<Msg>(80u16, 10u16)
     let _ = filtered.draw { mut v => draw(mut v, state) }
-    assert filtered.contains("FILTER")
+    assert filtered.contains("Filter")
     assert filtered.contains("Alpha")
     assert filtered.contains("note")
     assert tui.lint_layout(filtered.rt.view.decl, filtered.rt.laid).len() == 0u64

@@ -83,16 +83,16 @@ def command_bar_and_selection_scenario():
         type_text(s, "github")
         s.wait_for("1 of 12 tabs")
         s.send(b"\r")
-        s.wait_until(lambda t: "FILTER github" in t and "SEARCH" not in t, "persistent filter")
+        s.wait_until(lambda t: "Filter  github" in t and "Search  " not in t, "persistent filter")
         s.wait_for("1 marked · 1 hidden")
-        filter_row = line_with(s, "FILTER github")
-        for label in ("x Close", "s Sleep", "p Pin", "m Move", "w Wake", "Esc Clear marks", "? Help"):
+        filter_row = line_with(s, "Filter  github")
+        for label in ("x Close", "s Sleep", "p Pin", "m Move", "w Wake", "Esc Clear marks"):
             assert label in filter_row, filter_row
         assert "Esc Clear filter" not in filter_row, filter_row
         s.send(b"\x1b")
-        s.wait_until(lambda t: "1 marked" not in t and "FILTER github" in t, "mark cleared before filter")
-        filter_row = line_with(s, "FILTER github")
-        for label in ("/ Edit filter", "Space Mark", "Enter Open", "Esc Clear filter", "? Help"):
+        s.wait_until(lambda t: "1 marked" not in t and "Filter  github" in t, "mark cleared before filter")
+        filter_row = line_with(s, "Filter  github")
+        for label in ("/ Edit", "Space Mark", "Enter Open", "Esc Clear filter"):
             assert label in filter_row, filter_row
         s.send(b"\x1b")
         s.wait_for("12 tabs")
@@ -166,11 +166,11 @@ def recent_hidden_target_scenario():
         type_text(s, "github")
         s.wait_for("1 of 12 tabs")
         s.send(b"\r")
-        s.wait_until(lambda t: "FILTER github" in t and "SEARCH" not in t, "persistent filter")
+        s.wait_until(lambda t: "Filter  github" in t and "Search  " not in t, "persistent filter")
         s.wait_for("GitHub")
         s.send(b"]")
         s.wait_until(
-            lambda t: "Activated tab hidden by current filter" in t and "FILTER github" in t,
+            lambda t: "Activated tab hidden by current filter" in t and "Filter  github" in t,
             "hidden activated target explained",
         )
         assert "GitHub" in selected_line(s), selected_line(s)

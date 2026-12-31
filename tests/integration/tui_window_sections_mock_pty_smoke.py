@@ -144,7 +144,7 @@ def main():
         # First Enter focuses the search result without activation; second
         # Enter in the normal list explicitly activates it.
         send(b"\r")
-        wait_for("Search result focused")
+        wait_for("Filter  Proton Mail")
         assert "Activated Proton Mail" not in screen.text()
         assert "Active" not in header_line("Window 2")
         send(b"\r")

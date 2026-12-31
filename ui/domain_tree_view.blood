@@ -31,26 +31,48 @@ priv fn draw_tree_empty(mut v: tui.View<Msg>, state: AppState) {
     let th = v.theme()
     v.col_keyed("tree_empty", width: .Fill, height: .Fill, padding: .xy(2, 1), gap: 1) { mut v =>
         if state.search_error.len() > 0u64 {
+            draw_search_error_details(mut v, state, th)
+        } else if state.tabs.len() == 0u64 {
+            if any_browser_connected(state) {
+                v.text("No tabs to group", foreground: primary_text(th), bold: true)
+                v.text("The connected browser has no open tabs.", foreground: muted_text(th), dim: true)
+            } else if state.browsers.len() > 0u64 {
+                v.text("Browser disconnected", foreground: primary_text(th), bold: true)
+                v.text("No cached tabs are available.", foreground: muted_text(th), dim: true)
+            } else {
+                v.text("Waiting for browser connection", foreground: primary_text(th), bold: true)
+                v.text("Start a browser with the BloodyTabs adapter.", foreground: muted_text(th), dim: true)
+            }
+        } else if state.query.len() > 0u64 {
+            let disconnected_cache = !any_browser_connected(state)
+            let prefix = if disconnected_cache { "No cached tabs match " } else { "No tabs match " }
             v.row(width: .Fill, height: .fixed(1)) { mut v =>
                 v.rich { mut v =>
-                    v.span("Invalid filter: ", strong_role_style(.Error, th))
-                    v.span(safe_text(state.search_error), strong_role_style(.Warning, th))
+                    v.span(prefix, strong_role_style(.Primary, th))
+                    v.span("“", strong_role_style(.Primary, th))
+                    v.span(safe_text(state.query), strong_role_style(.Accent, th))
+                    v.span("”", strong_role_style(.Primary, th))
                 }
             }
-            v.text(search_syntax_hint(), width: .Fill, height: .fixed(1), cut: .Right, foreground: muted_text(th), dim: true)
-        } else if state.tabs.len() == 0u64 {
-            v.text("No tabs to group", foreground: primary_text(th), bold: true)
-            v.text("Open tabs or return to the flat list with Esc or t.", foreground: muted_text(th), dim: true)
-        } else if state.query.len() > 0u64 {
-            v.text("No domains or tabs match the current filter", foreground: primary_text(th), bold: true)
-            v.text("Try another title, domain, or status; Esc clears the filter.", foreground: muted_text(th), dim: true)
-            v.text(search_syntax_hint(), width: .Fill, height: .fixed(1), cut: .Right, foreground: muted_text(th), dim: true)
+            if disconnected_cache {
+                v.text("Browser disconnected · showing cached tabs.", foreground: muted_text(th), dim: true)
+            } else {
+                v.text("Try a different title or domain.", foreground: muted_text(th), dim: true)
+            }
+        } else if state.browser_filter_id.len() > 0u64 {
+            v.text("No tabs for the current browser filter", foreground: primary_text(th), bold: true)
+            v.text("Press b to change the browser filter.", foreground: muted_text(th), dim: true)
         } else {
             v.text("No domains available", foreground: primary_text(th), bold: true)
         }
         if filters_active(state) && effective_selection_count(state) > 0u64 {
             let kept = selection_summary_text(state, true)
-            kept.push(" kept · Esc clears filter")
+            kept.push(" kept · ")
+            if state.visual_active {
+                kept.push("Esc cancels visual")
+            } else {
+                kept.push("Esc clears marks")
+            }
             v.text(kept, width: .Fill, height: .fixed(1), cut: .Right, foreground: warning_text(th), dim: true)
         }
     }

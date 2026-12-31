@@ -184,7 +184,7 @@ def main():
             stderr=subprocess.STDOUT,
             preexec_fn=os.setsid,
         )
-        wait_for("connected")
+        wait_for("Chromium")
         wait_for("about:blank")
         for _ in range(80):
             try:
@@ -220,13 +220,13 @@ def main():
         # First Enter focuses the highlighted search result without activation
         # and keeps the filter; second Enter explicitly activates it.
         send(b"\r")
-        wait_for("Search result focused")
-        assert "FILTER" in screen.text()
+        wait_for("Filter  ghpr")
+        assert "Filter  ghpr" in screen.text()
         assert "Activated GitHub Pull Requests" not in screen.text()
         assert selected_line().find("GitHub Pull Requests") >= 0
         send(b"\r")
         wait_for("Activated GitHub Pull Requests")
-        assert "FILTER" in screen.text()
+        assert "Filter  ghpr" in screen.text()
         send(b"\x1b")  # clear filter, keep selected tab
         wait_for("5 tabs")
 
@@ -392,7 +392,7 @@ def main():
         wait_for("1 of 5 tabs")
         wait_for("GitHub Issues")
         send(b"\r")
-        wait_for("Search result focused")
+        wait_for("Filter  issues")
         send(b"\r")
         wait_for("Activated GitHub Issues")
         send(b"\x1b")
@@ -404,7 +404,7 @@ def main():
         wait_for("GitHub Pull Requests")
         wait_for("GitHub Issues")
         send(b"\r")
-        wait_for("Search result focused")
+        wait_for("Filter  git")
         assert "Activated GitHub Pull Requests" not in screen.text()
         assert "GitHub Pull Requests" in selected_line(), selected_line()
         send(b"\r")

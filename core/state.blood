@@ -208,6 +208,8 @@ pub struct AppState {
     pub terminal_cols: u16,
     pub g_prefix: bool,
     pub sort: SortMode,
+    pub sort_picker_open: bool,
+    pub sort_picker_selected: u64,
     pub searching: bool,
     pub search_action_mode: bool,
     pub query: str,
@@ -335,6 +337,8 @@ pub fn AppState.new() -> AppState {
         terminal_cols: 80u16
         g_prefix: false
         sort: .Manual
+        sort_picker_open: false
+        sort_picker_selected: 0u64
         searching: false
         search_action_mode: false
         query: ""
@@ -2618,6 +2622,272 @@ pub fn cycle_sort(mut state: AppState) {
         }
     }
     set_sort(mut state, next)
+}
+
+priv fn sort_picker_preferred_order(view: ViewMode) -> [SortMode; 9] {
+    if view is .DomainTree {
+        [
+            SortMode.Manual,
+            SortMode.Count,
+            SortMode.NameAsc,
+            SortMode.NameDesc,
+            SortMode.Domain,
+            SortMode.Recent,
+            SortMode.Oldest,
+            SortMode.Pinned,
+            SortMode.Active,
+        ]
+    } else if view is .NativeGroups {
+        [
+            SortMode.Manual,
+            SortMode.NameAsc,
+            SortMode.NameDesc,
+            SortMode.Recent,
+            SortMode.Oldest,
+            SortMode.Pinned,
+            SortMode.Active,
+            SortMode.Domain,
+            SortMode.Count,
+        ]
+    } else {
+        [
+            SortMode.Manual,
+            SortMode.NameAsc,
+            SortMode.NameDesc,
+            SortMode.Domain,
+            SortMode.Recent,
+            SortMode.Oldest,
+            SortMode.Pinned,
+            SortMode.Active,
+            SortMode.Count,
+        ]
+    }
+}
+
+pub fn sort_picker_option_count(view: ViewMode) -> u64 {
+    let order = sort_picker_preferred_order(view)
+    let count = 0u64
+    for mode in order {
+        if sort_mode_supported_for_view(view, mode) {
+            count += 1u64
+        }
+    }
+    count
+}
+
+pub fn sort_picker_option_at(view: ViewMode, index: u64) -> Option<SortMode> {
+    let order = sort_picker_preferred_order(view)
+    let seen = 0u64
+    for mode in order {
+        if sort_mode_supported_for_view(view, mode) {
+            if seen == index {
+                return .Some(mode)
+            }
+            seen += 1u64
+        }
+    }
+    .None
+}
+
+pub fn sort_picker_index_for_mode(view: ViewMode, mode: SortMode) -> u64 {
+    let order = sort_picker_preferred_order(view)
+    let seen = 0u64
+    for candidate in order {
+        if sort_mode_supported_for_view(view, candidate) {
+            if candidate == mode {
+                return seen
+            }
+            seen += 1u64
+        }
+    }
+    0u64
+}
+
+@derive(Copy, Eq, Show)
+pub struct SortPickerLayout {
+    pub panel_w: u16,
+    pub panel_h: u16,
+    pub content_rows: u64,
+    pub list_rows: u64,
+    pub pad_x: u8,
+    pub show_title: bool,
+    pub show_divider: bool,
+    pub show_footer: bool,
+}
+
+pub fn sort_picker_layout(view: ViewMode, width: u16, total_rows: u64) -> SortPickerLayout {
+    let panel_w = if width >= 46u16 {
+        41u16
+    } else if width >= 30u16 {
+        width - 2u16
+    } else {
+        width
+    }
+    let pad_x = if width >= 46u16 {
+        2u8
+    } else if width >= 30u16 {
+        1u8
+    } else {
+        0u8
+    }
+    let option_count = sort_picker_option_count(view)
+    let max_content = if total_rows > 2u64 { total_rows - 2u64 } else { 0u64 }
+    let full_content = option_count + 3u64
+    let show_divider = max_content >= full_content
+    let wanted_content = if show_divider {
+        full_content
+    } else if max_content >= option_count + 2u64 {
+        option_count + 2u64
+    } else {
+        max_content
+    }
+    let content_rows = std.num.min<u64>(wanted_content, max_content)
+    let panel_h = if content_rows + 2u64 <= total_rows {
+        (content_rows + 2u64).to_u16()
+    } else {
+        total_rows.to_u16()
+    }
+    let show_title = content_rows >= 3u64
+    let show_footer = content_rows >= 1u64
+    let reserved = (if show_title { 1u64 } else { 0u64 })
+        + (if show_divider { 1u64 } else { 0u64 })
+        + (if show_footer { 1u64 } else { 0u64 })
+    let list_rows = std.num.min<u64>(content_rows.saturating_sub(reserved), option_count)
+    SortPickerLayout {
+        panel_w
+        panel_h
+        content_rows
+        list_rows
+        pad_x
+        show_title
+        show_divider
+        show_footer
+    }
+}
+
+priv fn sort_picker_selection_visible(state: AppState) -> bool {
+    if !state.sort_picker_open {
+        return false
+    }
+    let n = sort_picker_option_count(state.view_mode)
+    if n == 0u64 || state.sort_picker_selected >= n {
+        return false
+    }
+    let layout = sort_picker_layout(state.view_mode, state.terminal_cols, effective_terminal_rows(state))
+    if layout.list_rows == 0u64 {
+        return false
+    }
+    picker_index_visible(state.sort_picker_selected, n, layout.list_rows)
+}
+
+pub fn open_sort_picker(mut state: AppState) -> bool {
+    if state.resource_view || state.sort_picker_open {
+        return false
+    }
+    state.sort_picker_open = true
+    state.sort_picker_selected = sort_picker_index_for_mode(state.view_mode, state.sort)
+    true
+}
+
+pub fn close_sort_picker(mut state: AppState) {
+    state.sort_picker_open = false
+    state.sort_picker_selected = 0u64
+}
+
+pub fn cancel_sort_picker(mut state: AppState) -> bool {
+    if !state.sort_picker_open {
+        return false
+    }
+    close_sort_picker(mut state)
+    true
+}
+
+pub fn sort_picker_apply(mut state: AppState) -> bool {
+    if !state.sort_picker_open {
+        return false
+    }
+    let index = state.sort_picker_selected
+    let view = state.view_mode
+    let selected_mode = sort_picker_option_at(view, index)
+    close_sort_picker(mut state)
+    match selected_mode {
+        .Some(mode) => {
+            set_sort(mut state, mode)
+            true
+        }
+        .None => false
+    }
+}
+
+pub fn sort_picker_move_to(mut state: AppState, index: u64) -> bool {
+    if !state.sort_picker_open {
+        return false
+    }
+    let n = sort_picker_option_count(state.view_mode)
+    if n == 0u64 {
+        return false
+    }
+    let target = std.num.min<u64>(index, n - 1u64)
+    if target == state.sort_picker_selected {
+        return false
+    }
+    state.sort_picker_selected = target
+    true
+}
+
+pub fn sort_picker_move(mut state: AppState, delta: i64) -> bool {
+    if !state.sort_picker_open {
+        return false
+    }
+    let n = sort_picker_option_count(state.view_mode)
+    if n == 0u64 || delta == 0i64 {
+        return false
+    }
+    let pos = std.num.min<u64>(state.sort_picker_selected, n - 1u64)
+    let wanted = pos.to_i64() + delta
+    let target = if wanted < 0i64 {
+        0u64
+    } else if wanted >= n.to_i64() {
+        n - 1u64
+    } else {
+        wanted.to_u64()
+    }
+    sort_picker_move_to(mut state, target)
+}
+
+pub fn sort_picker_first(mut state: AppState) -> bool {
+    sort_picker_move_to(mut state, 0u64)
+}
+
+pub fn sort_picker_last(mut state: AppState) -> bool {
+    if !state.sort_picker_open {
+        return false
+    }
+    let n = sort_picker_option_count(state.view_mode)
+    if n == 0u64 {
+        return false
+    }
+    sort_picker_move_to(mut state, n - 1u64)
+}
+
+pub fn sort_picker_page(mut state: AppState, direction: i64) -> bool {
+    if !state.sort_picker_open || direction == 0i64 {
+        return false
+    }
+    let n = sort_picker_option_count(state.view_mode)
+    let layout = sort_picker_layout(state.view_mode, state.terminal_cols, effective_terminal_rows(state))
+    if n == 0u64 || layout.list_rows == 0u64 {
+        return false
+    }
+    let step = if layout.list_rows > 1u64 { layout.list_rows - 1u64 } else { 1u64 }
+    let pos = std.num.min<u64>(state.sort_picker_selected, n - 1u64)
+    let target = if direction > 0i64 {
+        let wanted = pos + step
+        if wanted >= n { n - 1u64 } else { wanted }
+    } else {
+        if pos <= step { 0u64 } else { pos - step }
+    }
+    sort_picker_move_to(mut state, target)
 }
 
 pub fn enter_search(mut state: AppState) {

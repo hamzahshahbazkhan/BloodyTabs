@@ -2,7 +2,7 @@
 """PTY regression test for M20 Phase 1 interaction and selection fixes.
 
 Deterministic mock scenario: Backspace editing/exit, modal isolation, search
-result action mode (ACTIONS label/footer, non-activating discard, Enter
+result action mode (Actions command bar, non-activating discard, Enter
 focus then explicit second-Enter activation), Escape visual->marks->filter priority and short-terminal Escape.
 
 Bridge scenario: persistent browser filter survives search Backspace/Esc;
@@ -70,7 +70,7 @@ def mock_scenario():
         s.wait_for("12 tabs")
         # Backspace removes query chars; empty Backspace exits search only.
         s.send(b"/")
-        s.wait_for("SEARCH")
+        s.wait_for("Search  ▌")
         type_text(s, "githubx")
         s.wait_for("No tabs match")
         s.send(b"\x7f")
@@ -80,9 +80,9 @@ def mock_scenario():
         for _ in range(6):
             s.send(b"\x7f")
         s.wait_for("Type to filter")
-        assert "SEARCH" in s.text() and "12 tabs" in s.text()
+        assert "Search  ▌" in s.text() and "12 tabs" in s.text()
         s.send(b"\x7f")
-        s.wait_absent("SEARCH")
+        s.wait_absent("Search  ▌")
         s.wait_for("12 tabs")
 
         # Backspace inside a modal never closes it.
@@ -99,16 +99,16 @@ def mock_scenario():
         type_text(s, "github")
         s.wait_for("1 of 12 tabs")
         s.send(b"\t")
-        s.wait_for("ACTIONS")
-        s.wait_for("Tab edit")
-        assert "github" in line_with(s, "ACTIONS")
+        s.wait_for("Actions  ")
+        s.wait_for("Tab Edit")
+        assert "github" in line_with(s, "Actions  ")
         s.send(b" ")
         s.wait_for("1 marked")
         s.send(b"s")
         s.wait_for("Slept GitHub")
         # Successful action clears completed selection/marks and returns to
         # base mode with the persistent filter still applied.
-        s.wait_until(lambda t: "ACTIONS" not in t and "FILTER github" in t, "action returns base mode")
+        s.wait_until(lambda t: "Actions  " not in t and "Filter  github" in t, "action returns base mode")
         assert "1 marked" not in s.text()
         assert "1 of 12 tabs" in s.text()
         s.send(b"\x1b")
@@ -122,8 +122,8 @@ def mock_scenario():
         type_text(s, "github")
         s.wait_for("1 of 12 tabs")
         s.send(b"\r")
-        s.wait_for("FILTER github")
-        s.wait_for("Search result focused")
+        s.wait_for("Filter  github")
+        assert "Search result focused" not in s.text()
         assert "Activated GitHub" not in s.text()
         s.send(b"\r")
         s.wait_for("Activated GitHub")
@@ -151,21 +151,21 @@ def mock_scenario():
         type_text(s2, "github")
         s2.wait_for("1 of 12 tabs")
         s2.send(b"\r")
-        s2.wait_for("FILTER github")
+        s2.wait_for("Filter  github")
         s2.wait_for("1 marked")
         # First Esc clears marks, filter remains; second clears query.
         s2.send(b"\x1b")
-        s2.wait_until(lambda t: "1 marked" not in t and "FILTER github" in t, "marks clear before filter")
+        s2.wait_until(lambda t: "1 marked" not in t and "Filter  github" in t, "marks clear before filter")
         s2.send(b"\x1b")
         s2.wait_for("12 tabs")
-        s2.wait_absent("FILTER github")
+        s2.wait_absent("Filter  github")
         # Short height still dismisses active search with Esc.
         s2.resize(rows=5, cols=80)
         s2.wait_for("Mock Chromium")
         s2.send(b"/")
-        s2.wait_for("SEARCH")
+        s2.wait_for("Search  ▌")
         s2.send(b"\x1b")
-        s2.wait_absent("SEARCH")
+        s2.wait_absent("Search  ▌")
         s2.resize(rows=24, cols=100)
         s2.wait_for("12 tabs")
         s2.finish()
@@ -264,17 +264,17 @@ def bridge_scenario():
         wait_for("Bravo Shared One", present=False)
         for _ in range(6):
             send(b"\x7f")
-        wait_for("SEARCH")
+        wait_for("Search  ▌")
         wait_for("Alpha Shared One")
         send(b"\x7f")
-        wait_for("SEARCH", present=False)
+        wait_for("Search  ▌", present=False)
         wait_for("Browser filter: Chromium Alpha")
         wait_for("BROWSER Chromium Alpha (on) · 2 hidden")
         send(b"/")
         bridge_type(send, "Third")
         wait_for("Alpha Third")
         send(b"\x1b")
-        wait_for("SEARCH", present=False)
+        wait_for("Search  ▌", present=False)
         wait_for("Browser filter: Chromium Alpha")
         # Return to all browsers for cross-browser Domain Tree marks.
         send(b"b")

@@ -150,8 +150,8 @@ priv fn search_submit_result(mut state: AppState) -> tui.Action {
         domain_tree_commit_filter_selection(mut state)
         if state.domain_tree.nodes.len() == 0u64 {
             set_status(mut state, .Error, "No tab selected")
-        } else if !state.visual_active {
-            set_status(mut state, .Info, "Search result focused")
+        } else if state.status_kind is .Error && state.status_message == "No tab selected" {
+            clear_status(mut state)
         }
     } else if state.view_mode is .NativeGroups {
         if has_query && !state.visual_active && state.native_groups_view.nodes.len() > 0u64 {
@@ -160,8 +160,8 @@ priv fn search_submit_result(mut state: AppState) -> tui.Action {
         native_groups_commit_filter_selection(mut state)
         if state.native_groups_view.nodes.len() == 0u64 {
             set_status(mut state, .Error, "No tab selected")
-        } else if !state.visual_active {
-            set_status(mut state, .Info, "Search result focused")
+        } else if state.status_kind is .Error && state.status_message == "No tab selected" {
+            clear_status(mut state)
         }
     } else {
         if has_query && !state.visual_active && state.visible.len() > 0u64 {
@@ -172,8 +172,8 @@ priv fn search_submit_result(mut state: AppState) -> tui.Action {
         }
         if state.visible.len() == 0u64 {
             set_status(mut state, .Error, "No tab selected")
-        } else if !state.visual_active {
-            set_status(mut state, .Info, "Search result focused")
+        } else if state.status_kind is .Error && state.status_message == "No tab selected" {
+            clear_status(mut state)
         }
     }
     .Redraw
@@ -225,13 +225,11 @@ priv fn search_action_dispatch(mut state: AppState, ev: terminal.Event) -> tui.A
             let _ = clear_marked(mut state)
         } else {
             state.search_action_mode = false
-            set_status(mut state, .Info, "Search edit · Esc clear")
         }
         return .Redraw
     }
     if key_is(ev, terminal.KEY_TAB) {
         state.search_action_mode = false
-        set_status(mut state, .Info, "Search edit · Esc clear")
         return .Redraw
     }
     if symbol_key_is(ev, '?') {
@@ -253,6 +251,13 @@ priv fn search_action_dispatch(mut state: AppState, ev: terminal.Event) -> tui.A
         return action
     }
     if state.view_mode is .DomainTree {
+        let has_scope = search_has_results(state) && state.search_error.len() == 0u64
+        if key_is(ev, ' ') || key_is(ev, 'v') || key_is(ev, 'x') || key_is(ev, 'p') || key_is(ev, 's') || key_is(ev, 'm') || key_is(ev, 'w') {
+            if !has_scope {
+                set_status(mut state, .Warning, "No search results to act on")
+                return .Redraw
+            }
+        }
         if key_is(ev, ' ') {
             let _ = domain_tree_toggle_mark(mut state)
             .Redraw
@@ -301,6 +306,16 @@ priv fn search_action_dispatch(mut state: AppState, ev: terminal.Event) -> tui.A
             .None
         }
     } else if state.view_mode is .NativeGroups {
+        let has_scope = search_has_results(state) && state.search_error.len() == 0u64
+        if key_is(ev, ' ') || key_is(ev, 'v') || key_is(ev, 'c') || key_is(ev, 'a') || key_is(ev, 'd')
+            || key_is(ev, 'R') || key_is(ev, 'C') || key_is(ev, 'z') || key_is(ev, 'X')
+            || key_is(ev, 'x') || key_is(ev, 'p') || key_is(ev, 's') || key_is(ev, 'm') || key_is(ev, 'w')
+        {
+            if !has_scope {
+                set_status(mut state, .Warning, "No search results to act on")
+                return .Redraw
+            }
+        }
         if key_is(ev, ' ') {
             let _ = native_groups_toggle_mark(mut state)
             .Redraw
@@ -364,6 +379,13 @@ priv fn search_action_dispatch(mut state: AppState, ev: terminal.Event) -> tui.A
             .None
         }
     } else {
+        let has_scope = search_has_results(state) && state.search_error.len() == 0u64
+        if key_is(ev, ' ') || key_is(ev, 'v') || key_is(ev, 'x') || key_is(ev, 'p') || key_is(ev, 's') || key_is(ev, 'm') || key_is(ev, 'w') {
+            if !has_scope {
+                set_status(mut state, .Warning, "No search results to act on")
+                return .Redraw
+            }
+        }
         if key_is(ev, ' ') {
             toggle_mark_selected(mut state)
             .Redraw
@@ -643,6 +665,36 @@ priv fn handle_key_inner(mut state: AppState, ev: terminal.Event) -> tui.Action 
             }
         }
     }
+    if state.sort_picker_open {
+        if key_is(ev, terminal.KEY_ESCAPE) {
+            if cancel_sort_picker(mut state) { return .Redraw } else { return .None }
+        }
+        if key_is(ev, terminal.KEY_ENTER) {
+            if sort_picker_apply(mut state) { return .Redraw } else { return .None }
+        }
+        if key_is(ev, 'j') || key_is(ev, terminal.KEY_DOWN) {
+            if sort_picker_move(mut state, 1i64) { return .Redraw } else { return .None }
+        }
+        if key_is(ev, 'k') || key_is(ev, terminal.KEY_UP) {
+            if sort_picker_move(mut state, -1i64) { return .Redraw } else { return .None }
+        }
+        if key_is(ev, terminal.KEY_HOME) {
+            if sort_picker_first(mut state) { return .Redraw } else { return .None }
+        }
+        if key_is(ev, terminal.KEY_END) || key_is(ev, 'G') {
+            if sort_picker_last(mut state) { return .Redraw } else { return .None }
+        }
+        if key_is(ev, terminal.KEY_PAGE_DOWN) {
+            if sort_picker_page(mut state, 1i64) { return .Redraw } else { return .None }
+        }
+        if key_is(ev, terminal.KEY_PAGE_UP) {
+            if sort_picker_page(mut state, -1i64) { return .Redraw } else { return .None }
+        }
+        if key_is(ev, 'q') {
+            return .Quit
+        }
+        return .None
+    }
     if state.help_visible {
         if symbol_key_is(ev, '?') || key_is(ev, terminal.KEY_ESCAPE) {
             state.help_visible = false
@@ -821,9 +873,8 @@ priv fn handle_key_inner(mut state: AppState, ev: terminal.Event) -> tui.Action 
             return .Redraw
         }
         if key_is(ev, terminal.KEY_TAB) {
-            if search_has_results(state) {
+            if search_has_results(state) && state.search_error.len() == 0u64 {
                 state.search_action_mode = true
-                set_status(mut state, .Info, "Search actions · j/k select · Space mark · v visual · x p s m w act · Tab/Esc edit")
             } else {
                 set_status(mut state, .Warning, "No search results to act on")
             }
@@ -883,6 +934,8 @@ priv fn handle_key_inner(mut state: AppState, ev: terminal.Event) -> tui.Action 
     } else if symbol_key_is(ev, '/') {
         enter_search(mut state)
         .Redraw
+    } else if key_is(ev, 'S') {
+        if open_sort_picker(mut state) { .Redraw } else { .None }
     } else if state.view_mode is .DomainTree {
         if recent_tab_action(mut state, ev) is .Some(action) {
             return action

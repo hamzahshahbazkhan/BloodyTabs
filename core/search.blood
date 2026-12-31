@@ -15,6 +15,13 @@ pub const STATUS_WEIGHT: u64 = 3u64
 pub const BROWSER_WEIGHT: u64 = 2u64
 pub const WINDOW_WEIGHT: u64 = 2u64
 
+@derive(Copy, Eq, Show)
+pub enum SearchErrorKind {
+    None,
+    MissingValue,
+    UnknownFilterValue,
+}
+
 @derive(Eq, Show)
 pub struct SearchPlan {
     pub text: Vec<str>,
@@ -30,6 +37,9 @@ pub struct SearchPlan {
     pub require_grouped: bool,
     pub require_ungrouped: bool,
     pub error: str,
+    pub error_kind: SearchErrorKind,
+    pub error_token: str,
+    pub error_suggestion: str,
 }
 
 pub fn SearchPlan.empty() -> SearchPlan {
@@ -47,6 +57,9 @@ pub fn SearchPlan.empty() -> SearchPlan {
         require_grouped: false
         require_ungrouped: false
         error: ""
+        error_kind: .None
+        error_token: ""
+        error_suggestion: ""
     }
 }
 
@@ -123,6 +136,37 @@ priv fn starts_with_ci(token: str, prefix: str) -> bool {
     true
 }
 
+priv fn is_filter_suggestion(raw: str) -> str {
+    if raw.len() == 0u64 {
+        return ""
+    }
+    let values: [str; 9] = [
+        "pinned",
+        "active",
+        "idle",
+        "sleeping",
+        "discarded",
+        "audible",
+        "loading",
+        "grouped",
+        "ungrouped",
+    ]
+    let match_count = 0u64
+    let suggestion = ""
+    for value in values {
+        if value.starts_with(raw) {
+            match_count += 1u64
+            suggestion = value.clone()
+        }
+    }
+    if match_count != 1u64 || suggestion.len() == 0u64 {
+        return ""
+    }
+    let full = "is:"
+    full.push(suggestion)
+    full
+}
+
 pub fn parse_search(query: str) -> SearchPlan {
     let plan = SearchPlan.empty()
     let bytes: [u8] = query
@@ -144,6 +188,8 @@ pub fn parse_search(query: str) -> SearchPlan {
             let value = std.text.lower(raw)
             if value.len() == 0u64 {
                 plan.error = "is: requires a value"
+                plan.error_kind = .MissingValue
+                plan.error_token = token.clone()
                 break
             }
             if value == "pinned" {
@@ -164,6 +210,9 @@ pub fn parse_search(query: str) -> SearchPlan {
                 plan.require_ungrouped = true
             } else {
                 plan.error = "Unknown filter: ${token}"
+                plan.error_kind = .UnknownFilterValue
+                plan.error_token = token.clone()
+                plan.error_suggestion = is_filter_suggestion(value)
                 break
             }
         } else if starts_with_ci(token, "domain:") {
@@ -171,6 +220,8 @@ pub fn parse_search(query: str) -> SearchPlan {
             let value = std.text.lower(raw)
             if value.len() == 0u64 {
                 plan.error = "domain: requires a value"
+                plan.error_kind = .MissingValue
+                plan.error_token = token.clone()
                 break
             }
             plan.domains.push(value)
@@ -179,6 +230,8 @@ pub fn parse_search(query: str) -> SearchPlan {
             let value = std.text.lower(raw)
             if value.len() == 0u64 {
                 plan.error = "window: requires a value"
+                plan.error_kind = .MissingValue
+                plan.error_token = token.clone()
                 break
             }
             plan.windows.push(value)
@@ -187,6 +240,8 @@ pub fn parse_search(query: str) -> SearchPlan {
             let value = std.text.lower(raw)
             if value.len() == 0u64 {
                 plan.error = "group: requires a value"
+                plan.error_kind = .MissingValue
+                plan.error_token = token.clone()
                 break
             }
             plan.groups.push(value)
@@ -700,6 +755,10 @@ priv fn search_plan_for_state(state: AppState) -> SearchPlan {
     } else {
         parse_search(state.query)
     }
+}
+
+pub fn current_search_plan(state: AppState) -> SearchPlan {
+    search_plan_for_state(state)
 }
 
 pub fn plan_matches_status_text(plan: SearchPlan) -> bool {

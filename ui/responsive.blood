@@ -355,6 +355,22 @@ pub fn sort_context_label(sort: SortMode) -> str {
     }
 }
 
+/// Sort picker labels use the shared SortMode presentation without direction
+/// arrows; the applied checkmark carries the current state instead.
+pub fn sort_picker_label(sort: SortMode) -> str {
+    match sort {
+        .Manual => "Manual order"
+        .NameAsc => "Name A–Z"
+        .NameDesc => "Name Z–A"
+        .Domain => "Domain"
+        .Recent => "Recently used"
+        .Oldest => "Oldest first"
+        .Pinned => "Pinned first"
+        .Active => "Active first"
+        .Count => "Tab count"
+    }
+}
+
 pub fn sort_context_label_compact(sort: SortMode) -> str {
     match sort {
         .Manual => "Manual"

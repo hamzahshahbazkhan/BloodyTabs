@@ -242,7 +242,7 @@ class GeckoBrowser:
 
 
 def wait_query_idle(s):
-    s.wait_absent("SEARCH ", 6.0)
+    s.wait_absent("Search  ", 6.0)
     assert "Search tabs" not in s.screen.text(), s.screen.text()
 
 
@@ -256,7 +256,7 @@ def search_select_tab(s, query, title):
     s.send(b"L")
     s.send(b"/")
     s.type_text(query)
-    s.wait_for("SEARCH " + query)
+    s.wait_for("Search  " + query)
     s.wait_for(title)
     s.send(b"\x1b[H")
     s.send(b"\x1b[F")
@@ -269,7 +269,7 @@ def select_group(s, title):
     s.send(b"L")
     s.send(b"/")
     s.type_text(query)
-    s.wait_for("SEARCH " + query)
+    s.wait_for("Search  " + query)
     s.wait_for(title)
     s.send(b"\x1b[H")
     s.send(b"\x1b[B")
@@ -402,7 +402,7 @@ def run_full_permission(root, browser_bin, family):
         # Authoritative membership is ungrouped: is:grouped has no matches.
         tui.send(b"/")
         tui.type_text("is:grouped")
-        tui.wait_for("No native groups or tabs match the current search")
+        tui.wait_for("No tabs match")
         tui.send(b"\x1b")
         wait_query_idle(tui)
         tui.send(b"T")
@@ -482,7 +482,7 @@ def run_without_permission(root, browser_bin, family):
         tui.wait_for("Idx")
         tui.send(b"/")
         tui.type_text("is:grouped")
-        tui.wait_for("SEARCH is:grouped")
+        tui.wait_for("Search  is:grouped")
         tui.wait_for("NoPerm Alpha")
         tui.wait_for("NoPerm Beta")
         tui.wait_absent("NoPerm Gamma")

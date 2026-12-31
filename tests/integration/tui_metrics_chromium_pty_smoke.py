@@ -126,7 +126,7 @@ def main():
             stderr=subprocess.STDOUT,
             preexec_fn=os.setsid,
         )
-        wait_for("connected")
+        wait_for("Chromium")
         wait_for("about:blank")
         wait_for("Chromium")
 

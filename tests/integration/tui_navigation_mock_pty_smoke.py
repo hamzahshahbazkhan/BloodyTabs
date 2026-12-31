@@ -127,7 +127,7 @@ def main():
 
         # Clearing a filter restores the pre-filter cursor target.
         send(b"/")
-        wait_for("SEARCH")
+        wait_for("Search  ▌")
         send(b"github")
         wait_for("1 of 12 tabs")
         wait_until(lambda _t: selected_has("GitHub"), "filtered result selected")

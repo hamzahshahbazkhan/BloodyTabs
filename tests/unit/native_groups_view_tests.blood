@@ -583,7 +583,7 @@ test "native groups empty states rendering narrow layout and sanitization" {
     rebuild_visible(mut ungrouped)
     let app5 = tui.TestApp.new<Msg>(90u16, 24u16)
     let _ = app5.draw { mut v => draw(mut v, ungrouped) }
-    assert app5.contains("No native groups or tabs match the current search")
+    assert app5.contains("No tabs match")
     assert tui.lint_layout(app5.rt.view.decl, app5.rt.laid).len() == 0u64
     // Narrow terminal stays layout-valid.
     ungrouped.query = ""

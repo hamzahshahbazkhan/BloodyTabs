@@ -178,7 +178,7 @@ def main():
         # Search group filters with no groups yet -> honest empty state, then clear.
         s.send(b"/")
         s.type_text("group:work")
-        s.wait_for("No native groups or tabs match the current search")
+        s.wait_for("No tabs match")
         s.send(b"\x1b")
         s.wait_for("No native groups")
 
@@ -282,7 +282,7 @@ def main():
         # Search group:work now finds nothing, Escape clears then returns flat.
         s.send(b"/")
         s.type_text("group:work")
-        s.wait_for("No native groups or tabs match the current search")
+        s.wait_for("No tabs match")
         s.send(b"\x1b")
         s.wait_for("Blood Language Guide")
         s.send(b"\x1b")

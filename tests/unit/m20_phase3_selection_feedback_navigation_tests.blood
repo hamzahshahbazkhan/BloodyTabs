@@ -297,25 +297,23 @@ test "Phase 3 contextual command bars reflect mode, filter and capability state"
     rebuild_visible(mut filtered)
     let f_app = tui.TestApp.new<Msg>(80u16, 24u16)
     let _ = f_app.draw { mut v => draw(mut v, filtered) }
-    let filter_row = p3n_row_containing(f_app, 24u16, "FILTER github")
-    assert filter_row.contains("/ Edit filter")
+    let filter_row = p3n_row_containing(f_app, 24u16, "Filter  github")
+    assert filter_row.contains("/ Edit")
     assert filter_row.contains("Space Mark")
     assert filter_row.contains("Enter Open")
     assert filter_row.contains("Esc Clear filter")
-    assert filter_row.contains("? Help")
     assert !filter_row.contains("Esc Clear marks")
 
     // Persistent filter with a hidden mark: Escape clears marks first.
     filtered.marked.push("tab-1")
     let _ = f_app.draw { mut v => draw(mut v, filtered) }
-    let marked_filter_row = p3n_row_containing(f_app, 24u16, "FILTER github")
+    let marked_filter_row = p3n_row_containing(f_app, 24u16, "Filter  github")
     assert marked_filter_row.contains("x Close")
     assert marked_filter_row.contains("s Sleep")
     assert marked_filter_row.contains("p Pin")
     assert marked_filter_row.contains("m Move")
     assert marked_filter_row.contains("w Wake")
     assert marked_filter_row.contains("Esc Clear marks")
-    assert marked_filter_row.contains("? Help")
     assert !marked_filter_row.contains("Esc Clear filter")
 
     // Capability restrictions hide actions that the selected browser cannot do.

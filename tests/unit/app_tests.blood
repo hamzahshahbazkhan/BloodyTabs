@@ -84,9 +84,9 @@ test "search filters live, shows a clean empty state, and Escape clears then exi
     assert press_key(mut state, '/') == .Redraw
     assert state.searching
     let _ = app.draw { mut v => draw(mut v, state) }
-    assert app.contains("SEARCH")
+    assert app.contains("Search")
     assert app.contains("Type to filter")
-    assert app.contains("is: domain: window: group:")
+    assert app.contains("12 matches")
     assert tui.lint_layout(app.rt.view.decl, app.rt.laid).len() == 0u64
 
     type_ascii(mut state, "github")
@@ -104,7 +104,7 @@ test "search filters live, shows a clean empty state, and Escape clears then exi
     assert state.visible.len() == 0u64
     let _ = app.draw { mut v => draw(mut v, state) }
     assert app.contains("No tabs match")
-    assert app.contains("Try another title, domain, or status.")
+    assert app.contains("Try a different title or domain.")
     assert app.contains("Esc")
     assert tui.lint_layout(app.rt.view.decl, app.rt.laid).len() == 0u64
 
@@ -115,7 +115,7 @@ test "search filters live, shows a clean empty state, and Escape clears then exi
     assert state.visible.len() == 12u64
     let _ = app.draw { mut v => draw(mut v, state) }
     assert app.contains("12 tabs")
-    assert !app.contains("SEARCH")
+    assert !app.contains("Type to filter")
 
     assert press_key(mut state, terminal.KEY_ESCAPE) == .Quit
 }
@@ -142,8 +142,8 @@ test "zero-tab connected and disconnected empty states avoid filter guidance" {
     }
     assert apply_envelope(mut state, move disconnected)
     let _ = app.draw { mut v => draw(mut v, state) }
-    assert app.contains("Browser not connected")
-    assert app.contains("Waiting for a browser with the BloodyTabs adapter.")
+    assert app.contains("Browser disconnected")
+    assert app.contains("No cached tabs are available.")
     assert app.contains("Esc / q")
     assert !app.contains("No tabs match")
     assert !app.contains("Try another")
@@ -191,7 +191,7 @@ test "Enter keeps an active filter while returning to navigation" {
     assert state.query == "rust"
     assert state.visible.len() == 1u64
     let _ = app.draw { mut v => draw(mut v, state) }
-    assert app.contains("FILTER")
+    assert app.contains("Filter  rust")
     assert app.contains("1 of 12 tabs")
     assert press_key(mut state, terminal.KEY_ESCAPE) == .Redraw
     assert state.query == ""

@@ -583,7 +583,7 @@ test "multi browser filter keeps marks selection visual views and footers intact
     rebuild_visible(mut state)
     let filtered = tui.TestApp.new<Msg>(100u16, 24u16)
     let _ = filtered.draw { mut v => draw(mut v, state) }
-    assert filtered.contains("FILTER Alpha")
+    assert filtered.contains("Filter  Alpha")
     assert filtered.contains("x Close")
     assert filtered.contains("Esc Clear marks")
     assert tui.lint_layout(filtered.rt.view.decl, filtered.rt.laid).len() == 0u64
@@ -630,7 +630,7 @@ test "multi browser filter keeps marks selection visual views and footers intact
     assert native.contains("BROWSER Chromium Profile A (on) · 2 hidden")
     assert native.contains("WIN")
     assert native.contains("WINDOW chr1:1")
-    assert native.contains("FILTER Alpha")
+    assert native.contains("Filter  Alpha")
     assert native.contains("b Filter")
     assert tui.lint_layout(native.rt.view.decl, native.rt.laid).len() == 0u64
 

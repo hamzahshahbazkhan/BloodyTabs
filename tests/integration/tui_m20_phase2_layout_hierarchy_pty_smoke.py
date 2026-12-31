@@ -4,7 +4,7 @@
 Mock scenario: no idle search row; active Search/filter occupies the bottom
 slot at wide/compact/tiny sizes; hidden empty Memory/CPU columns; ASCII
 `+ New Window` alignment; indentation-only Tree/Native hierarchy; default
-collapse, manual expansion, filter auto-reveal/restore and ACTIONS isolation.
+collapse, manual expansion, filter auto-reveal/restore and Actions isolation.
 
 Bridge scenario: multi-browser boundary identity and footer roster, raw tab
 titles without repeated `[chrN]`, real per-tab metrics showing/hiding columns,
@@ -59,24 +59,24 @@ def mock_scenario():
         s.wait_for("12 tabs")
         # No permanent idle search row; normal footer has the first hints.
         assert "Search tabs" not in s.text(), s.text()
-        assert "SEARCH" not in s.text() and "FILTER" not in s.text(), s.text()
+        assert "Search  ▌" not in s.text() and "Filter  " not in s.text(), s.text()
         s.wait_for("/ Search")
 
         # Active search docks in the bottom slot and replaces footer hints.
         s.send(b"/")
-        s.wait_for("SEARCH")
+        s.wait_for("Search  ▌")
         s.wait_for("Type to filter")
-        assert "SEARCH" in footer_line(s), footer_line(s)
+        assert "Search  ▌" in footer_line(s), footer_line(s)
         assert "/ Search" not in footer_line(s), footer_line(s)
         assert "Search tabs" not in s.text(), s.text()
         s.resize(rows=12, cols=44)
-        s.wait_for("SEARCH")
+        s.wait_for("Search  ▌")
         assert "…" not in footer_line(s), footer_line(s)
         s.resize(rows=5, cols=20)
-        s.wait_for("SEARCH")
+        s.wait_for("/ ▌")
         assert "…" not in footer_line(s), footer_line(s)
         s.send(b"\x1b")
-        s.wait_absent("SEARCH")
+        s.wait_absent("/ ▌")
         s.resize(rows=24, cols=100)
         s.wait_for("12 tabs")
 
@@ -85,16 +85,16 @@ def mock_scenario():
         type_text(s, "github")
         s.wait_for("1 of 12 tabs")
         s.send(b"\r")
-        s.wait_for("FILTER github")
-        s.wait_for("Search result focused")
+        s.wait_for("Filter  github")
+        assert "Search result focused" not in s.text()
         assert "Activated GitHub" not in s.text()
-        assert "FILTER github" in footer_line(s), footer_line(s)
+        assert "Filter  github" in footer_line(s), footer_line(s)
         assert "/ Search" not in footer_line(s), footer_line(s)
         s.send(b"\r")
         s.wait_for("Activated GitHub")
         s.send(b"\x1b")
         s.wait_for("12 tabs")
-        s.wait_absent("FILTER github")
+        s.wait_absent("Filter  github")
 
         # Mock tabs have no real per-tab metrics: hide placeholder columns.
         assert "Memory" not in s.text(), s.text()
@@ -115,7 +115,7 @@ def mock_scenario():
         s.wait_for("Move cancelled")
 
         # Domain Tree: default groups collapsed, indentation-only, filter reveal
-        # and ACTIONS key isolation, H/L all controls.
+        # and Actions key isolation, H/L all controls.
         s.send(b"t")
         s.wait_for("DOMAIN TREE")
         s.wait_for("12 domains")
@@ -132,22 +132,22 @@ def mock_scenario():
         for glyph in ("├", "└", "│"):
             assert glyph not in s.text(), s.text()
         s.send(b"\t")
-        s.wait_for("ACTIONS")
-        assert "github" in line_with(s, "ACTIONS"), line_with(s, "ACTIONS")
+        s.wait_for("Actions  ")
+        assert "github" in line_with(s, "Actions  "), line_with(s, "Actions  ")
         s.send(b"H")
-        s.wait_for("ACTIONS")
-        assert "github" in line_with(s, "ACTIONS"), line_with(s, "ACTIONS")
+        s.wait_for("Actions  ")
+        assert "github" in line_with(s, "Actions  "), line_with(s, "Actions  ")
         s.send(b"L")
-        s.wait_for("ACTIONS")
-        assert "github" in line_with(s, "ACTIONS"), line_with(s, "ACTIONS")
+        s.wait_for("Actions  ")
+        assert "github" in line_with(s, "Actions  "), line_with(s, "Actions  ")
         s.send(b"\x1b")
-        s.wait_for("SEARCH")
+        s.wait_for("Search  github")
         s.wait_for("1 of 12 domains")
         s.send(b"\x1b")
         s.wait_for("DOMAIN TREE")
         s.wait_for("12 domains")
         s.wait_for("Blood Language Guide")
-        # ACTIONS L expanded all branches without touching the isolated query.
+        # Actions L expanded all branches without touching the isolated query.
         s.wait_for("GitHub")
         for glyph in ("├", "└", "│"):
             assert glyph not in s.text(), s.text()
@@ -317,7 +317,7 @@ def bridge_scenario():
 
         # Calm idle layout + footer roster; boundary identity, no per-tab prefix.
         assert "Search tabs" not in screen.text(), screen.text()
-        assert "SEARCH" not in screen.text() and "FILTER" not in screen.text(), screen.text()
+        assert "Search  ▌" not in screen.text() and not screen.text().splitlines()[-1].lstrip().startswith("Filter"), screen.text()
         wait_for("BROWSERS Chromium Alpha Profile [chr1] ● · Firefox Bravo Profile [ffx2] ●")
         wait_for("Window chr1:10")
         wait_for("Window chr1:20")

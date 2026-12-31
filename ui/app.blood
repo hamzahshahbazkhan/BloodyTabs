@@ -351,66 +351,523 @@ priv fn draw_header(mut v: tui.View<Msg>, state: AppState, show_state: bool) {
     }
 }
 
+@derive(Copy)
+struct SearchQueryWindow {
+    start: u64
+    caret: u64
+    end: u64
+}
+
+priv fn search_range_cells(query: str, from: u64, to: u64) -> u64 {
+    if to <= from {
+        return 0u64
+    }
+    ui.tokens.str_width_range_with(query, from, to, ui.tokens.WidthMethod.Unicode, 0u64)
+}
+
+priv fn search_caret_boundary(query: str, raw: u64) -> u64 {
+    let len = query.len()
+    let clamped = std.num.min<u64>(raw, len)
+    let at = std.text.floor_char_boundary(query, clamped)
+    if at == 0u64 || at >= len {
+        return at
+    }
+    let prev = std.text.prev_grapheme(query, at)
+    let next = std.text.next_grapheme(query, prev)
+    if next != at {
+        return next
+    }
+    at
+}
+
+priv fn search_query_window(query: str, raw_caret: u64, max_cells: u64) -> SearchQueryWindow {
+    let len = query.len()
+    let caret = search_caret_boundary(query, raw_caret)
+    let left_total = search_range_cells(query, 0u64, caret)
+    let right_total = search_range_cells(query, caret, len)
+    if left_total + right_total <= max_cells {
+        return SearchQueryWindow { start: 0u64, caret, end: len }
+    }
+    let half = max_cells / 2u64
+    let left_budget = 0u64
+    let right_budget = 0u64
+    if left_total < half {
+        left_budget = left_total
+        right_budget = max_cells - left_total
+    } else if right_total < max_cells - half {
+        right_budget = right_total
+        left_budget = max_cells - right_total
+    } else {
+        left_budget = half
+        right_budget = max_cells - half
+    }
+    let start = caret
+    let used = 0u64
+    while start > 0u64 {
+        let prev = std.text.prev_grapheme(query, start)
+        let cluster_w = search_range_cells(query, prev, start)
+        if used + cluster_w > left_budget {
+            break
+        }
+        used += cluster_w
+        start = prev
+    }
+    let end = caret
+    used = 0u64
+    while end < len {
+        let next = std.text.next_grapheme(query, end)
+        let cluster_w = search_range_cells(query, end, next)
+        if used + cluster_w > right_budget {
+            break
+        }
+        used += cluster_w
+        end = next
+    }
+    SearchQueryWindow { start, caret, end }
+}
+
+priv fn match_count_text(count: u64, compact_number: bool) -> str {
+    if compact_number {
+        let number = ""
+        std.text.push_u64(mut number, count)
+        return number
+    }
+    let text = ""
+    std.text.push_u64(mut text, count)
+    if count == 1u64 {
+        text.push(" match")
+    } else {
+        text.push(" matches")
+    }
+    text
+}
+
+priv fn command_hint_width(key: str, label: str) -> u64 {
+    text_cells(key) + 1u64 + text_cells(label)
+}
+
+priv fn select_command_hints(
+    hints: [KeyHint],
+    priority: [u8],
+    allowed_mask: u64,
+    budget: u64,
+    gap: u64,
+) -> (u64, u64) {
+    let mask = 0u64
+    let used = 0u64
+    let count = 0u64
+    for p in priority {
+        let idx = p.to_u64()
+        if idx >= hints.len() {
+            continue
+        }
+        if ((allowed_mask >> p) & 1u64) == 0u64 {
+            continue
+        }
+        let hint = hints[idx]
+        let width = command_hint_width(hint.key, hint.label)
+        let add = width + if count > 0u64 { gap } else { 0u64 }
+        if used + add <= budget {
+            mask |= 1u64 << p
+            used += add
+            count += 1u64
+        }
+    }
+    (mask, used)
+}
+
+priv fn command_spaces(count: u64) -> str {
+    let text = std.text.with_capacity(count)
+    for _ in 0..count {
+        text.push(" ")
+    }
+    text
+}
+
+priv fn draw_command_hint_parts(mut v: tui.View<Msg>, key: str, label: str, th: tui.Theme) {
+    v.span(key, strong_role_style(.Accent, th))
+    v.span(" ", role_style(.Secondary, th))
+    v.span(label, role_style(.Secondary, th))
+}
+
+priv fn draw_selected_command_hints(
+    mut v: tui.View<Msg>,
+    hints: [KeyHint],
+    mask: u64,
+    gap: u64,
+    th: tui.Theme,
+) {
+    let first = true
+    for idx in 0..hints.len() {
+        let idx_u8 = idx.to_u8()
+        if ((mask >> idx_u8) & 1u64) != 0u64 {
+            if !first {
+                v.span(command_spaces(gap), role_style(.Secondary, th))
+            }
+            let hint = hints[idx]
+            draw_command_hint_parts(mut v, hint.key, hint.label, th)
+            first = false
+        }
+    }
+}
+
+priv fn draw_search_edit_bar(mut v: tui.View<Msg>, state: AppState, th: tui.Theme) {
+    let terminal_width = v.width()
+    let width = chrome_content_width(terminal_width).to_u16()
+    let label = if terminal_width < 40u16 { "/" } else { "Search" }
+    let sep = if terminal_width < 40u16 { " " } else { "  " }
+    let label_w = text_cells(label)
+    let sep_w = text_cells(sep)
+    let compact_count = terminal_width < 40u16
+    let count_text = match_count_text(state.visible.len(), compact_count)
+    let count_w = text_cells(count_text)
+    let gap = if width >= 60u16 { 3u64 } else if width >= 40u16 { 2u64 } else { 1u64 }
+    let hints: [KeyHint; 3] = [
+        KeyHint { key: "Enter", label: if width >= 72u16 { "Focus first" } else { "Focus" } }
+        KeyHint { key: "Tab", label: if width >= 72u16 { "Actions" } else { "Act" } }
+        KeyHint { key: "Esc", label: if state.marked.len() > 0u64 { "Clear marks" } else { "Clear" } }
+    ]
+    let priority: [u8; 3] = [0u8, 1u8, 2u8]
+    let allowed = if width >= 48u16 { 1u64 } else { 0u64 }
+    if width >= 56u16 { allowed |= 2u64 }
+    if width >= 96u16 { allowed |= 4u64 }
+    let query = state.query
+    let q_full = text_cells(query) + 1u64
+    let min_query_keep = std.num.min<u64>(q_full, if width >= 40u16 { 8u64 } else { 4u64 })
+    let before_hints = label_w + sep_w + min_query_keep + gap + count_w + gap
+    let hint_budget = if width.to_u64() > before_hints { width.to_u64() - before_hints } else { 0u64 }
+    let (mask, hint_w) = select_command_hints(hints, priority, allowed, hint_budget, gap)
+    let right_w = count_w + if mask != 0u64 { gap + hint_w } else { 0u64 }
+    let reserved_left = label_w + sep_w + gap + right_w
+    let q_budget = if width.to_u64() > reserved_left { width.to_u64() - reserved_left } else { 0u64 }
+    let text_budget = if q_budget > 1u64 { q_budget - 1u64 } else { 0u64 }
+    let win = search_query_window(query, state.input.caret(), text_budget)
+    let query_before = query[win.start..win.caret].clone()
+    let query_after = query[win.caret..win.end].clone()
+    let visible_q_cells = search_range_cells(query, win.start, win.caret) + 1u64 + search_range_cells(query, win.caret, win.end)
+    let placeholder = if query.len() == 0u64 {
+        let full_ph = "Type to filter"
+        if q_budget >= visible_q_cells + 1u64 + text_cells(full_ph) {
+            full_ph
+        } else if q_budget >= visible_q_cells + 1u64 + 4u64 {
+            "Type"
+        } else {
+            ""
+        }
+    } else {
+        ""
+    }
+    let left_actual = label_w + sep_w + visible_q_cells
+        + if placeholder.len() > 0u64 { 1u64 + text_cells(placeholder) } else { 0u64 }
+    let padding = if width.to_u64() > left_actual + right_w {
+        width.to_u64() - left_actual - right_w
+    } else {
+        0u64
+    }
+    let count_fg = if state.search_error.len() > 0u64 { warning_text(th) } else { secondary_text(th) }
+    v.row_keyed("search_active", width: .Fill, height: .fixed(1), background: selected_surface(th), gap: 0, clip: true) { mut v =>
+        v.rich(width: .Fill) { mut v =>
+            v.span(label, strong_role_style(.Accent, th))
+            v.span(sep, role_style(.Secondary, th))
+            if query.len() > 0u64 {
+                if win.start < win.caret {
+                    v.span(safe_text(query_before), strong_role_style(.Primary, th))
+                }
+                v.span("▌", strong_role_style(.Accent, th))
+                if win.caret < win.end {
+                    v.span(safe_text(query_after), strong_role_style(.Primary, th))
+                }
+            } else {
+                v.span("▌", strong_role_style(.Accent, th))
+            }
+            if placeholder.len() > 0u64 {
+                v.span(" ", role_style(.Secondary, th))
+                v.span(placeholder, muted_role_style(.Muted, th))
+            }
+            if padding > 0u64 {
+                v.span(command_spaces(padding), role_style(.Secondary, th))
+            }
+            v.span(count_text, tui.Style { foreground: count_fg })
+            if mask != 0u64 {
+                v.span(command_spaces(gap), role_style(.Secondary, th))
+                draw_selected_command_hints(mut v, hints, mask, gap, th)
+            }
+        }
+    }
+}
+
+priv fn draw_search_actions_bar(mut v: tui.View<Msg>, state: AppState, th: tui.Theme) {
+    let width = chrome_content_width(v.width()).to_u16()
+    let label = if width < 28u16 { "Act" } else { "Actions" }
+    let sep = if width < 40u16 { " " } else { "  " }
+    let label_w = text_cells(label)
+    let sep_w = text_cells(sep)
+    let gap = if width >= 60u16 { 3u64 } else if width >= 40u16 { 2u64 } else { 1u64 }
+    let esc_label = if state.visual_active {
+        "Cancel"
+    } else if state.marked.len() > 0u64 {
+        "Clear marks"
+    } else {
+        "Edit"
+    }
+    let focus_label = if width >= 72u16 { "Focus first" } else { "Focus" }
+    let hints: [KeyHint; 11] = [
+        KeyHint { key: "Space", label: "Mark" },
+        KeyHint { key: "x", label: "Close" },
+        KeyHint { key: "s", label: "Sleep" },
+        KeyHint { key: "m", label: "Move" },
+        KeyHint { key: "Tab", label: "Edit" },
+        KeyHint { key: "v", label: "Visual" },
+        KeyHint { key: "p", label: "Pin" },
+        KeyHint { key: "w", label: "Wake" },
+        KeyHint { key: "Enter", label: focus_label },
+        KeyHint { key: "Esc", label: esc_label },
+        KeyHint { key: "?", label: "Help" },
+    ]
+    let priority: [u8; 11] = [4u8, 0u8, 1u8, 2u8, 3u8, 5u8, 6u8, 7u8, 8u8, 9u8, 10u8]
+    let allowed = if width >= 28u16 { 31u64 } else { 0u64 }
+    if width >= 96u16 { allowed |= 224u64 }
+    if width >= 110u16 { allowed |= 1792u64 }
+    let query = state.query
+    let q_full = text_cells(query)
+    let min_query_keep = std.num.min<u64>(q_full, if width >= 40u16 { 6u64 } else { 4u64 })
+    let before_hints = label_w + sep_w + min_query_keep + gap
+    let hint_budget = if width.to_u64() > before_hints { width.to_u64() - before_hints } else { 0u64 }
+    let (mask, hint_w) = select_command_hints(hints, priority, allowed, hint_budget, gap)
+    let right_w = hint_w
+    let left_reserved = label_w + sep_w + if mask != 0u64 { gap + right_w } else { 0u64 }
+    let q_budget = if width.to_u64() > left_reserved { width.to_u64() - left_reserved } else { 0u64 }
+    let win = search_query_window(query, state.input.caret(), q_budget)
+    let query_before = query[win.start..win.caret].clone()
+    let query_after = query[win.caret..win.end].clone()
+    let visible_q_cells = search_range_cells(query, win.start, win.end)
+    let left_actual = label_w + sep_w + visible_q_cells
+    let padding = if width.to_u64() > left_actual + right_w {
+        width.to_u64() - left_actual - right_w
+    } else {
+        0u64
+    }
+    v.row_keyed("search_actions", width: .Fill, height: .fixed(1), background: selected_surface(th), gap: 0, clip: true) { mut v =>
+        v.rich(width: .Fill) { mut v =>
+            v.span(label, strong_role_style(.Accent, th))
+            v.span(sep, role_style(.Secondary, th))
+            if win.start < win.caret {
+                v.span(safe_text(query_before), strong_role_style(.Primary, th))
+            }
+            if win.caret < win.end {
+                v.span(safe_text(query_after), strong_role_style(.Primary, th))
+            }
+            if padding > 0u64 {
+                v.span(command_spaces(padding), role_style(.Secondary, th))
+            }
+            if mask != 0u64 {
+                draw_selected_command_hints(mut v, hints, mask, gap, th)
+            }
+        }
+    }
+}
+
+priv fn draw_filter_command_bar(
+    mut v: tui.View<Msg>,
+    state: AppState,
+    th: tui.Theme,
+    hints: [KeyHint],
+    priority: [u8],
+    allowed: u64,
+    show_count: bool,
+) {
+    let terminal_width = v.width()
+    let width = chrome_content_width(terminal_width).to_u16()
+    let label = "Filter"
+    let sep = if width < 40u16 { " " } else { "  " }
+    let label_w = text_cells(label)
+    let sep_w = text_cells(sep)
+    let gap = if width >= 60u16 { 3u64 } else if width >= 40u16 { 2u64 } else { 1u64 }
+    let count_text = if show_count {
+        if terminal_width >= 40u16 {
+            state.tabs_label.clone()
+        } else {
+            let compact = ""
+            std.text.push_u64(mut compact, state.visible.len())
+            compact.push("/")
+            std.text.push_u64(mut compact, state.tabs.len())
+            compact
+        }
+    } else {
+        ""
+    }
+    let count_w = text_cells(count_text)
+    let query = state.query
+    let q_full = text_cells(query)
+    let min_query_keep = std.num.min<u64>(q_full, if width >= 40u16 { 8u64 } else { 4u64 })
+    let count_sep = if count_w > 0u64 { gap } else { 0u64 }
+    let before_hints = label_w + sep_w + min_query_keep + gap + count_w + count_sep
+    let hint_budget = if width.to_u64() > before_hints { width.to_u64() - before_hints } else { 0u64 }
+    let (mask, hint_w) = select_command_hints(hints, priority, allowed, hint_budget, gap)
+    let count_hint_gap = if count_w > 0u64 && mask != 0u64 { gap } else { 0u64 }
+    let right_w = count_w + count_hint_gap + if mask != 0u64 { hint_w } else { 0u64 }
+    let left_reserved = label_w + sep_w + gap + right_w
+    let q_budget = if width.to_u64() > left_reserved { width.to_u64() - left_reserved } else { 0u64 }
+    let win = search_query_window(query, state.input.caret(), q_budget)
+    let query_before = query[win.start..win.caret].clone()
+    let query_after = query[win.caret..win.end].clone()
+    let visible_q_cells = search_range_cells(query, win.start, win.end)
+    let left_actual = label_w + sep_w + visible_q_cells
+    let padding = if width.to_u64() > left_actual + right_w {
+        width.to_u64() - left_actual - right_w
+    } else {
+        0u64
+    }
+    v.row_keyed("search_filtered", width: .Fill, height: .fixed(1), background: raised_surface(th), gap: 0, clip: true) { mut v =>
+        v.rich(width: .Fill) { mut v =>
+            v.span(label, strong_role_style(.Accent, th))
+            v.span(sep, role_style(.Secondary, th))
+            if win.start < win.caret {
+                v.span(safe_text(query_before), strong_role_style(.Primary, th))
+            }
+            if win.caret < win.end {
+                v.span(safe_text(query_after), strong_role_style(.Primary, th))
+            }
+            if padding > 0u64 {
+                v.span(command_spaces(padding), role_style(.Secondary, th))
+            }
+            if count_w > 0u64 {
+                v.span(count_text, role_style(.Secondary, th))
+            }
+            if count_w > 0u64 && mask != 0u64 {
+                v.span(command_spaces(gap), role_style(.Secondary, th))
+            }
+            if mask != 0u64 {
+                draw_selected_command_hints(mut v, hints, mask, gap, th)
+            }
+        }
+    }
+}
+
+priv fn draw_filter_bar(mut v: tui.View<Msg>, state: AppState, th: tui.Theme) {
+    let width = chrome_content_width(v.width()).to_u16()
+    let total_rows = v.height().to_u64()
+    let show_count = total_rows < 11u64
+    if state.visual_active {
+        if state.browsers.len() > 1u64 {
+            let hints: [KeyHint; 5] = [
+                KeyHint { key: "j/k", label: "Extend" },
+                KeyHint { key: "v", label: "Finish" },
+                KeyHint { key: "Esc", label: "Cancel" },
+                KeyHint { key: "b", label: "Filter" },
+                KeyHint { key: "?", label: "Help" },
+            ]
+            let priority: [u8; 5] = [2u8, 0u8, 1u8, 3u8, 4u8]
+            let allowed = 7u64
+            if width >= 72u16 { allowed |= 8u64 }
+            if width >= 96u16 { allowed |= 16u64 }
+            draw_filter_command_bar(mut v, state, th, hints, priority, allowed, show_count)
+        } else {
+            let hints: [KeyHint; 4] = [
+                KeyHint { key: "j/k", label: "Extend" },
+                KeyHint { key: "v", label: "Finish" },
+                KeyHint { key: "Esc", label: "Cancel" },
+                KeyHint { key: "?", label: "Help" },
+            ]
+            let priority: [u8; 4] = [2u8, 0u8, 1u8, 3u8]
+            let allowed = 7u64
+            if width >= 96u16 { allowed |= 8u64 }
+            draw_filter_command_bar(mut v, state, th, hints, priority, allowed, show_count)
+        }
+        return
+    }
+    if state.marked.len() > 0u64 {
+        let can_close = selection_hint_supports(state, .Close)
+        let can_sleep = selection_hint_supports(state, .Discard)
+        let can_pin = selection_hint_supports(state, .Pin)
+        let can_move = selection_hint_supports_move(state)
+        let can_wake = selection_hint_supports(state, .Wake)
+        if state.browsers.len() > 1u64 {
+            let hints: [KeyHint; 8] = [
+                KeyHint { key: "x", label: "Close" },
+                KeyHint { key: "s", label: "Sleep" },
+                KeyHint { key: "p", label: "Pin" },
+                KeyHint { key: "m", label: "Move" },
+                KeyHint { key: "w", label: "Wake" },
+                KeyHint { key: "Esc", label: "Clear marks" },
+                KeyHint { key: "b", label: "Filter" },
+                KeyHint { key: "?", label: "Help" },
+            ]
+            let priority: [u8; 8] = [5u8, 0u8, 1u8, 3u8, 2u8, 4u8, 6u8, 7u8]
+            let allowed = if can_close { 1u64 } else { 0u64 }
+            if can_sleep { allowed |= 2u64 }
+            if can_pin { allowed |= 4u64 }
+            if can_move { allowed |= 8u64 }
+            if can_wake { allowed |= 16u64 }
+            allowed |= 32u64
+            if width >= 132u16 { allowed |= 64u64 }
+            if width >= 148u16 { allowed |= 128u64 }
+            draw_filter_command_bar(mut v, state, th, hints, priority, allowed, show_count)
+        } else {
+            let hints: [KeyHint; 7] = [
+                KeyHint { key: "x", label: "Close" },
+                KeyHint { key: "s", label: "Sleep" },
+                KeyHint { key: "p", label: "Pin" },
+                KeyHint { key: "m", label: "Move" },
+                KeyHint { key: "w", label: "Wake" },
+                KeyHint { key: "Esc", label: "Clear marks" },
+                KeyHint { key: "?", label: "Help" },
+            ]
+            let priority: [u8; 7] = [5u8, 0u8, 1u8, 3u8, 2u8, 4u8, 6u8]
+            let allowed = if can_close { 1u64 } else { 0u64 }
+            if can_sleep { allowed |= 2u64 }
+            if can_pin { allowed |= 4u64 }
+            if can_move { allowed |= 8u64 }
+            if can_wake { allowed |= 16u64 }
+            allowed |= 32u64
+            if width >= 132u16 { allowed |= 64u64 }
+            draw_filter_command_bar(mut v, state, th, hints, priority, allowed, show_count)
+        }
+        return
+    }
+    let can_mark = footer_can_mark(state)
+    let can_open = selection_hint_supports(state, .Activate)
+    if state.browsers.len() > 1u64 {
+        let hints: [KeyHint; 6] = [
+            KeyHint { key: "/", label: "Edit" },
+            KeyHint { key: "Space", label: "Mark" },
+            KeyHint { key: "Enter", label: "Open" },
+            KeyHint { key: "Esc", label: "Clear filter" },
+            KeyHint { key: "b", label: "Filter" },
+            KeyHint { key: "?", label: "Help" },
+        ]
+        let priority: [u8; 6] = [3u8, 0u8, 1u8, 2u8, 4u8, 5u8]
+        let allowed = 1u64 | 8u64
+        if can_mark { allowed |= 2u64 }
+        if can_open { allowed |= 4u64 }
+        if width >= 96u16 { allowed |= 16u64 }
+        if width >= 132u16 { allowed |= 32u64 }
+        draw_filter_command_bar(mut v, state, th, hints, priority, allowed, show_count)
+    } else {
+        let hints: [KeyHint; 5] = [
+            KeyHint { key: "/", label: "Edit" },
+            KeyHint { key: "Space", label: "Mark" },
+            KeyHint { key: "Enter", label: "Open" },
+            KeyHint { key: "Esc", label: "Clear filter" },
+            KeyHint { key: "?", label: "Help" },
+        ]
+        let priority: [u8; 5] = [3u8, 0u8, 1u8, 2u8, 4u8]
+        let allowed = 1u64 | 8u64
+        if can_mark { allowed |= 2u64 }
+        if can_open { allowed |= 4u64 }
+        if width >= 100u16 { allowed |= 16u64 }
+        draw_filter_command_bar(mut v, state, th, hints, priority, allowed, show_count)
+    }
+}
+
 priv fn draw_search(mut v: tui.View<Msg>, state: AppState) {
     let th = v.theme()
-    let width = v.width()
     if state.searching && state.search_action_mode {
-        v.row_keyed("search_actions", width: .Fill, height: .fixed(1), background: selected_surface(th), gap: 1) { mut v =>
-            v.text("ACTIONS", foreground: accent_text(th), bold: true)
-            v.rich(width: .Fill) { mut v =>
-                v.span(safe_text(state.query), strong_role_style(.Primary, th))
-            }
-            if width >= 100u16 {
-                v.text("Enter focus · Space mark · v visual · x p s m w act · Tab edit · Esc edit", foreground: secondary_text(th), dim: true)
-            } else if width >= 76u16 {
-                v.text("Enter focus · Space mark · x p s m act · Tab edit · Esc edit", foreground: secondary_text(th), dim: true)
-            } else if width >= 52u16 {
-                v.text("Enter focus · Tab edit · Esc edit", foreground: secondary_text(th), dim: true)
-            } else if width >= 28u16 {
-                v.text("Tab edit", foreground: secondary_text(th), dim: true)
-            }
-        }
-        return
-    }
-    if state.searching {
-        v.row_keyed("search_active", width: .Fill, height: .fixed(1), background: selected_surface(th), gap: 1) { mut v =>
-            v.text("SEARCH", foreground: accent_text(th), bold: true)
-            v.rich(width: .Fill) { mut v =>
-                if state.query.len() == 0 {
-                    v.span("▌ ", strong_role_style(.Accent, th))
-                    v.span(search_active_hint_text(width), muted_role_style(.Muted, th))
-                } else {
-                    let caret = std.num.min<u64>(state.input.caret(), state.query.len())
-                    let at = std.text.floor_char_boundary(state.query, caret)
-                    let before = state.query[0u64..at].clone()
-                    let after = state.query[at..state.query.len()].clone()
-                    if before.len() > 0u64 {
-                        v.span(safe_text(before), strong_role_style(.Primary, th))
-                    }
-                    v.span("▌", strong_role_style(.Accent, th))
-                    if after.len() > 0u64 {
-                        v.span(safe_text(after), strong_role_style(.Primary, th))
-                    }
-                }
-            }
-            if width >= 96u16 {
-                v.text("Enter focus · Tab actions · Esc clear", foreground: secondary_text(th), dim: true)
-            } else if width >= 72u16 {
-                v.text("Enter focus · Tab · Esc", foreground: secondary_text(th), dim: true)
-            } else if width >= 64u16 {
-                v.text("Esc clear", foreground: secondary_text(th), dim: true)
-            }
-        }
-        return
-    }
-    if state.query.len() > 0 {
-        v.row_keyed("search_filtered", width: .Fill, height: .fixed(1), background: raised_surface(th), gap: 1) { mut v =>
-            v.text("FILTER", foreground: accent_text(th), bold: true)
-            v.rich(width: .Fill) { mut v =>
-                v.span(safe_text(state.query), strong_role_style(.Primary, th))
-            }
-            draw_filter_chrome_hints(mut v, state, width, th)
-        }
+        draw_search_actions_bar(mut v, state, th)
+    } else if state.searching {
+        draw_search_edit_bar(mut v, state, th)
+    } else if state.query.len() > 0u64 {
+        draw_filter_bar(mut v, state, th)
     }
 }
 
@@ -839,55 +1296,102 @@ priv fn scroll_start(selected_slot: u64, count: u64, body_rows: u64) -> u64 {
     picker_scroll_start(selected_slot, count, body_rows)
 }
 
+priv fn search_error_detail_text(state: AppState) -> str {
+    let plan = current_search_plan(state)
+    let detail = ""
+    match plan.error_kind {
+        .MissingValue => {
+            detail.push("Missing value for ")
+            detail.push(plan.error_token)
+        }
+        .UnknownFilterValue => {
+            detail.push("Unknown filter “")
+            detail.push(plan.error_token)
+            detail.push("”")
+        }
+        .None => detail.push(plan.error)
+    }
+    detail
+}
+
+priv fn draw_search_error_details(mut v: tui.View<Msg>, state: AppState, th: tui.Theme) {
+    let plan = current_search_plan(state)
+    let detail = search_error_detail_text(state)
+    v.row(width: .Fill, height: .fixed(1)) { mut v =>
+        v.rich { mut v =>
+            v.span("Invalid filter", strong_role_style(.Error, th))
+            if detail.len() > 0u64 {
+                v.span(" · ", role_style(.Secondary, th))
+                v.span(safe_text(detail), strong_role_style(.Warning, th))
+            }
+        }
+    }
+    if plan.error_suggestion.len() > 0u64 {
+        v.row(width: .Fill, height: .fixed(1)) { mut v =>
+            v.rich { mut v =>
+                v.span("Try ", role_style(.Secondary, th))
+                v.span(plan.error_suggestion, strong_role_style(.Accent, th))
+            }
+        }
+    }
+    v.text(search_syntax_hint(), width: .Fill, height: .fixed(1), cut: .Right, foreground: muted_text(th), dim: true)
+}
+
 priv fn draw_empty_state(mut v: tui.View<Msg>, state: AppState) {
     let th = v.theme()
     v.col_keyed("empty", width: .Fill, height: .Fill, padding: .xy(2, 1), gap: 1) { mut v =>
         if state.search_error.len() > 0u64 {
-            v.row(width: .Fill, height: .fixed(1)) { mut v =>
-                v.rich { mut v =>
-                    v.span("Invalid filter: ", strong_role_style(.Error, th))
-                    v.span(safe_text(state.search_error), strong_role_style(.Warning, th))
-                }
-            }
-            v.text(search_syntax_hint(), width: .Fill, height: .fixed(1), cut: .Right, foreground: muted_text(th), dim: true)
+            draw_search_error_details(mut v, state, th)
         } else if state.query.len() == 0u64 && state.tabs.len() == 0u64 {
             if any_browser_connected(state) {
                 v.text("No open tabs", foreground: primary_text(th), bold: true)
                 v.text("The connected browser has no open tabs.", foreground: muted_text(th), dim: true)
+            } else if state.browsers.len() > 0u64 {
+                v.text("Browser disconnected", foreground: primary_text(th), bold: true)
+                v.text("No cached tabs are available.", foreground: muted_text(th), dim: true)
             } else {
-                v.text("Browser not connected", foreground: primary_text(th), bold: true)
-                v.text("Waiting for a browser with the BloodyTabs adapter.", foreground: muted_text(th), dim: true)
+                v.text("Waiting for browser connection", foreground: primary_text(th), bold: true)
+                v.text("Start a browser with the BloodyTabs adapter.", foreground: muted_text(th), dim: true)
             }
         } else {
-            v.row(width: .Fill, height: .fixed(1)) { mut v =>
-                v.rich { mut v =>
-                    v.span("No tabs match ", strong_role_style(.Primary, th))
-                    if state.query.len() > 0 {
+            let disconnected_cache = state.query.len() > 0u64 && !any_browser_connected(state) && state.tabs.len() > 0u64
+            if state.query.len() > 0u64 {
+                let prefix = if disconnected_cache { "No cached tabs match " } else { "No tabs match " }
+                v.row(width: .Fill, height: .fixed(1)) { mut v =>
+                    v.rich { mut v =>
+                        v.span(prefix, strong_role_style(.Primary, th))
+                        v.span("“", strong_role_style(.Primary, th))
                         v.span(safe_text(state.query), strong_role_style(.Accent, th))
-                    } else {
-                        v.span("the current filter", strong_role_style(.Accent, th))
+                        v.span("”", strong_role_style(.Primary, th))
                     }
                 }
-            }
-            v.text("Try another title, domain, or status.", foreground: muted_text(th), dim: true)
-            if state.query.len() > 0u64 {
-                v.text(search_syntax_hint(), width: .Fill, height: .fixed(1), cut: .Right, foreground: muted_text(th), dim: true)
+                if disconnected_cache {
+                    v.text("Browser disconnected · showing cached tabs.", foreground: muted_text(th), dim: true)
+                } else {
+                    v.text("Try a different title or domain.", foreground: muted_text(th), dim: true)
+                }
+            } else if state.browser_filter_id.len() > 0u64 {
+                v.text("No tabs for the current browser filter", foreground: primary_text(th), bold: true)
+                v.text("Press b to change the browser filter.", foreground: muted_text(th), dim: true)
+            } else {
+                v.text("No tabs match the current filter", foreground: primary_text(th), bold: true)
+                v.text("Try a different title or domain.", foreground: muted_text(th), dim: true)
             }
         }
         if filters_active(state) && effective_selection_count(state) > 0u64 {
             let kept = selection_summary_text(state, true)
-            kept.push(" kept · Esc clears filter")
+            kept.push(" kept · ")
+            if state.visual_active {
+                kept.push("Esc cancels visual")
+            } else {
+                kept.push("Esc clears marks")
+            }
             v.text(kept, width: .Fill, height: .fixed(1), cut: .Right, foreground: warning_text(th), dim: true)
         }
         if state.search_error.len() == 0u64 && state.query.len() == 0u64 && state.tabs.len() == 0u64 {
             v.rich { mut v =>
                 v.span("Esc / q", strong_role_style(.Accent, th))
                 v.span(" quit", role_style(.Secondary, th))
-            }
-        } else {
-            v.rich { mut v =>
-                v.span("Esc", strong_role_style(.Accent, th))
-                v.span(" clear search", role_style(.Secondary, th))
             }
         }
     }
@@ -1223,11 +1727,19 @@ priv fn draw_normal_flat_footer(mut v: tui.View<Msg>, state: AppState, width: u1
             let hints = flat_multi_narrow_footer_hints()
             let allowed: [bool; 8] = [true, can_mark, can_open, can_move, true, true, true, true]
             draw_footer_hints_split(mut v, hints, allowed, 6u64, mut cursor, th)
+        } else if width >= 112u16 {
+            let hints = flat_multi_wide_footer_hints()
+            let allowed: [bool; 9] = [true, true, can_mark, can_open, can_move, true, true, true, true]
+            draw_footer_hints_split(mut v, hints, allowed, 7u64, mut cursor, th)
         } else {
             let hints = flat_multi_footer_hints()
             let allowed: [bool; 8] = [true, true, can_mark, can_open, can_move, true, true, true]
             draw_footer_hints_split(mut v, hints, allowed, 6u64, mut cursor, th)
         }
+    } else if width >= 96u16 {
+        let hints = flat_wide_footer_hints()
+        let allowed: [bool; 8] = [true, can_mark, can_open, can_move, true, true, true, true]
+        draw_footer_hints_split(mut v, hints, allowed, 6u64, mut cursor, th)
     } else {
         let hints = flat_footer_hints()
         let allowed: [bool; 7] = [true, can_mark, can_open, can_move, true, true, true]
@@ -1687,6 +2199,64 @@ priv fn draw_confirm_overlay(mut v: tui.View<Msg>, state: AppState) {
     }
 }
 
+priv fn draw_sort_picker(mut v: tui.View<Msg>, state: AppState) {
+    let th = v.theme()
+    let width = v.width()
+    let total_rows = v.height().to_u64()
+    let layout = sort_picker_layout(state.view_mode, width, total_rows)
+    let option_count = sort_picker_option_count(state.view_mode)
+    v.overlay("sort_picker", tui.Overlay {
+        width: .fixed(layout.panel_w)
+        height: .fixed(layout.panel_h)
+        background: overlay_surface(th)
+        border: .Rounded
+        border_color: focus_border_color(th)
+        padding: .x(layout.pad_x)
+        anchor: .Center
+        backdrop_alpha: 120u8
+    }) { mut v =>
+        if layout.show_title {
+            v.text("Sort tabs", foreground: accent_text(th), bold: true)
+        }
+        if layout.show_divider {
+            v.divider(foreground: border_color(th))
+        }
+        if layout.list_rows > 0u64 {
+            let start = picker_scroll_start(state.sort_picker_selected, option_count, layout.list_rows)
+            let end = std.num.min<u64>(start + layout.list_rows, option_count)
+            for idx in start..end {
+                match sort_picker_option_at(state.view_mode, idx) {
+                    .Some(mode) => {
+                        let highlighted = idx == state.sort_picker_selected
+                        let applied = mode == state.sort
+                        let check = if applied { feedback_symbol(.Success, false) } else { " " }
+                        let label = sort_picker_label(mode)
+                        v.row_keyed("sort_option", width: .Fill, height: .fixed(1), gap: 1, background: if highlighted { selected_surface(th) } else { overlay_surface(th) }) { mut v =>
+                            v.text(cursor_glyph(highlighted, false), width: .fixed(1), height: .fixed(1), foreground: accent_text(th), bold: highlighted)
+                            v.text(check, width: .fixed(1), height: .fixed(1), foreground: if applied { success_text(th) } else { muted_text(th) }, bold: applied)
+                            v.text(label, width: .Fill, height: .fixed(1), cut: .Right, foreground: if highlighted { primary_text(th) } else if applied { accent_text(th) } else { primary_text(th) }, bold: highlighted || applied)
+                        }
+                    }
+                    .None => ()
+                }
+            }
+        }
+        if layout.show_footer {
+            let footer_w = v.width()
+            let footer = if !layout.show_title && layout.list_rows == 0u64 {
+                if footer_w >= 28u16 { "Sort · Enter Apply · Esc Back" } else { "Sort · Esc" }
+            } else if footer_w >= 35u16 {
+                "j/k Choose   Enter Apply   Esc Back"
+            } else if footer_w >= 22u16 {
+                "Enter Apply · Esc Back"
+            } else {
+                "Enter·Esc"
+            }
+            v.text(footer, width: .Fill, height: .fixed(1), cut: .Right, foreground: secondary_text(th))
+        }
+    }
+}
+
 pub fn draw(mut v: tui.View<Msg>, state: AppState) {
     let th = v.theme()
     let total_rows = v.height()
@@ -1758,6 +2328,9 @@ pub fn draw(mut v: tui.View<Msg>, state: AppState) {
     }
     if native_group_overlay_active(state) && total_rows > 0u16 {
         draw_native_group_overlay(mut v, state)
+    }
+    if state.sort_picker_open && total_rows > 0u16 {
+        draw_sort_picker(mut v, state)
     }
     if state.help_visible && total_rows > 0u16 {
         draw_help(mut v, state)

@@ -303,7 +303,8 @@ test "footer adapts by whole-hint priority across widths and modal states" {
     let search_app = tui.TestApp.new<Msg>(44u16, 12u16)
     let _ = search_app.draw { mut v => draw(mut v, search_state) }
     let search_footer = search_app.row(11u64)
-    assert search_footer.contains("is:domain:window:group:")
+    assert search_footer.contains("Search")
+    assert search_footer.contains("12 matches")
     assert !search_footer.contains("j/k move")
     assert !search_footer.contains("…")
 

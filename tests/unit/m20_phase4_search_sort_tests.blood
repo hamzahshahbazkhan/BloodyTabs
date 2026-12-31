@@ -1,0 +1,636 @@
+namespace bloodytabs
+
+priv fn p4_mock_state() -> AppState {
+    let transport = MockTransport.new_default()
+    let _ = transport.connect()
+    let state = AppState.new()
+    while true {
+        match transport.poll_to_app() {
+            .Some(envelope) => { let _ = apply_envelope(mut state, move envelope) }
+            .None => break
+        }
+    }
+    state
+}
+
+priv fn p4_press(mut state: AppState, code: u32) -> tui.Action {
+    handle_key(mut state, terminal.Event.Key { code, mods: 0u8, kind: terminal.KEY_PRESS })
+}
+
+priv fn p4_press_shift(mut state: AppState, code: u32) -> tui.Action {
+    handle_key(mut state, terminal.Event.Key { code, mods: terminal.MOD_SHIFT, kind: terminal.KEY_PRESS })
+}
+
+priv fn p4_type(mut state: AppState, text: str) {
+    let bytes: [u8] = text
+    for b in bytes {
+        let _ = p4_press(mut state, b.to_u32())
+    }
+}
+
+priv fn p4_resize(mut state: AppState, cols: u32, rows: u32) -> tui.Action {
+    handle_key(mut state, terminal.Event.Resize {
+        cols
+        rows
+        width: cols * 8u32
+        height: rows * 16u32
+        inband: false
+    })
+}
+
+priv fn p4_tab(id: str, browser_id: str, window_id: str, index: u64, title: str, domain: str) -> Tab {
+    Tab {
+        id: id.clone()
+        browser_id: browser_id.clone()
+        window_id: window_id.clone()
+        index: .Some(index)
+        title: .Some(title.clone())
+        url: .Some("https://${domain}/${id}")
+        domain: .Some(domain.clone())
+        active: .Some(false)
+        pinned: .Some(false)
+        discarded: .Some(false)
+        audible: .Some(false)
+        loading: .Some(false)
+        last_accessed_ms: .Some(1_700_000_000_000u64 + index)
+    }
+}
+
+priv fn p4_connected(id: str, name: str) -> Envelope {
+    Envelope {
+        version: PROTOCOL_VERSION
+        payload: .BrowserConnected {
+            browser_id: id.clone()
+            browser_name: name.clone()
+            adapter_name: "p4-test-adapter"
+            browser_family: .Some("chromium")
+            capabilities: Capabilities.full()
+        }
+    }
+}
+
+test "Phase 4 search editing bar is responsive cell-aware and preserves caret input" {
+    let state = p4_mock_state()
+    assert p4_press(mut state, '/') == .Redraw
+    assert state.searching
+    let app80 = tui.TestApp.new<Msg>(80u16, 24u16)
+    let _ = app80.draw { mut v => draw(mut v, state) }
+    let row80 = app80.row(23u64)
+    assert row80.contains("Search")
+    assert row80.contains("Type to filter")
+    assert row80.contains("12 matches")
+    assert row80.contains("Enter Focus first")
+    assert row80.contains("Tab Actions")
+    assert !row80.contains("…")
+    assert tui.lint_layout(app80.rt.view.decl, app80.rt.laid).len() == 0u64
+
+    p4_type(mut state, "github")
+    let _ = app80.draw { mut v => draw(mut v, state) }
+    let row_match = app80.row(23u64)
+    assert row_match.contains("Search")
+    assert row_match.contains("github▌")
+    assert row_match.contains("1 match")
+    assert row_match.contains("Enter Focus first")
+    assert row_match.contains("Tab Actions")
+    assert !row_match.contains("…")
+
+    let app60 = tui.TestApp.new<Msg>(60u16, 24u16)
+    let _ = app60.draw { mut v => draw(mut v, state) }
+    let row60 = app60.row(23u64)
+    assert row60.contains("Search")
+    assert row60.contains("1 match")
+    assert row60.contains("Enter Focus")
+    assert row60.contains("Tab Act")
+    assert !row60.contains("…")
+
+    let app40 = tui.TestApp.new<Msg>(40u16, 24u16)
+    let _ = app40.draw { mut v => draw(mut v, state) }
+    let row40 = app40.row(23u64)
+    assert row40.contains("Search")
+    assert row40.contains("github▌")
+    assert row40.contains("1 match")
+    assert !row40.contains("Enter Focus")
+    assert !row40.contains("…")
+
+    let app32 = tui.TestApp.new<Msg>(32u16, 24u16)
+    let _ = app32.draw { mut v => draw(mut v, state) }
+    let row32 = app32.row(23u64)
+    assert row32.contains("/")
+    assert row32.contains("github▌")
+    assert row32.contains("1")
+    assert !row32.contains("Search")
+    assert !row32.contains("…")
+
+    // Caret movement and insertion remain intact while S is plain search text.
+    assert p4_press(mut state, terminal.KEY_ESCAPE) == .Redraw
+    assert p4_press(mut state, '/') == .Redraw
+    assert p4_press(mut state, 'S') == .Redraw
+    assert state.query == "S"
+    assert !state.sort_picker_open
+    assert state.input.text() == "S"
+    p4_type(mut state, " github")
+    assert state.query == "S github"
+    assert state.input.caret() == 8u64
+    assert p4_press(mut state, terminal.KEY_LEFT) == .None
+    assert state.input.caret() == 7u64
+    let _ = app80.draw { mut v => draw(mut v, state) }
+    assert app80.row(23u64).contains("S githu▌b")
+    assert tui.lint_layout(app80.rt.view.decl, app80.rt.laid).len() == 0u64
+}
+
+test "Phase 4 long unicode queries scroll around the caret without splitting graphemes" {
+    let state = p4_mock_state()
+    let query = "prefix-搜索日本語-very-long-query-with-many-characters-e\u{301}combining-tail-abcdefghijklmnopqrstuvwxyz"
+    state.query = query.clone()
+    rebuild_visible(mut state)
+    enter_search(mut state)
+    assert state.input.text() == query
+    let app = tui.TestApp.new<Msg>(40u16, 24u16)
+    let _ = app.draw { mut v => draw(mut v, state) }
+    let row = app.row(23u64)
+    assert row.contains("Search")
+    assert row.contains("▌")
+    assert !row.contains("prefix-")
+    assert !row.contains("…")
+    assert tui.lint_layout(app.rt.view.decl, app.rt.laid).len() == 0u64
+
+    let win_end = search_query_window(query, query.len(), 12u64)
+    assert std.text.is_char_boundary(query, win_end.start)
+    assert std.text.is_char_boundary(query, win_end.caret)
+    assert std.text.is_char_boundary(query, win_end.end)
+    assert create_window_boundaries_are_graphemes(query, win_end)
+    let mid = std.text.floor_char_boundary(query, query.len() / 2u64)
+    let win_mid = search_query_window(query, mid, 12u64)
+    assert std.text.is_char_boundary(query, win_mid.start)
+    assert std.text.is_char_boundary(query, win_mid.caret)
+    assert std.text.is_char_boundary(query, win_mid.end)
+    assert create_window_boundaries_are_graphemes(query, win_mid)
+    // Combining sequence e + U+0301 is never split into two render slices.
+    let combining_query = "日本語e\u{301}e\u{301}e\u{301}e\u{301}e\u{301}e\u{301}e\u{301}e\u{301}"
+    let win_comb = search_query_window(combining_query, combining_query.len(), 6u64)
+    assert create_window_boundaries_are_graphemes(combining_query, win_comb)
+}
+
+priv fn create_window_boundaries_are_graphemes(query: str, win: SearchQueryWindow) -> bool {
+    let boundaries = [win.start, win.caret, win.end]
+    for idx in 0..boundaries.len() {
+        let at = boundaries[idx]
+        if at > 0u64 && at < query.len() {
+            let prev = std.text.prev_grapheme(query, at)
+            let next = std.text.next_grapheme(query, prev)
+            if next != at {
+                return false
+            }
+        }
+    }
+    true
+}
+
+test "Phase 4 search errors distinguish missing and unknown values with safe suggestions" {
+    let missing = parse_search("is:")
+    assert missing.error_kind is .MissingValue
+    assert missing.error_token == "is:"
+    assert missing.error_suggestion == ""
+    let unknown = parse_search("is:pin")
+    assert unknown.error_kind is .UnknownFilterValue
+    assert unknown.error_token == "is:pin"
+    assert unknown.error_suggestion == "is:pinned"
+    let ambiguous = parse_search("is:a")
+    assert ambiguous.error_kind is .UnknownFilterValue
+    assert ambiguous.error_suggestion == ""
+    let free_text = parse_search("foo:bar")
+    assert free_text.error.len() == 0u64
+    assert free_text.error_kind is .None
+    assert plan_has_text(free_text)
+
+    let state = p4_mock_state()
+    state.query = "is:pin"
+    rebuild_visible(mut state)
+    let app = tui.TestApp.new<Msg>(80u16, 24u16)
+    let _ = app.draw { mut v => draw(mut v, state) }
+    assert app.contains("Invalid filter")
+    assert app.contains("Unknown filter “is:pin”")
+    assert app.contains("Try is:pinned")
+    assert !app.contains("Unknown filter:")
+    assert tui.lint_layout(app.rt.view.decl, app.rt.laid).len() == 0u64
+
+    state.query = "is:"
+    rebuild_visible(mut state)
+    let _ = app.draw { mut v => draw(mut v, state) }
+    assert app.contains("Invalid filter")
+    assert app.contains("Missing value for is:")
+    assert !app.contains("Invalid filter: ")
+
+    state.query = "is:a"
+    rebuild_visible(mut state)
+    let _ = app.draw { mut v => draw(mut v, state) }
+    assert app.contains("Unknown filter “is:a”")
+    assert !app.contains("Try is:")
+}
+
+test "Phase 4 search action mode has no duplicate feedback and blocks stale result actions" {
+    let state = p4_mock_state()
+    assert p4_press(mut state, '/') == .Redraw
+    p4_type(mut state, "github")
+    assert state.visible.len() == 1u64
+    assert p4_press(mut state, terminal.KEY_TAB) == .Redraw
+    assert state.searching && state.search_action_mode
+    assert state.status_message == ""
+    let app = tui.TestApp.new<Msg>(80u16, 24u16)
+    let _ = app.draw { mut v => draw(mut v, state) }
+    let row = app.row(23u64)
+    assert row.contains("Actions")
+    assert row.contains("github")
+    assert row.contains("Space Mark")
+    assert row.contains("x Close")
+    assert row.contains("s Sleep")
+    assert row.contains("m Move")
+    assert row.contains("Tab Edit")
+    assert !app.contains("Search actions")
+    assert tui.lint_layout(app.rt.view.decl, app.rt.laid).len() == 0u64
+
+    // The only matching result disappears while action mode is open: no stale
+    // operation may dispatch and the empty state stays truthful.
+    assert apply_envelope(mut state, Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabClosed { tab_id: "tab-2" }
+    })
+    assert state.visible.len() == 0u64
+    assert state.search_action_mode
+    assert p4_press(mut state, 's') == .Redraw
+    assert state.pending.len() == 0u64
+    assert state.outbound.len() == 0u64
+    assert state.status_message.contains("No search results to act on")
+    assert p4_press(mut state, 'x') == .Redraw
+    assert state.pending.len() == 0u64
+    assert state.confirm_open == false
+    assert state.outbound.len() == 0u64
+    let _ = app.draw { mut v => draw(mut v, state) }
+    assert app.row(23u64).contains("Actions")
+    assert app.contains("No tabs match")
+    assert !app.contains("Search actions")
+    assert p4_press(mut state, terminal.KEY_ENTER) == .Redraw
+    assert !state.searching && !state.search_action_mode
+    assert state.query == "github"
+    assert state.pending.len() == 0u64
+    assert state.outbound.len() == 0u64
+}
+
+test "Phase 4 sort picker options are authoritative per view" {
+    let flat_expected: [SortMode; 8] = [.Manual, .NameAsc, .NameDesc, .Domain, .Recent, .Oldest, .Pinned, .Active]
+    let tree_expected: [SortMode; 8] = [.Manual, .Count, .NameAsc, .NameDesc, .Recent, .Oldest, .Pinned, .Active]
+    let native_expected: [SortMode; 7] = [.Manual, .NameAsc, .NameDesc, .Recent, .Oldest, .Pinned, .Active]
+    assert sort_picker_option_count(.Flat) == 8u64
+    assert sort_picker_option_count(.DomainTree) == 8u64
+    assert sort_picker_option_count(.NativeGroups) == 7u64
+    for i in 0..flat_expected.len() {
+        match sort_picker_option_at(.Flat, i) {
+            .Some(mode) => {
+                assert mode == flat_expected[i]
+                assert sort_mode_supported_for_view(.Flat, mode)
+                assert sort_picker_index_for_mode(.Flat, mode) == i
+            }
+            .None => assert false
+        }
+    }
+    assert sort_picker_option_at(.Flat, 8u64) is .None
+    for i in 0..tree_expected.len() {
+        match sort_picker_option_at(.DomainTree, i) {
+            .Some(mode) => {
+                assert mode == tree_expected[i]
+                assert sort_mode_supported_for_view(.DomainTree, mode)
+                assert sort_picker_index_for_mode(.DomainTree, mode) == i
+            }
+            .None => assert false
+        }
+    }
+    assert sort_picker_option_at(.DomainTree, 8u64) is .None
+    for i in 0..native_expected.len() {
+        match sort_picker_option_at(.NativeGroups, i) {
+            .Some(mode) => {
+                assert mode == native_expected[i]
+                assert sort_mode_supported_for_view(.NativeGroups, mode)
+                assert sort_picker_index_for_mode(.NativeGroups, mode) == i
+            }
+            .None => assert false
+        }
+    }
+    assert sort_picker_option_at(.NativeGroups, 7u64) is .None
+    // Label helper covers every enum mode without changing behavior.
+    assert sort_picker_label(.Manual) == "Manual order"
+    assert sort_picker_label(.NameAsc) == "Name A–Z"
+    assert sort_picker_label(.NameDesc) == "Name Z–A"
+    assert sort_picker_label(.Domain) == "Domain"
+    assert sort_picker_label(.Recent) == "Recently used"
+    assert sort_picker_label(.Oldest) == "Oldest first"
+    assert sort_picker_label(.Pinned) == "Pinned first"
+    assert sort_picker_label(.Active) == "Active first"
+    assert sort_picker_label(.Count) == "Tab count"
+}
+
+test "Phase 4 sort picker navigation never reorders and Enter applies once preserving identity" {
+    let state = p4_mock_state()
+    assert select_row(mut state, 4u64)
+    let selected_id = state.selected_id.clone()
+    state.marked.push("tab-2")
+    state.marked.push("tab-11")
+    let marked_before = state.marked.clone()
+    let visible_before = state.visible.clone()
+    let tabs_before = state.tabs.clone()
+    assert p4_press(mut state, 'S') == .Redraw
+    assert state.sort_picker_open
+    assert state.sort_picker_selected == 0u64
+    let app = tui.TestApp.new<Msg>(80u16, 24u16)
+    let _ = app.draw { mut v => draw(mut v, state) }
+    assert app.contains("Sort tabs")
+    assert app.contains("▸ ✓ Manual order")
+    assert app.contains("j/k Choose   Enter Apply   Esc Back")
+
+    assert p4_press(mut state, 'j') == .Redraw
+    assert p4_press(mut state, 'j') == .Redraw
+    assert state.sort_picker_selected == 2u64
+    assert state.sort is .Manual
+    assert state.visible == visible_before
+    assert state.tabs == tabs_before
+    assert state.selected_id == selected_id
+    assert state.marked == marked_before
+    assert state.pending.len() == 0u64
+    assert state.outbound.len() == 0u64
+    let _ = app.draw { mut v => draw(mut v, state) }
+    assert app.contains("✓ Manual order")
+    assert app.contains("▸   Name Z–A")
+
+    // Escape cancels without reordering or changing selection.
+    assert p4_press(mut state, terminal.KEY_ESCAPE) == .Redraw
+    assert !state.sort_picker_open
+    assert state.sort is .Manual
+    assert state.visible == visible_before
+    assert state.selected_id == selected_id
+    assert state.marked == marked_before
+    assert state.pending.len() == 0u64
+    assert state.outbound.len() == 0u64
+
+    // Enter applies the highlighted mode exactly once and closes.
+    assert p4_press(mut state, 'S') == .Redraw
+    assert p4_press(mut state, 'j') == .Redraw
+    assert state.sort_picker_selected == 1u64
+    assert p4_press(mut state, terminal.KEY_ENTER) == .Redraw
+    assert !state.sort_picker_open
+    assert state.sort is .NameAsc
+    assert state.selected_id == selected_id
+    assert state.marked == marked_before
+    assert state.visible[state.selected_slot] == state.selected
+    assert state.pending.len() == 0u64
+    assert state.outbound.len() == 0u64
+
+    // Lowercase n still cycles after the picker closes.
+    assert p4_press(mut state, 'n') == .Redraw
+    assert state.sort is .NameDesc
+}
+
+test "Phase 4 sort picker supports Home End paging resize and tiny safety" {
+    let state = p4_mock_state()
+    assert p4_resize(mut state, 32u32, 8u32) == .Redraw
+    assert p4_press(mut state, 'S') == .Redraw
+    assert state.sort_picker_open
+    assert p4_press(mut state, terminal.KEY_PAGE_DOWN) == .Redraw
+    assert state.sort_picker_selected == 3u64
+    assert state.sort is .Manual
+    assert p4_press(mut state, terminal.KEY_PAGE_DOWN) == .Redraw
+    assert state.sort_picker_selected == 6u64
+    assert p4_press(mut state, terminal.KEY_END) == .Redraw
+    assert state.sort_picker_selected == 7u64
+    assert sort_picker_selection_visible(state)
+    assert p4_press(mut state, terminal.KEY_HOME) == .Redraw
+    assert state.sort_picker_selected == 0u64
+    assert p4_press(mut state, 'k') == .None
+    assert p4_press(mut state, terminal.KEY_UP) == .None
+    assert p4_press(mut state, 'j') == .Redraw
+    assert state.sort_picker_selected == 1u64
+    assert p4_press(mut state, terminal.KEY_UP) == .Redraw
+    assert state.sort_picker_selected == 0u64
+    // Underlying operation keys are consumed by the picker.
+    assert p4_press(mut state, 's') == .None
+    assert p4_press(mut state, 'x') == .None
+    assert p4_press(mut state, 'm') == .None
+    assert state.pending.len() == 0u64
+    assert state.outbound.len() == 0u64
+    assert state.sort_picker_open
+    assert state.sort is .Manual
+
+    let sizes: [(u16, u16); 8] = [
+        (20u16, 4u16),
+        (32u16, 8u16),
+        (44u16, 10u16),
+        (60u16, 12u16),
+        (80u16, 24u16),
+        (100u16, 30u16),
+        (140u16, 40u16),
+        (180u16, 50u16),
+    ]
+    for i in 0..sizes.len() {
+        let (w, h) = sizes[i]
+        assert p4_resize(mut state, w.to_u32(), h.to_u32()) == .Redraw
+        assert sort_picker_selection_visible(state)
+        let app = tui.TestApp.new<Msg>(w, h)
+        let _ = app.draw { mut v => draw(mut v, state) }
+        assert app.contains("Manual order")
+        assert !app.contains("…")
+        assert tui.lint_layout(app.rt.view.decl, app.rt.laid).len() == 0u64
+    }
+    assert p4_press(mut state, terminal.KEY_ESCAPE) == .Redraw
+    assert !state.sort_picker_open
+}
+
+test "Phase 4 sort picker preserves filtered identity duplicate ids and closes on disconnect" {
+    // Duplicate raw local IDs remain distinct through browser-scoped selection.
+    let state = AppState.new()
+    assert apply_envelope_from(mut state, "chr-a", p4_connected("chr-a", "Chromium Alpha"))
+    assert apply_envelope_from(mut state, "chr-b", p4_connected("chr-b", "Firefox Bravo"))
+    let a_tabs: Vec<Tab> = Vec.with_capacity<Tab>(1u64)
+    a_tabs.push(p4_tab("dup", "chr-a", "w1", 0u64, "Alpha Shared", "alpha.test"))
+    assert apply_envelope_from(mut state, "chr-a", Envelope { version: PROTOCOL_VERSION, payload: .TabSnapshot { tabs: a_tabs } })
+    let b_tabs: Vec<Tab> = Vec.with_capacity<Tab>(1u64)
+    b_tabs.push(p4_tab("dup", "chr-b", "w1", 0u64, "Bravo Shared", "beta.test"))
+    assert apply_envelope_from(mut state, "chr-b", Envelope { version: PROTOCOL_VERSION, payload: .TabSnapshot { tabs: b_tabs } })
+    let b_index = match find_tab_index_for_browser(state, "chr-b", "dup") {
+        .Some(i) => i,
+        .None => 0u64
+    }
+    assert select_row(mut state, b_index)
+    let selected = state.selected_id.clone()
+    assert selected == "chr-b|dup"
+    state.query = "Shared"
+    rebuild_visible(mut state)
+    state.marked.push(selected.clone())
+    assert p4_press(mut state, 'S') == .Redraw
+    // Native picker omits Domain/Count; sorting applies while query/marks stay.
+    assert p4_press(mut state, 'j') == .Redraw
+    assert state.sort is .Manual
+    assert p4_press(mut state, terminal.KEY_ENTER) == .Redraw
+    assert state.sort is .NameAsc
+    assert state.query == "Shared"
+    assert state.visible.len() == 2u64
+    assert state.selected_id == selected
+    assert state.marked == [selected]
+    assert state.pending.len() == 0u64
+    assert state.outbound.len() == 0u64
+
+    // Tab closure and adapter updates while open keep the picker safe.
+    assert p4_press(mut state, 'S') == .Redraw
+    assert apply_envelope(mut state, Envelope {
+        version: PROTOCOL_VERSION
+        payload: .TabClosed { tab_id: "chr-a|dup" }
+    })
+    assert state.sort_picker_open
+    assert state.sort_picker_selected == sort_picker_index_for_mode(state.view_mode, state.sort)
+    assert p4_press(mut state, 'j') == .Redraw
+    assert p4_press(mut state, terminal.KEY_ESCAPE) == .Redraw
+    // Single-browser/all interaction overlay close on disconnect clears picker.
+    let single = p4_mock_state()
+    assert p4_press(mut single, 'S') == .Redraw
+    assert single.sort_picker_open
+    assert apply_envelope(mut single, Envelope {
+        version: PROTOCOL_VERSION
+        payload: .Disconnected { reason: .TransportClosed, detail: .None }
+    })
+    assert !single.sort_picker_open
+    assert single.pending.len() == 0u64
+    assert single.outbound.len() == 0u64
+}
+
+test "Phase 4 uppercase S remains text in search and native group inputs and is inert in Resource" {
+    let state = p4_mock_state()
+    assert p4_press(mut state, '/') == .Redraw
+    assert p4_press(mut state, 'S') == .Redraw
+    assert state.query == "S"
+    assert !state.sort_picker_open
+    assert p4_press(mut state, terminal.KEY_ESCAPE) == .Redraw
+    assert !state.searching && state.query == ""
+    assert p4_press(mut state, terminal.KEY_ESCAPE) == .Quit
+    assert !state.sort_picker_open
+
+    // Resource monitor keeps its dedicated sort controls and never opens picker.
+    assert p4_press(mut state, 'r') == .Redraw
+    assert state.resource_view
+    assert p4_press(mut state, 'S') == .None
+    assert !state.sort_picker_open
+    assert p4_press(mut state, 'r') == .Redraw
+    assert !state.resource_view
+
+    // Native group title dialog receives S as editable text.
+    let create_state = p4_mock_state()
+    create_state.marked.push("tab-1")
+    assert open_native_group_create_overlay(mut create_state)
+    assert create_state.group_overlay.kind is .Create
+    assert p4_press(mut create_state, 'S') == .Redraw
+    assert create_state.group_title_input.text() == "S"
+    assert create_state.group_overlay.kind is .Create
+    assert !create_state.sort_picker_open
+}
+
+test "Phase 4 compact filter count appears only when the summary context bar is hidden" {
+    let state = p4_mock_state()
+    state.query = "github"
+    rebuild_visible(mut state)
+    let full = tui.TestApp.new<Msg>(80u16, 24u16)
+    let _ = full.draw { mut v => draw(mut v, state) }
+    let full_filter = full.row(23u64)
+    assert full_filter.contains("Filter")
+    assert full_filter.contains("/ Edit")
+    assert !full_filter.contains("1 of 12 tabs")
+    assert full.row(1u64).contains("1 of 12 tabs")
+
+    let compact = tui.TestApp.new<Msg>(44u16, 8u16)
+    let _ = compact.draw { mut v => draw(mut v, state) }
+    let compact_filter = compact.row(7u64)
+    assert compact_filter.contains("Filter")
+    assert compact_filter.contains("1 of 12 tabs")
+    assert tui.lint_layout(compact.rt.view.decl, compact.rt.laid).len() == 0u64
+    let tiny = tui.TestApp.new<Msg>(20u16, 4u16)
+    let _ = tiny.draw { mut v => draw(mut v, state) }
+    assert tiny.row(3u64).contains("Filter")
+    assert tiny.row(3u64).contains("1/12")
+    assert !tiny.row(3u64).contains("…")
+    assert tui.lint_layout(tiny.rt.view.decl, tiny.rt.laid).len() == 0u64
+}
+test "Phase 4 sort picker preserves hierarchy expansion and browser filter state" {
+    let state = p4_mock_state()
+    assert set_view_mode(mut state, .DomainTree)
+    assert domain_tree_expand_all(mut state)
+    let expanded_before = state.domain_tree.expanded.len()
+    assert expanded_before > 0u64
+    let tree_key = state.domain_tree.selected_key.clone()
+    assert p4_press(mut state, 'S') == .Redraw
+    assert p4_press(mut state, 'j') == .Redraw
+    assert p4_press(mut state, 'j') == .Redraw
+    assert p4_press(mut state, 'j') == .Redraw
+    assert p4_press(mut state, terminal.KEY_ENTER) == .Redraw
+    assert state.sort is .NameDesc
+    assert state.view_mode is .DomainTree
+    assert state.domain_tree.expanded.len() == expanded_before
+    assert state.domain_tree.selected_key == tree_key
+
+    let multi = AppState.new()
+    assert apply_envelope_from(mut multi, "chr-a", p4_connected("chr-a", "Chromium Alpha"))
+    assert apply_envelope_from(mut multi, "chr-b", p4_connected("chr-b", "Firefox Bravo"))
+    let a_tabs: Vec<Tab> = Vec.with_capacity<Tab>(2u64)
+    a_tabs.push(p4_tab("a1", "chr-a", "w1", 0u64, "Alpha One", "alpha.test"))
+    a_tabs.push(p4_tab("a2", "chr-a", "w1", 1u64, "Alpha Two", "alpha.test"))
+    assert apply_envelope_from(mut multi, "chr-a", Envelope { version: PROTOCOL_VERSION, payload: .TabSnapshot { tabs: a_tabs } })
+    let b_tabs: Vec<Tab> = Vec.with_capacity<Tab>(1u64)
+    b_tabs.push(p4_tab("b1", "chr-b", "w1", 0u64, "Bravo One", "beta.test"))
+    assert apply_envelope_from(mut multi, "chr-b", Envelope { version: PROTOCOL_VERSION, payload: .TabSnapshot { tabs: b_tabs } })
+    assert multi.browsers.len() == 2u64
+    // Cycle B's browser filter active, then preserve it across picker apply.
+    multi.browser_filter_id = "chr-b"
+    rebuild_visible(mut multi)
+    assert multi.visible.len() == 1u64
+    assert multi.selected_id == "b1"
+    assert p4_press(mut multi, 'S') == .Redraw
+    assert p4_press(mut multi, 'j') == .Redraw
+    assert p4_press(mut multi, terminal.KEY_ENTER) == .Redraw
+    assert multi.sort is .NameAsc
+    assert multi.browser_filter_id == "chr-b"
+    assert multi.visible.len() == 1u64
+    assert multi.selected_id == "b1"
+    assert multi.pending.len() == 0u64
+    assert multi.outbound.len() == 0u64
+}
+
+test "Phase 4 help and wide footer document sorting shortcuts" {
+    let flat_help = flat_help_rows()
+    let flat_s = false
+    for row in flat_help {
+        if row.key == "S" && row.description.contains("Choose sorting") {
+            flat_s = true
+        }
+    }
+    assert flat_s
+    let tree_help = tree_help_rows()
+    let tree_s = false
+    for row in tree_help {
+        if row.key == "S" && row.description.contains("Choose sorting") {
+            tree_s = true
+        }
+    }
+    assert tree_s
+    let native_help = native_help_rows()
+    let native_s = false
+    for row in native_help {
+        if row.key == "S" && row.description.contains("Choose sorting") {
+            native_s = true
+        }
+    }
+    assert native_s
+
+    let state = p4_mock_state()
+    let normal80 = tui.TestApp.new<Msg>(80u16, 24u16)
+    let _ = normal80.draw { mut v => draw(mut v, state) }
+    assert !normal80.row(23u64).contains("S Choose")
+    assert normal80.row(23u64).contains("n Sort")
+    let wide = tui.TestApp.new<Msg>(120u16, 24u16)
+    let _ = wide.draw { mut v => draw(mut v, state) }
+    assert wide.row(23u64).contains("S Choose")
+    assert tui.lint_layout(wide.rt.view.decl, wide.rt.laid).len() == 0u64
+}

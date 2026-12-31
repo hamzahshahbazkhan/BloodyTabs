@@ -170,12 +170,12 @@ def main():
 
         def search_select(text):
             send(b"/")
-            wait_for("SEARCH")
+            wait_for("Search  ▌")
             send(text.encode("utf-8"))
             send(b"\x1b[A" * 16)
             wait_until(lambda _t: text in selected_line(), f"top result selected for {text}")
             send(b"\x1b")
-            wait_until(lambda t: "SEARCH" not in t and "FILTER" not in t, "search cleared")
+            wait_until(lambda t: "Search  ▌" not in t and not t.splitlines()[-1].lstrip().startswith("Filter"), "search cleared")
             wait_until(lambda _t: text in selected_line(), f"selection retained for {text}")
 
         def wait_browser(predicate, label, seconds=12.0):
@@ -219,7 +219,7 @@ def main():
             stderr=subprocess.STDOUT,
             preexec_fn=os.setsid,
         )
-        wait_for("connected")
+        wait_for("Chromium")
         wait_for("about:blank")
         for _ in range(80):
             try:

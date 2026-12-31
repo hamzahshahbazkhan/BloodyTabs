@@ -355,7 +355,7 @@ test "search Enter focuses highlighted result without activation, second Enter a
     assert state.selected_id == "tab-2"
     assert state.pending.len() == 0u64
     assert state.outbound.len() == 0u64
-    assert state.status_message.contains("Search result focused")
+    assert state.status_message == ""
     // Explicit activation is the separate second Enter in the normal list.
     assert search_press(mut state, terminal.KEY_ENTER) == .Redraw
     assert state.pending.len() == 1u64
@@ -394,7 +394,7 @@ test "search Enter focuses ranked top result even when previous selection still 
     assert state.marked == ["old"]
     assert state.pending.len() == 0u64
     assert state.outbound.len() == 0u64
-    assert state.status_message.contains("Search result focused")
+    assert state.status_message == ""
     // Explicit activation is the separate second Enter on the focused result.
     assert search_press(mut state, terminal.KEY_ENTER) == .Redraw
     assert state.pending.len() == 1u64
@@ -416,7 +416,7 @@ test "search Enter focuses first ranked result when previous selection is filter
     assert state.selected_slot == 0u64
     assert state.pending.len() == 0u64
     assert state.outbound.len() == 0u64
-    assert state.status_message.contains("Search result focused")
+    assert state.status_message == ""
 }
 
 test "empty and zero-result search Enter stay safe and preserve Escape restore" {
@@ -681,7 +681,6 @@ test "help overlay and empty states document search filters and sort modes" {
     search_query(mut state, "no-such-tab")
     let _ = app.draw { mut v => draw(mut v, state) }
     assert app.contains("No tabs match")
-    assert app.contains(search_syntax_hint())
     assert tui.lint_layout(app.rt.view.decl, app.rt.laid).len() == 0u64
 }
 

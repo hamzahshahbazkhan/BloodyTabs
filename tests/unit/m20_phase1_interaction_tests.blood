@@ -372,8 +372,8 @@ test "M20 search result action mode honors active and already-discarded guards w
     assert m20_press(mut state, terminal.KEY_TAB) == .Redraw
     let app = tui.TestApp.new<Msg>(100u16, 24u16)
     let _ = app.draw { mut v => draw(mut v, state) }
-    assert app.contains("ACTIONS")
-    assert app.contains("Tab edit")
+    assert app.contains("Actions")
+    assert app.contains("Tab Edit")
     assert tui.lint_layout(app.rt.view.decl, app.rt.laid).len() == 0u64
     assert m20_press(mut state, 's') == .Redraw
     assert state.pending.len() == 0u64
@@ -415,7 +415,7 @@ test "M20 search action mode Enter focuses without activation and supports modal
     assert state.query == "github"
     assert state.pending.len() == 0u64
     assert state.selected_id == "tab-2"
-    assert state.status_message.contains("Search result focused")
+    assert state.status_message == ""
     assert !m20_has_outbound_activation(state)
     assert m20_press(mut state, terminal.KEY_ENTER) == .Redraw
     assert state.pending.len() == 1u64

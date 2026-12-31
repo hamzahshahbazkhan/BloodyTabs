@@ -154,7 +154,7 @@ def main():
             stderr=subprocess.STDOUT,
             preexec_fn=os.setsid,
         )
-        wait_for("connected")
+        wait_for("Chromium")
         wait_for("about:blank")
         for _ in range(80):
             try:
@@ -202,7 +202,7 @@ def main():
         send(b"/")
         send(b"TUI")
         send(b"\r")
-        wait_for("FILTER")
+        wait_for("Filter  TUI")
         send(b"k")  # always move to the first filtered row
         send(b" ")
         send(b"j")

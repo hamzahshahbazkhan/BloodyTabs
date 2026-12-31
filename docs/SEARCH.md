@@ -7,16 +7,30 @@ not involved in search or visual sorting.
 
 ## Search fields and matching
 
-Press `/` to enter search mode (or edit an active filter). Typing filters
+Press `/` to enter the bottom **Search** command bar (or edit an active
+filter). The command bar uses sentence-case labels, semantic accent roles for
+the active input/caret and right-aligned whole-hint packing with priority:
+editable query/caret, live singular/plural match count (`1 match`,
+`4 matches`), `Enter Focus first`, `Tab Actions`, then secondary hints where
+width permits. Narrow layouts drop whole hints and the budget below 40 columns
+switches to a compact `/` prompt with the numeric match count. Typing filters
 immediately; Up/Down (and `j`/`k` when not typing) navigate results. Backspace
 deletes one query character; Backspace on an empty active search editor exits
 search and restores the previous interaction/cursor state without closing
-modals or clearing a persistent browser filter. The first Enter in Search
-(including `ACTIONS` mode) commits the filter and **focuses** the top-ranked
-visible TUI result in Flat, Domain Tree or Native Groups without activating a
-browser tab or toggling a tree/group node; the persistent filter stays active.
-This applies even when the previously selected tab still matches the edited
-query. In hierarchical views the matching leaf tab row is focused, never a
+modals or clearing a persistent browser filter.
+
+Carets remain visible for long queries; the query window scrolls horizontally
+around the caret using terminal-cell widths and UTF-8 grapheme boundaries
+(`next_grapheme`/`prev_grapheme`), so CJK wide cells and combining sequences are
+never split. Ordinary typing still inserts printable characters including
+uppercase `S`. The first Enter in Search (including result `Actions` mode)
+commits the filter and **focuses** the top-ranked visible TUI result in Flat,
+Domain Tree or Native Groups without activating a browser tab or toggling a
+tree/group node; the persistent filter stays active. This applies even when the
+previously selected tab still matches the edited query. The persistent
+sentence-case **Filter** command bar and visible cursor communicate this
+transition; no redundant `Search result focused` status is emitted. In
+hierarchical views the matching leaf tab row is focused, never a
 browser/window/domain/group parent. An empty query preserves the current
 selection; zero-result Enter reports `No tab selected` without selecting a
 hidden result or dispatching a browser operation. Explicit activation is the
@@ -24,8 +38,8 @@ documented second Enter in the normal list/tree/native view
 (type → Enter focus → Enter activate/open). Esc clears active visual/marks
 before the query/editor (priority modal → visual → marks → filter → view/quit),
 restoring the selected tab ID when the query clears. `Tab` enters the distinct
-**search result action mode** described below. Selection is always associated
-with stable tab IDs, never row indices.
+**result actions mode** described below. Selection is always associated with
+stable tab IDs, never row indices.
 
 Plain terms fuzzy-match case-insensitively across:
 
@@ -119,19 +133,30 @@ disconnection does not manufacture idle. `is:idle` composes with every other
 operator/text term and applies identically in Flat, Domain Tree and Native
 Groups; authoritative status events rebuild active searches immediately.
 
-Unknown `is:` values and missing `domain:`/`window:`/`group:` values produce an inline
-`Invalid filter: ...` state with zero results instead of crashing or silently
-ignoring the filter. Tokens that do not start with a supported operator are
-plain fuzzy text (including URLs and punctuation such as `c++` or `std::vec`).
+Unknown `is:` values and missing operator values produce an inline
+`Invalid filter` state with zero results instead of crashing or silently
+ignoring the filter. The parser exposes structured classifications: missing
+values display `Missing value for <operator>`; unknown `is:` values display
+`Unknown filter “<token>”`. When a typed `is:` value is an unambiguous prefix
+of exactly one supported value, the UI shows a single correction such as
+`is:pin` → `Try is:pinned`; ambiguous prefixes (for example `is:a`) never invent
+a suggestion. The search input remains usable while the error is displayed and
+invalid/zero-result action mode blocks stale operation dispatch. Empty-result
+presentation distinguishes no matching tabs, invalid filters, browser-filter
+empties, connected browsers with no tabs, disconnected cached tabs, and waiting
+for a browser connection. Tokens that do not start with a supported operator
+are plain fuzzy text (including URLs and punctuation such as `c++` or
+`std::vec`).
 
 ## Search result action mode
 
-While Search is active, `Tab` moves focus from the query editor to the result
-list without leaving Search or activating a tab. The active row changes from
-`SEARCH` to `ACTIONS` and the footer advertises `Enter focus · Tab edit · Esc
-edit · j/k select · Space mark · v visual · x p s m w act`. The query stays
-visible and live as operations complete; operation keys never append
-characters to the query.
+While Search is active, `Tab` toggles focus from the query editor to result
+actions without leaving Search or activating a tab. The active row changes
+from `Search` to `Actions` and the bottom command bar itself communicates the
+mode and actions (`Space Mark`, `x Close`, `s Sleep`, `m Move`, `Tab Edit`,
+plus wider hints); no duplicate `Search actions · ...` status message is
+written. The query stays visible and live as operations complete; operation
+keys never append characters to the query.
 
 - Navigation/selection: `j`/`k`, arrows, `gg`/`G`, Home/End, PageUp/PageDown,
   `Space` independent marks and `v` visual range all use the existing stable-ID
@@ -149,30 +174,67 @@ characters to the query.
 - Enter keeps the focus-only contract: it commits/focuses the top-ranked
   visible result and retains the filter without activating a browser tab or
   toggling a Tree/Native group; explicit activation is the separate Enter in
-  the normal view after Search closes. Successful actions clear completed selection/marks
-  and return to base mode while keeping the persistent filter. Tab returns to
-  Search editing. Esc priority is active visual range → active marks → return
-  to Search editing/query clear; clear issues state precisely without activating
-  a tab. Nested modals (Help, Move, close confirmation, Native group overlays)
-  consume their own keys first and return to action mode when dismissed.
+  the normal view after Search closes. Successful actions clear completed
+  selection/marks and return to base mode while keeping the persistent filter.
+  Tab returns to Search editing. Esc priority is active visual range → active
+  marks → return to Search editing/query clear; the command bar shows the
+  actual next Escape action without duplicate status feedback. Nested modals
+  (Help, Move, close confirmation, Native group overlays) consume their own
+  keys first and return to action mode when dismissed. If the last result
+  disappears or the query is invalid/empty, stale result operations are
+  blocked rather than dispatched against an old selection.
 - Discoverability lives in Help (`Tab` row in Flat/Tree/Native Help), the
-  `ACTIONS` row, the action footer and prompts. Bulk wake of multiple eligible
-  discarded tabs now reloads them in one background batch without activation/
-  focus change; already-awake tabs are skipped explicitly. Move targets from
-  Flat include same-window native groups and `+ New Group`;
+  `Actions` command bar and contextual hints. Bulk wake of multiple eligible
+  discarded tabs now reloads them in one background batch without
+  activation/focus change; already-awake tabs are skipped explicitly. Move
+  targets from Flat include same-window native groups and `+ New Group`;
   mixed-window/cross-browser/ambiguous/pending targets are not offered.
 
-## Sorting modes
+**Match-highlighting limitation:** the existing matcher scores cached lowercase
+`TabRow` fields and exposes numeric scores only; it does not currently retain
+reliable source-mapped match positions. Search therefore preserves the existing
+matching/ranking correctness and does not add a second fuzzy highlighter or
+fabricate highlight spans for normalized/operator/fuzzy matches. Adding
+highlighting later requires extending the single matcher to return verified
+source spans only.
+
+## Sorting modes and Sort picker
 
 `n` cycles per view without changing physical tab order:
 Flat: `manual → name A-Z → name Z-A → domain → recent ↓ → oldest ↑ → pinned → active → manual`;
 Domain Tree: `count ↓ → name A-Z → name Z-A → recent ↓ → oldest ↑ → pinned → active → manual`;
 Native Groups omits the Flat-only `domain` mode and tree-only `count ↓` mode.
+
+Uppercase `S` opens the centered **Sort tabs** picker in normal Flat, Domain
+Tree or Native Groups browsing contexts (including with marks/visual selection
+and persistent filters). Opening highlights the currently applied mode; separate
+markers show highlighted (`▸`) and applied (`✓`) states. The picker uses
+`sort_mode_supported_for_view()` as its single availability authority:
+
+| View | Picker options (in order) |
+| --- | --- |
+| Flat | Manual order, Name A–Z, Name Z–A, Domain, Recently used, Oldest first, Pinned first, Active first |
+| Domain Tree | Manual order, Tab count, Name A–Z, Name Z–A, Recently used, Oldest first, Pinned first, Active first |
+| Native Groups | Manual order, Name A–Z, Name Z–A, Recently used, Oldest first, Pinned first, Active first |
+
+`j`/`k` and arrows move the highlight, Home/End jump, PageUp/PageDown move by
+the visible picker page, Enter applies the highlighted sort once and closes,
+and Escape cancels without changing order/selection. Picker navigation only
+updates its minimal highlight state: it never sorts/rebuilds the tab list,
+copies the tab collection, or dispatches browser commands before Enter. Short
+terminals scroll options internally with a compact `Enter Apply · Esc Back` or
+`Enter·Esc` footer and stay inside terminal bounds down to `20×4`. Resource
+Monitor keeps its dedicated `m`/`c`/`t` process sorting and never opens this
+picker; uppercase `S` remains editable text in Search editing and native-group
+title dialogs.
+
 Switching views normalizes an unsupported active mode immediately to `manual`
 (for example Tree `count ↓` → Flat/Native, or Flat `domain` → Tree/Native) and
 rebuilds view ordering; modes supported by both views are preserved. Returning
 to the previous view keeps the normalized result rather than restoring a stale
-unsupported mode. The header `SORT` label always matches applied ordering.
+unsupported mode. The context bar sort label always matches applied ordering.
+Applying a sort preserves browser-scoped selected tab identity, marks, visual
+range, active filter/query, browser filter and hierarchy expansion state.
 
 | Mode | Ordering |
 | --- | --- |
@@ -230,13 +292,15 @@ have matching tabs, and group rows show `visible of total tabs` when the filter
 hides some tabs. Existing `domain:`/plain-text/URL matching searches the full
 host (including subdomains), while Tree Mode displays the browser-scoped
 registrable domain as the folder and keeps the full host on leaf rows. `n`
-cycles Tree sort modes for expanded tabs and group ordering: `count ↓`,
+cycles Tree sort modes for expanded tabs and group ordering (and `S` opens the
+same sort picker for those supported options): `count ↓`,
 name A-Z/Z-A, recent, oldest, pinned, active and manual. Domain groups sort by
 the selected mode (name asc/desc, tab count descending, latest/earliest
 activity, pinned/active descendant counts, then deterministic domain-category/
 key tie-breakers). Native Groups keeps browser/window/group hierarchy order
 deterministic while child tabs follow the shared visible/sort order and its
-cycle omits Flat-only domain and tree-only count modes. Sorting is view-only,
+cycle omits Flat-only domain and tree-only count modes, while `S` opens the
+filtered picker for its seven supported options. Sorting is view-only,
 physical browser order is never mutated, and cached aggregate fields keep
 large-tab sorting fast. See `docs/DOMAIN_TREE.md` for complete tree semantics.
 
