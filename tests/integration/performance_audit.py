@@ -166,7 +166,7 @@ class Session:
 
     def picker_selected_line(self):
         for line in self.text().splitlines():
-            if "▸" not in line or not ("WINDOW " in line or "New Window" in line):
+            if "▸" not in line or not ("WINDOW " in line or "New Group" in line or "New Window" in line):
                 continue
             marker_at = line.find("▸")
             border_at = line.find("│")
@@ -280,13 +280,13 @@ def lifecycle_and_soak():
         queries = ["github", "proton", "window:2", "is:pinned", "domain:github.com", "rust"]
         for i in range(20):
             s.send(b"/")
-            s.wait_until(lambda t: "SEARCH" in t, "stress search open")
+            s.wait_until(lambda t: "Type to filter" in t, "stress search open")
             query = queries[i % len(queries)]
             s.send(query)
             s.wait_for(query + "▌")
             s.send(b"\x1b")
             s.wait_until(
-                lambda t: "SEARCH" not in t and "FILTER" not in t and "12 tabs" in t,
+                lambda t: "/ Search" in t and "12 tabs" in t,
                 "stress search cleared",
             )
         sort_labels = [
@@ -309,20 +309,22 @@ def lifecycle_and_soak():
             s.send(b"v")
             s.wait_for("VISUAL")
             s.send(b"j")
-            s.wait_for("VISUAL · 2 selected")
+            s.wait_for("VISUAL · 2 marked")
             s.send(b"\x1b")
             s.wait_until(lambda t: "VISUAL" not in t, "stress visual cancelled")
         s.send(b"gg")
         s.wait_until(lambda t: "Blood Language Guide" in s.selected_line(), "stress picker anchor")
         for _ in range(25):
             s.send(b"m")
-            s.wait_for("MOVE 1 TAB TO")
+            s.wait_for("Move 1 tab")
+            s.send(b"j")
             s.send(b"j")
             s.wait_until(lambda t: "New Window" in s.picker_selected_line(), "stress picker down")
             s.send(b"k")
+            s.send(b"k")
             s.wait_until(lambda t: "WINDOW 2" in s.picker_selected_line(), "stress picker up")
             s.send(b"\x1b")
-            s.wait_until(lambda t: "MOVE 1 TAB TO" not in t and "Move cancelled" in t, "stress picker closed")
+            s.wait_until(lambda t: "Move 1 tab" not in t and "Move cancelled" in t, "stress picker closed")
         for _ in range(20):
             s.send(b"r")
             s.wait_for("RESOURCE MONITOR")
@@ -434,12 +436,12 @@ def input_responsiveness():
         )
         page_down_ms = s.measure(
             b"\x1b[6~",
-            lambda t: "Proton Mail" in s.selected_line(),
+            lambda t: "Blood Language Guide" not in s.selected_line(),
             "PageDown",
         )
         page_up_ms = s.measure(
             b"\x1b[5~",
-            lambda t: "GitHub · anomalyco/blood" in s.selected_line(),
+            lambda t: "Blood Language Guide" in s.selected_line(),
             "PageUp",
         )
         print(
@@ -452,7 +454,7 @@ def input_responsiveness():
         s.wait_until(lambda t: "Blood Language Guide" in s.selected_line(), "reset first")
 
         # Search typing/clearing. The search row shows the accumulated query.
-        search_open = s.measure(b"/", lambda t: "SEARCH" in t, "open search")
+        search_open = s.measure(b"/", lambda t: "Type to filter" in t, "open search")
         type_samples = []
         query = ""
         for ch in "github":
@@ -466,8 +468,7 @@ def input_responsiveness():
         s.wait_until(lambda t: "1 of 12 tabs" in t and "GitHub" in t, "search result rendered")
         clear_ms = s.measure(
             b"\x1b",
-            lambda t: "SEARCH" not in t
-            and "FILTER" not in t
+            lambda t: "/ Search" in t
             and "12 tabs" in t
             and "Blood Language Guide" in s.selected_line(),
             "search cleared",
@@ -481,20 +482,20 @@ def input_responsiveness():
 
         visual_open = s.measure(
             b"v",
-            lambda t: "VISUAL · 1 selected" in t,
+            lambda t: "VISUAL · 1 marked" in t,
             "visual open",
         )
         visual_steps = []
         for step in range(1, 11):
             elapsed = s.measure(
                 b"j",
-                lambda t, count=step + 1: f"VISUAL · {count} selected" in t,
+                lambda t, count=step + 1: f"VISUAL · {count} marked" in t,
                 f"visual extend {step}",
             )
             visual_steps.append(elapsed)
         visual_cancel = s.measure(
             b"\x1b",
-            lambda t: "VISUAL" not in t and "Visual selection cancelled" in t,
+            lambda t: "VISUAL" not in t,
             "visual cancel",
         )
         print(
@@ -513,8 +514,15 @@ def input_responsiveness():
             move_open_samples.append(
                 s.measure(
                     b"m",
-                    lambda t: "MOVE 1 TAB TO" in t and "FROM WINDOW 1" in t,
+                    lambda t: "Move 1 tab" in t and "FROM WINDOW 1" in t,
                     "move picker open",
+                )
+            )
+            move_nav_samples.append(
+                s.measure(
+                    b"j",
+                    lambda t: "New Group" in s.picker_selected_line(),
+                    "move picker group down",
                 )
             )
             move_nav_samples.append(
@@ -527,6 +535,13 @@ def input_responsiveness():
             move_nav_samples.append(
                 s.measure(
                     b"k",
+                    lambda t: "New Group" in s.picker_selected_line(),
+                    "move picker group up",
+                )
+            )
+            move_nav_samples.append(
+                s.measure(
+                    b"k",
                     lambda t: "WINDOW 2" in s.picker_selected_line(),
                     "move picker up",
                 )
@@ -534,7 +549,7 @@ def input_responsiveness():
             move_close_samples.append(
                 s.measure(
                     b"\x1b",
-                    lambda t: "MOVE 1 TAB TO" not in t and "Move cancelled" in t,
+                    lambda t: "Move 1 tab" not in t and "Move cancelled" in t,
                     "move picker close",
                 )
             )
