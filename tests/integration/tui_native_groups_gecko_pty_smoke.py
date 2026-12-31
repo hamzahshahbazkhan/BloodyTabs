@@ -238,6 +238,12 @@ def wait_query_idle(s):
     assert "Search tabs" not in s.screen.text(), s.screen.text()
 
 
+def exit_search_preserving_marks(s, query):
+    for _ in range(len(query) + 1):
+        s.send(b"\x7f")
+    wait_query_idle(s)
+
+
 def search_select_tab(s, query, title):
     s.send(b"L")
     s.send(b"/")
@@ -246,8 +252,7 @@ def search_select_tab(s, query, title):
     s.wait_for(title)
     s.send(b"\x1b[H")
     s.send(b"\x1b[F")
-    s.send(b"\x1b")
-    wait_query_idle(s)
+    exit_search_preserving_marks(s, query)
     s.wait_for("NATIVE GROUPS")
 
 

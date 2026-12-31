@@ -290,18 +290,25 @@ def wait_query_idle(s):
     assert "Search tabs" not in s.screen.text(), s.screen.text()
 
 
+def exit_search_preserving_marks(s, query):
+    # Documented path to leave search without clearing existing marks: delete
+    # the query with Backspace and send one final Backspace on the empty editor
+    # (Esc clears active marks before query under the Escape priority contract).
+    for _ in range(len(query) + 1):
+        s.send(b"\x7f")
+    wait_query_idle(s)
+
+
 def search_select_tab(s, query, title):
     s.send(b"L")
     s.send(b"/")
     s.type_text(query)
     s.wait_for("SEARCH " + query)
     s.wait_for(title)
-    # Move to the last visible node (the unique matching tab) so a later Esc
-    # clears the query instead of restoring the pre-filter selection.
+    # Move to the matching visible node so clearing the query keeps it selected.
     s.send(b"\x1b[H")
     s.send(b"\x1b[F")
-    s.send(b"\x1b")
-    wait_query_idle(s)
+    exit_search_preserving_marks(s, query)
     s.wait_for("NATIVE GROUPS")
 
 
