@@ -529,6 +529,54 @@ test "Phase 4 uppercase N remains text in search and native group inputs and is 
     assert !create_state.sort_picker_open
 }
 
+test "direct number keys switch views while search dialogs and visual selection keep their input semantics" {
+    let state = p4_mock_state()
+    assert p4_press(mut state, '2') == .Redraw
+    assert state.view_mode is .DomainTree && !state.resource_view
+    assert p4_press(mut state, '3') == .Redraw
+    assert state.view_mode is .NativeGroups
+    assert p4_press(mut state, '1') == .Redraw
+    assert state.view_mode is .Flat
+    assert p4_press(mut state, '4') == .Redraw
+    assert state.resource_view
+    assert p4_press(mut state, '2') == .Redraw
+    assert !state.resource_view && state.view_mode is .DomainTree
+    assert p4_press(mut state, '4') == .Redraw
+    assert state.resource_view
+    assert p4_press(mut state, '1') == .Redraw
+    assert !state.resource_view && state.view_mode is .Flat
+
+    // Search editing owns digits; active visual mode remains cancellable and
+    // a direct view key cannot discard its selection.
+    let search = p4_mock_state()
+    assert p4_press(mut search, '/') == .Redraw
+    assert p4_press(mut search, '2') == .Redraw
+    assert search.query == "2" && search.view_mode is .Flat
+    assert p4_press(mut search, terminal.KEY_ESCAPE) == .Redraw
+    let visual = p4_mock_state()
+    assert p4_press(mut visual, 'v') == .Redraw
+    assert visual.visual_active
+    assert p4_press(mut visual, '2') == .None
+    assert visual.visual_active && visual.view_mode is .Flat
+    assert p4_press(mut visual, terminal.KEY_ESCAPE) == .Redraw
+    assert !visual.visual_active
+    assert p4_press(mut visual, '2') == .Redraw
+    assert visual.view_mode is .DomainTree
+
+    // Modal and native title input own number keys.
+    let picker = p4_mock_state()
+    assert p4_press(mut picker, 'N') == .Redraw
+    assert p4_press(mut picker, '2') == .None
+    assert picker.sort_picker_open && picker.view_mode is .Flat
+    assert p4_press(mut picker, terminal.KEY_ESCAPE) == .Redraw
+    let create = p4_mock_state()
+    create.marked.push("tab-1")
+    assert open_native_group_create_overlay(mut create)
+    assert p4_press(mut create, '2') == .Redraw
+    assert create.group_title_input.text() == "2"
+    assert create.group_overlay.kind is .Create
+}
+
 test "Phase 4 compact filter count appears only when the summary context bar is hidden" {
     let state = p4_mock_state()
     state.query = "github"
@@ -633,4 +681,11 @@ test "Phase 4 help and wide footer document sorting shortcuts" {
     let _ = wide.draw { mut v => draw(mut v, state) }
     assert wide.row(23u64).contains("N Choose")
     assert tui.lint_layout(wide.rt.view.decl, wide.rt.laid).len() == 0u64
+    let views = false
+    for row in flat_help {
+        if row.key == "1–4" && row.description.contains("Tabs / Domains / Groups / Resources") {
+            views = true
+        }
+    }
+    assert views
 }

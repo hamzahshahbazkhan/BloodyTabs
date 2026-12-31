@@ -82,7 +82,7 @@ priv fn help_vertical_viewport_rows(state: AppState) -> u64 {
     if content_rows < 6u64 { 0u64 } else { content_rows - 6u64 }
 }
 
-priv fn flat_help_rows() -> [HelpEntry; 46] {
+priv fn flat_help_rows() -> [HelpEntry; 47] {
     [
         HelpEntry { key: "", description: "Navigation" , category: "Navigation" }
         HelpEntry { key: "j / ↓", description: "Move selection down / extend visual" , category: "Navigation" }
@@ -125,6 +125,7 @@ priv fn flat_help_rows() -> [HelpEntry; 46] {
         HelpEntry { key: "", description: "Views and help" , category: "Views" }
         HelpEntry { key: "t / T", description: "Domain Tree / Native Groups views" , category: "Views" }
         HelpEntry { key: "r", description: "Resource monitor: browser/process" , category: "Views" }
+        HelpEntry { key: "1–4", description: "Tabs / Domains / Groups / Resources" , category: "Views" }
         HelpEntry { key: "r view", description: "j/k select · m/c/t sort · b filter" , category: "Views" }
         HelpEntry { key: "r/Esc", description: "In Resource: return to tabs" , category: "Views" }
         HelpEntry { key: "i", description: "Show read-only details for the focused tab" , category: "Views" }
@@ -133,7 +134,7 @@ priv fn flat_help_rows() -> [HelpEntry; 46] {
     ]
 }
 
-priv fn tree_help_rows() -> [HelpEntry; 40] {
+priv fn tree_help_rows() -> [HelpEntry; 41] {
     [
         HelpEntry { key: "", description: "Tree navigation" , category: "Navigation" }
         HelpEntry { key: "j / ↓", description: "Move down one visible tree node" , category: "Navigation" }
@@ -160,6 +161,7 @@ priv fn tree_help_rows() -> [HelpEntry; 40] {
         HelpEntry { key: "Esc", description: "Priority: modal → visual → marks → filter → flat list" , category: "Search and filters" }
         HelpEntry { key: "t", description: "Return to the flat tab list" , category: "Views" }
         HelpEntry { key: "T", description: "Switch to Native Groups view" , category: "Views" }
+        HelpEntry { key: "1–4", description: "Tabs / Domains / Groups / Resources" , category: "Views" }
         HelpEntry { key: "b", description: "Cycle browser-instance filter" , category: "Search and filters" }
         HelpEntry { key: "n", description: "Tree sort: count↓/name/recent/oldest/pinned/active/manual" , category: "Sorting" }
         HelpEntry { key: "N", description: "Choose sorting from picker" , category: "Sorting" }
@@ -178,7 +180,7 @@ priv fn tree_help_rows() -> [HelpEntry; 40] {
     ]
 }
 
-priv fn native_help_rows() -> [HelpEntry; 44] {
+priv fn native_help_rows() -> [HelpEntry; 45] {
     [
         HelpEntry { key: "", description: "Navigation and folding" , category: "Navigation" }
         HelpEntry { key: "j / ↓", description: "Move down one hierarchy node" , category: "Navigation" }
@@ -204,6 +206,7 @@ priv fn native_help_rows() -> [HelpEntry; 44] {
         HelpEntry { key: "b", description: "Cycle browser-instance filter" , category: "Search and filters" }
         HelpEntry { key: "N", description: "Choose sorting from picker" , category: "Sorting" }
         HelpEntry { key: "t / T", description: "Switch to Domain Tree / flat tabs" , category: "Views" }
+        HelpEntry { key: "1–4", description: "Tabs / Domains / Groups / Resources" , category: "Views" }
         HelpEntry { key: "Esc", description: "Priority: overlay → visual → marks → filter → flat list" , category: "Tab actions" }
         HelpEntry { key: "?", description: "Toggle this help" , category: "Tab actions" }
         HelpEntry { key: "q / ^C", description: "Quit BloodyTabs" , category: "Tab actions" }
@@ -227,10 +230,11 @@ priv fn native_help_rows() -> [HelpEntry; 44] {
     ]
 }
 
-priv fn resource_help_rows() -> [HelpEntry; 20] {
+priv fn resource_help_rows() -> [HelpEntry; 21] {
     [
         HelpEntry { key: "", description: "Resource view" , category: "Views" }
         HelpEntry { key: "r / Esc", description: "Return to tab list" , category: "Views" }
+        HelpEntry { key: "1–4", description: "Tabs / Domains / Groups / Resources" , category: "Views" }
         HelpEntry { key: "?", description: "Toggle this help" , category: "Views" }
         HelpEntry { key: "j / ↓", description: "Select next process" , category: "Navigation" }
         HelpEntry { key: "k / ↑", description: "Select previous process" , category: "Navigation" }

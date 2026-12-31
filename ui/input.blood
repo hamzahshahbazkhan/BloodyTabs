@@ -605,6 +605,40 @@ priv fn search_navigation_action(mut state: AppState, ev: terminal.Event) -> Opt
     .None
 }
 
+priv fn direct_view_navigation(mut state: AppState, ev: terminal.Event) -> Option<tui.Action> {
+    if state.visual_active {
+        return .None
+    }
+    let target: Option<ViewMode> = if key_is(ev, '1') {
+        .Some(ViewMode.Flat)
+    } else if key_is(ev, '2') {
+        .Some(ViewMode.DomainTree)
+    } else if key_is(ev, '3') {
+        .Some(ViewMode.NativeGroups)
+    } else if key_is(ev, '4') {
+        if set_resource_view(mut state, true) { return .Some(.Redraw) }
+        return .Some(.None)
+    } else {
+        .None
+    }
+    match target {
+        .Some(mode) => {
+            let resource_changed = if state.resource_view {
+                set_resource_view(mut state, false)
+            } else {
+                false
+            }
+            let view_changed = set_view_mode(mut state, mode)
+            if resource_changed || view_changed {
+                .Some(.Redraw)
+            } else {
+                .Some(.None)
+            }
+        }
+        .None => .None
+    }
+}
+
 priv fn handle_key_inner(mut state: AppState, ev: terminal.Event) -> tui.Action {
     if ev is terminal.Event.Key { kind, .. } {
         if kind == terminal.KEY_RELEASE {
@@ -918,6 +952,9 @@ priv fn handle_key_inner(mut state: AppState, ev: terminal.Event) -> tui.Action 
         }
     } else if state.searching {
         if state.search_action_mode {
+            if direct_view_navigation(mut state, ev) is .Some(action) {
+                return action
+            }
             return search_action_dispatch(mut state, ev)
         }
         if key_is(ev, terminal.KEY_ESCAPE) {
@@ -963,6 +1000,8 @@ priv fn handle_key_inner(mut state: AppState, ev: terminal.Event) -> tui.Action 
         } else {
             .None
         }
+    } else if direct_view_navigation(mut state, ev) is .Some(action) {
+        action
     } else if state.resource_view {
         if key_is(ev, 'b') {
             let _ = cycle_browser_filter(mut state)
