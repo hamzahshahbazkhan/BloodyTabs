@@ -129,6 +129,80 @@ priv fn sc_state_with_tabs(move tabs: Vec<Tab>) -> AppState {
     state
 }
 
+priv fn sc_header_line(state: AppState) -> str {
+    let app = tui.TestApp.new<Msg>(120u16, 24u16)
+    let _ = app.draw { mut v => draw(mut v, state) }
+    for i in 0..24u64 {
+        if app.row(i).contains("SORT ") {
+            return app.row(i)
+        }
+    }
+    ""
+}
+
+priv fn sc_str_order(a: str, b: str) -> Ordering {
+    let ab: [u8] = a
+    let bb: [u8] = b
+    let common = std.num.min<u64>(ab.len(), bb.len())
+    for i in 0..common {
+        if ab[i] < bb[i] {
+            return .Less
+        }
+        if ab[i] > bb[i] {
+            return .Greater
+        }
+    }
+    if ab.len() < bb.len() {
+        .Less
+    } else if ab.len() > bb.len() {
+        .Greater
+    } else {
+        .Equal
+    }
+}
+
+priv fn sc_visible_matches_sort(state: AppState) -> bool {
+    let rows: [TabRow] = state.rows.view_of()
+    let tabs: [Tab] = state.tabs.view_of()
+    for i in 1..state.visible.len() {
+        let left = state.visible[i - 1u64]
+        let right = state.visible[i]
+        match state.sort {
+            .Manual | .Count => {
+                if rows[left].window_rank > rows[right].window_rank {
+                    return false
+                }
+                if rows[left].window_rank == rows[right].window_rank {
+                    match (tabs[left].index, tabs[right].index) {
+                        (.Some(li), .Some(ri)) => if li > ri { return false }
+                        (.Some(_), .None) => ()
+                        (.None, .Some(_)) => return false
+                        (.None, .None) => if left > right { return false }
+                    }
+                }
+            }
+            .NameAsc => if sc_str_order(rows[left].title_lower, rows[right].title_lower) is .Greater { return false }
+            .NameDesc => if sc_str_order(rows[left].title_lower, rows[right].title_lower) is .Less { return false }
+            .Domain => if sc_str_order(rows[left].domain_lower, rows[right].domain_lower) is .Greater { return false }
+            .Recent => match (tabs[left].last_accessed_ms, tabs[right].last_accessed_ms) {
+                (.Some(a), .Some(b)) => if a < b { return false }
+                (.Some(_), .None) => ()
+                (.None, .Some(_)) => return false
+                (.None, .None) => ()
+            }
+            .Oldest => match (tabs[left].last_accessed_ms, tabs[right].last_accessed_ms) {
+                (.Some(a), .Some(b)) => if a > b { return false }
+                (.Some(_), .None) => ()
+                (.None, .Some(_)) => return false
+                (.None, .None) => ()
+            }
+            .Pinned => if !rows[left].pinned && rows[right].pinned { return false }
+            .Active => if !(rows[left].status is .Active) && (rows[right].status is .Active) { return false }
+        }
+    }
+    true
+}
+
 priv fn sc_connected(browser_id: str, name: str, family: str) -> Envelope {
     Envelope {
         version: PROTOCOL_VERSION
@@ -942,4 +1016,178 @@ test "Domain Tree sorts groups by tab count and views use focused sort cycles" {
     }
     assert seen[0u64] is .NameAsc
     assert state.sort is .Manual
+}
+
+
+test "view switches normalize unsupported sort modes with matching labels and ordering" {
+    // A. Domain Tree Count -> Flat resets to Manual and applies Manual order.
+    let (tree_to_flat, _t1) = sc_default_state()
+    assert set_view_mode(mut tree_to_flat, .DomainTree)
+    set_sort(mut tree_to_flat, .Count)
+    assert tree_to_flat.sort is .Count
+    assert sc_header_line(tree_to_flat).contains("SORT count ↓")
+    assert set_view_mode(mut tree_to_flat, .Flat)
+    assert tree_to_flat.sort is .Manual
+    let flat_header = sc_header_line(tree_to_flat)
+    assert flat_header.contains("SORT manual")
+    assert !flat_header.contains("count")
+    assert sc_visible_matches_sort(tree_to_flat)
+    let (fresh_flat, _t1b) = sc_default_state()
+    assert tree_to_flat.visible == fresh_flat.visible
+
+    // B. Domain Tree Count -> Native Groups resets to Manual.
+    let (tree_to_native, _t2) = sc_default_state()
+    assert set_view_mode(mut tree_to_native, .DomainTree)
+    set_sort(mut tree_to_native, .Count)
+    assert set_view_mode(mut tree_to_native, .NativeGroups)
+    assert tree_to_native.sort is .Manual
+    let native_header = sc_header_line(tree_to_native)
+    assert native_header.contains("SORT manual")
+    assert !native_header.contains("count")
+    assert sc_visible_matches_sort(tree_to_native)
+
+    // C. Flat-only Domain mode normalizes on entry to Domain Tree/Native.
+    let (flat_to_tree, _t3) = sc_default_state()
+    set_sort(mut flat_to_tree, .Domain)
+    assert flat_to_tree.sort is .Domain
+    assert sc_header_line(flat_to_tree).contains("SORT domain")
+    assert set_view_mode(mut flat_to_tree, .DomainTree)
+    assert flat_to_tree.sort is .Manual
+    let tree_header = sc_header_line(flat_to_tree)
+    assert tree_header.contains("SORT manual")
+    assert !tree_header.contains("domain")
+    assert sc_visible_matches_sort(flat_to_tree)
+
+    let (flat_to_native, _t4) = sc_default_state()
+    set_sort(mut flat_to_native, .Domain)
+    assert set_view_mode(mut flat_to_native, .NativeGroups)
+    assert flat_to_native.sort is .Manual
+    assert sc_header_line(flat_to_native).contains("SORT manual")
+    assert !sc_header_line(flat_to_native).contains("domain")
+    assert sc_visible_matches_sort(flat_to_native)
+
+    // D. Repeated Native <-> Flat/Tree switches: shared modes stay applied,
+    // unsupported modes normalize immediately and never leave stale labels.
+    let (repeated, _t5) = sc_default_state()
+    assert set_view_mode(mut repeated, .NativeGroups)
+    set_sort(mut repeated, .NameDesc)
+    assert sc_header_line(repeated).contains("SORT name Z-A")
+    assert sc_visible_matches_sort(repeated)
+    assert set_view_mode(mut repeated, .Flat)
+    assert repeated.sort is .NameDesc
+    assert sc_header_line(repeated).contains("SORT name Z-A")
+    assert sc_visible_matches_sort(repeated)
+    assert set_view_mode(mut repeated, .DomainTree)
+    assert repeated.sort is .NameDesc
+    assert sc_header_line(repeated).contains("SORT name Z-A")
+    assert sc_visible_matches_sort(repeated)
+    assert set_view_mode(mut repeated, .Flat)
+    set_sort(mut repeated, .Domain)
+    assert repeated.sort is .Domain
+    assert set_view_mode(mut repeated, .NativeGroups)
+    assert repeated.sort is .Manual
+    assert sc_header_line(repeated).contains("SORT manual")
+    assert !sc_header_line(repeated).contains("domain")
+    assert set_view_mode(mut repeated, .DomainTree)
+    assert repeated.sort is .Manual
+    assert sc_header_line(repeated).contains("SORT manual")
+    assert set_view_mode(mut repeated, .Flat)
+    assert repeated.sort is .Manual
+    assert sc_header_line(repeated).contains("SORT manual")
+
+    // E. Returning to a previous view does not resurrect the reset mode.
+    let (returning, _t6) = sc_default_state()
+    assert set_view_mode(mut returning, .DomainTree)
+    set_sort(mut returning, .Count)
+    assert set_view_mode(mut returning, .Flat)
+    assert returning.sort is .Manual
+    assert set_view_mode(mut returning, .DomainTree)
+    assert returning.sort is .Manual
+    assert sc_header_line(returning).contains("SORT manual")
+    set_sort(mut returning, .Count)
+    assert set_view_mode(mut returning, .NativeGroups)
+    assert returning.sort is .Manual
+    assert set_view_mode(mut returning, .Flat)
+    assert returning.sort is .Manual
+    assert sc_header_line(returning).contains("SORT manual")
+}
+
+test "per-view sort cycles only visit supported modes with agreeing labels and order" {
+    let (flat, _t1) = sc_default_state()
+    let flat_expected: [SortMode; 8] = [.NameAsc, .NameDesc, .Domain, .Recent, .Oldest, .Pinned, .Active, .Manual]
+    for expected in flat_expected {
+        cycle_sort(mut flat)
+        assert flat.sort == expected
+        assert sort_mode_supported_for_view(.Flat, flat.sort)
+        assert !(flat.sort is .Count)
+        assert sc_header_line(flat).contains("SORT ${sort_label(flat.sort)}")
+        assert sc_visible_matches_sort(flat)
+    }
+    // Directly requesting an unsupported Flat mode normalizes immediately.
+    set_sort(mut flat, .Count)
+    assert flat.sort is .Manual
+    assert sc_header_line(flat).contains("SORT manual")
+
+    let (tree, _t2) = sc_default_state()
+    assert set_view_mode(mut tree, .DomainTree)
+    let tree_expected: [SortMode; 8] = [.Count, .NameAsc, .NameDesc, .Recent, .Oldest, .Pinned, .Active, .Manual]
+    for expected in tree_expected {
+        cycle_sort(mut tree)
+        assert tree.sort == expected
+        assert sort_mode_supported_for_view(.DomainTree, tree.sort)
+        assert !(tree.sort is .Domain)
+        assert sc_header_line(tree).contains("SORT ${sort_label(tree.sort)}")
+        assert sc_visible_matches_sort(tree)
+    }
+    set_sort(mut tree, .Domain)
+    assert tree.sort is .Manual
+    assert sc_header_line(tree).contains("SORT manual")
+
+    let (native, _t3) = sc_default_state()
+    assert set_view_mode(mut native, .NativeGroups)
+    let native_expected: [SortMode; 7] = [.NameAsc, .NameDesc, .Recent, .Oldest, .Pinned, .Active, .Manual]
+    for expected in native_expected {
+        cycle_sort(mut native)
+        assert native.sort == expected
+        assert sort_mode_supported_for_view(.NativeGroups, native.sort)
+        assert !(native.sort is .Domain)
+        assert !(native.sort is .Count)
+        assert sc_header_line(native).contains("SORT ${sort_label(native.sort)}")
+        assert sc_visible_matches_sort(native)
+    }
+    set_sort(mut native, .Count)
+    assert native.sort is .Manual
+    assert sc_header_line(native).contains("SORT manual")
+    set_sort(mut native, .Domain)
+    assert native.sort is .Manual
+}
+
+test "sort and view transitions never mutate physical tab order or issue browser commands" {
+    let (state, _t) = sc_default_state()
+    let tabs_before = state.tabs.clone()
+    set_sort(mut state, .Domain)
+    assert set_view_mode(mut state, .DomainTree)
+    assert state.sort is .Manual
+    cycle_sort(mut state) // Count
+    assert state.sort is .Count
+    cycle_sort(mut state) // NameAsc
+    assert set_view_mode(mut state, .NativeGroups)
+    assert state.sort is .NameAsc
+    cycle_sort(mut state) // NameDesc
+    cycle_sort(mut state) // Recent
+    assert set_view_mode(mut state, .Flat)
+    assert state.sort is .Recent
+    cycle_sort(mut state) // Oldest
+    cycle_sort(mut state) // Pinned
+    set_sort(mut state, .Count)
+    assert state.sort is .Manual
+    assert state.tabs == tabs_before
+    assert state.outbound.len() == 0u64
+    assert state.pending.len() == 0u64
+    assert state.move_sequences.len() == 0u64
+    for i in 0..state.tabs.len() {
+        assert state.tabs[i].id == tabs_before[i].id
+        assert state.tabs[i].window_id == tabs_before[i].window_id
+        assert state.tabs[i].index == tabs_before[i].index
+    }
 }

@@ -448,8 +448,10 @@ Browser instance
     Ungrouped tabs
 ```
 
-- Member order follows the existing flat filtered/sorted tab order; browsers
-  and windows follow stable browser/window order.
+- Member order follows the existing flat filtered/sorted tab order; entering
+  Native Groups normalizes unsupported Flat `domain` or Tree `count ↓` sorts to
+  `manual` (shared modes are preserved), matching the displayed `SORT` label.
+  Browsers and windows follow stable browser/window order.
 - In multi-browser sessions, `[chr1]`/`[ffx2]` badges appear once at the
   browser row boundary and browser-scoped window labels (`WINDOW chr1:10`)
   identify ownership; native group and member tab labels use raw cached titles

@@ -339,6 +339,51 @@ def main():
         wait_for("SORT manual")
         assert "YouTube Music" in selected_line()
 
+        # Switching views normalizes unsupported sort modes immediately and
+        # never mutates physical browser order (Manual order stays identical).
+        manual_before = sorted(expected_name_asc, key=lambda title: screen.text().find(title))
+        send(b"t")
+        wait_for("DOMAIN TREE")
+        send(b"n")
+        wait_for("SORT count ↓")
+        send(b"t")
+        wait_for("5 tabs")
+        wait_for("SORT manual")
+        assert "SORT count" not in screen.text()
+        manual_after = sorted(expected_name_asc, key=lambda title: screen.text().find(title))
+        assert manual_after == manual_before, (manual_before, manual_after)
+
+        # Flat-only Domain sort normalizes when entering Domain Tree.
+        send(b"n")
+        wait_for("SORT name A-Z")
+        send(b"n")
+        wait_for("SORT name Z-A")
+        send(b"n")
+        wait_for("SORT domain")
+        send(b"t")
+        wait_for("DOMAIN TREE")
+        wait_for("SORT manual")
+        assert "SORT domain" not in screen.text()
+
+        # Domain Tree Count normalizes when switching to Native Groups, whose
+        # sort cycle contains only shared supported modes.
+        send(b"n")
+        wait_for("SORT count ↓")
+        send(b"T")
+        wait_for("NATIVE GROUPS")
+        wait_for("SORT manual")
+        assert "SORT count" not in screen.text()
+        for label in ("name A-Z", "name Z-A", "recent", "oldest", "pinned", "active", "manual"):
+            send(b"n")
+            wait_for("SORT " + label)
+            assert "SORT count" not in screen.text() and "SORT domain" not in screen.text()
+        send(b"T")
+        wait_for("5 tabs")
+        wait_for("SORT manual")
+        send(b"t")
+        wait_for("DOMAIN TREE")
+        wait_for("SORT manual")
+
         send(b"q")
         drain(0.5)
         waited, status = os.waitpid(pid, os.WNOHANG)

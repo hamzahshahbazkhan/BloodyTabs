@@ -227,15 +227,16 @@ multi-window honest refusal on Zen; Firefox single-window restore/focus).
 Correctness-recovery unit coverage in `stabilization_correctness_tests.blood`
 adds bulk wake, reorder auto-Manual, `U` direct restore/stale-history clearing,
 recent tabs across browser instances, group repair with stale orphan group IDs,
-and Domain Tree count sort/per-view cycles; existing reconciliation/adversarial suites cover stale/replaced IDs,
-duplicate events and pin/unpin transitions. Decisions, root causes, marker
+view-switch sort normalization (labels, ordering, physical-order safety), and
+Domain Tree count sort/per-view cycles; existing reconciliation/adversarial
+suites cover stale/replaced IDs, duplicate events and pin/unpin transitions. Decisions, root causes, marker
 semantics, `is:idle`, Ctrl+Tab/recent-tab terminal limitations and the
 group/window capability matrix are documented in `docs/STABILIZATION.md`.
 
-Correctness-recovery validation (2026-12-31): `blood check` passed; `blood
-lint` 0 findings; `blood build` and host build passed; `blood test` 499 picked /
-435 executed / 64 cached / 0 failed; `blood test --skip-tag bench` 466 picked /
-402 executed / 64 cached / 0 failed; all 17 deterministic mock/bridge PTY
+Stabilization validation (2026-12-31): `blood check` passed; `blood
+lint` 0 findings; `blood build` and host build passed; `blood test` 502 picked /
+438 executed / 64 cached / 0 failed; `blood test --skip-tag bench` 469 picked /
+405 executed / 64 cached / 0 failed; all 17 deterministic mock/bridge PTY
 suites passed; CI-safe release/protocol/mock/lifecycle/transport smokes passed;
 real Chromium stabilization (including vanished-window bulk restore), external
 discard/wake, stabilization TUI and search/sort TUI passed; real Firefox and

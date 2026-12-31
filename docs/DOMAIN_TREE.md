@@ -94,7 +94,10 @@ orders domain keys; recent/oldest use latest/earliest captured browser access
 timestamps; pinned/active sort by descendant counts; manual/domain keep the
 deterministic category (registrable, localhost, IP, scheme, unknown) → key →
 browser → id base order. Tabs inside each expanded group follow the current
-sort/search order (manual fallback for count).
+sort/search order (manual fallback for count). Entering Tree normalizes a
+Flat-only `domain` sort to `manual`; leaving Tree for Flat/Native normalizes
+Tree-only `count ↓` to `manual` (shared modes stay active), so the displayed
+sort always matches applied ordering.
 
 ## Keyboard model
 

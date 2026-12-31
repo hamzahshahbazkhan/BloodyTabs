@@ -163,6 +163,11 @@ characters to the query.
 Flat: `manual → name A-Z → name Z-A → domain → recent ↓ → oldest ↑ → pinned → active → manual`;
 Domain Tree: `count ↓ → name A-Z → name Z-A → recent ↓ → oldest ↑ → pinned → active → manual`;
 Native Groups omits the Flat-only `domain` mode and tree-only `count ↓` mode.
+Switching views normalizes an unsupported active mode immediately to `manual`
+(for example Tree `count ↓` → Flat/Native, or Flat `domain` → Tree/Native) and
+rebuilds view ordering; modes supported by both views are preserved. Returning
+to the previous view keeps the normalized result rather than restoring a stale
+unsupported mode. The header `SORT` label always matches applied ordering.
 
 | Mode | Ordering |
 | --- | --- |

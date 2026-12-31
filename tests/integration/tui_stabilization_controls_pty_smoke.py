@@ -156,10 +156,69 @@ def recent_tab_cycling_scenario():
     finally:
         s.cleanup()
 
+def sort_view_consistency_scenario():
+    s = Session(rows=30, cols=130)
+    try:
+        s.wait_for("12 tabs")
+        s.wait_for("SORT manual")
+        # Domain Tree Count -> Flat must normalize to Manual and drop count label.
+        s.send(b"t")
+        s.wait_for("DOMAIN TREE")
+        s.send(b"n")
+        s.wait_for("SORT count ↓")
+        s.send(b"t")
+        s.wait_for("Idx")
+        s.wait_until(
+            lambda t: "SORT manual" in t and "SORT count" not in t,
+            "Count normalized on Flat",
+        )
+        # Flat-only Domain mode -> Domain Tree must normalize to Manual.
+        s.send(b"n")
+        s.wait_for("SORT name A-Z")
+        s.send(b"n")
+        s.wait_for("SORT name Z-A")
+        s.send(b"n")
+        s.wait_for("SORT domain")
+        s.send(b"t")
+        s.wait_for("DOMAIN TREE")
+        s.wait_until(
+            lambda t: "SORT manual" in t and "SORT domain" not in t,
+            "Domain normalized on Domain Tree",
+        )
+        # Domain Tree Count -> Native Groups must normalize to Manual.
+        s.send(b"n")
+        s.wait_for("SORT count ↓")
+        s.send(b"T")
+        s.wait_for("NATIVE GROUPS")
+        s.wait_until(
+            lambda t: "SORT manual" in t and "SORT count" not in t,
+            "Count normalized on Native Groups",
+        )
+        # Native cycle contains only supported shared modes.
+        for label in ("name A-Z", "name Z-A", "recent ↓", "oldest ↑", "pinned", "active", "manual"):
+            s.send(b"n")
+            s.wait_for("SORT " + label)
+            assert "SORT count" not in s.text() and "SORT domain" not in s.text(), s.text()
+        # Repeated view switches do not resurrect unsupported modes.
+        s.send(b"T")
+        s.wait_for("Idx")
+        s.wait_for("SORT manual")
+        s.send(b"T")
+        s.wait_for("NATIVE GROUPS")
+        s.wait_for("SORT manual")
+        s.send(b"t")
+        s.wait_for("DOMAIN TREE")
+        s.wait_for("SORT manual")
+        s.finish()
+    finally:
+        s.cleanup()
+
+
 def main():
     search_is_idle_and_enter_scenario()
     markers_and_bulk_undo_scenario()
     recent_tab_cycling_scenario()
+    sort_view_consistency_scenario()
     print("TUI stabilization controls PTY smoke test: ok")
     return 0
 

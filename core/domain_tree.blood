@@ -1192,20 +1192,32 @@ pub fn set_view_mode(mut state: AppState, mode: ViewMode) -> bool {
             let _ = set_resource_view(mut state, false)
         }
     }
+    let normalized_sort = normalize_sort_for_view(mode, state.sort)
+    let sort_changed = normalized_sort != state.sort
+    if sort_changed {
+        state.sort = normalized_sort
+    }
     if mode is .DomainTree {
         state.view_mode = .DomainTree
         if native_group_overlay_active(state) {
             clear_native_group_overlay(mut state)
         }
-        ensure_domain_tree(mut state)
+        if !sort_changed {
+            ensure_domain_tree(mut state)
+        }
     } else if mode is .NativeGroups {
         state.view_mode = .NativeGroups
-        ensure_native_groups_view(mut state)
+        if !sort_changed {
+            ensure_native_groups_view(mut state)
+        }
     } else {
         state.view_mode = .Flat
         if native_group_overlay_active(state) {
             clear_native_group_overlay(mut state)
         }
+    }
+    if sort_changed {
+        rebuild_visible(mut state)
     }
     true
 }

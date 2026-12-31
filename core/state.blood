@@ -2490,8 +2490,28 @@ pub fn select_row(mut state: AppState, tab_index: u64) -> bool {
     }
 }
 
+/// Sort modes each view can actually apply to its ordering. Domain Tree owns
+/// group count ordering; Flat owns domain sorting; Native Groups exposes the
+/// shared tab-ordering modes only. Switching views normalizes unsupported modes
+/// to Manual so the header label always matches the applied ordering.
+pub fn sort_mode_supported_for_view(view: ViewMode, mode: SortMode) -> bool {
+    match mode {
+        .Manual | .NameAsc | .NameDesc | .Recent | .Oldest | .Pinned | .Active => true
+        .Domain => view is .Flat
+        .Count => view is .DomainTree
+    }
+}
+
+pub fn normalize_sort_for_view(view: ViewMode, mode: SortMode) -> SortMode {
+    if sort_mode_supported_for_view(view, mode) {
+        mode
+    } else {
+        .Manual
+    }
+}
+
 pub fn set_sort(mut state: AppState, mode: SortMode) {
-    state.sort = mode
+    state.sort = normalize_sort_for_view(state.view_mode, mode)
     rebuild_visible(mut state)
 }
 

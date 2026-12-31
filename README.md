@@ -78,7 +78,10 @@ safe asynchronous operations and minimal runtime overhead.
 - **Sorting modes:** Flat: Manual, Name A-Z/Z-A, Domain, Recent (newest first),
   Oldest (oldest first), Pinned and Active; Domain Tree adds group tab-count
   sorting (`count ↓`) and sorts domain groups by the selected mode; Native
-  Groups omits Flat-only domain/tree-only count modes. Deterministic ties and
+  Groups omits Flat-only domain/tree-only count modes. Switching to a view that
+  does not support the active sort normalizes it immediately to Manual (shared
+  modes are preserved), so the displayed sort always matches actual ordering;
+  returning does not resurrect a normalized-away mode. Deterministic ties and
   missing values last.
 - **Recent-tab switching:** `Ctrl+Tab` (Kitty/modifyOtherKeys) and `]` move to
   the next older recently used tab across browser instances; `Ctrl+Shift+Tab`
