@@ -390,6 +390,7 @@ test "chronological sort labels and help document direction clearly" {
     assert app.contains("Oldest first ↑")
     assert tui.lint_layout(app.rt.view.decl, app.rt.laid).len() == 0u64
     assert sort_press_help(mut state) == .Redraw
+    for _ in 0..5 { assert handle_key(mut state, terminal.Event.Key { code: terminal.KEY_TAB, mods: 0u8, kind: terminal.KEY_PRESS }) == .Redraw }
     let _ = app.draw { mut v => draw(mut v, state) }
     assert app.contains("recent↓/oldest↑")
     assert tui.lint_layout(app.rt.view.decl, app.rt.laid).len() == 0u64

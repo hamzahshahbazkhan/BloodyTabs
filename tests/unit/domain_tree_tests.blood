@@ -339,6 +339,7 @@ test "domain tree renders hierarchy responsive layout and empty states without l
     assert tui.lint_layout(tiny.rt.view.decl, tiny.rt.laid).len() == 0u64
     let tall = tui.TestApp.new<Msg>(100u16, 34u16)
     assert dt_press(mut state, '?') == .Redraw
+    for _ in 0..6 { assert handle_key(mut state, terminal.Event.Key { code: terminal.KEY_TAB, mods: 0u8, kind: terminal.KEY_PRESS }) == .Redraw }
     let _ = tall.draw { mut v => draw(mut v, state) }
     assert tall.contains("Domain Tree shortcuts")
     assert tall.contains("Return to the flat tab list")

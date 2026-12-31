@@ -670,12 +670,15 @@ test "help overlay and empty states document search filters and sort modes" {
     let state = search_mock_state()
     let app = tui.TestApp.new<Msg>(100u16, 42u16)
     assert search_press(mut state, '?') == .Redraw
+    for _ in 0..4 { assert handle_key(mut state, terminal.Event.Key { code: terminal.KEY_TAB, mods: 0u8, kind: terminal.KEY_PRESS }) == .Redraw }
     let _ = app.draw { mut v => draw(mut v, state) }
     assert app.contains("Search filters")
     assert app.contains("domain:github.com")
     assert app.contains("window:2")
     assert app.contains("is:pinned")
-    assert app.contains("manual/name/domain/recent↓/oldest↑/pinned/active")
+    assert search_press(mut state, terminal.KEY_TAB) == .Redraw
+    let _ = app.draw { mut v => draw(mut v, state) }
+    assert app.contains("Choose sorting from picker")
     assert tui.lint_layout(app.rt.view.decl, app.rt.laid).len() == 0u64
     assert search_press(mut state, terminal.KEY_ESCAPE) == .Redraw
     search_query(mut state, "no-such-tab")

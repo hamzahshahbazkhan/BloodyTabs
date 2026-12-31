@@ -174,6 +174,7 @@ runs all tiers by default for full validation.
 | `tests/unit/bridge_limits_tests.blood` | Bridge/lifecycle environment config defaults/clamps/overflow, connection-limit boundary, outgoing queue byte accounting, exact-limit admission/overflow rejection, partial writes, WouldBlock, compaction/recovery/cleanup and slow-vs-healthy peer isolation |
 | `tests/unit/metrics_tests.blood` | CPU deltas, metric freshness/units, `/proc` parsers, mock metrics, dashboard/sorting |
 | `tests/unit/app_tests.blood` | TUI rendering, key handling and layout |
+| `tests/unit/help_content_tests.blood` | Mode-specific shortcut metadata, categories, case-aware live Help search, Escape ownership, wrapped row scrolling and resize clamping |
 | `tests/unit/tab_details_tests.blood` | Details identity, Unicode metadata, scrolling, disappearance cleanup, narrow resize and search-entry shortcut isolation |
 | `tests/unit/responsive_layout_selection_tests.blood` | M19 Phase 4 responsive width/height tiers, whole-hint footer packing/fallback, mode/capability footers, header/summary/status/Resource compact layout, selection identity across sort/filter/browser-filter/duplicate IDs, collapsed/visual/mark group markers, replacement/resize reconciliation |
 | `tests/unit/multi_browser_identity_tests.blood` | M19 Phase 5 cached browser identity/badges/filter/all indicators/hidden other-browser counts, non-clipping full/compact/badge roster with long names, browser-qualified window headers/Native/Tree/move targets/source/skip status, single-browser label preservation, disconnect/retire/reconnect refresh, marks/selection/visual/footers/overlays across Flat/Tree/Native/Resource at narrow/short sizes |
@@ -403,6 +404,9 @@ legends; a `NO_COLOR=1` run asserts no color SGR while shapes/counts remain
 distinct; a two-browser fake-bridge `--multi` run exercises CJK/emoji/combining
 browser/title/domain data, wide active-filter label, responsive 150/100/80/60/
 44/20-column and 30/24/20/12/5-row resize sweep and clean terminal restore.
+`tui_help_search_consistency_pty_smoke.py` verifies mode-specific contextual
+Help, scrolling over wrapped rows, category switching, description search,
+empty results, search Escape priority, keyboard isolation and resize behavior.
 `tui_m20_phase1_interaction_pty_smoke.py` is the M20 Phase 1 deterministic PTY
 fixture: mock scenarios exercise Backspace editing/empty exit/modal isolation,
 `ACTIONS` search result mode with non-activating discard and focus-first Enter,

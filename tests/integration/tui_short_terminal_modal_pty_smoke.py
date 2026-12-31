@@ -292,14 +292,16 @@ def help_short_scenario():
         s.wait_for("Keyboard shortcuts")
         s.wait_for("Esc / ? close")
         s.wait_for("Shortcuts clipped")
-        # Background shortcuts are consumed while Help owns input.
+        # Background shortcuts are consumed while Help owns input; slash edits Help search.
         s.send(b"j")
         s.send(b"t")
         s.send(b"x")
         s.send(b"/")
         assert "Keyboard shortcuts" in s.text()
         assert "Domain tree" not in s.text()
-        # Esc closes even though shortcuts are clipped.
+        # Esc exits Help search, then closes Help even though shortcuts are clipped.
+        s.send(b"\x1b")
+        s.wait_for("Shortcuts clipped")
         s.send(b"\x1b")
         s.wait_absent("Keyboard shortcuts")
         s.wait_until(

@@ -908,8 +908,12 @@ test "help overlay documents every implemented shortcut" {
     assert app.contains("Discard eligible selected tab")
     assert app.contains("Wake discarded tab(s) in background")
     assert app.contains("Toggle mark on tab/group/window")
+    for _ in 0..4 { assert handle_key(mut state, terminal.Event.Key { code: terminal.KEY_TAB, mods: 0u8, kind: terminal.KEY_PRESS }) == .Redraw }
+    let _ = app.draw { mut v => draw(mut v, state) }
     assert app.contains("Priority: close modal")
     assert app.contains("In search: act on results")
+    assert handle_key(mut state, terminal.Event.Key { code: terminal.KEY_TAB, mods: terminal.MOD_SHIFT, kind: terminal.KEY_PRESS }) == .Redraw
+    let _ = app.draw { mut v => draw(mut v, state) }
     assert app.contains("Visual range marks tabs (●); repeat unmarks range")
     assert app.contains("Toggle mark on tab/group/window (● marked)")
     assert tui.lint_layout(app.rt.view.decl, app.rt.laid).len() == 0u64

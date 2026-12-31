@@ -1824,8 +1824,8 @@ priv fn draw_footer(mut v: tui.View<Msg>, state: AppState) {
             cursor.avail = cursor.avail - text_cells(roster) - 2u64
         }
         let fallback = if state.help_visible {
-            let _ = draw_footer_hints_fit(mut v, help_footer_hints(), mut cursor, th)
-            "Esc close"
+            let _ = draw_footer_hints_fit(mut v, help_footer_hints(state.help_searching), mut cursor, th)
+            if state.help_searching { "Esc exit search" } else { "Esc/? close" }
         } else if state.move_open {
             let _ = draw_footer_hints_fit(mut v, move_footer_hints(), mut cursor, th)
             "Esc cancel"
@@ -1923,18 +1923,42 @@ priv fn draw_status(mut v: tui.View<Msg>, state: AppState) {
     }
 }
 
-priv fn draw_help_line(mut v: tui.View<Msg>, key: str, description: str, key_w: u64, th: tui.Theme) {
-    v.row(width: .Fill, height: .fixed(1), gap: 1) { mut v =>
-        v.text(key, width: .fixed(key_w.to_u16()), height: .fixed(1), foreground: accent_text(th), bold: true)
-        v.text(description, width: .Fill, height: .fixed(1), cut: .Right, foreground: primary_text(th))
+priv fn draw_help_line(mut v: tui.View<Msg>, key: str, description: str, key_w: u64, height: u64, th: tui.Theme) {
+    let desc_w = if v.width().to_u64() > key_w + 2u64 { v.width().to_u64() - key_w - 2u64 } else { 1u64 }
+    let key_at = 0u64
+    let desc_at = 0u64
+    for _ in 0..height {
+        let key_piece = if key_at < key.len() {
+            let br = ui.tokens.wrap_break(key, key_at, key.len(), key_w)
+            let piece = key[key_at..br.end].clone()
+            key_at = if br.next > key_at { br.next } else { key.len() }
+            piece
+        } else { " " }
+        let desc_piece = if desc_at < description.len() {
+            let br = ui.tokens.wrap_break(description, desc_at, description.len(), desc_w)
+            let piece = description[desc_at..br.end].clone()
+            desc_at = if br.next > desc_at { br.next } else { description.len() }
+            piece
+        } else { "" }
+        v.row(width: .Fill, height: .fixed(1), gap: 1) { mut v =>
+            v.text(key_piece, width: .fixed(key_w.to_u16()), height: .fixed(1), foreground: accent_text(th), bold: true)
+            v.text(desc_piece, width: .Fill, height: .fixed(1), foreground: primary_text(th))
+        }
     }
 }
 
-priv fn draw_help_entry(mut v: tui.View<Msg>, entry: HelpEntry, key_w: u64, th: tui.Theme) {
+priv fn draw_help_entry(mut v: tui.View<Msg>, entry: HelpEntry, layout: HelpLayout, th: tui.Theme) {
     if entry.key.len() == 0u64 {
-        v.text(entry.description, foreground: accent_text(th), bold: true)
+        let at = 0u64
+        let height = help_entry_height(entry, layout)
+        for _ in 0..height {
+            let br = ui.tokens.wrap_break(entry.description, at, entry.description.len(), layout.content_w)
+            v.text(entry.description[at..br.end], width: .Fill, height: .fixed(1), foreground: accent_text(th), bold: true)
+            at = if br.next > at { br.next } else { entry.description.len() }
+        }
     } else {
-        draw_help_line(mut v, entry.key, entry.description, key_w, th)
+        let height = help_entry_height(entry, layout)
+        draw_help_line(mut v, entry.key, entry.description, layout.key_w, height, th)
     }
 }
 
@@ -1952,7 +1976,9 @@ priv fn draw_help_content(
             v.text(display_title, foreground: accent_text(th), bold: true)
         }
         if layout.content_rows >= 2u64 {
-            let close_text = if layout.content_w >= 34u64 {
+            let close_text = if state.help_searching {
+                "/ ${state.help_query}▌ · Esc back"
+            } else if layout.content_w >= 34u64 {
                 "Shortcuts clipped · Esc / ? close · q quit"
             } else if layout.content_w >= 12u64 {
                 "Esc/? close"
@@ -1962,28 +1988,56 @@ priv fn draw_help_content(
             v.text(close_text, width: .Fill, height: .fixed(1), cut: .Right, foreground: primary_text(th))
         }
     } else {
-        let total = rows.len()
-        let max_scroll = if total > layout.viewport_rows { total - layout.viewport_rows } else { 0u64 }
+        let total_visible = help_line_count(state)
+        let max_scroll = help_max_scroll(state)
         let start = std.num.min<u64>(state.help_scroll, max_scroll)
-        let end = std.num.min<u64>(start + layout.viewport_rows, total)
         v.text(title, foreground: accent_text(th), bold: true)
         v.divider(foreground: border_color(th))
-        for idx in start..end {
-            draw_help_entry(mut v, rows[idx], layout.key_w, th)
+        v.row(width: .Fill, height: .fixed(1), gap: 1) { mut v =>
+            if layout.content_w < 50u64 {
+                let category = help_category_at(state, state.help_category)
+                let position = state.help_category + 1u64
+                let total = help_category_count(state)
+                v.text("[${category}] · ${position}/${total} Tab cycles", width: .Fill, height: .fixed(1), foreground: accent_text(th), bold: true, cut: .Right)
+            } else {
+                for idx in 0..help_category_count(state) {
+                    let marker = if idx == state.help_category { "[${help_category_label(state, idx)}]" } else { help_category_label(state, idx) }
+                    v.text(marker, foreground: if idx == state.help_category { accent_text(th) } else { secondary_text(th) }, bold: idx == state.help_category)
+                }
+            }
         }
-        let drawn = end - start
+        let search_label = if state.help_searching { "/ ${state.help_query}▌" } else if state.help_query.len() > 0u64 { "Filter: ${state.help_query} · / edit" } else { "/ Find shortcut or description" }
+        v.text(search_label, width: .Fill, height: .fixed(1), foreground: if state.help_searching { accent_text(th) } else { secondary_text(th) }, cut: .Right)
+        if total_visible == 0u64 {
+            v.text("No shortcuts match “${state.help_query}”", width: .Fill, height: .fixed(1), foreground: secondary_text(th), cut: .Right)
+        } else {
+            let offset = 0u64
+            let visible_end = start + layout.viewport_rows
+            for entry in rows {
+                if help_entry_matches(state, entry) {
+                    let height = help_entry_height(entry, layout)
+                    if offset >= start && offset < visible_end {
+                        draw_help_entry(mut v, entry, layout, th)
+                    }
+                    offset += height
+                }
+            }
+        }
+        let drawn = if total_visible > start { std.num.min<u64>(layout.viewport_rows, total_visible - start) } else { 0u64 }
         if drawn < layout.viewport_rows {
             let blank_rows = layout.viewport_rows - drawn
             for _ in 0..blank_rows {
                 v.text(" ", width: .Fill, height: .fixed(1))
             }
         }
-        let legend = if layout.content_w >= 50u64 {
-            "j/k scroll · PgUp/PgDn page · ?/Esc close · q quit"
+        let legend = if state.help_searching {
+            "Type to filter · Tab category · Esc exits search"
+        } else if layout.content_w >= 50u64 {
+            "Tab cat · j/k ↑↓ · PgUp/Dn · / find · Esc/? close"
         } else if layout.content_w >= 24u64 {
-            "j/k scroll · ?/Esc close"
+            "Tab cat · j/k ↑↓ · / find"
         } else {
-            "Esc close"
+            "Esc / ?"
         }
         v.text(legend, width: .Fill, height: .fixed(1), cut: .Right, foreground: secondary_text(th))
     }

@@ -235,6 +235,9 @@ priv fn search_action_dispatch(mut state: AppState, ev: terminal.Event) -> tui.A
     if symbol_key_is(ev, '?') {
         state.help_visible = true
         state.help_scroll = 0u64
+        state.help_category = 0u64
+        state.help_query = ""
+        state.help_searching = false
         return .Redraw
     }
     if key_is(ev, 'q') {
@@ -633,6 +636,39 @@ priv fn handle_key_inner(mut state: AppState, ev: terminal.Event) -> tui.Action 
         }
         return .Redraw
     }
+    if state.help_visible && state.help_searching {
+        if key_is(ev, terminal.KEY_ESCAPE) {
+            state.help_searching = false
+            state.help_query = ""
+            state.help_scroll = 0u64
+            return .Redraw
+        }
+        if key_is(ev, terminal.KEY_BACKSPACE) || key_is(ev, 127u32) || key_is(ev, 8u32) {
+            if state.help_query.len() > 0u64 {
+                let end = state.help_query.floor_char_boundary(state.help_query.len() - 1u64)
+                state.help_query = state.help_query[0..end].clone()
+                state.help_scroll = 0u64
+                return .Redraw
+            }
+            return .None
+        }
+        if symbol_key_is(ev, terminal.KEY_TAB) {
+            let delta = if ev is terminal.Event.Key { mods, .. } && (mods & terminal.MOD_SHIFT) != 0u8 { -1i64 } else { 1i64 }
+            if help_category_step(mut state, delta) { return .Redraw } else { return .None }
+        }
+        if key_is(ev, terminal.KEY_DOWN) { if help_scroll_by(mut state, 1i64) { return .Redraw } else { return .None } }
+        if key_is(ev, terminal.KEY_UP) { if help_scroll_by(mut state, -1i64) { return .Redraw } else { return .None } }
+        if key_is(ev, terminal.KEY_PAGE_DOWN) { if help_scroll_by(mut state, help_page_step(state).to_i64()) { return .Redraw } else { return .None } }
+        if key_is(ev, terminal.KEY_PAGE_UP) { if help_scroll_by(mut state, -help_page_step(state).to_i64()) { return .Redraw } else { return .None } }
+        if key_is(ev, terminal.KEY_HOME) { if help_scroll_to(mut state, 0u64) { return .Redraw } else { return .None } }
+        if key_is(ev, terminal.KEY_END) { if help_scroll_to(mut state, help_max_scroll(state)) { return .Redraw } else { return .None } }
+        if ev is terminal.Event.Key { code, mods, kind, .. } {
+            if kind == terminal.KEY_PRESS && (mods & (terminal.MOD_CTRL | terminal.MOD_ALT | terminal.MOD_SUPER)) == 0u8
+                && help_query_append(mut state, code)
+            { return .Redraw }
+        }
+        return .None
+    }
     if state.suppress_enter_until_event {
         if state.pending.len() == 0u64 && state.batches.len() == 0u64 && state.move_sequences.len() == 0u64 {
             state.suppress_enter_until_event = false
@@ -696,9 +732,20 @@ priv fn handle_key_inner(mut state: AppState, ev: terminal.Event) -> tui.Action 
         return .None
     }
     if state.help_visible {
+        if symbol_key_is(ev, '/') {
+            state.help_searching = true
+            state.help_scroll = 0u64
+            return .Redraw
+        }
+        if symbol_key_is(ev, terminal.KEY_TAB) {
+            let delta = if ev is terminal.Event.Key { mods, .. } && (mods & terminal.MOD_SHIFT) != 0u8 { -1i64 } else { 1i64 }
+            if help_category_step(mut state, delta) { return .Redraw } else { return .None }
+        }
         if symbol_key_is(ev, '?') || key_is(ev, terminal.KEY_ESCAPE) {
             state.help_visible = false
             state.help_scroll = 0u64
+            state.help_searching = false
+            state.help_query = ""
             return .Redraw
         }
         if key_is(ev, 'q') {
@@ -926,6 +973,9 @@ priv fn handle_key_inner(mut state: AppState, ev: terminal.Event) -> tui.Action 
         } else if symbol_key_is(ev, '?') {
             state.help_visible = true
             state.help_scroll = 0u64
+            state.help_category = 0u64
+            state.help_query = ""
+            state.help_searching = false
             .Redraw
         } else if key_is(ev, 'j') || key_is(ev, terminal.KEY_DOWN) {
             if move_process_selection(mut state, 1i64) { .Redraw } else { .None }
@@ -945,6 +995,9 @@ priv fn handle_key_inner(mut state: AppState, ev: terminal.Event) -> tui.Action 
     } else if symbol_key_is(ev, '?') {
         state.help_visible = true
         state.help_scroll = 0u64
+        state.help_category = 0u64
+        state.help_query = ""
+        state.help_searching = false
         .Redraw
     } else if key_is(ev, 'i') {
         if open_tab_details(mut state) { .Redraw } else { .None }

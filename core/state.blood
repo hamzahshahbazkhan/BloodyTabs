@@ -219,6 +219,9 @@ pub struct AppState {
     pub query: str,
     pub help_visible: bool,
     pub help_scroll: u64,
+    pub help_category: u64,
+    pub help_searching: bool,
+    pub help_query: str,
     pub input: tui.TextInputState,
     pub tabs_label: str,
     pub browsers: Vec<BrowserInstance>,
@@ -352,6 +355,9 @@ pub fn AppState.new() -> AppState {
         query: ""
         help_visible: false
         help_scroll: 0u64
+        help_category: 0u64
+        help_searching: false
+        help_query: ""
         input: move input
         tabs_label: "0 tabs"
         browsers: Vec.with_capacity<BrowserInstance>(4u64)

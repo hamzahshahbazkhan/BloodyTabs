@@ -255,6 +255,7 @@ test "sorting by name keeps the selected record and updates the header" {
 
 test "help overlay toggles and Escape closes it before exiting" {
     let state = app_mock_state()
+    state.terminal_cols = 100u16
     let app = tui.TestApp.new<Msg>(100u16, 30u16)
     let _ = app.draw { mut v => draw(mut v, state) }
 
@@ -264,20 +265,25 @@ test "help overlay toggles and Escape closes it before exiting" {
     let _ = app.draw { mut v => draw(mut v, state) }
     assert app.contains("Keyboard shortcuts")
     assert app.contains("Move selection down")
-    assert app.contains("Search title, domain, or status")
-    assert app.contains("j/k scroll")
-    assert app.contains("?/Esc close")
+    assert app.contains("j/k")
+    assert app.contains("Esc/? close")
     assert tui.lint_layout(app.rt.view.decl, app.rt.laid).len() == 0u64
+    for _ in 0..4 { assert press_key(mut state, terminal.KEY_TAB) == .Redraw }
+    let _ = app.draw { mut v => draw(mut v, state) }
+    assert app.contains("Search title, domain, or status")
+    for _ in 0..4 { assert press_key_mod(mut state, terminal.KEY_TAB, terminal.MOD_SHIFT) == .Redraw }
     // Lower shortcut sections are reachable by scrolling inside the overlay.
     assert press_key(mut state, terminal.KEY_END) == .Redraw
     assert state.help_scroll > 0u64
     let _ = app.draw { mut v => draw(mut v, state) }
     assert app.contains("Toggle this help")
     assert app.contains("Quit BloodyTabs")
-    assert app.contains("Search filters")
     assert tui.lint_layout(app.rt.view.decl, app.rt.laid).len() == 0u64
     assert press_key(mut state, terminal.KEY_HOME) == .Redraw
     assert state.help_scroll == 0u64
+    for _ in 0..4 { assert press_key(mut state, terminal.KEY_TAB) == .Redraw }
+    let _ = app.draw { mut v => draw(mut v, state) }
+    assert app.contains("Search filters")
 
     assert press_key(mut state, terminal.KEY_ESCAPE) == .Redraw
     assert !state.help_visible
@@ -463,15 +469,19 @@ test "help remains visible recoverable and isolated at very short heights and re
     assert press_key(mut state, 'j') == .None
     assert press_key(mut state, 't') == .None
     assert press_key(mut state, 'x') == .None
-    assert press_key(mut state, '/') == .None
+    assert press_key(mut state, '/') == .Redraw
+    assert state.help_searching
     assert state.selected_id == selected_before
     assert state.view_mode is .Flat
     assert state.tabs.len() == tabs_before
     assert state.pending.len() == 0u64
     assert state.outbound.len() == 0u64
     assert state.help_visible
-    assert press_key(mut state, 'q') == .Quit
+    assert press_key(mut state, 'q') == .Redraw
+    assert state.help_query == "q"
     assert state.help_visible
+    assert press_key(mut state, terminal.KEY_ESCAPE) == .Redraw
+    assert !state.help_searching && state.help_query == ""
 
     // Resize while help owns input: short -> normal -> short.
     let to_normal = terminal.Event.Resize {
