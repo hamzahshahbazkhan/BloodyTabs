@@ -339,11 +339,11 @@ def main():
         # Switching views normalizes unsupported sort modes immediately and
         # never mutates physical browser order (Manual order stays identical).
         manual_before = sorted(expected_name_asc, key=lambda title: screen.text().find(title))
-        send(b"t")
+        send(b"2")
         wait_for("Domain tree")
         send(b"n")
         wait_for("Tab count ↓")
-        send(b"t")
+        send(b"1")
         wait_for("5 tabs")
         wait_for("Manual order")
         assert "Tab count" not in screen.text()
@@ -357,7 +357,7 @@ def main():
         wait_for("Name Z-A")
         send(b"n")
         wait_for("Domain ↑")
-        send(b"t")
+        send(b"2")
         wait_for("Domain tree")
         wait_for("Manual order")
         assert "Domain ↑" not in screen.text()
@@ -366,7 +366,7 @@ def main():
         # sort cycle contains only shared supported modes.
         send(b"n")
         wait_for("Tab count ↓")
-        send(b"T")
+        send(b"3")
         wait_for("Native groups")
         wait_for("Manual order")
         assert "Tab count" not in screen.text()
@@ -374,10 +374,10 @@ def main():
             send(b"n")
             wait_for(label)
             assert "Tab count" not in screen.text() and "Domain ↑" not in screen.text()
-        send(b"T")
+        send(b"1")
         wait_for("5 tabs")
         wait_for("Manual order")
-        send(b"t")
+        send(b"2")
         wait_for("Domain tree")
         wait_for("Manual order")
 
@@ -385,7 +385,7 @@ def main():
         # tab. A new query ("git") still matches it, but GitHub Pull Requests
         # ranks ahead by deterministic manual tie order. First Enter must focus
         # that top-ranked result without activating it; second Enter activates it.
-        send(b"t")
+        send(b"1")
         wait_for("5 tabs")
         send(b"/")
         send(b"issues")

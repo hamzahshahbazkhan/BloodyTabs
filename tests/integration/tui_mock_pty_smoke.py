@@ -285,7 +285,7 @@ def main():
         send(b"j")
         send(b"s")
         wait_for(b"Slept Hacker News")
-        send(b"w")
+        send(b"s")
         wait_for(b"Woke Hacker News")
 
         # Move tab-3 to window-2 through the overlay.
@@ -348,7 +348,7 @@ def main():
         wait_absent(b"1 marked")
 
         # Resource-monitoring dashboard with deterministic synthetic mock metrics.
-        send(b"r")
+        send(b"4")
         wait_for(b"RESOURCE MONITOR")
         wait_for(b"LIVE")
         wait_for(b"CPU")
@@ -382,13 +382,13 @@ def main():
         wait_for("RESOURCE MONITOR")
         send(b"1")
         wait_for(b"10 tabs")
-        send(b"r")
+        send(b"4")
         wait_for("RESOURCE MONITOR")
         send(b"t")
         wait_for("SORT pid ↑")
         send(b"j")
         send(b"k")
-        send(b"r")
+        send(b"\x1b")
         wait_for(b"10 tabs")
         wait_for(b"Idx")
 

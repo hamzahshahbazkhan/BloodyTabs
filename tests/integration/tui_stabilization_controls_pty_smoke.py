@@ -180,11 +180,11 @@ def sort_view_consistency_scenario():
         s.wait_for("12 tabs")
         s.wait_for("Manual order")
         # Domain Tree Count -> Flat must normalize to Manual and drop count label.
-        s.send(b"t")
+        s.send(b"2")
         s.wait_for("Domain tree")
         s.send(b"n")
         s.wait_for("Tab count ↓")
-        s.send(b"t")
+        s.send(b"1")
         s.wait_for("Idx")
         s.wait_until(
             lambda t: "Manual order" in t and "Tab count" not in t,
@@ -197,7 +197,7 @@ def sort_view_consistency_scenario():
         s.wait_for("Name Z-A")
         s.send(b"n")
         s.wait_for("Domain ↑")
-        s.send(b"t")
+        s.send(b"2")
         s.wait_for("Domain tree")
         s.wait_until(
             lambda t: "Manual order" in t and "Domain ↑" not in t,
@@ -206,7 +206,7 @@ def sort_view_consistency_scenario():
         # Domain Tree Count -> Native Groups must normalize to Manual.
         s.send(b"n")
         s.wait_for("Tab count ↓")
-        s.send(b"T")
+        s.send(b"3")
         s.wait_for("Native groups")
         s.wait_until(
             lambda t: "Manual order" in t and "Tab count" not in t,
@@ -218,13 +218,13 @@ def sort_view_consistency_scenario():
             s.wait_for(label)
             assert "Tab count" not in s.text() and "Domain ↑" not in s.text(), s.text()
         # Repeated view switches do not resurrect unsupported modes.
-        s.send(b"T")
+        s.send(b"1")
         s.wait_for("Idx")
         s.wait_for("Manual order")
-        s.send(b"T")
+        s.send(b"3")
         s.wait_for("Native groups")
         s.wait_for("Manual order")
-        s.send(b"t")
+        s.send(b"2")
         s.wait_for("Domain tree")
         s.wait_for("Manual order")
         s.finish()

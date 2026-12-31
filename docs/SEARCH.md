@@ -162,9 +162,10 @@ keys never append characters to the query.
   `Space` independent marks and `v` visual range all use the existing stable-ID
   selection machinery. Actions operate on effective marks/visual selection, or
   the selected result when none is selected.
-- Actions: `x` close (bulk confirmation), `p` pin/unpin, `s` discard/sleep
-  eligible tabs, `m` move overlay, `w` background-wake eligible discarded tabs
-  (single or bulk), `u`/`U` restore closed tab/window in Flat, and `n`/`b`
+- Actions: `x` close (bulk confirmation), `p` pin/unpin, `s` sleeps awake
+  eligible tabs, or wakes sleeping tabs in the background when all eligible
+  selected tabs are sleeping; `m` opens the move overlay, `u`/`U` restore
+  closed tab/window in Flat, and `n`/`b`
   sort/browser-filter remain available;
   Domain Tree/Native Groups also retain their normal target fallback and group
   actions. Existing capability, ownership, pending, partial-failure, retry and
@@ -285,7 +286,7 @@ order and the selected sort mode breaks equal-score ties.
 
 ## Domain Tree Mode interaction
 
-Domain Tree Mode (`t`) reuses the existing query syntax, fuzzy scoring, filters
+Domain Tree Mode (`2`) reuses the existing query syntax, fuzzy scoring, filters
 and sort modes without adding new query operators. Filtering is applied to tabs
 through the same visible result set; domain parents stay visible only when they
 have matching tabs, and group rows show `visible of total tabs` when the filter
@@ -492,7 +493,7 @@ large-tab sorting fast. See `docs/DOMAIN_TREE.md` for complete tree semantics.
 
 ## Resource monitoring view and sorting
 
-- Press `r` in normal mode to toggle the dedicated `RESOURCE MONITOR` view.
+- Press `4` in normal mode to toggle the dedicated `RESOURCE MONITOR` view.
   It shows browser process-tree CPU/memory totals, process count, freshness
   (`LIVE`/`STALE`/`WAITING`/`DISCONNECTED`/`UNSUPPORTED`), and a process table.
   `m`, `c`, and `t` sort the process table by memory descending, CPU descending,
@@ -519,7 +520,7 @@ blood test --release -k "move picker opening" --show-output
 
 ## Native Groups view integration
 
-Native Groups Mode (`T`) reuses the same search plan, `TabRow` group membership/
+Native Groups Mode (`3`) reuses the same search plan, `TabRow` group membership/
 metadata caches, visible tab ordering and sort modes as the flat list. The
 derived hierarchy displays only tabs matched by the active query/filter and the
 current browser filter; group/member counts show `visible of total` while
@@ -531,5 +532,5 @@ Enter in Native Groups search commits the filtered selection and focuses the
 selected tab/non-tab row without activating a browser tab or toggling a group;
 explicit activation/toggle remains the separate Enter in the normal Native
 view. Group operations, marks (`Space`),
-visual selection (`v`), `x/p/s/m/w` and pending/selection lifecycle remain bound
+visual selection (`v`), `x/p/s/m` and pending/selection lifecycle remain bound
 to stable tab/group keys across search, sort and event updates.

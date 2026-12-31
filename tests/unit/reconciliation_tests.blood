@@ -522,7 +522,7 @@ test "external active discard replacement confirms pending wake after browser re
     assert state.rows[0].status == .Sleeping
 
     // Blood's w key must use the replacement id and wait for discarded=false.
-    assert stab_press(mut state, 'w') == .Redraw
+    assert stab_press(mut state, 's') == .Redraw
     assert state.pending.len() == 1u64
     assert state.pending[0].desired_bool == false
     assert state.outbound.len() == 1u64

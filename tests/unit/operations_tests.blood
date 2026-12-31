@@ -533,7 +533,7 @@ test "bulk pin sets one target and bulk discard skips unsafe tabs" {
     assert state.tabs[5].discarded == .Some(false)
     assert state.tabs[6].discarded == .Some(true)
     assert state.status_kind == .Warning
-    assert state.status_message.contains("1 of 4 tabs")
+    assert state.status_message.contains("1 of 3 tabs")
     assert state.status_message.contains("1 active")
 }
 
@@ -559,7 +559,7 @@ test "discard safety rejects active, audible or loading tabs and wake reloads wi
     assert state.tabs[6].discarded == .Some(true)
     let active_before = state.tabs[6].active
     let active_window_before = state.active_tab_window_id.clone()
-    assert ops_press(mut state, 'w') == .Redraw
+    assert ops_press(mut state, 's') == .Redraw
     assert state.outbound.len() == 1u64
     match state.outbound[0].payload {
         .SetDiscarded { tab_id, discarded } => {
@@ -576,10 +576,11 @@ test "discard safety rejects active, audible or loading tabs and wake reloads wi
     assert state.active_tab_window_id == active_window_before
     assert state.pending.len() == 0u64
     assert state.status_message == "Woke Wikipedia"
-    // Waking an already awake tab sends nothing.
-    assert ops_press(mut state, 'w') == .Redraw
-    assert state.outbound.len() == 0u64
-    assert state.status_message.contains("already awake")
+    // The same key sleeps an awake eligible tab without activation.
+    assert ops_press(mut state, 's') == .Redraw
+    assert state.outbound.len() == 1u64
+    assert state.outbound[0u64].payload is .SetDiscarded { discarded: true, .. }
+    assert state.status_message.contains("Sleeping")
 }
 
 test "disconnect clears pending operations, batches and outbound commands" {
@@ -905,8 +906,7 @@ test "help overlay documents every implemented shortcut" {
     assert app.contains("Close selected tab or marked tabs")
     assert app.contains("Pin or unpin selected tab")
     assert app.contains("Move tab to window or native group")
-    assert app.contains("Discard eligible selected tab")
-    assert app.contains("Wake discarded tab(s) in background")
+    assert app.contains("Sleep awake eligible tabs")
     assert app.contains("Toggle mark on tab/group/window")
     for _ in 0..4 { assert handle_key(mut state, terminal.Event.Key { code: terminal.KEY_TAB, mods: 0u8, kind: terminal.KEY_PRESS }) == .Redraw }
     let _ = app.draw { mut v => draw(mut v, state) }

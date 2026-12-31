@@ -326,10 +326,10 @@ def lifecycle_and_soak():
             s.send(b"\x1b")
             s.wait_until(lambda t: "Move 1 tab" not in t and "Move cancelled" in t, "stress picker closed")
         for _ in range(20):
-            s.send(b"r")
+            s.send(b"4")
             s.wait_for("RESOURCE MONITOR")
             s.wait_for("LIVE")
-            s.send(b"r")
+            s.send(b"4")
             s.wait_until(lambda t: "RESOURCE MONITOR" not in t and "12 tabs" in t, "stress resource closed")
         for _ in range(15):
             s.send(b"G")

@@ -1047,7 +1047,7 @@ test "bulk wake reloads all eligible discarded tabs in background without activa
     state.marked.clear()
     state.marked.push("tab-7")
     state.marked.push("tab-10")
-    assert sc_press(mut state, 'w') == .Redraw
+    assert sc_press(mut state, 's') == .Redraw
     assert state.pending.len() == 2u64
     assert state.batches.len() == 1u64
     assert state.batches[0u64].action is .Wake
@@ -1073,11 +1073,11 @@ test "bulk wake reloads all eligible discarded tabs in background without activa
     assert state.status_message == "Woke 2 tabs"
 }
 
-test "bulk wake skips active/awake tabs and preserves untouched marks" {
+test "sleep wake skips blocked awake tabs and preserves their marks" {
     let (state, t) = sc_default_state()
     state.marked.push("tab-1")
     state.marked.push("tab-7")
-    assert sc_press(mut state, 'w') == .Redraw
+    assert sc_press(mut state, 's') == .Redraw
     assert state.pending.len() == 1u64
     assert state.pending[0u64].kind is .Wake
     assert state.pending[0u64].tab_id == "tab-7"
@@ -1088,9 +1088,8 @@ test "bulk wake skips active/awake tabs and preserves untouched marks" {
     assert state.tabs[sc_tab_index_of(state, "tab-1")].active == .Some(true)
     // Only the succeeded target mark was consumed; skipped active mark remains.
     assert state.marked == ["tab-1"]
-    assert state.status_kind == .Warning
-    assert state.status_message.contains("Woke 1 of 2 tabs")
-    assert state.status_message.contains("1 already awake")
+    assert state.status_kind == .Success
+    assert state.status_message == "Woke Wikipedia"
 }
 
 test "reorder shortcuts switch non-manual sort to Manual so physical movement is visible" {

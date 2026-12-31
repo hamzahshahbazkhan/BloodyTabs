@@ -144,21 +144,21 @@ def main():
         s.wait_for("12 tabs")
         s.wait_for("Mock Chromium")
 
-        # Mode switching: Flat -> Domain Tree (t) -> Native Groups (T) -> Flat (T)
-        s.send(b"t")
+        # Mode switching: numbered keys select each view directly.
+        s.send(b"2")
         s.wait_for("Domain tree")
-        s.send(b"T")
+        s.send(b"3")
         s.wait_for("Native groups")
         s.wait_for("No native groups")
         # Existing regression flow uses the fully expanded baseline.
         s.send(b"L")
         s.wait_for("WINDOW 1")
         assert "Native groups" in s.screen.text()
-        s.send(b"T")
+        s.send(b"1")
         s.wait_for("Idx")
         s.wait_absent("Native groups")
         # Back to Native Groups for real feature checks.
-        s.send(b"T")
+        s.send(b"3")
         s.wait_for("Native groups")
 
         # TUI hierarchy navigation and expansion/collapse (Browser/Window/Group/Tab).
@@ -183,13 +183,13 @@ def main():
         s.wait_for("No native groups")
 
         # Return to flat, mark two tabs, return to Native Groups preserving marks.
-        s.send(b"T")
+        s.send(b"1")
         s.wait_for("Idx")
         s.send(b" ")
         s.send(b"j")
         s.send(b" ")
         s.wait_for("2 marked")
-        s.send(b"T")
+        s.send(b"3")
         s.wait_for("Native groups")
         s.send(b"L")
 
@@ -254,10 +254,10 @@ def main():
         s.wait_for("Removed tabs from group")
         s.wait_for("2 tabs")
         s.wait_for("Hacker News")
-        s.send(b"T")
+        s.send(b"1")
         s.wait_for("Idx")
         s.wait_for("Hacker News")
-        s.send(b"T")
+        s.send(b"3")
         s.wait_for("Native groups")
 
         # Remove group confirmation: Escape cancels, Enter ungroups all and keeps tabs open.
@@ -294,7 +294,7 @@ def main():
         narrow = PtySession(rows=12, cols=44)
         try:
             narrow.wait_for("Window 1")
-            narrow.send(b"T")
+            narrow.send(b"3")
             narrow.wait_for("Native groups")
             narrow.send(b"j")
             narrow.send(b"?")

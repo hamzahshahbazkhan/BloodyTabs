@@ -44,7 +44,7 @@ def command_bar_and_selection_scenario():
     try:
         s.wait_for("12 tabs")
         footer = footer_line(s)
-        for label in ("/ Search", "Space Mark", "Enter Open", "m Move", "n Sort", "? Help", "q Quit"):
+        for label in ("/ Search", "Space Mark", "Enter Open", "m/s Sleep", "n Sort", "? Help", "q Quit"):
             assert label in footer, footer
         assert "w Wake" not in footer
 
@@ -57,7 +57,7 @@ def command_bar_and_selection_scenario():
         s.send(b" ")
         s.wait_for("3 marked")
         footer = footer_line(s)
-        for label in ("x Close", "s Sleep", "p Pin", "m Move", "w Wake", "Esc Clear", "? Help"):
+        for label in ("x Close", "s Sleep", "p Pin", "m Move", "Esc Clear", "? Help"):
             assert label in footer, footer
         assert "3 marked" not in footer, footer
         assert "●" in line_with(s, "Blood Language Guide")
@@ -86,7 +86,7 @@ def command_bar_and_selection_scenario():
         s.wait_until(lambda t: "Filter  github" in t and "Search  " not in t, "persistent filter")
         s.wait_for("1 marked · 1 hidden")
         filter_row = line_with(s, "Filter  github")
-        for label in ("x Close", "s Sleep", "p Pin", "m Move", "w Wake", "Esc Clear marks"):
+        for label in ("x Close", "s Sleep", "p Pin", "m Move", "Esc Clear marks"):
             assert label in filter_row, filter_row
         assert "Esc Clear filter" not in filter_row, filter_row
         s.send(b"\x1b")

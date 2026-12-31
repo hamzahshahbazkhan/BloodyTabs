@@ -116,7 +116,7 @@ def mock_scenario():
 
         # Domain Tree: default groups collapsed, indentation-only, filter reveal
         # and Actions key isolation, H/L all controls.
-        s.send(b"t")
+        s.send(b"2")
         s.wait_for("Domain tree")
         s.wait_for("12 domains")
         s.wait_for("blood-lang.org")
@@ -159,12 +159,12 @@ def mock_scenario():
         s.wait_for("GitHub")
         for glyph in ("├", "└", "│"):
             assert glyph not in s.text(), s.text()
-        s.send(b"t")
+        s.send(b"1")
         s.wait_for("Window 1")
 
         # Native Groups: default browser-only collapsed rows, H/L all branches,
         # filter auto-reveal and restoration; no connector lines.
-        s.send(b"T")
+        s.send(b"3")
         s.wait_for("Native groups")
         s.wait_for("Mock Chromium")
         s.wait_absent("WINDOW 1")
@@ -187,7 +187,7 @@ def mock_scenario():
         s.wait_for("Blood Language Guide")
         for glyph in ("├", "└", "│"):
             assert glyph not in s.text(), s.text()
-        s.send(b"T")
+        s.send(b"1")
         s.wait_for("Window 1")
         s.finish()
     finally:
@@ -381,7 +381,7 @@ def bridge_scenario():
         wait_for("BROWSER all")
 
         # Domain Tree default collapsed + manual expansion restored after filter.
-        send(b"t")
+        send(b"2")
         wait_for("Domain tree")
         wait_for("[chr1] shared.test")
         wait_for("[ffx2] shared.test")
@@ -401,12 +401,12 @@ def bridge_scenario():
         wait_for("Bravo Shared One", present=False)
         for glyph in ("├", "└", "│"):
             assert glyph not in screen.text(), screen.text()
-        send(b"t")
+        send(b"1")
         wait_for("Idx")
 
         # Native Groups default collapsed, boundary labels, filter reveal/restore,
         # H/L all controls and no repeated browser prefix on groups/tabs.
-        send(b"T")
+        send(b"3")
         wait_for("Native groups")
         wait_for("[chr1] Chromium Alpha Profile")
         wait_for("[ffx2] Firefox Bravo Profile")

@@ -273,7 +273,7 @@ def main():
         wait_for("Unpinned TUI Beta")
         send(b"p")
         wait_for("Pinned TUI Beta")
-        send(b"w")
+        send(b"s")
         wait_for("Woke TUI Beta")
         send(b"p")
         wait_for("Unpinned TUI Beta")
@@ -301,7 +301,7 @@ def main():
             lambda _t: "TUI Beta" in selected_line() and "Sleeping" in selected_line(),
             "externally discarded active TUI Beta row selected",
         )
-        send(b"w")
+        send(b"s")
         wait_for("Woke TUI Beta", seconds=12)
         wait_until(
             lambda _t: "TUI Beta" in selected_line() and "Sleeping" not in selected_line() and "Active" in selected_line(),

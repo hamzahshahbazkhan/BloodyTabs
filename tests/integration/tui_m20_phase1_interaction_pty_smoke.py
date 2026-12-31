@@ -286,7 +286,7 @@ def bridge_scenario():
 
         # Domain Tree: visual range over visible tab leaves, cancel preserves
         # independent Space mark.
-        send(b"t")
+        send(b"2")
         wait_for("Domain tree")
         send(b"L")
         wait_for("[chr1] shared.test")

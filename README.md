@@ -72,7 +72,7 @@ safe asynchronous operations and minimal runtime overhead.
   highlighted TUI result (Flat/Tree/Native, including result actions) without
   activating a browser tab and keeps the persistent `Filter` bar; a separate
   second Enter in the normal list explicitly activates/opens it. `Tab` toggles
-  the distinct `Actions` result mode so Space/`v`/`x p s m w` operate on search
+  the distinct `Actions` result mode so Space/`v`/`x p s m` operate on search
   results without activating them or editing the query; successful actions
   clear completed selection/marks and return to base mode while retaining the
   filter. Esc clears active visual/marks before query/view/mode/quit, with
@@ -136,7 +136,7 @@ safe asynchronous operations and minimal runtime overhead.
   marks the selected range; another pass over an already-marked range unmarks
   it. Parent group/window/browser rows toggle all descendants on Space and show
   the same `●` when any descendant is marked.
-- **Domain Tree Mode (`t`):** a separate file-explorer-style view grouping tabs
+- **Domain Tree Mode (`2`):** a separate file-explorer-style view grouping tabs
   by browser-scoped registrable domain, with `localhost`/IP/scheme/unknown
   handling, indentation-only hierarchy (no connector lines), bold group headers
   with `-`/`+` expanded/collapsed markers distinct from the `▸` cursor and
@@ -146,7 +146,7 @@ safe asynchronous operations and minimal runtime overhead.
   visual ranges (`v`) over visible tab leaves, one `●`/blank marked language,
   hierarchical group Space toggle (marks/unmarks all descendant tabs), and safe
   close/pin/unpin/discard/move/
-  wake/undo operations driven by explicit marks/visual selection (or selected
+  sleep/wake/undo operations driven by explicit marks/visual selection (or selected
   group/leaf when none) through the existing operation batch/confirmation
   system. Domain groups start collapsed; `l`/`Enter`
   expand locally and `H`/`L` collapse/expand all branches for the session.
@@ -156,7 +156,7 @@ safe asynchronous operations and minimal runtime overhead.
   background wake reloads discarded tabs in place without activating them
   (single or bulk). Flat Mode remains the default and keeps its own
   selection/marks across mode switches. See [docs/DOMAIN_TREE.md](docs/DOMAIN_TREE.md).
-- **Native Groups Mode (`T`):** a separate view for browser-native tab groups
+- **Native Groups Mode (`3`):** a separate view for browser-native tab groups
   derived from authoritative group metadata/membership, with an
   indentation-only Browser → Window → Native group → member tabs hierarchy
   (no connector lines, bold/raised parent headers, `-`/`+` TUI fold markers
@@ -176,7 +176,7 @@ safe asynchronous operations and minimal runtime overhead.
   legends, and
   removal that always ungroups and keeps tabs open. See
   [docs/NATIVE_GROUPS.md](docs/NATIVE_GROUPS.md).
-- **Resource monitor (`r`):** Linux browser-process-tree CPU/memory/process
+- **Resource monitor (`4`):** Linux browser-process-tree CPU/memory/process
   count via the native host and `/proc`, process sorting, freshness and explicit
   unavailable/estimated/shared labels. Per-tab CPU/memory is not fabricated and
   remains unavailable on Chromium.
@@ -202,7 +202,7 @@ safe asynchronous operations and minimal runtime overhead.
 | Chromium other versions/platforms | May work, but not currently verified; native-host installation automation is Linux-focused |
 | Mock adapter | Cross-platform development/testing mode |
 | Domain Tree Mode | Implemented in Milestone 10 (multi-browser aware in Milestone 11) |
-| Native browser tab groups | Implemented in Milestone 12 Phases 1–4 (Chromium/Firefox/Zen + mock, separate Native Groups view `T`); Zen window-sync mirroring remains experimental (BUG-056) |
+| Native browser tab groups | Implemented in Milestone 12 Phases 1–4 (Chromium/Firefox/Zen + mock, separate Native Groups view); Zen window-sync mirroring remains experimental (BUG-056) |
 | Action-history popup | Deferred product feature (originally planned Milestone 13; M20 candidate per `ROADMAP.md`) — not implemented yet |
 
 **Release status:** BloodyTabs is pre-release development software at
@@ -266,7 +266,7 @@ overview.
   `./scripts/install-zen-host.sh`. Details: [docs/FIREFOX.md](docs/FIREFOX.md),
   [docs/ZEN.md](docs/ZEN.md), and native group capability/limitations in
   [docs/NATIVE_GROUPS.md](docs/NATIVE_GROUPS.md); native groups use the separate
-  Native Groups view (`T`).
+  Native Groups view (`3`).
 - Native-host scripts are Linux-only and accept `--help`, `--host PATH`,
   `--check`/`--status`, and `--uninstall`. Re-running is idempotent; an
   unrelated file or symlink at the manifest path is never overwritten/removed.
@@ -316,24 +316,21 @@ all supported widths; `b` is listed in applicable footers and Help.
 | `gg` / `G` | Jump to first/last visible result (Home/End also work) |
 | `PageUp` / `PageDown` | Move one list viewport with overlap; extends visual range |
 | `/` | Open the Search bottom command bar or edit an active `Filter`; live match count and caret scrolling; Backspace edits and exits empty search; first Enter in Search focuses the top-ranked visible TUI result (even if a previous selection still matches) without browser activation and keeps the filter; explicit second Enter in the normal list activates; Esc clears and restores cursor |
-| `Tab` | In active Search: toggle `Actions` result mode (`Space`/`v`/`x p s m w` act on results without activation or query edits); `Tab` returns to search editing; Enter focuses the top-ranked visible result without activation |
+| `Tab` | In active Search: toggle `Actions` result mode (`Space`/`v`/`x p s m` act on results without activation or query edits); `Tab` returns to search editing; Enter focuses the top-ranked visible result without activation |
 | `Enter` | Activate selected tab and focus its browser window (explicit activation; Search Enter only focuses) |
 | `Ctrl+Tab` / `]` | Activate next older recently used tab across browser instances (`Ctrl+Shift+Tab` / `[` reverse); Ctrl+Tab requires Kitty/modifyOtherKeys modified-Tab support, brackets always work; plain Tab is never treated as Ctrl+Tab |
 | `x` | Close selected tab(s); confirms multi-selection close and labels group/window/browser/domain scope when acting on a node |
 | `p` | Pin/unpin selected tab(s) |
-| `s` | Discard/sleep eligible selected tab(s) |
-| `w` | Wake discarded tab(s) in the background without activation/focus change (single or bulk eligible batch) |
+| `s` | Sleep awake eligible selected tabs; when all eligible selected tabs are sleeping, wake them in the background without activation/focus change |
 | `m` | Open move picker (existing window, same-browser/same-window native group, `+ New Group`, or `+ New Window`; `j`/`k`/`gg`/`G`/Home/End/PageUp/PageDown navigate, Enter confirms, Esc cancels) |
 | `J`/`K` | Move tab/selection down/up in browser order (switches to Manual sort automatically if needed) |
 | `Space` | Toggle independent multi-selection mark |
-| `v` | Toggle visual selection mode; direct `x p s m w u J/K` act on range |
+| `v` | Toggle visual selection mode; direct `x p s m u J/K` act on range |
 | `n` | Cycle view sort mode (Flat: manual/name/domain/recent ↓/oldest ↑/pinned/active; Tree includes count ↓; Native omits domain/count) |
 | `S` | Open the **Sort tabs** picker for the current supported modes (`j`/`k`, arrows, Home/End, PageUp/PageDown, Enter apply, Esc cancel); ignored in Resource Monitor and text-entry/search editing where `S` is text |
 | `b` | Cycle browser-instance filter (all / each connected/known instance; also in Tree/Resource views) |
 | `u` / `U` | `u` undo last close batch from bounded blood history; `U` restore browser's own most-recently-closed entry directly (clears stale tracked history on success); background restore preserves active tab/focus and original placement, with group repair where supported and honest Zen multi-window refusal |
-| `r` | Toggle resource monitor dashboard (`m`/`c`/`t` sort processes; `b` cycles browser-instance filter) |
-| `t` | Toggle Domain Tree Mode (tree: `j/k` move, `h/l` collapse/expand or parent/child, `Enter` toggle/open, `gg/G` first/last, `Space` mark leaf/domain, `v` visual range over tab leaves, `x/p/s/m/w` act on marks/visual (or selected group/leaf; close confirms domain scope; wake runs in background), `u`/`U` restore, `n` cycles tree sort including group count, `Esc` visual→marks→filter→flat) |
-| `T` | Toggle Native Groups Mode (native: `j/k` move, `h/l` TUI-only fold, `Enter`, `c` create, `a` add selected tabs, `d` ungroup selected tabs, `R` rename, `C` color, `z` native browser collapse/expand, `X` remove group/ungroup all keeping tabs open, `Space` mark, `v` visual, `x/p/s/m/w` active-selection actions (close confirms node scope; wake background; `c/a/d` hints follow context), `u`/`U` restore, `n/b` sort/browser filter, `Esc` visual→marks→filter→flat; capability-gated) |
+| `1`–`4` | Switch to Tabs, Domains, Native Groups, or Resources; active browser filter and each view's cursor state are retained |
 | `?` | Toggle mode-specific help overlay (`j/k`/`PgUp`/`PgDn`/Home/End scroll, `?`/`Esc` close) |
 | `Esc` | Priority: modal/overlay → visual range → active marks → persistent query/search editor → view return → quit; clears only the top interaction and preserves unrelated state |
 | `q` / `Ctrl-C` | Quit cleanly and restore terminal |

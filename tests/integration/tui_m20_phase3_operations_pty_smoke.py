@@ -54,7 +54,7 @@ def mock_scenario():
         s.wait_for("Wikipedia")
         s.send(b"\t")
         s.wait_for("Actions  ")
-        s.send(b"w")
+        s.send(b"s")
         s.wait_for("Woke Wikipedia")
         # Completed action returns to base mode with the query filter kept.
         s.wait_until(lambda t: "Actions  " not in t and "Filter  Wikipedia" in t, "wake returns base mode")
@@ -83,7 +83,7 @@ def mock_scenario():
         s_bulk.send(b"j")
         s_bulk.send(b" ")
         s_bulk.wait_for("2 marked")
-        s_bulk.send(b"w")
+        s_bulk.send(b"s")
         s_bulk.wait_for("Woke 2 tabs")
         s_bulk.wait_until(lambda t: "Actions  " not in t and "Filter  is:discarded" in t, "bulk wake returns base")
         assert "2 marked" not in s_bulk.text()
@@ -154,7 +154,7 @@ def mock_scenario():
         s.wait_for("Added tabs to group")
 
         # Native group close confirmation states group scope; Esc preserves it.
-        s.send(b"T")
+        s.send(b"3")
         s.wait_for("Native groups")
         s.wait_for("Mock Chromium")
         s.send(b"L")
@@ -334,7 +334,7 @@ def bridge_scenario():
         assert b.count_payload("add_tabs_to_group") == 0
 
         # Native footer gating + explicit group/window/domain close scopes.
-        send(b"T")
+        send(b"3")
         wait_for("Native groups")
         wait_for("[chr1] Chromium Alpha")
         wait_for("[ffx2] Firefox Bravo")
@@ -372,7 +372,7 @@ def bridge_scenario():
         assert "ungroup tab" in footer_text(), footer_text()
 
         # Domain Tree group scope includes browser ownership.
-        send(b"t")
+        send(b"2")
         wait_for("Domain tree")
         wait_for("[chr1] shared.test")
         send(b"x")

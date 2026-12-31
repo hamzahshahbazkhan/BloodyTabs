@@ -242,8 +242,8 @@ existing visible/row/search/sort caches and behavior.
 `ui/domain_tree_view.blood` renders only the viewport slice with cached
 `├`/`└` leaf connectors, `-`/`+` fold markers distinct from the `▸` cursor,
 bold/raised group headers, right-side descendant counts/marks, group
-counts/metadata, pin/status indicators and responsive columns. `ui/input.blood` isolates tree keys (`t`, `j/k`, `h/l`, `Enter`,
-`gg/G`, `PageUp/PageDown`, `x/p/s/m`, `Space`, `w`, `n`, `Esc`, `?`) from flat
+counts/metadata, pin/status indicators and responsive columns. `ui/input.blood` isolates tree keys (`j/k`, `h/l`, `Enter`,
+`gg/G`, `PageUp/PageDown`, `x/p/s/m`, `Space`, `n`, `Esc`, `?`) from flat
 list, overlay, search and terminal-protocol handling. Group operations reuse
 existing batch/pending/move-sequence infrastructure and selection lifecycle.
 
@@ -448,7 +448,7 @@ the shared `adapters/firefox/background.js`:
   multiple windows) remains unsupported/experimental and documented under
   BUG-056; single-window group commands and cross-window rejection are verified.
 
-Phase 4 adds the separate Native Groups TUI view (`T`) without changing Flat or
+Phase 4 adds the separate Native Groups TUI view (now selected with `3`) without changing Flat or
 Domain Tree behavior:
 
 - `core/native_groups_view.blood` defines `NativeGroupsCache` and derives the
@@ -482,7 +482,7 @@ Domain Tree behavior:
   derived-domain semantics and expanded default (PI-07 decision-gated);
   `ui/input.blood` isolates
   Native Groups key handling (`j/k`, `h/l`, `Enter`, `gg/G`, PgUp/PgDn,
-  `/`, `n`, `b`, `Space`, `v`, `c`, `a`, `d`, `R`, `C`, `z`, `X`, `x/p/s/m/w`,
+  `/`, `n`, `b`, `Space`, `v`, `c`, `a`, `d`, `R`, `C`, `z`, `X`, `x/p/s/m`,
   `Esc`, `?`, `q`) and modal overlays, while `ui/app.blood` adds the `GROUPS`
   badge, view branch, footer hints/help. The mode switch preserves Flat/Domain
   Tree search/sort/selection state.

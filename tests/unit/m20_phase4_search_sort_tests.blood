@@ -244,7 +244,6 @@ test "Phase 4 search action mode has no duplicate feedback and blocks stale resu
     assert row.contains("Space Mark")
     assert row.contains("x Close")
     assert row.contains("s Sleep")
-    assert row.contains("m Move")
     assert row.contains("Tab Edit")
     assert !app.contains("Search actions")
     assert tui.lint_layout(app.rt.view.decl, app.rt.laid).len() == 0u64
@@ -511,11 +510,11 @@ test "Phase 4 uppercase N remains text in search and native group inputs and is 
     assert !state.sort_picker_open
 
     // Resource monitor keeps its dedicated sort controls and never opens picker.
-    assert p4_press(mut state, 'r') == .Redraw
+    assert p4_press(mut state, '4') == .Redraw
     assert state.resource_view
     assert p4_press(mut state, 'N') == .None
     assert !state.sort_picker_open
-    assert p4_press(mut state, 'r') == .Redraw
+    assert p4_press(mut state, '1') == .Redraw
     assert !state.resource_view
 
     // Native group title dialog receives N as editable text.
@@ -545,6 +544,10 @@ test "direct number keys switch views while search dialogs and visual selection 
     assert state.resource_view
     assert p4_press(mut state, '1') == .Redraw
     assert !state.resource_view && state.view_mode is .Flat
+    assert p4_press(mut state, 't') == .None
+    assert p4_press(mut state, 'T') == .None
+    assert p4_press(mut state, 'r') == .None
+    assert state.view_mode is .Flat && !state.resource_view
 
     // Search editing owns digits; active visual mode remains cancellable and
     // a direct view key cannot discard its selection.
@@ -552,6 +555,10 @@ test "direct number keys switch views while search dialogs and visual selection 
     assert p4_press(mut search, '/') == .Redraw
     assert p4_press(mut search, '2') == .Redraw
     assert search.query == "2" && search.view_mode is .Flat
+    assert p4_press(mut search, 't') == .Redraw
+    assert p4_press(mut search, 'T') == .Redraw
+    assert p4_press(mut search, 'r') == .Redraw
+    assert search.query == "2tTr" && search.view_mode is .Flat
     assert p4_press(mut search, terminal.KEY_ESCAPE) == .Redraw
     let visual = p4_mock_state()
     assert p4_press(mut visual, 'v') == .Redraw
@@ -575,6 +582,17 @@ test "direct number keys switch views while search dialogs and visual selection 
     assert p4_press(mut create, '2') == .Redraw
     assert create.group_title_input.text() == "2"
     assert create.group_overlay.kind is .Create
+
+    let action_search = p4_mock_state()
+    assert p4_press(mut action_search, '/') == .Redraw
+    assert p4_press(mut action_search, 'g') == .Redraw
+    assert p4_press(mut action_search, 'i') == .Redraw
+    assert p4_press(mut action_search, 't') == .Redraw
+    assert p4_press(mut action_search, terminal.KEY_TAB) == .Redraw
+    assert action_search.search_action_mode
+    assert p4_press(mut action_search, '2') == .Redraw
+    assert action_search.searching && action_search.search_action_mode
+    assert action_search.view_mode is .DomainTree
 }
 
 test "Phase 4 compact filter count appears only when the summary context bar is hidden" {

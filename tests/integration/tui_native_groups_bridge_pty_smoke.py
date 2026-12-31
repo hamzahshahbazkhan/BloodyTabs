@@ -293,7 +293,7 @@ def main():
         }})
         wait_for("2/2 connected")
         wait_for("3 tabs")
-        send(b"T")
+        send(b"3")
         wait_for("Native groups")
         send(b"L")  # fully expanded baseline; default collapsed covered by Phase 2
         wait_for("Chromium Alpha")
@@ -363,7 +363,7 @@ def main():
         assert "remove simulated failure" in screen.text()
         send(b"\x1b")
         wait_for("Idx")
-        send(b"T")
+        send(b"3")
         wait_for("Native groups")
 
         # Filter to Firefox B using browser filter cycle (all -> A -> B).

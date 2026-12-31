@@ -294,7 +294,7 @@ def help_short_scenario():
         s.wait_for("Shortcuts clipped")
         # Background shortcuts are consumed while Help owns input; slash edits Help search.
         s.send(b"j")
-        s.send(b"t")
+        s.send(b"2")
         s.send(b"x")
         s.send(b"/")
         assert "Keyboard shortcuts" in s.text()
@@ -343,7 +343,7 @@ def add_picker_short_scenario():
     s = Session(rows=24, cols=90)
     try:
         s.wait_for("12 tabs")
-        s.send(b"T")
+        s.send(b"3")
         s.wait_for("Native groups")
         s.wait_for("No native groups")
         search_select_tab(s, "github")

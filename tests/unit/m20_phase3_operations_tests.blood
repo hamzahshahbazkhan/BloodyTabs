@@ -215,7 +215,7 @@ test "M20 Phase 3 background wake sends non-activating reload and confirms autho
     let target_active_before = state.tabs[6u64].active
     let active_window_before = state.active_tab_window_id.clone()
     assert state.tabs[6u64].discarded == .Some(true)
-    assert p3_press(mut state, 'w') == .Redraw
+    assert p3_press(mut state, 's') == .Redraw
     assert state.pending.len() == 1u64
     assert state.pending[0u64].kind is .Wake
     assert state.tabs[6u64].discarded == .Some(true)
@@ -263,7 +263,7 @@ test "M20 Phase 3 background wake sends non-activating reload and confirms autho
     let failed = AppState.new()
     p3_pump(mut failed, mut failed_t)
     assert select_row(mut failed, 6u64)
-    assert p3_press(mut failed, 'w') == .Redraw
+    assert p3_press(mut failed, 's') == .Redraw
     p3_idle(mut failed, mut failed_t)
     assert failed.pending.len() == 0u64
     assert failed.status_kind is .Error
@@ -272,7 +272,7 @@ test "M20 Phase 3 background wake sends non-activating reload and confirms autho
     assert failed.tabs[6u64].active == .Some(false)
 }
 
-test "M20 Phase 3 wake is capability-gated and bulk wake remains rejected" {
+test "M20 Phase 3 sleep wake is capability-gated and bulk wake stays background" {
     let caps = Capabilities.full()
     caps.discard_tab = false
     let t = p3_mock_transport(MockOptions {
@@ -282,21 +282,20 @@ test "M20 Phase 3 wake is capability-gated and bulk wake remains rejected" {
     let state = AppState.new()
     p3_pump(mut state, mut t)
     assert select_row(mut state, 6u64)
-    assert p3_press(mut state, 'w') == .Redraw
+    assert p3_press(mut state, 's') == .Redraw
     assert state.outbound.len() == 0u64
     assert state.pending.len() == 0u64
     assert state.status_kind is .Error
     assert state.status_message.contains("does not support waking tabs")
 
-    // Bulk wake now dispatches only eligible discarded tabs in one background
-    // batch and never activates them.
+    // With no awake eligible target, sleeping tabs wake in one background batch.
     let bulk_t = p3_mock_transport(MockOptions.standard())
     let bulk = AppState.new()
     p3_pump(mut bulk, mut bulk_t)
     bulk.marked.push("tab-7")
     bulk.marked.push("tab-10")
     bulk.marked.push("tab-1")
-    assert p3_press(mut bulk, 'w') == .Redraw
+    assert p3_press(mut bulk, 's') == .Redraw
     assert bulk.pending.len() == 2u64
     assert bulk.batches.len() == 1u64
     assert bulk.batches[0u64].action is .Wake
@@ -755,7 +754,7 @@ test "M20 Phase 3 wake waits for authoritative event when response arrives first
     let state = AppState.new()
     p3_pump(mut state, mut t)
     assert select_row(mut state, 6u64)
-    assert p3_press(mut state, 'w') == .Redraw
+    assert p3_press(mut state, 's') == .Redraw
     p3_flush(mut state, mut t)
     let response = match t.poll_to_app() {
         .Some(envelope) => envelope

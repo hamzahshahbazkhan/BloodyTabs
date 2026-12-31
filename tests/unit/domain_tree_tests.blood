@@ -173,7 +173,7 @@ test "domain tree navigation expand collapse and mode switches preserve flat sta
     state.marked.push("e1")
     assert select_row(mut state, 3u64)
     let flat_selected = state.selected_id.clone()
-    assert dt_press(mut state, 't') == .Redraw
+    assert dt_press(mut state, '2') == .Redraw
     assert state.view_mode is .DomainTree
     assert state.domain_tree.nodes.len() == 7u64 // two groups + five tabs
     assert state.domain_tree.groups[0u64].label == "example.com"
@@ -209,12 +209,12 @@ test "domain tree navigation expand collapse and mode switches preserve flat sta
     assert dt_press(mut state, 'k') == .Redraw
     assert state.domain_tree.selected_node == 0u64
     // t returns to flat mode without losing flat selection or marks.
-    assert dt_press(mut state, 't') == .Redraw
+    assert dt_press(mut state, '1') == .Redraw
     assert state.view_mode is .Flat
     assert state.selected_id == flat_selected
     assert state.marked == ["e1"]
     // Esc in tree returns to flat; search filter clears first.
-    assert dt_press(mut state, 't') == .Redraw
+    assert dt_press(mut state, '2') == .Redraw
     assert state.view_mode is .DomainTree
     assert dt_press(mut state, '/') == .Redraw
     assert state.searching
@@ -342,7 +342,7 @@ test "domain tree renders hierarchy responsive layout and empty states without l
     for _ in 0..6 { assert handle_key(mut state, terminal.Event.Key { code: terminal.KEY_TAB, mods: 0u8, kind: terminal.KEY_PRESS }) == .Redraw }
     let _ = tall.draw { mut v => draw(mut v, state) }
     assert tall.contains("Domain Tree shortcuts")
-    assert tall.contains("Return to the flat tab list")
+    assert tall.contains("1–4")
     assert tui.lint_layout(tall.rt.view.decl, tall.rt.laid).len() == 0u64
     assert dt_press(mut state, terminal.KEY_ESCAPE) == .Redraw
     // Empty states are honest and use the actual return affordance.
@@ -485,9 +485,9 @@ test "domain tree group marks and close operate on all domain tabs even when fil
     assert state.status_message == ""
     // Marks survive mode switches; Space on a leaf toggles only that tab.
     assert dt_press(mut state, ' ') == .Redraw
-    assert dt_press(mut state, 't') == .Redraw
+    assert dt_press(mut state, '1') == .Redraw
     assert state.marked.len() == 2u64
-    assert dt_press(mut state, 't') == .Redraw
+    assert dt_press(mut state, '2') == .Redraw
     assert dt_press(mut state, 'l') == .Redraw
     assert state.domain_tree.nodes[state.domain_tree.selected_node].kind is .Tab
     let leaf_id = state.tabs[state.domain_tree.nodes[state.domain_tree.selected_node].tab_index].id.clone()

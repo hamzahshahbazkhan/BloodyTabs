@@ -93,7 +93,7 @@ def mode_help_footer_scenario():
         s.wait_for("12 tabs")
 
         # Resource view: footer advertises filter; help is resource-specific.
-        s.send(b"r")
+        s.send(b"4")
         s.wait_for("RESOURCE MONITOR")
         s.wait_for("b filter")
         s.send(b"?")
@@ -106,28 +106,27 @@ def mode_help_footer_scenario():
         s.send(b"\x1b")
         s.wait_absent("Resource monitor shortcuts")
         s.wait_for("RESOURCE MONITOR")
-        s.send(b"r")
+        s.send(b"\x1b")
         s.wait_for("12 tabs")
 
-        # Domain Tree help includes the Native Groups switch and scroll legend.
-        s.send(b"t")
+        # Domain Tree help includes numbered view switching and scroll legend.
+        s.send(b"2")
         s.wait_for("Domain tree")
-        s.wait_for("T groups")
+        s.wait_for("1–4 views")
         s.send(b"?")
         s.wait_for("Domain Tree shortcuts")
         s.send(b"\t" * 6)
-        s.wait_for("Switch to Native Groups view")
-        s.wait_for("Return to the flat tab list")
+        s.wait_for("Tabs / Domains / Groups / Resources")
         s.wait_for("j/k ↑↓")
         s.send(b"?")
         s.wait_absent("Domain Tree shortcuts")
-        s.send(b"t")
+        s.send(b"1")
         s.wait_for("Idx")
 
         # Native Groups footer/help expose active-selection and filter keys.
-        s.send(b"T")
+        s.send(b"3")
         s.wait_for("Native groups")
-        s.wait_for("x p s m w act")
+        s.wait_for("x p s m Sleep/Wake")
         s.wait_for("n/b sort/filter")
         s.send(b"?")
         s.wait_for("Native Groups shortcuts")

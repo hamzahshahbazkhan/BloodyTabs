@@ -116,14 +116,12 @@ sort always matches applied ordering.
 | `n` | Cycle tree sort and group order: `count ↓`/name A-Z/Z-A/recent ↓/oldest ↑/pinned/active/manual |
 | `x` | Close explicit marks/visual tabs, otherwise all tabs in selected domain group (confirmation for multiple tabs) |
 | `p` | Pin/unpin explicit marks/visual tabs, otherwise all tabs in selected domain group |
-| `s` | Discard eligible explicit marks/visual tabs, otherwise all tabs in selected domain group (ineligible tabs skipped) |
+| `s` | Sleep awake eligible explicit marks/visual tabs, otherwise all tabs in selected domain group; if all eligible tabs sleep, wake them in the background |
 | `m` | Move explicit marks/visual tabs, otherwise all tabs in selected domain group, through the existing move picker |
 | `Space` | On a group: mark all descendant tabs (deduped) or unmark all descendant tabs only; on a leaf: toggle that tab's mark (`●` marked / blank unmarked) |
 | `v` | Start/end visual range over visible tab leaf rows using the same `●` mark; repeat pass over a marked range unmarks it; `Esc` cancels visual and preserves pre-existing marks |
-| `w` | Wake eligible discarded tab(s) in the background (non-activating reload); bulk selected/group wake supported, awake tabs skipped |
 | `u` / `U` | `u` undo last close batch through bounded shared restore history; `U` restore browser recently-closed stack directly |
 | `Esc` | Priority: active modal → visual range → independent marks → search/filter query → return to Flat Mode |
-| `t` | Toggle between Tree Mode and Flat Mode |
 | `?` | Tree-specific help overlay |
 | `q` | Quit |
 
@@ -140,7 +138,7 @@ config/persistence yet); filter auto-reveal derives visibility on rebuild and
 never overwrites that manual set.
 
 Search result action mode (`Tab` while searching) uses the same Tree target
-selection (`Space`/`v`/`x p s m w` dispatch as actions rather than query text)
+selection (`Space`/`v`/`x p s m` dispatch as actions rather than query text)
 and keeps the query active while operations are pending; successful completion
 clears consumed selection/marks and returns to base mode. First Enter in Tree
 Search/ACTIONS commits/focuses the result without toggling a group or
@@ -154,7 +152,7 @@ Actions delegate to the existing operation systems (`dispatch_close_tabs`,
 engine.
 
 - **Explicit selection precedence:** when any Space mark or visual range is
-  active, `x`/`p`/`s`/`m`/`w` operate on that effective stable-ID selection
+active, `x`/`p`/`s`/`m` operate on that effective stable-ID selection
   (union of marks and visual range, composite `browser|tab` refs for ambiguous
   duplicate raw IDs) instead of the selected domain group/leaf. When no
   effective selection exists they retain the original selected-node/group

@@ -206,8 +206,7 @@ and awaits correlated responses plus authoritative events or snapshots:
 | `x` | Close selected tab, or close confirmed marked tabs (`close_tab`) |
 | `p` | Toggle pin state, or pin/unpin all marked tabs (`set_pinned`) |
 | `m` | Open destination-window picker (`move_tab` / `move_tab_to_new_window`) |
-| `s` | Discard selected or marked eligible tabs (`set_discarded: true`) |
-| `w` | Background-wake discarded selected tab(s) in one batch via `tabs.reload` (`set_discarded: false`); active tab/focus preserved, awake tabs skipped |
+| `s` | Sleep awake eligible selected tabs; when all eligible selected tabs sleep, background-wake them via `tabs.reload` (`set_discarded: false`) |
 | `gg` / `G` | Jump to first/last visible tab result (`Home`/`End` equivalent) |
 | `PageUp` / `PageDown` | Move one derived list viewport with overlap; extend visual range |
 | `Space` | Toggle independent stable-ID multi-selection |
@@ -216,7 +215,7 @@ and awaits correlated responses plus authoritative events or snapshots:
 | `J` / `K` | Physically move selected tab down/up in Chromium order (`move_tab`) |
 | `m` → `New Window` | Create a Chromium window and move the tab (`move_tab_to_new_window`) |
 | `u` / `U` | `u` undo last close batch from bounded close history (background `restore_closed_tab` via `chrome.sessions`, preserving active/focus and original window/index/pin; group membership restored where supported); `U` restore browser recently-closed stack directly |
-| `r` | Toggle resource monitor dashboard; `m`/`c`/`t` sort processes by memory/CPU/PID |
+| `4` | Toggle resource monitor dashboard; `m`/`c`/`t` sort processes by memory/CPU/PID |
 
 - Multi-selection stores protocol tab IDs, so sorting and filtering cannot
   select the wrong row; closed tabs and replaced IDs are pruned/remapped.
@@ -255,7 +254,7 @@ and awaits correlated responses plus authoritative events or snapshots:
   `tui_stabilization_chromium_pty_smoke.py` and
   `tui_multitab_chromium_pty_smoke.py`; deterministic mock PTY coverage is in
   `tui_move_picker_mock_pty_smoke.py`.
-- Wake (`w`) uses `set_discarded {discarded:false}` → `chrome.tabs.reload` in
+- Wake (`s` when all eligible selected tabs sleep) uses `set_discarded {discarded:false}` → `chrome.tabs.reload` in
   the background without activation or focus change; `activate_tab` remains
   explicit activation and reloads a still-discarded active/focused tab.
   Bulk wake batches each eligible target; active/awake tabs are skipped.
@@ -501,7 +500,7 @@ Blood TUI process: bloodytabs --chromium
   memory/CPU attribution. The extension keeps `resource_metrics: false` and
   every tab's `metrics` stays `null` (never fabricated). Browser/process-tree
   metrics on Linux are collected separately by the native host (`host_metrics`
-  capability) and shown in the `r` resource dashboard; see Resource monitoring
+  capability) and shown in the `4` resource dashboard; see Resource monitoring
   below.
 
 ## Chromium limitations in this milestone

@@ -211,7 +211,7 @@ def main():
 
         # Native Groups at 150x30: indentation-only hierarchy, boundary browser
         # identity and metadata (legacy flow uses fully expanded baseline).
-        send(b"T")
+        send(b"3")
         wait_for("Native groups")
         send(b"L")
         wait_for("▸ - [chr1] Chromium Alpha With A Very Long Profile Name")
@@ -291,7 +291,7 @@ def main():
 
         # Domain Tree: indentation-only, marks, default-collapsed expand/collapse,
         # filter/restore, and responsive checks at every required size.
-        send(b"t")
+        send(b"2")
         wait_for("Domain tree")
         wait_for("[chr1] verylongshareddomain.test")
         wait_for("[ffx2] verylongshareddomain.test")
@@ -349,13 +349,13 @@ def main():
             assert "▸ ▾" not in screen.text() and "▸ ▸" not in screen.text(), screen.text()
         resize(24, 100)
         wait_for("Domain tree")
-        wait_for("T Groups")
+        wait_for("Groups")
         resize(24, 80)
-        wait_for("T Groups")
+        wait_for("Groups")
         assert "…" not in footer_line(), footer_line()
         resize(20, 60)
         wait_for("j/k move")
-        wait_for("Esc/t tabs")
+        wait_for("Esc tabs")
         resize(12, 44)
         footer = footer_line()
         assert "j/k move" in footer and "h/l fold" in footer and "? help" not in footer, footer
@@ -365,7 +365,7 @@ def main():
 
         # Native Groups responsive sweep back from a known top selection.
         resize(30, 150)
-        send(b"T")
+        send(b"3")
         wait_for("Native groups")
         send(b"\x1b[H")
         wait_until(lambda _t: "▸ - [chr1]" in selected_line(), "browser selected at top")
@@ -403,9 +403,9 @@ def main():
         wait_for("j/k move")
 
         # Shared Flat/Resource presentation remains layout-safe after hierarchy.
-        send(b"T")
+        send(b"1")
         wait_for("Window chr1:10")
-        send(b"r")
+        send(b"4")
         wait_for("RESOURCE MONITOR")
         wait_for("b filter")
         for r, c, needle in [(24, 80, "RESOURCE"), (12, 44, "RESOURCE"), (5, 20, "RES")]:
@@ -413,7 +413,7 @@ def main():
             wait_for(needle)
         resize(24, 100)
         wait_for("RESOURCE")
-        send(b"r")
+        send(b"\x1b")
         wait_for("Window chr1:10")
 
         send(b"q")

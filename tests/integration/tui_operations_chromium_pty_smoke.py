@@ -188,7 +188,7 @@ def main():
         search_select("TUI Gamma")
         send(b"s")
         wait_for("Slept TUI Gamma")
-        send(b"w")
+        send(b"s")
         wait_for("Woke TUI Gamma")
 
         # Select Beta, close it, and confirm it is gone from Chromium.

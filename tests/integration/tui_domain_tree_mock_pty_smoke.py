@@ -78,7 +78,7 @@ def main():
         wait_for("12 tabs")
         wait_for("Mock Chromium")
         # Enter Domain Tree Mode: separate view with registrable groups.
-        send(b"t")
+        send(b"2")
         wait_for("Domain tree")
         wait_for("12 domains")
         wait_for("blood-lang.org")
@@ -131,10 +131,10 @@ def main():
         wait_for("12 tabs")
         wait_for("Idx")
         wait_absent("Domain tree")
-        # t toggles back to tree, then t returns to flat.
-        send(b"t")
+        # Numbered shortcuts select a view directly.
+        send(b"2")
         wait_for("Domain tree")
-        send(b"t")
+        send(b"1")
         wait_for("Idx")
         send(b"q")
         drain(0.5)

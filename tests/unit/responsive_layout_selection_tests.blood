@@ -231,12 +231,11 @@ test "footer adapts by whole-hint priority across widths and modal states" {
     assert wide_footer.contains("/ Search")
     assert wide_footer.contains("Space Mark")
     assert wide_footer.contains("Enter Open")
-    assert wide_footer.contains("m Move")
+    assert wide_footer.contains("m/s Sleep")
     assert wide_footer.contains("n Sort")
     assert wide_footer.contains("? Help")
     assert wide_footer.contains("q Quit")
     assert !wide_footer.contains("j/k Rows")
-    assert !wide_footer.contains("s Sleep")
     assert !wide_footer.contains("w Wake")
     assert !wide_footer.contains("…")
 
@@ -246,7 +245,7 @@ test "footer adapts by whole-hint priority across widths and modal states" {
     assert normal_footer.contains("/ Search")
     assert normal_footer.contains("Space Mark")
     assert normal_footer.contains("Enter Open")
-    assert normal_footer.contains("m Move")
+    assert normal_footer.contains("m/s Sleep")
     assert normal_footer.contains("n Sort")
     assert normal_footer.contains("? Help")
     assert normal_footer.contains("q Quit")
@@ -260,7 +259,7 @@ test "footer adapts by whole-hint priority across widths and modal states" {
     assert medium_footer.contains("/ Search")
     assert medium_footer.contains("Space Mark")
     assert medium_footer.contains("Enter Open")
-    assert medium_footer.contains("m Move")
+    assert medium_footer.contains("m/s Sleep")
     assert medium_footer.contains("n Sort")
     assert medium_footer.contains("? Help")
     assert medium_footer.contains("q Quit")
@@ -273,7 +272,7 @@ test "footer adapts by whole-hint priority across widths and modal states" {
     assert compact_footer.contains("/ Search")
     assert compact_footer.contains("Space Mark")
     assert compact_footer.contains("Enter Open")
-    assert compact_footer.contains("m Move")
+    assert compact_footer.contains("m/s Sleep")
     assert compact_footer.contains("? Help")
     assert !compact_footer.contains("n Sort")
     assert !compact_footer.contains("q Quit")
@@ -286,7 +285,7 @@ test "footer adapts by whole-hint priority across widths and modal states" {
     assert narrow_footer.contains("Space Mark")
     assert narrow_footer.contains("Enter Open")
     assert narrow_footer.contains("? Help")
-    assert !narrow_footer.contains("m Move")
+    assert !narrow_footer.contains("m/s Sleep")
     assert !narrow_footer.contains("n Sort")
     assert !narrow_footer.contains("q Quit")
     assert !narrow_footer.contains("…")
@@ -353,11 +352,11 @@ test "footer adapts by whole-hint priority across widths and modal states" {
 
 test "mode footers expose only applicable keys at responsive widths" {
     let resource = rls_mock_state()
-    assert rls_press(mut resource, 'r') == .Redraw
+    assert rls_press(mut resource, '4') == .Redraw
     let res_app = tui.TestApp.new<Msg>(100u16, 30u16)
     let _ = res_app.draw { mut v => draw(mut v, resource) }
     let res_footer = res_app.row(29u64)
-    assert res_footer.contains("r/Esc tabs")
+    assert res_footer.contains("Esc tabs")
     assert res_footer.contains("j/k select")
     assert res_footer.contains("b filter")
     assert res_footer.contains("? help")
@@ -369,7 +368,7 @@ test "mode footers expose only applicable keys at responsive widths" {
     let res_narrow = tui.TestApp.new<Msg>(44u16, 12u16)
     let _ = res_narrow.draw { mut v => draw(mut v, resource) }
     let res_narrow_footer = res_narrow.row(11u64)
-    assert res_narrow_footer.contains("r/Esc tabs")
+    assert res_narrow_footer.contains("Esc tabs")
     assert res_narrow_footer.contains("j/k select")
     assert res_narrow_footer.contains("b filter")
     assert res_narrow_footer.contains("? help")
@@ -377,14 +376,14 @@ test "mode footers expose only applicable keys at responsive widths" {
     assert !res_narrow_footer.contains("…")
 
     let tree = rls_mock_state()
-    assert rls_press(mut tree, 't') == .Redraw
+    assert rls_press(mut tree, '2') == .Redraw
     let tree_app = tui.TestApp.new<Msg>(100u16, 24u16)
     let _ = tree_app.draw { mut v => draw(mut v, tree) }
     let tree_footer = tree_app.row(23u64)
     assert tree_footer.contains("j/k move")
     assert tree_footer.contains("h/l fold")
-    assert tree_footer.contains("Esc/t tabs")
-    assert tree_footer.contains("T groups")
+    assert tree_footer.contains("Esc tabs")
+    assert tree_footer.contains("1–4 views")
     assert tree_footer.contains("? help")
     assert tree_footer.contains("b filter")
     assert !tree_footer.contains("…")
@@ -395,21 +394,21 @@ test "mode footers expose only applicable keys at responsive widths" {
     let native_footer = native_app.row(23u64)
     assert native_footer.contains("j/k move")
     assert native_footer.contains("h/l fold")
-    assert native_footer.contains("Esc/T tabs")
+    assert native_footer.contains("Esc/1–4 tabs/views")
     assert native_footer.contains("Space mark")
     assert native_footer.contains("v visual")
-    assert native_footer.contains("x p s m w act")
+    assert !native_footer.contains("w Wake")
     assert !native_footer.contains("…")
     let native_wide = tui.TestApp.new<Msg>(150u16, 24u16)
     let _ = native_wide.draw { mut v => draw(mut v, native) }
     assert native_wide.row(23u64).contains("n/b sort/filter")
+    assert native_wide.row(23u64).contains("x p s m Sleep/Wake")
 
     let native_44 = tui.TestApp.new<Msg>(44u16, 12u16)
     let _ = native_44.draw { mut v => draw(mut v, native) }
     let native_44_footer = native_44.row(11u64)
     assert native_44_footer.contains("j/k move")
-    assert native_44_footer.contains("h/l fold")
-    assert native_44_footer.contains("Esc/T tabs")
+    assert native_44_footer.contains("1–4 views")
     assert native_44_footer.contains("? help")
     assert !native_44_footer.contains("…")
 
@@ -581,9 +580,10 @@ test "flat layout shows idle labels and membership while sorting keeps ownership
     state.has_group_membership = true
     let app = tui.TestApp.new<Msg>(100u16, 30u16)
     let _ = app.draw { mut v => draw(mut v, state) }
-    assert app.row(0u64).contains("t Domains")
-    assert app.row(0u64).contains("T Groups")
-    assert app.row(0u64).contains("r Resources")
+    assert app.row(0u64).contains("Tabs")
+    assert app.row(0u64).contains("Domains")
+    assert app.row(0u64).contains("Groups")
+    assert app.row(0u64).contains("Resources")
     assert app.row(5u64).contains("G")
     assert app.row(5u64).contains("Idle")
     assert app.contains("Active")
@@ -634,7 +634,7 @@ test "narrow globally sorted list keeps selected window ownership" {
 
 test "resource view adapts status metrics and footer without clipping columns" {
     let state = rls_mock_state()
-    assert rls_press(mut state, 'r') == .Redraw
+    assert rls_press(mut state, '4') == .Redraw
     let res44 = tui.TestApp.new<Msg>(44u16, 12u16)
     let _ = res44.draw { mut v => draw(mut v, state) }
     assert res44.contains("RESOURCE")
@@ -644,7 +644,7 @@ test "resource view adapts status metrics and footer without clipping columns" {
     assert res44.contains("PROC")
     assert res44.contains("SORT pid ↑")
     let res_footer = res44.row(11u64)
-    assert res_footer.contains("r/Esc tabs")
+    assert res_footer.contains("Esc tabs")
     assert res_footer.contains("b filter")
     assert res_footer.contains("? help")
     assert !res_footer.contains("…")
@@ -777,7 +777,7 @@ test "selection identity survives sort filter browser filter and duplicate ids" 
 
 test "tree and native group markers surface collapsed and visual selections" {
     let tree = rls_mock_state()
-    assert rls_press(mut tree, 't') == .Redraw
+    assert rls_press(mut tree, '2') == .Redraw
     assert tree.view_mode is .DomainTree
     assert rls_press(mut tree, ' ') == .Redraw
     assert tree.marked.len() == 1u64
@@ -917,9 +917,10 @@ test "standard 80 column target layout preserves body capacity and removes legac
     let _ = app.draw { mut v => draw(mut v, state) }
     assert app.row(0u64).contains("BloodyTabs")
     assert app.row(0u64).contains("Tabs")
-    assert app.row(0u64).contains("t Domains")
-    assert app.row(0u64).contains("T Groups")
-    assert app.row(0u64).contains("r Resources")
+    assert app.row(0u64).contains("Tabs")
+    assert app.row(0u64).contains("Domains")
+    assert app.row(0u64).contains("Groups")
+    assert app.row(0u64).contains("Resources")
     assert app.row(0u64).contains("Mock Chromium")
     assert !app.row(0u64).contains("BLOODYTABS")
     assert app.row(1u64).contains("12 tabs · 2 windows")
@@ -943,7 +944,7 @@ test "standard 80 column target layout preserves body capacity and removes legac
     assert footer.contains("/ Search")
     assert footer.contains("Space Mark")
     assert footer.contains("Enter Open")
-    assert footer.contains("m Move")
+    assert footer.contains("m/s Sleep")
     assert footer.contains("n Sort")
     assert footer.contains("? Help")
     assert footer.contains("q Quit")

@@ -430,9 +430,8 @@ Known browser-version limitations:
 
 ## Native Groups TUI (Phase 4 implemented)
 
-`T` opens the separate **Native Groups** view from Flat or Domain Tree mode.
-`T` again returns to Flat, while `t` switches between Native Groups and Domain
-Tree as before. The view is derived from the existing authoritative tab
+`3` opens the separate **Native Groups** view. Use `1` for Flat tabs, `2` for
+Domain Tree, and `4` for Resources. The view is derived from the existing authoritative tab
 membership and group metadata; it is not a second mutable group model and it
 does not replace Flat or Domain Tree views.
 
@@ -526,8 +525,7 @@ Browser instance
 | `C` | Change selected group color (metadata + color capability required) |
 | `z` | Toggle browser-native collapsed state via `update_tab_group` (collapse/expand flags required) |
 | `X` | Remove group / ungroup all member tabs after explicit confirmation (never closes tabs) |
-| `x` `p` `s` `m` `u` `U` | Existing close/pin/discard/move/undo/direct-browser-restore actions for effective selection, falling back to selected node tabs |
-| `w` | Wake eligible discarded target(s) in the background (non-activating reload); bulk wake supported, already-awake tabs skipped |
+| `x` `p` `s` `m` `u` `U` | Existing close/pin/sleep-or-wake/move/undo/direct-browser-restore actions for effective selection, falling back to selected node tabs |
 | `Esc` | Priority: active overlay → visual range → independent marks → search/filter query → return to Flat mode |
 | `?` | Native Groups-specific help overlay |
 | `q` | Quit |
@@ -542,7 +540,7 @@ overlays (`move`, close confirmation) and global search/sort/selection behavior
 continue to work; overlay keys are modal and never leak to the underlying tree. Escape follows the shared priority contract (modal/active
 search editor, visual range, marks, query, view return), so clearing marks no
 longer leaves Native Groups as a side effect. Search result action mode (`Tab`
-while searching) reuses the same effective selection, x/p/s/m/w and group
+while searching) reuses the same effective selection, x/p/s/m and group
 actions without editing the query or activating tabs; successful completion
 clears consumed selection/marks and returns to base mode with the filter
 retained. No configurable keybinding system or generic command palette was
@@ -587,7 +585,8 @@ added in this milestone.
   tab entries across windows (BUG-056). Whole-group `tabGroups.move` is **not
   exposed** in M20 because no protocol capability was added and Zen remains
   unsafe; it stays a capability-gated M21 candidate with ambiguity blocking.
-- **Background wake:** `w` sends existing `set_discarded {discarded:false}`;
+- **Background wake:** `s` sends existing `set_discarded {discarded:false}` when
+  every eligible selected tab is sleeping;
   both adapters use `tabs.reload(id)` without activation/focus and confirm via
   events. Bulk eligible discarded tabs now dispatch as one background batch
   with skipped awake/ineligible counts; Chromium discard ID replacement/alias
@@ -657,7 +656,7 @@ hierarchy:
   skips, capability gating, external removal, disconnect/reconnect, empty states,
   narrow layout and overlay rendering/scrolling.
 - Deterministic PTY smoke: `tests/integration/tui_native_groups_mock_pty_smoke.py`
-  (real uppercase `T`, all overlays/operations, TUI vs native fold, removal
+  (the `3` view shortcut, all overlays/operations, TUI vs native fold, removal
   keeping tabs open, narrow terminal, clean terminal restore),
   `tests/integration/tui_native_groups_bridge_pty_smoke.py` (failed commands
   preserving retryable selection, permission-less membership-only bridge,

@@ -217,7 +217,7 @@ def normal_accessibility_scenario():
         s.send(b"?")
 
         # The header stays uncluttered; Help exposes membership and mark legends.
-        s.send(b"T")
+        s.send(b"3")
         s.wait_for("Native groups")
         assert "G grouped · U ungrouped · ? unknown" not in s.screen.text()
         s.send(b"?")
@@ -228,7 +228,7 @@ def normal_accessibility_scenario():
         s.wait_for("G / U / ?")
         s.wait_for("Grouped / ungrouped / membership unknown")
         s.send(b"?")
-        s.send(b"T")
+        s.send(b"1")
         s.wait_for("Idx")
         assert_no_mouse_capture(s.output)
         s.finish()

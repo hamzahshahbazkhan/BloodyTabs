@@ -436,9 +436,10 @@ test "native groups TUI expansion is separate from native collapsed state and se
     rebuild_native_group_indices(mut state)
     ngv_finalize(mut state)
     let state = state
-    assert ngv_press(mut state, 'T') == .Redraw
+    assert ngv_press(mut state, '3') == .Redraw
     assert state.view_mode is .NativeGroups
     assert state.native_groups_view.rebuilds == 1u64
+    assert native_groups_expand_all(mut state)
     let gnode = ngv_find_node(state, state.native_groups_view.groups[0u64].key)
     assert gnode is .Some(_)
     if gnode is .Some(idx) {
@@ -604,7 +605,7 @@ test "native groups empty states rendering narrow layout and sanitization" {
 test "native groups create group overlays validation capability gating and metadata-unavailable flow" {
     // Metadata-capable mock flow.
     let (state, t) = ngv_mock_state()
-    assert ngv_press(mut state, 'T') == .Redraw
+    assert ngv_press(mut state, '3') == .Redraw
     assert ngv_select_tab(mut state, "tab-1")
     assert ngv_press(mut state, ' ') == .Redraw
     assert ngv_select_tab(mut state, "tab-2")
@@ -669,7 +670,7 @@ test "native groups membership-only create remove tabs rename/color/remove capab
             .None => break
         }
     }
-    let _ = ngv_press(mut state, 'T')
+    let _ = ngv_press(mut state, '3')
     assert state.native_groups_view.browsers[0u64].meta_text.contains("membership only")
     // Mark two tabs and open create: title/color disabled, Enter creates untitled group.
     let _ = ngv_select_tab(mut state, "tab-1")
@@ -755,7 +756,7 @@ test "native groups membership-only create remove tabs rename/color/remove capab
 
 test "native groups metadata operations, removal confirmation and visual selection keep tabs open" {
     let (state, t) = ngv_mock_state()
-    assert ngv_press(mut state, 'T') == .Redraw
+    assert ngv_press(mut state, '3') == .Redraw
     // Mark 2 tabs and create group.
     let _ = ngv_select_tab(mut state, "tab-1")
     let _ = ngv_press(mut state, ' ')
@@ -830,7 +831,7 @@ test "native groups metadata operations, removal confirmation and visual selecti
 
 test "native groups stale selection search restore and sort order remain stable" {
     let (state, t) = ngv_mock_state()
-    assert ngv_press(mut state, 'T') == .Redraw
+    assert ngv_press(mut state, '3') == .Redraw
     let _ = ngv_select_tab(mut state, "tab-1")
     let _ = ngv_press(mut state, ' ')
     let _ = ngv_select_tab(mut state, "tab-2")
@@ -865,13 +866,13 @@ test "native groups stale selection search restore and sort order remain stable"
     // Switching views does not destroy flat/domain/search state.
     state.query = "GitHub"
     rebuild_visible(mut state)
-    assert ngv_press(mut state, 't') == .Redraw
+    assert ngv_press(mut state, '2') == .Redraw
     assert state.view_mode is .DomainTree
     assert state.query == "GitHub"
-    assert ngv_press(mut state, 'T') == .Redraw
+    assert ngv_press(mut state, '3') == .Redraw
     assert state.view_mode is .NativeGroups
     assert state.query == "GitHub"
-    assert ngv_press(mut state, 'T') == .Redraw
+    assert ngv_press(mut state, '1') == .Redraw
     assert state.view_mode is .Flat
     assert state.query == "GitHub"
     clear_search(mut state)
@@ -896,7 +897,7 @@ test "native groups individual capability flags gate actions and footer hints" {
     rebuild_native_group_indices(mut state)
     ngv_finalize(mut state)
     let state = state
-    assert ngv_press(mut state, 'T') == .Redraw
+    assert ngv_press(mut state, '3') == .Redraw
     let gkey = state.native_groups_view.groups[0u64].key.clone()
     assert ngv_select_node(mut state, gkey)
     // Footer hides group actions whose capabilities are unavailable.
@@ -927,7 +928,7 @@ test "native groups individual capability flags gate actions and footer hints" {
     state2.tabs = tabs2
     ngv_finalize(mut state2)
     let state2 = state2
-    assert ngv_press(mut state2, 'T') == .Redraw
+    assert ngv_press(mut state2, '3') == .Redraw
     let _ = ngv_select_tab(mut state2, "t1")
     let _ = ngv_press(mut state2, 'c')
     assert state2.status_kind is .Error
@@ -942,7 +943,7 @@ test "native groups individual capability flags gate actions and footer hints" {
 
 test "native groups failed operations preserve retryable selection and external removal closes overlay" {
     let (state, t) = ngv_mock_state()
-    assert ngv_press(mut state, 'T') == .Redraw
+    assert ngv_press(mut state, '3') == .Redraw
     let _ = ngv_select_tab(mut state, "tab-1")
     let _ = ngv_press(mut state, ' ')
     let _ = ngv_select_tab(mut state, "tab-2")
@@ -999,7 +1000,7 @@ test "native groups failed operations preserve retryable selection and external 
     assert state.native_groups_view.groups.len() == 0u64
     // Add picker disables selected tabs already in the target group.
     let (state2, t2) = ngv_mock_state()
-    assert ngv_press(mut state2, 'T') == .Redraw
+    assert ngv_press(mut state2, '3') == .Redraw
     let _ = ngv_select_tab(mut state2, "tab-1")
     let _ = ngv_press(mut state2, ' ')
     let _ = ngv_select_tab(mut state2, "tab-2")
@@ -1021,7 +1022,7 @@ test "native groups failed operations preserve retryable selection and external 
 
 test "native groups remove selected tabs skips ungrouped tabs and preserves skipped marks" {
     let (state, t) = ngv_mock_state()
-    assert ngv_press(mut state, 'T') == .Redraw
+    assert ngv_press(mut state, '3') == .Redraw
     // Create a group containing tab-1 and tab-2.
     let _ = ngv_select_tab(mut state, "tab-1")
     let _ = ngv_press(mut state, ' ')
@@ -1048,7 +1049,7 @@ test "native groups remove selected tabs skips ungrouped tabs and preserves skip
 test "native groups add picker renders disabled reasons pending targets and scrolls" {
     // Already-in-group disabled target and explicit reason in overlay.
     let (state, t) = ngv_mock_state()
-    assert ngv_press(mut state, 'T') == .Redraw
+    assert ngv_press(mut state, '3') == .Redraw
     let _ = ngv_select_tab(mut state, "tab-1")
     let _ = ngv_press(mut state, ' ')
     let _ = ngv_select_tab(mut state, "tab-2")
@@ -1092,7 +1093,7 @@ test "native groups add picker renders disabled reasons pending targets and scro
     full.tabs = tabs
     ngv_finalize(mut full)
     let full = full
-    assert ngv_press(mut full, 'T') == .Redraw
+    assert ngv_press(mut full, '3') == .Redraw
     let _ = ngv_select_tab(mut full, "loose-tab")
     assert ngv_press(mut full, 'a') == .Redraw
     assert full.group_overlay.kind is .AddPicker
@@ -1127,7 +1128,7 @@ test "native groups add picker renders disabled reasons pending targets and scro
     rebuild_native_group_indices(mut many)
     ngv_finalize(mut many)
     let many = many
-    assert ngv_press(mut many, 'T') == .Redraw
+    assert ngv_press(mut many, '3') == .Redraw
     let _ = ngv_select_tab(mut many, "loose-30")
     assert ngv_press(mut many, 'a') == .Redraw
     assert many.group_overlay.kind is .AddPicker
@@ -1149,7 +1150,7 @@ test "native groups add picker renders disabled reasons pending targets and scro
 
 test "native groups overlays render at normal and tiny terminal sizes" {
     let (state, t) = ngv_mock_state()
-    assert ngv_press(mut state, 'T') == .Redraw
+    assert ngv_press(mut state, '3') == .Redraw
     let _ = ngv_select_tab(mut state, "tab-1")
     let _ = ngv_press(mut state, ' ')
     let _ = ngv_select_tab(mut state, "tab-2")
@@ -1189,7 +1190,7 @@ test "native groups overlays render at normal and tiny terminal sizes" {
 
 test "native groups disconnect cancels open overlay and visual actions use selection" {
     let (state, t) = ngv_mock_state()
-    assert ngv_press(mut state, 'T') == .Redraw
+    assert ngv_press(mut state, '3') == .Redraw
     let _ = ngv_select_tab(mut state, "tab-1")
     assert ngv_press(mut state, ' ') == .Redraw
     assert ngv_press(mut state, 'c') == .Redraw
@@ -1245,7 +1246,7 @@ priv fn ngv_overlay_state() -> AppState {
     rebuild_native_group_indices(mut state)
     ngv_finalize(mut state)
     let state = state
-    assert ngv_press(mut state, 'T') == .Redraw
+    assert ngv_press(mut state, '3') == .Redraw
     state
 }
 
@@ -1430,7 +1431,7 @@ priv fn ngv_add_picker_multi_state() -> AppState {
     rebuild_native_group_indices(mut state)
     ngv_finalize(mut state)
     let state = state
-    assert ngv_press(mut state, 'T') == .Redraw
+    assert ngv_press(mut state, '3') == .Redraw
     assert ngv_select_tab(mut state, "loose")
     assert ngv_press(mut state, 'a') == .Redraw
     state
@@ -1537,7 +1538,7 @@ test "native groups add picker empty target state rejects safely" {
     tabs.push(ngv_tab("loose", "b1", "w1", 0u64, "Loose Tab", .None))
     no_groups.tabs = tabs
     ngv_finalize(mut no_groups)
-    assert ngv_press(mut no_groups, 'T') == .Redraw
+    assert ngv_press(mut no_groups, '3') == .Redraw
     assert ngv_select_tab(mut no_groups, "loose")
     assert ngv_press(mut no_groups, 'a') == .Redraw
     assert !native_group_overlay_active(no_groups)

@@ -253,7 +253,7 @@ def main():
         )
 
         # Enter Domain Tree: 127.0.0.1 groups all four ports; about: is explicit scheme bucket.
-        send(b"t")
+        send(b"2")
         wait_for("Domain tree")
         wait_for("2 domains")
         wait_for("127.0.0.1")
@@ -310,7 +310,7 @@ def main():
             "group tabs closed leaving about:blank",
         )
         # Return to flat view and exit cleanly with terminal restoration.
-        send(b"t")
+        send(b"1")
         wait_for("1 tab")
         wait_for("Idx")
         wait_absent("Domain tree")

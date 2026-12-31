@@ -130,7 +130,7 @@ def main():
         wait_for("about:blank")
         wait_for("Chromium")
 
-        send(b"r")
+        send(b"4")
         wait_for("RESOURCE MONITOR")
         wait_for("CPU")
         wait_for("MEMORY")
@@ -165,7 +165,7 @@ def main():
         send(b"c")
         wait_for("SORT cpu ↓")
 
-        send(b"r")
+        send(b"\x1b")
         wait_for("Idx")
         wait_for("about:blank")
         wait_for("Chromium")

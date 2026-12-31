@@ -54,7 +54,7 @@ def search_and_filter_scenario():
         # Result actions mode communicates its own mode without duplicate status.
         s.send(b"\t")
         s.wait_for("Actions")
-        for label in ("Space Mark", "x Close", "s Sleep", "m Move", "Tab Edit"):
+        for label in ("Space Mark", "x Close", "s Sleep", "Tab Edit"):
             s.wait_for(label)
         assert "Search actions" not in s.text()
         s.send(b"\t")
@@ -201,11 +201,11 @@ def sort_picker_scenario():
         s.wait_for("12 tabs")
 
         # Resource monitor keeps its dedicated sorting controls.
-        s.send(b"r")
+        s.send(b"4")
         s.wait_for("RESOURCE MONITOR")
         s.send(b"N")
         assert "Sort tabs" not in s.text()
-        s.send(b"r")
+        s.send(b"\x1b")
         s.wait_for("12 tabs")
         s.finish()
     finally:

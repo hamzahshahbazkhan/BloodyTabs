@@ -286,7 +286,7 @@ class ChromiumProfile:
 def enter_native_groups(s, tabs_count_hint):
     s.wait_for("Chromium")
     s.wait_for("tabs")
-    s.send(b"T")
+    s.send(b"3")
     s.wait_for("Native groups")
     s.wait_for(f"{tabs_count_hint} tabs")
     s.drain(0.25)
@@ -546,7 +546,7 @@ def run_without_permission(root):
         assert "Remove group / ungroup all tabs?" not in tui.screen.text()
         still = [t for t in browser.tabs() if t["title"] in ("NoPerm Alpha", "NoPerm Beta")]
         assert len(still) == 2 and all(t["groupId"] == gid for t in still), still
-        tui.send(b"T")
+        tui.send(b"1")
         tui.wait_for("Idx")
         tui.close()
         print("TUI native groups Chromium permission-less PTY smoke: ok")
@@ -578,7 +578,7 @@ def run_multi_profile(root):
         tui.wait_for("2/2 connected")
         tui.wait_for("Profile A One")
         tui.wait_for("Profile B One")
-        tui.send(b"T")
+        tui.send(b"3")
         tui.wait_for("Native groups")
         tui.wait_for("Chromium")
 
@@ -637,7 +637,7 @@ def run_multi_profile(root):
         assert len(second.groups()) == 1 and second.groups()[0]["title"] == "Shared", second.groups()
         second_tabs = [t for t in second.tabs() if t["title"].startswith("Profile")]
         assert all(t["groupId"] != -1 for t in second_tabs), second_tabs
-        tui.send(b"T")
+        tui.send(b"1")
         tui.wait_for("Idx")
         tui.close()
         print("TUI native groups multi-Chromium-profile isolation PTY smoke: ok")

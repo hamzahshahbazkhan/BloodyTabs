@@ -412,7 +412,7 @@ def main():
         wait_for("BROWSER all")
 
         # Domain Tree: cached [badge] group/leaf labels, b hint, filter state.
-        send(b"t")
+        send(b"2")
         wait_for("Domain tree")
         wait_for("[chr1] shared.test")
         wait_for("[ffx2] shared.test")
@@ -429,11 +429,11 @@ def main():
         wait_for("BROWSER all")
         wait_for("[chr1] shared.test")
         wait_for("[ffx2] shared.test")
-        send(b"t")
+        send(b"1")
         wait_for("Idx")
 
         # Native Groups hierarchy: browser boundary identity, indentation and footer.
-        send(b"T")
+        send(b"3")
         wait_for("Native groups")
         send(b"L")
         wait_for("[chr1] Chromium Alpha Profile")
@@ -459,18 +459,18 @@ def main():
         wait_for("BROWSER all")
         wait_for("WINDOW chr1:10")
         wait_for("WINDOW ffx2:10")
-        send(b"T")
+        send(b"1")
         wait_for("Idx")
 
         # Resource view: persistent filter indicator and b footer.
         send(b"b")
         wait_for("BROWSER Chromium Alpha Profile (on) · 2 hidden")
-        send(b"r")
+        send(b"4")
         wait_for("RESOURCE MONITOR")
         wait_for("BROWSER Chromium Alpha Profile (on) · 2 hidden")
         wait_for("Chromium Alpha Profile")
         assert "b filter" in footer_line(), footer_line()
-        send(b"r")
+        send(b"\x1b")
         wait_for("Idx")
         wait_for("BROWSER Chromium Alpha Profile (on) · 2 hidden")
         send(b"b")

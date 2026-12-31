@@ -383,7 +383,7 @@ test "M20 search result action mode honors active and already-discarded guards w
     assert state.status_message.contains("active tab")
     assert state.query == "Blood Language Guide"
     assert state.search_action_mode
-    // Already discarded tab is likewise rejected by the shared operation guard.
+    // Already sleeping tab uses the background wake path without activation.
     assert m20_press(mut state, terminal.KEY_ESCAPE) == .Redraw
     assert state.searching && !state.search_action_mode
     assert m20_press(mut state, terminal.KEY_ESCAPE) == .Redraw
@@ -394,10 +394,12 @@ test "M20 search result action mode honors active and already-discarded guards w
     assert state.selected_id == "tab-7"
     assert m20_press(mut state, terminal.KEY_TAB) == .Redraw
     assert m20_press(mut state, 's') == .Redraw
-    assert state.pending.len() == 0u64
+    assert state.pending.len() == 1u64
+    assert state.pending[0u64].kind is .Wake
+    assert state.pending[0u64].tab_id == "tab-7"
     assert m20_has_outbound_activation(state) == false
-    assert state.status_kind is .Warning
-    assert state.status_message.contains("already discarded")
+    assert state.outbound.len() == 1u64
+    assert state.outbound[0u64].payload is .SetDiscarded { discarded: false, .. }
     assert state.search_action_mode
 }
 
@@ -823,7 +825,7 @@ test "M20 Domain Tree marks scope, filtered/collapsed hidden tabs and close conf
     assert state.marked.len() == 0u64
 }
 
-test "M20 Domain Tree discard skips active tabs, move preserves selection and wake rejects bulk" {
+test "M20 Domain Tree discard skips active tabs and sleep wake preserves move selection" {
     let state = m20_multi_state()
     assert set_view_mode(mut state, .DomainTree)
     ensure_domain_tree(mut state)
@@ -906,29 +908,51 @@ test "M20 Domain Tree discard skips active tabs, move preserves selection and wa
     assert state.marked.len() == 0u64
     assert state.tabs[find_tab_index_scoped(state, "chr-a", "a4") ?? 0u64].window_id == "w1"
     state.marked.push("a4")
-    // Bulk wake wakes eligible discarded tabs in the background and skips
-    // awake tabs without any activation command.
+    // A mixed selection sleeps awake eligible tabs and leaves sleeping tabs alone.
     let b2_leaf = m20_tree_leaf_node(state, "b2")
     assert domain_tree_move_to_node(mut state, b2_leaf)
     assert m20_press(mut state, ' ') == .Redraw
     assert state.marked.len() == 2u64
-    assert m20_press(mut state, 'w') == .Redraw
-    // a4/b2 are awake so the batch is skipped honestly (no activation).
-    assert state.pending.len() == 0u64
-    assert state.status_kind is .Warning
-    assert state.status_message.contains("No eligible tabs to wake")
+    assert m20_press(mut state, 's') == .Redraw
+    // Awake eligible targets sleep; this does not activate a tab.
+    assert state.pending.len() == 2u64
+    assert state.pending[0u64].kind is .Discard
+    assert state.pending[0u64].tab_id == "a4" || state.pending[0u64].tab_id == "b2"
+    assert state.pending[1u64].kind is .Discard
+    assert state.pending[1u64].tab_id == "a4" || state.pending[1u64].tab_id == "b2"
+    assert state.batches.len() == 1u64
+    assert !m20_has_outbound_activation(state)
     assert state.marked.len() == 2u64
+    state.pending.clear()
+    state.batches.clear()
+    state.outbound.clear()
     // Single discarded leaf wake uses the non-activating wake command for that tab.
     state.marked.clear()
     let sleeping_leaf = m20_tree_leaf_node(state, "a3")
     assert domain_tree_move_to_node(mut state, sleeping_leaf)
     assert m20_press(mut state, ' ') == .Redraw
     assert state.marked == ["a3"]
-    assert m20_press(mut state, 'w') == .Redraw
+    assert m20_press(mut state, 's') == .Redraw
     assert state.pending.len() == 1u64
     assert state.pending[0u64].kind is .Wake
     assert state.pending[0u64].tab_id == "a3"
     assert state.pending[0u64].browser_id == "chr-a"
+}
+
+test "M20 sleep key sleeps awake members and leaves sleeping members unchanged" {
+    let state = m20_multi_state()
+    state.marked.push("a3") // sleeping
+    state.marked.push("a4") // awake and eligible
+    let sleeping_index = find_tab_index_scoped(state, "chr-a", "a3") ?? 999u64
+    let awake_index = find_tab_index_scoped(state, "chr-a", "a4") ?? 999u64
+    assert state.tabs[sleeping_index].discarded == .Some(true)
+    assert state.tabs[awake_index].discarded == .Some(false)
+    assert m20_press(mut state, 's') == .Redraw
+    assert state.pending.len() == 1u64
+    assert state.pending[0u64].kind is .Discard
+    assert state.pending[0u64].tab_id == "a4"
+    assert state.tabs[sleeping_index].discarded == .Some(true)
+    assert state.marked.len() == 2u64
 }
 
 test "M20 Domain Tree undo uses shared restore dispatch without clearing marks" {

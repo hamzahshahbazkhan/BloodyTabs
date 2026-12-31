@@ -373,7 +373,7 @@ test "application metrics snapshot preserves tabs, selection, visual state and a
     assert state.metrics is .Some(_)
     assert state.process_order == [0u64]
 
-    assert metrics_press(mut state, 'r') == .Redraw
+    assert metrics_press(mut state, '4') == .Redraw
     assert state.resource_view
     assert state.outbound.len() == 1u64
     match state.outbound[0].payload {
@@ -501,7 +501,7 @@ test "process sorting uses fresh values, puts missing/stale last and supports pi
 test "resource dashboard renders live, waiting, stale, missing, unsupported and disconnect states" {
     let state = metrics_state()
     let app = tui.TestApp.new<Msg>(110u16, 34u16)
-    assert metrics_press(mut state, 'r') == .Redraw
+    assert metrics_press(mut state, '4') == .Redraw
     state.now_ms = 50_000u64
     state.last_resource_tick_ms = 50_000u64
     let _ = app.draw { mut v => draw(mut v, state) }
@@ -616,7 +616,7 @@ test "resource dashboard renders live, waiting, stale, missing, unsupported and 
         capabilities: caps
         ..MockOptions.standard()
     })
-    assert metrics_press(mut unsupported_state, 'r') == .Redraw
+    assert metrics_press(mut unsupported_state, '4') == .Redraw
     assert unsupported_state.resource_view
     assert unsupported_state.outbound.len() == 0u64
     let _ = app.draw { mut v => draw(mut v, unsupported_state) }
@@ -684,7 +684,7 @@ test "resource dashboard shows separate metrics for every connected browser inst
 
 test "browser restart clears metrics and resubscribes while dashboard remains open" {
     let state = metrics_state()
-    assert metrics_press(mut state, 'r') == .Redraw
+    assert metrics_press(mut state, '4') == .Redraw
     state.outbound.clear()
     state.now_ms = 20_000u64
     let processes: Vec<ProcessMetrics> = Vec.with_capacity<ProcessMetrics>(0u64)
@@ -784,7 +784,7 @@ test "resource view help opens with Kitty shifted question mark and sanitizes pr
         processes
     }
     assert metrics_apply_snapshot(mut state, move snapshot)
-    assert metrics_press(mut state, 'r') == .Redraw
+    assert metrics_press(mut state, '4') == .Redraw
     let app = tui.TestApp.new<Msg>(110u16, 34u16)
     let _ = app.draw { mut v => draw(mut v, state) }
     let painted = app.text()
