@@ -575,7 +575,7 @@ test "responsive summary header columns and status retain essential state" {
     assert tui.lint_layout(back.rt.view.decl, back.rt.laid).len() == 0u64
 }
 
-test "flat layout quiets idle tabs and shows membership while sorting keeps ownership" {
+test "flat layout shows idle labels and membership while sorting keeps ownership" {
     let state = rls_mock_state()
     state.rows[1u64].group_membership = .Grouped
     state.has_group_membership = true
@@ -585,7 +585,7 @@ test "flat layout quiets idle tabs and shows membership while sorting keeps owne
     assert app.row(0u64).contains("T Groups")
     assert app.row(0u64).contains("r Resources")
     assert app.row(5u64).contains("G")
-    assert !app.row(5u64).contains("Idle")
+    assert app.row(5u64).contains("Idle")
     assert app.contains("Active")
     assert app.contains("Sleeping")
     assert rls_press(mut state, 'n') == .Redraw

@@ -261,6 +261,7 @@ def main():
         wait_for(b"Mock Chromium")
         wait_for(b"/ Search")
         wait_for(b"Space Mark")
+        wait_for(b"Idle")
 
         # Cursor is on tab-1. Move to tab-2 and toggle selection twice.
         send(b"j")
@@ -329,12 +330,21 @@ def main():
         send(b"n")
         wait_for(b"Manual order")
 
-        # Visual mode indicator and single-item retain/cancel in mock mode.
+        # A second visual pass previews removal, Escape restores the original
+        # mark, and finishing the pass commits removal.
+        send(b" ")
+        wait_for(b"1 marked")
+        marked_dots = screen.text().count("●")
+        assert marked_dots > 0, screen.text()
+        send(b"v")
+        wait_for(b"VISUAL")
+        wait_until(lambda t: t.count("●") < marked_dots, "subtractive visual preview hides marked dots")
+        send(b"\x1b")
+        wait_until(lambda t: t.count("●") == marked_dots, "Escape restores original marks")
         send(b"v")
         wait_for(b"VISUAL")
         send(b"v")
-        wait_until(lambda t: "VISUAL" not in t, "visual ended")
-        send(b"\x1b")
+        wait_until(lambda t: "VISUAL" not in t, "visual finished")
         wait_absent(b"1 marked")
 
         # Resource-monitoring dashboard with deterministic synthetic mock metrics.

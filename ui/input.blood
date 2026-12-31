@@ -1004,7 +1004,7 @@ priv fn handle_key_inner(mut state: AppState, ev: terminal.Event) -> tui.Action 
     } else if symbol_key_is(ev, '/') {
         enter_search(mut state)
         .Redraw
-    } else if key_is(ev, 'S') {
+    } else if key_is(ev, 'N') {
         if open_sort_picker(mut state) { .Redraw } else { .None }
     } else if state.view_mode is .DomainTree {
         if recent_tab_action(mut state, ev) is .Some(action) {

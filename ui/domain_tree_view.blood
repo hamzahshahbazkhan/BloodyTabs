@@ -135,7 +135,8 @@ pub fn draw_domain_tree_body(mut v: tui.View<Msg>, state: AppState, body_rows: u
                 let row = state.rows[tab_index]
                 let tab_ref = tab_selection_ref(state, tab_index)
                 let marked = state.marked.contains(tab_ref)
-                let visual = state.visual_active && state.visual_selected.contains(tab_ref)
+                let visual = is_visual_tab(state, tab_ref)
+                let marked = marked && !(state.visual_active && state.visual_subtractive && state.visual_selected.contains(tab_ref))
                 let leaf_marker = if visual {
                     selection_leaf_marker(.Visual)
                 } else if marked {

@@ -259,6 +259,7 @@ pub fn draw_native_groups_body(mut v: tui.View<Msg>, state: AppState, body_rows:
                     let tab_id = tab_selection_ref(state, tab_index)
                     let marked = state.marked.contains(tab_id)
                     let visual_marked = is_visual_tab(state, tab_id)
+                    let marked = marked && !(state.visual_active && state.visual_subtractive && state.visual_selected.contains(tab_id))
                     let marker_kind = if visual_marked { LeafMarker.Visual } else if marked { LeafMarker.Mark } else { LeafMarker.None }
                     let marker_glyph = selection_leaf_marker(marker_kind)
                     let prefix = hierarchy_prefix(node.branch, node.depth, compact_indent)

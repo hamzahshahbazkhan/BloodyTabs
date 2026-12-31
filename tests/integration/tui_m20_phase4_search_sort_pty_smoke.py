@@ -152,7 +152,7 @@ def sort_picker_scenario():
                 break
         assert selected_before
 
-        s.send(b"S")
+        s.send(b"N")
         s.wait_for("Sort tabs")
         s.wait_for("▸ ✓ Manual order")
         for label in ("Name A–Z", "Name Z–A", "Domain", "Recently used", "Oldest first", "Pinned first", "Active first"):
@@ -171,7 +171,7 @@ def sort_picker_scenario():
         assert "Manual order" in summary_line(s)
 
         # Enter applies the highlighted mode once and keeps stable selection.
-        s.send(b"S")
+        s.send(b"N")
         s.wait_for("Sort tabs")
         s.send(b"j")
         s.wait_until(lambda t: "▸" in text_line_with(t, "Name A–Z"), "Name A-Z highlighted again")
@@ -192,10 +192,10 @@ def sort_picker_scenario():
         s.send(b"n")
         s.wait_for("Domain ↑")
 
-        # Uppercase S in search editing inserts text instead of opening picker.
+        # Uppercase N in search editing inserts text instead of opening picker.
         s.send(b"/")
-        s.send(b"S")
-        s.wait_for("S▌")
+        s.send(b"N")
+        s.wait_for("N▌")
         assert "Sort tabs" not in s.text()
         s.send(b"\x1b")
         s.wait_for("12 tabs")
@@ -203,7 +203,7 @@ def sort_picker_scenario():
         # Resource monitor keeps its dedicated sorting controls.
         s.send(b"r")
         s.wait_for("RESOURCE MONITOR")
-        s.send(b"S")
+        s.send(b"N")
         assert "Sort tabs" not in s.text()
         s.send(b"r")
         s.wait_for("12 tabs")
@@ -216,7 +216,7 @@ def short_picker_scenario():
     s = Session(rows=8, cols=32)
     try:
         s.wait_for("BloodyTabs")
-        s.send(b"S")
+        s.send(b"N")
         s.wait_for("Sort tabs")
         s.wait_for("Manual order")
         s.wait_for("Enter Apply · Esc Back")
@@ -230,7 +230,7 @@ def short_picker_scenario():
 
         # Tiny terminal keeps picker within bounds and dismissible.
         s.resize(rows=4, cols=20)
-        s.send(b"S")
+        s.send(b"N")
         s.wait_for("Manual order")
         s.wait_for("Enter·Esc")
         assert "Sort tabs" not in s.text()
@@ -261,7 +261,7 @@ def monochrome_scenario():
         s.send(b"\t")
         s.send(b"\x1b")
         s.wait_for("12 tabs")
-        s.send(b"S")
+        s.send(b"N")
         s.wait_for("Sort tabs")
         s.wait_for("▸ ✓ Manual order")
         s.send(b"j")

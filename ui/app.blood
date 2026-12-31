@@ -1231,8 +1231,7 @@ priv fn draw_tab_row(
                 v.text(row.cpu_label, width: .fixed(6), height: .fixed(1), foreground: cpu_fg, align: .End)
             }
             if cols.show_status {
-                let label = if row.status is .Idle { "" } else { status_text(row.status) }
-                v.text(label, width: .fixed(9), height: .fixed(1), cut: .Right, foreground: tab_status_color(row.status, th), bold: tab_status_live(row.status))
+                v.text(status_text(row.status), width: .fixed(9), height: .fixed(1), cut: .Right, foreground: tab_status_color(row.status, th), bold: tab_status_live(row.status))
             }
         }
         v.on_click(.SelectRow(tab_index))
@@ -1444,7 +1443,7 @@ priv fn draw_body(mut v: tui.View<Msg>, state: AppState, body_rows: u64, cols: C
                 let tab_index = state.visible[slot]
                 let selected = tab_index == state.selected
                 let tab_id = tab_selection_ref(state, tab_index)
-                let visual = if state.visual_active {
+                let visual = if state.visual_active && !state.visual_subtractive {
                     if use_visual_set {
                         visual_ids.contains(tab_id)
                     } else {
@@ -1453,7 +1452,8 @@ priv fn draw_body(mut v: tui.View<Msg>, state: AppState, body_rows: u64, cols: C
                 } else {
                     false
                 }
-                let independent = if state.marked.len() > 0u64 {
+                let in_subtractive_range = state.visual_active && state.visual_subtractive && state.visual_selected.contains(tab_id)
+                let independent = if state.marked.len() > 0u64 && !in_subtractive_range {
                     if use_marked_set {
                         marked_ids.contains(tab_id)
                     } else {

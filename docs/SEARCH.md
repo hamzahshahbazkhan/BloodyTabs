@@ -205,7 +205,7 @@ Flat: `manual → name A-Z → name Z-A → domain → recent ↓ → oldest ↑
 Domain Tree: `count ↓ → name A-Z → name Z-A → recent ↓ → oldest ↑ → pinned → active → manual`;
 Native Groups omits the Flat-only `domain` mode and tree-only `count ↓` mode.
 
-Uppercase `S` opens the centered **Sort tabs** picker in normal Flat, Domain
+Uppercase `N` opens the centered **Sort tabs** picker in normal Flat, Domain
 Tree or Native Groups browsing contexts (including with marks/visual selection
 and persistent filters). Opening highlights the currently applied mode; separate
 markers show highlighted (`▸`) and applied (`✓`) states. The picker uses
@@ -292,14 +292,14 @@ have matching tabs, and group rows show `visible of total tabs` when the filter
 hides some tabs. Existing `domain:`/plain-text/URL matching searches the full
 host (including subdomains), while Tree Mode displays the browser-scoped
 registrable domain as the folder and keeps the full host on leaf rows. `n`
-cycles Tree sort modes for expanded tabs and group ordering (and `S` opens the
+cycles Tree sort modes for expanded tabs and group ordering (and `N` opens the
 same sort picker for those supported options): `count ↓`,
 name A-Z/Z-A, recent, oldest, pinned, active and manual. Domain groups sort by
 the selected mode (name asc/desc, tab count descending, latest/earliest
 activity, pinned/active descendant counts, then deterministic domain-category/
 key tie-breakers). Native Groups keeps browser/window/group hierarchy order
 deterministic while child tabs follow the shared visible/sort order and its
-cycle omits Flat-only domain and tree-only count modes, while `S` opens the
+cycle omits Flat-only domain and tree-only count modes, while `N` opens the
 filtered picker for its seven supported options. Sorting is view-only,
 physical browser order is never mutated, and cached aggregate fields keep
 large-tab sorting fast. See `docs/DOMAIN_TREE.md` for complete tree semantics.

@@ -323,6 +323,7 @@ test "visual range and independent Space marks remain distinct and vv selects on
     assert state.visual_selected == ["tab-3", "tab-4"]
     assert stab_press(mut state, terminal.KEY_ESCAPE) == .Redraw
     assert !state.visual_active
+    assert !state.visual_subtractive
     assert state.visual_selected.len() == 0u64
     assert state.marked == ["tab-1"]
     assert is_marked_tab(state, "tab-1")

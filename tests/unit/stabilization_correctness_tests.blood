@@ -1024,6 +1024,8 @@ test "whole window and whole group marking toggle all descendants with one marke
     assert flat.marked == ["tab-1"]
     assert sc_press(mut flat, 'v') == .Redraw
     assert flat.visual_active
+    assert flat.visual_subtractive
+    assert !is_visual_tab(flat, "tab-1")
     assert sc_press(mut flat, 'v') == .Redraw
     assert !flat.visual_active
     assert flat.marked.len() == 0u64

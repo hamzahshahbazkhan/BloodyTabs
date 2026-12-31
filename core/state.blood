@@ -255,6 +255,7 @@ pub struct AppState {
     pub next_batch_id: u64,
     pub marked: Vec<str>,
     pub visual_active: bool,
+    pub visual_subtractive: bool,
     pub visual_anchor_id: str,
     pub visual_selected: Vec<str>,
     pub visual_session: u64,
@@ -391,6 +392,7 @@ pub fn AppState.new() -> AppState {
         next_batch_id: 1u64
         marked: Vec.with_capacity<str>(8u64)
         visual_active: false
+        visual_subtractive: false
         visual_anchor_id: ""
         visual_selected: Vec.with_capacity<str>(8u64)
         visual_session: 0u64

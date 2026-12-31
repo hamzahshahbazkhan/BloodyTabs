@@ -121,20 +121,20 @@ test "Phase 4 search editing bar is responsive cell-aware and preserves caret in
     assert !row32.contains("Search")
     assert !row32.contains("…")
 
-    // Caret movement and insertion remain intact while S is plain search text.
+    // Caret movement and insertion remain intact while N is plain search text.
     assert p4_press(mut state, terminal.KEY_ESCAPE) == .Redraw
     assert p4_press(mut state, '/') == .Redraw
-    assert p4_press(mut state, 'S') == .Redraw
-    assert state.query == "S"
+    assert p4_press(mut state, 'N') == .Redraw
+    assert state.query == "N"
     assert !state.sort_picker_open
-    assert state.input.text() == "S"
+    assert state.input.text() == "N"
     p4_type(mut state, " github")
-    assert state.query == "S github"
+    assert state.query == "N github"
     assert state.input.caret() == 8u64
     assert p4_press(mut state, terminal.KEY_LEFT) == .None
     assert state.input.caret() == 7u64
     let _ = app80.draw { mut v => draw(mut v, state) }
-    assert app80.row(23u64).contains("S githu▌b")
+    assert app80.row(23u64).contains("N githu▌b")
     assert tui.lint_layout(app80.rt.view.decl, app80.rt.laid).len() == 0u64
 }
 
@@ -337,7 +337,7 @@ test "Phase 4 sort picker navigation never reorders and Enter applies once prese
     let marked_before = state.marked.clone()
     let visible_before = state.visible.clone()
     let tabs_before = state.tabs.clone()
-    assert p4_press(mut state, 'S') == .Redraw
+    assert p4_press(mut state, 'N') == .Redraw
     assert state.sort_picker_open
     assert state.sort_picker_selected == 0u64
     let app = tui.TestApp.new<Msg>(80u16, 24u16)
@@ -371,7 +371,7 @@ test "Phase 4 sort picker navigation never reorders and Enter applies once prese
     assert state.outbound.len() == 0u64
 
     // Enter applies the highlighted mode exactly once and closes.
-    assert p4_press(mut state, 'S') == .Redraw
+    assert p4_press(mut state, 'N') == .Redraw
     assert p4_press(mut state, 'j') == .Redraw
     assert state.sort_picker_selected == 1u64
     assert p4_press(mut state, terminal.KEY_ENTER) == .Redraw
@@ -391,7 +391,7 @@ test "Phase 4 sort picker navigation never reorders and Enter applies once prese
 test "Phase 4 sort picker supports Home End paging resize and tiny safety" {
     let state = p4_mock_state()
     assert p4_resize(mut state, 32u32, 8u32) == .Redraw
-    assert p4_press(mut state, 'S') == .Redraw
+    assert p4_press(mut state, 'N') == .Redraw
     assert state.sort_picker_open
     assert p4_press(mut state, terminal.KEY_PAGE_DOWN) == .Redraw
     assert state.sort_picker_selected == 3u64
@@ -463,7 +463,7 @@ test "Phase 4 sort picker preserves filtered identity duplicate ids and closes o
     state.query = "Shared"
     rebuild_visible(mut state)
     state.marked.push(selected.clone())
-    assert p4_press(mut state, 'S') == .Redraw
+    assert p4_press(mut state, 'N') == .Redraw
     // Native picker omits Domain/Count; sorting applies while query/marks stay.
     assert p4_press(mut state, 'j') == .Redraw
     assert state.sort is .Manual
@@ -477,7 +477,7 @@ test "Phase 4 sort picker preserves filtered identity duplicate ids and closes o
     assert state.outbound.len() == 0u64
 
     // Tab closure and adapter updates while open keep the picker safe.
-    assert p4_press(mut state, 'S') == .Redraw
+    assert p4_press(mut state, 'N') == .Redraw
     assert apply_envelope(mut state, Envelope {
         version: PROTOCOL_VERSION
         payload: .TabClosed { tab_id: "chr-a|dup" }
@@ -488,7 +488,7 @@ test "Phase 4 sort picker preserves filtered identity duplicate ids and closes o
     assert p4_press(mut state, terminal.KEY_ESCAPE) == .Redraw
     // Single-browser/all interaction overlay close on disconnect clears picker.
     let single = p4_mock_state()
-    assert p4_press(mut single, 'S') == .Redraw
+    assert p4_press(mut single, 'N') == .Redraw
     assert single.sort_picker_open
     assert apply_envelope(mut single, Envelope {
         version: PROTOCOL_VERSION
@@ -499,11 +499,11 @@ test "Phase 4 sort picker preserves filtered identity duplicate ids and closes o
     assert single.outbound.len() == 0u64
 }
 
-test "Phase 4 uppercase S remains text in search and native group inputs and is inert in Resource" {
+test "Phase 4 uppercase N remains text in search and native group inputs and is inert in Resource" {
     let state = p4_mock_state()
     assert p4_press(mut state, '/') == .Redraw
-    assert p4_press(mut state, 'S') == .Redraw
-    assert state.query == "S"
+    assert p4_press(mut state, 'N') == .Redraw
+    assert state.query == "N"
     assert !state.sort_picker_open
     assert p4_press(mut state, terminal.KEY_ESCAPE) == .Redraw
     assert !state.searching && state.query == ""
@@ -513,18 +513,18 @@ test "Phase 4 uppercase S remains text in search and native group inputs and is 
     // Resource monitor keeps its dedicated sort controls and never opens picker.
     assert p4_press(mut state, 'r') == .Redraw
     assert state.resource_view
-    assert p4_press(mut state, 'S') == .None
+    assert p4_press(mut state, 'N') == .None
     assert !state.sort_picker_open
     assert p4_press(mut state, 'r') == .Redraw
     assert !state.resource_view
 
-    // Native group title dialog receives S as editable text.
+    // Native group title dialog receives N as editable text.
     let create_state = p4_mock_state()
     create_state.marked.push("tab-1")
     assert open_native_group_create_overlay(mut create_state)
     assert create_state.group_overlay.kind is .Create
-    assert p4_press(mut create_state, 'S') == .Redraw
-    assert create_state.group_title_input.text() == "S"
+    assert p4_press(mut create_state, 'N') == .Redraw
+    assert create_state.group_title_input.text() == "N"
     assert create_state.group_overlay.kind is .Create
     assert !create_state.sort_picker_open
 }
@@ -561,7 +561,7 @@ test "Phase 4 sort picker preserves hierarchy expansion and browser filter state
     let expanded_before = state.domain_tree.expanded.len()
     assert expanded_before > 0u64
     let tree_key = state.domain_tree.selected_key.clone()
-    assert p4_press(mut state, 'S') == .Redraw
+    assert p4_press(mut state, 'N') == .Redraw
     assert p4_press(mut state, 'j') == .Redraw
     assert p4_press(mut state, 'j') == .Redraw
     assert p4_press(mut state, 'j') == .Redraw
@@ -587,7 +587,7 @@ test "Phase 4 sort picker preserves hierarchy expansion and browser filter state
     rebuild_visible(mut multi)
     assert multi.visible.len() == 1u64
     assert multi.selected_id == "b1"
-    assert p4_press(mut multi, 'S') == .Redraw
+    assert p4_press(mut multi, 'N') == .Redraw
     assert p4_press(mut multi, 'j') == .Redraw
     assert p4_press(mut multi, terminal.KEY_ENTER) == .Redraw
     assert multi.sort is .NameAsc
@@ -602,7 +602,7 @@ test "Phase 4 help and wide footer document sorting shortcuts" {
     let flat_help = flat_help_rows()
     let flat_s = false
     for row in flat_help {
-        if row.key == "S" && row.description.contains("Choose sorting") {
+        if row.key == "N" && row.description.contains("Choose sorting") {
             flat_s = true
         }
     }
@@ -610,7 +610,7 @@ test "Phase 4 help and wide footer document sorting shortcuts" {
     let tree_help = tree_help_rows()
     let tree_s = false
     for row in tree_help {
-        if row.key == "S" && row.description.contains("Choose sorting") {
+        if row.key == "N" && row.description.contains("Choose sorting") {
             tree_s = true
         }
     }
@@ -618,7 +618,7 @@ test "Phase 4 help and wide footer document sorting shortcuts" {
     let native_help = native_help_rows()
     let native_s = false
     for row in native_help {
-        if row.key == "S" && row.description.contains("Choose sorting") {
+        if row.key == "N" && row.description.contains("Choose sorting") {
             native_s = true
         }
     }
@@ -627,10 +627,10 @@ test "Phase 4 help and wide footer document sorting shortcuts" {
     let state = p4_mock_state()
     let normal80 = tui.TestApp.new<Msg>(80u16, 24u16)
     let _ = normal80.draw { mut v => draw(mut v, state) }
-    assert !normal80.row(23u64).contains("S Choose")
+    assert !normal80.row(23u64).contains("N Choose")
     assert normal80.row(23u64).contains("n Sort")
     let wide = tui.TestApp.new<Msg>(120u16, 24u16)
     let _ = wide.draw { mut v => draw(mut v, state) }
-    assert wide.row(23u64).contains("S Choose")
+    assert wide.row(23u64).contains("N Choose")
     assert tui.lint_layout(wide.rt.view.decl, wide.rt.laid).len() == 0u64
 }

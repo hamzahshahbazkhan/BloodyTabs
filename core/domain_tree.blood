@@ -1150,12 +1150,16 @@ pub fn domain_tree_visual_cursor_moved(mut state: AppState) {
     let lo = std.num.min<u64>(anchor_node, current)
     let hi = std.num.max<u64>(anchor_node, current)
     state.visual_selected.clear()
+    let all_marked = true
     for idx in lo..=hi {
         let node = state.domain_tree.nodes[idx]
         if node.kind is .Tab && node.tab_index < state.tabs.len() {
-            state.visual_selected.push(tab_selection_ref(state, node.tab_index))
+            let id = tab_selection_ref(state, node.tab_index)
+            state.visual_selected.push(id.clone())
+            if !state.marked.contains(id) { all_marked = false }
         }
     }
+    state.visual_subtractive = state.visual_selected.len() > 0u64 && all_marked
     refresh_selection_visibility_counts(mut state)
 }
 
