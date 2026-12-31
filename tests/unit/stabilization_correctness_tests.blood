@@ -255,6 +255,38 @@ test "group close undo restores group membership metadata and reports group-leve
     assert state.status_message == "Restored closed group (2 tabs) · Work"
 }
 
+test "group undo re-creates group including restored tabs with stale old group ids" {
+    let (state, t) = sc_default_state()
+    let ids: Vec<str> = ["tab-3", "tab-4"]
+    sc_create_group(mut state, mut t, ids, "Work")
+    let original_group = state.native_groups[0u64].id.clone()
+    assert dispatch_close_tabs(mut state, ids)
+    sc_idle(mut state, mut t)
+    assert state.native_groups.len() == 0u64
+    assert sc_press(mut state, 'u') == .Redraw
+    // Complete only the first restore step; the second restore is dispatched.
+    sc_flush_one(mut state, mut t)
+    sc_pump(mut state, mut t)
+    assert state.active_undo is .Some(_)
+    // Simulate Zen restoring a tab with the old group id still attached while
+    // the original group metadata no longer exists.
+    let restored_index = if sc_tab_index_of(state, "tab-4") < state.tabs.len() {
+        sc_tab_index_of(state, "tab-4")
+    } else {
+        sc_tab_index_of(state, "tab-3")
+    }
+    assert restored_index < state.tabs.len()
+    state.tabs[restored_index].group_id = .Some(original_group)
+    sc_idle(mut state, mut t)
+    assert state.tabs.len() == 12u64
+    assert state.native_groups.len() == 1u64
+    let restored_group = state.native_groups[0u64]
+    assert state.tabs[sc_tab_index_of(state, "tab-3")].group_id == .Some(restored_group.id.clone())
+    assert state.tabs[sc_tab_index_of(state, "tab-4")].group_id == .Some(restored_group.id.clone())
+    assert restored_group.title == .Some("Work")
+    assert state.undo_history.len() == 0u64
+}
+
 test "partial undo failure restores completed entries and preserves remaining history for retry" {
     let (state, t) = sc_default_state()
     assert dispatch_close_tabs(mut state, ["tab-3", "tab-4"])

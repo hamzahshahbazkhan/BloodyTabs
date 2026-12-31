@@ -325,8 +325,8 @@ capability/ambiguity design.
 
 - `blood check`: passed; `blood lint`: 0 findings; `blood build` and
   `blood build bloodytabs.host.main -o bloodytabs-host`: passed.
-- `blood test`: 498 picked, 434 executed, 64 cached, 0 failed; `blood test
-  --skip-tag bench`: 465 picked, 401 executed, 64 cached, 0 failed.
+- `blood test`: 499 picked, 435 executed, 64 cached, 0 failed; `blood test
+  --skip-tag bench`: 466 picked, 402 executed, 64 cached, 0 failed.
 - Deterministic TUI mock/bridge PTY suites (17 files) passed, including the
   new `tui_stabilization_controls_pty_smoke.py` plus updated accessibility,
   help/search, hierarchy, responsive, window-sections, M20 Phase 1–3 and

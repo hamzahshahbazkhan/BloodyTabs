@@ -1235,6 +1235,14 @@ priv fn start_undo_group_repair(mut state: AppState) -> bool {
             updated.processed_groups.push(found_key.clone())
         }
         state.active_undo = .Some(updated)
+        // The original group may still exist (then only missing members need
+        // re-adding) or have disappeared. If metadata is absent, a restored tab
+        // may still carry the stale old group id (observed on Zen restore);
+        // that tab must be included when creating the replacement group, not
+        // treated as already restored (which would split the group and leave
+        // one member orphaned).
+        let existing_group = find_native_group(state, entry.browser_id, group_id)
+        let group_survived = existing_group is .Some(_)
         // Gather restored descendants of this group across every entry in the
         // undo batch (a group close records one entry per member tab).
         let candidate_ids: Vec<str> = Vec.with_capacity<str>(entry.restored_tab_ids.len())
@@ -1247,7 +1255,8 @@ priv fn start_undo_group_repair(mut state: AppState) -> bool {
                 match find_tab_index_for_browser(state, related.browser_id, restored_id) {
                     .Some(tab_index) => {
                         let tab = state.tabs[tab_index]
-                        if tab.group_id != .Some(group_id.clone()) && !candidate_ids.contains(tab.id.clone()) {
+                        let already_in_surviving_group = group_survived && tab.group_id == .Some(group_id.clone())
+                        if !already_in_surviving_group && !candidate_ids.contains(tab.id.clone()) {
                             candidate_ids.push(tab.id.clone())
                         }
                     }
@@ -1269,7 +1278,6 @@ priv fn start_undo_group_repair(mut state: AppState) -> bool {
             mark_active_undo_group_result(mut state, false, true, "browser is disconnected")
             continue
         }
-        let existing_group = find_native_group(state, entry.browser_id, group_id)
         let can_add = existing_group is .Some(_) && caps.tab_group_add_tabs && caps.tab_group_membership
         let can_create = existing_group is .None && caps.tab_group_create && caps.tab_group_membership
         if !can_add && !can_create {

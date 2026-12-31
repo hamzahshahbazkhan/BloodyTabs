@@ -1523,6 +1523,12 @@ general bug-fixing pass.
   Firefox and Chromium restore remain supported with background active/focus
   correction and vanished-window relocation into an existing window. See
   `docs/STABILIZATION.md` and `docs/ZEN.md`.
+- **Revalidated (post-M20 correctness-recovery manual audit):** real Zen 1.28b
+  group close + undo restores the closed tabs, but one restored member can land
+  outside the active workspace; group repair now includes all restored members
+  and reports `group membership not restored` honestly (instead of silently
+  creating a split/partial group and claiming success). No unsupported
+  cross-workspace grouping is attempted.
 - **Status:** open — documented compatibility limitation (Milestone 11,
   revalidated Milestone 12 Phases 3–4, post-M12 audit, M14 investigation,
   post-M20 stabilization and correctness-recovery restore probes)

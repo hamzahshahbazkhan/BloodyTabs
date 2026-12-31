@@ -177,7 +177,10 @@ background active/focus correction) and fails closed for multi-window Zen with
 `unsupported_capability` and an explicit explanation; it never silently claims
 success or mutates unrelated synced windows. Whole-window session entries are
 not relocated; tab-shaped restores use the shared relocation logic only where
-safe. Focus via `focus_window`, recent-tab switching, markers, search and
+safe. Closing a native group and undoing it restores the tabs, but if a restored
+member lands outside the active workspace, group repair does not cross
+workspaces or claim success: it reports `group membership not restored` with the
+reason. Focus via `focus_window`, recent-tab switching, markers, search and
 `is:idle` work through the same core; Zen workspace mirror caveats in BUG-056
 and BUG-065 remain open/experimental. Disabling `zen.window-sync.enabled` is
 the deterministic recommendation for multi-window restore/group workflows.
