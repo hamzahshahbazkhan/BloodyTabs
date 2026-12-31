@@ -165,16 +165,16 @@ priv fn p3n_selection_state() -> AppState {
 test "Phase 3 selection uses stable identities, union counts and hidden counts once" {
     let state = p3n_selection_state()
     assert selection_summary_text(state, true) == ""
-    assert tab_list_viewport_rows(state) == 20u64
+    assert tab_list_viewport_rows(state) == 21u64
 
     // Individual mark toggle does not create a notification or shrink the body.
     assert p3n_press(mut state, ' ') == .Redraw
     assert state.marked == ["tab-1"]
     assert state.status_message == ""
-    assert tab_list_viewport_rows(state) == 20u64
+    assert tab_list_viewport_rows(state) == 21u64
     let marked_app = tui.TestApp.new<Msg>(80u16, 24u16)
     let _ = marked_app.draw { mut v => draw(mut v, state) }
-    assert marked_app.row(1u64).contains("1 marked")
+    assert marked_app.row(0u64).contains("1 marked")
     assert !marked_app.row(23u64).contains("1 marked")
     assert marked_app.row(23u64).contains("x Close")
     assert p3n_press(mut state, ' ') == .Redraw
@@ -223,7 +223,7 @@ test "Phase 3 selection uses stable identities, union counts and hidden counts o
     assert selection_summary_text(filtered, true) == "2 marked · 1 hidden"
     let filtered_app = tui.TestApp.new<Msg>(80u16, 24u16)
     let _ = filtered_app.draw { mut v => draw(mut v, filtered) }
-    assert filtered_app.row(1u64).contains("2 marked · 1 hidden")
+    assert filtered_app.row(0u64).contains("2 marked · 1 hidden")
     filtered.marked.push("tab-3")
     filtered.visual_active = true
     filtered.visual_selected.clear()
@@ -277,7 +277,7 @@ test "Phase 3 contextual command bars reflect mode, filter and capability state"
     assert marked.contains("Esc Clear")
     assert marked.contains("? Help")
     assert !marked.contains("1 marked")
-    assert wide.row(1u64).contains("1 marked")
+    assert wide.row(0u64).contains("1 marked")
 
     // Visual mode wins over marks/filter and advertises its real Escape action.
     assert p3n_press(mut state, 'v') == .Redraw
@@ -288,7 +288,7 @@ test "Phase 3 contextual command bars reflect mode, filter and capability state"
     assert visual.contains("Esc Cancel")
     assert visual.contains("? Help")
     assert !visual.contains("Esc Clear")
-    assert wide.row(1u64).contains("VISUAL · 1 marked")
+    assert wide.row(0u64).contains("VISUAL · 1 marked")
     assert p3n_press(mut state, terminal.KEY_ESCAPE) == .Redraw
 
     // Persistent filter without marks.

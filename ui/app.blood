@@ -75,11 +75,34 @@ priv fn pick_filter_text(state: AppState, tier: WidthTier, max_w: u64) -> str {
     ""
 }
 
-priv fn draw_header(mut v: tui.View<Msg>, state: AppState, show_state: bool) {
+priv fn merged_header_context(state: AppState, width: u16) -> str {
+    let context = state.tabs_label.clone()
+    let has_selection = effective_selection_count(state) > 0u64
+    let has_filter = state.browser_filter_compact.len() > 0u64
+    if !has_selection && !has_filter && state.windows_label.len() > 0u64 {
+        context.push(" · ")
+        context.push(state.windows_label)
+    }
+    let sort = if has_selection || has_filter {
+        sort_context_label_compact(state.sort)
+    } else {
+        summary_sort_text(state, width)
+    }
+    if sort.len() > 0u64 {
+        context.push(" · ")
+        context.push(sort)
+    }
+    context
+}
+
+priv fn draw_header(mut v: tui.View<Msg>, state: AppState, show_state: bool, terminal_rows: u64) {
     let th = v.theme()
     let width = v.width()
     let layout = layout_metrics(width)
     let avail = layout.content_w
+    let merge_summary = show_state && width >= 80u16 && width < 100u16
+        && terminal_rows >= 11u64 && !state.resource_view
+        && state.browser_filter_compact.len() == 0u64
     let brand = brand_title(false)
     let brand_w = text_cells(brand)
     let connected = any_browser_connected(state)
@@ -127,7 +150,8 @@ priv fn draw_header(mut v: tui.View<Msg>, state: AppState, show_state: bool) {
     let header_filter = if need_header_filter {
         if width < 40u16 && state.browser_filter_tiny.len() > 0u64 {
             state.browser_filter_tiny.clone()
-        } else if width >= 80u16 && state.resource_view && !show_state
+        } else if width >= 80u16
+            && (state.resource_view || (merge_summary && effective_selection_count(state) == 0u64))
             && state.browser_filter_full.len() > 0u64
             && text_cells(state.browser_filter_full) + 16u64 <= avail
         {
@@ -161,7 +185,10 @@ priv fn draw_header(mut v: tui.View<Msg>, state: AppState, show_state: bool) {
     let filter_w = text_cells(header_filter)
     let filter_reserve = if filter_w > 0u64 { filter_w + 3u64 } else { 0u64 }
     let right_w = ctx_w + suffix_w + mode_w + filter_reserve
-    let show_brand = brand_w + 1u64 + right_w <= avail
+    let count_context = if merge_summary { merged_header_context(state, width) } else { "" }
+    let count_w = text_cells(count_context)
+    let count_reserve = if count_w > 0u64 { count_w + 2u64 } else { 0u64 }
+    let show_brand = brand_w + 1u64 + right_w + count_reserve <= avail
     if !show_brand && show_mode {
         show_mode = false
         right_w -= mode_w
@@ -170,7 +197,7 @@ priv fn draw_header(mut v: tui.View<Msg>, state: AppState, show_state: bool) {
         conn_suffix = ""
         right_w -= suffix_w
     }
-    if brand_w + 1u64 + right_w > avail {
+    if brand_w + 1u64 + right_w + count_reserve > avail {
         if connected {
             conn_primary = "on"
         } else {
@@ -178,7 +205,7 @@ priv fn draw_header(mut v: tui.View<Msg>, state: AppState, show_state: bool) {
         }
         right_w = 2u64 + text_cells(conn_primary) + filter_reserve
     }
-    let show_brand = brand_w + 1u64 + right_w <= avail
+    let show_brand = brand_w + 1u64 + right_w + count_reserve <= avail
 
     let active_tabs = !state.resource_view && state.view_mode is .Flat
     let active_domains = !state.resource_view && state.view_mode is .DomainTree
@@ -209,7 +236,7 @@ priv fn draw_header(mut v: tui.View<Msg>, state: AppState, show_state: bool) {
     let win_reserve = if win_ctx_w > 0u64 { 2u64 + win_ctx_w } else { 0u64 }
     let sel_reserve = if show_header_sel && sel_w > 0u64 { 2u64 + sel_w } else { 0u64 }
     let nav_base = if show_brand { brand_w } else { 0u64 }
-    let nav_space = layout_remaining(avail, nav_base + right_w + win_reserve + sel_reserve + 1u64)
+    let nav_space = layout_remaining(avail, nav_base + right_w + win_reserve + sel_reserve + count_reserve + 1u64)
     let nav_full_w = text_cells("Tabs   Domains   Groups   Resources")
     let nav_short_w = text_cells("Tabs  Domains  Groups  Resources")
     let nav_tight_w = text_cells("Tabs Domains Groups Resources")
@@ -218,7 +245,13 @@ priv fn draw_header(mut v: tui.View<Msg>, state: AppState, show_state: bool) {
     let show_domains = false
     let show_groups = false
     let show_resources = false
-    if show_brand {
+    if merge_summary {
+        nav_mode = 4u8
+        show_tabs = active_tabs
+        show_domains = active_domains
+        show_groups = active_groups
+        show_resources = active_resources
+    } else if show_brand {
         if nav_space >= 3u64 + nav_full_w {
             nav_mode = 1u8
         } else if nav_space >= 2u64 + nav_short_w {
@@ -311,6 +344,10 @@ priv fn draw_header(mut v: tui.View<Msg>, state: AppState, show_state: bool) {
                         v.span(nav_sep, sep_style)
                         v.span("Resources", if active_resources { active_style } else { inactive_style })
                     }
+                }
+                if count_w > 0u64 {
+                    if show_brand || nav_mode != 0u8 { v.span("  ", sep_style) }
+                    v.span(count_context, role_style(.Secondary, th))
                 }
                 if win_ctx_w > 0u64 {
                     if show_brand || nav_mode != 0u8 { v.span("  ", sep_style) }
@@ -1040,7 +1077,8 @@ priv fn choose_summary_plan(state: AppState, width: u16, allow_status: bool) -> 
 /// current terminal size, avoiding a dedicated row and preserving the list
 /// viewport. Public so layout helpers share the exact same decision as draw.
 pub fn summary_inline_status(state: AppState, rows: u64, cols: u16) -> bool {
-    if rows < 11u64 || state.status_message.len() == 0u64 {
+    let merge_summary = cols >= 80u16 && cols < 100u16 && state.browser_filter_compact.len() == 0u64
+    if rows < 11u64 || merge_summary || state.status_message.len() == 0u64 {
         return false
     }
     choose_summary_plan(state, cols, true).inline_status
@@ -2363,7 +2401,7 @@ pub fn draw(mut v: tui.View<Msg>, state: AppState) {
         let layout = resource_layout(total_rows.to_u64(), has_status)
         v.col_keyed("root", width: .Fill, height: .Fill, background: base_surface(th), padding: screen_padding(), gap: 0) { mut v =>
             if layout.show_header {
-                draw_header(mut v, state, false)
+                draw_header(mut v, state, false, total_rows.to_u64())
             }
             if layout.body_rows > 0u64 {
                 draw_resource_dashboard(mut v, state, layout.body_rows)
@@ -2381,11 +2419,16 @@ pub fn draw(mut v: tui.View<Msg>, state: AppState) {
         return
     }
     let search_active = search_chrome_active(state)
-    let layout = list_layout(total_rows.to_u64(), tab_list_separate_status(state, total_rows.to_u64(), width), search_active)
+    let layout = list_layout(
+        total_rows.to_u64(),
+        tab_list_separate_status(state, total_rows.to_u64(), width),
+        search_active,
+        width >= 80u16 && width < 100u16 && state.browser_filter_compact.len() == 0u64,
+    )
     let cols = columns_for(state, width)
     v.col_keyed("root", width: .Fill, height: .Fill, background: base_surface(th), padding: screen_padding(), gap: 0) { mut v =>
         if layout.show_header {
-            draw_header(mut v, state, !layout.show_summary)
+            draw_header(mut v, state, !layout.show_summary, total_rows.to_u64())
         }
         if layout.show_summary {
             draw_summary(mut v, state)

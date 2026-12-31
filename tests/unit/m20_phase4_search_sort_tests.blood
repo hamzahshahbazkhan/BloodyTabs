@@ -605,7 +605,7 @@ test "Phase 4 compact filter count appears only when the summary context bar is 
     assert full_filter.contains("Filter")
     assert full_filter.contains("/ Edit")
     assert !full_filter.contains("1 of 12 tabs")
-    assert full.row(1u64).contains("1 of 12 tabs")
+    assert full.row(0u64).contains("1 of 12 tabs")
 
     let compact = tui.TestApp.new<Msg>(44u16, 8u16)
     let _ = compact.draw { mut v => draw(mut v, state) }

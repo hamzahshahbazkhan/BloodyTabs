@@ -2070,16 +2070,18 @@ pub struct ListLayout {
 /// The idle Search row is removed; active Search/filter input occupies the
 /// bottom search/footer slot and replaces normal footer hints. Status is always
 /// preserved when present and never overlapped by the bottom search line.
-/// - Full (>=11): header/summary/table/body/status/[bottom search or footer].
+/// - Full narrow (>=11, <80 cols): header/summary/table/body/status/[search or footer].
+/// - Full standard (>=11, 80..99 cols): summary context folds into the header,
+///   leaving header/table/body/status/[search or footer].
 /// - Compact (6..10): header/table/body/status/[bottom search or footer];
 ///   summary state folds into the header.
 /// - Minimal (3..5): header/[table]/body/status plus bottom search input when
 ///   active (>=4 rows); normal footer remains hidden.
 /// - TooSmall (0..2): status-only fallback if feedback exists.
-priv fn list_layout(total_rows: u64, has_status: bool, search_active: bool) -> ListLayout {
+priv fn list_layout(total_rows: u64, has_status: bool, search_active: bool, merge_summary: bool = false) -> ListLayout {
     let show_header = total_rows >= 3u64
     let show_search = search_active && total_rows >= 4u64
-    let show_summary = total_rows >= 11u64
+    let show_summary = total_rows >= 11u64 && !merge_summary
     let show_table_header = total_rows >= 5u64
     let show_footer = !show_search && total_rows >= 6u64
     let show_status = has_status && total_rows >= 1u64
@@ -2093,8 +2095,8 @@ priv fn list_layout(total_rows: u64, has_status: bool, search_active: bool) -> L
     ListLayout { show_header, show_search, show_summary, show_table_header, show_footer, show_status, body_rows }
 }
 
-priv fn tab_list_body_rows(total_rows: u64, has_status: bool, search_active: bool) -> u64 {
-    list_layout(total_rows, has_status, search_active).body_rows
+priv fn tab_list_body_rows(total_rows: u64, has_status: bool, search_active: bool, merge_summary: bool = false) -> u64 {
+    list_layout(total_rows, has_status, search_active, merge_summary).body_rows
 }
 
 pub fn search_chrome_active(state: AppState) -> bool {
@@ -2148,7 +2150,13 @@ pub fn picker_index_visible(index: u64, count: u64, list_rows: u64) -> bool {
 
 pub fn tab_list_viewport_rows(state: AppState) -> u64 {
     let rows = effective_terminal_rows(state)
-    tab_list_body_rows(rows, tab_list_separate_status(state, rows, state.terminal_cols), search_chrome_active(state))
+    tab_list_body_rows(
+        rows,
+        tab_list_separate_status(state, rows, state.terminal_cols),
+        search_chrome_active(state),
+        state.terminal_cols >= 80u16 && state.terminal_cols < 100u16
+            && state.browser_filter_compact.len() == 0u64,
+    )
 }
 
 /// Operation and selection feedback prefers the summary context bar at full

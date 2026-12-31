@@ -599,6 +599,8 @@ test "native groups empty states rendering narrow layout and sanitization" {
     rebuild_visible(mut ungrouped)
     let narrow = tui.TestApp.new<Msg>(20u16, 5u16)
     let _ = narrow.draw { mut v => draw(mut v, ungrouped) }
+    assert narrow.contains("Groups No groups")
+    assert !narrow.row(1u64).contains("…")
     assert tui.lint_layout(narrow.rt.view.decl, narrow.rt.laid).len() == 0u64
 }
 

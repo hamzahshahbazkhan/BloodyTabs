@@ -148,6 +148,9 @@ test "responsive layout tiers footer cursor and selection markers are determinis
     let full_search = list_layout(24u64, false, true)
     assert full_search.show_search && !full_search.show_footer
     assert full_search.body_rows == 20u64
+    let wide = list_layout(24u64, false, false, true)
+    assert wide.show_header && !wide.show_summary && wide.show_table_header && wide.show_footer
+    assert wide.body_rows == 21u64
     let compact = list_layout(8u64, false, false)
     assert compact.show_header && !compact.show_search && compact.show_table_header && compact.show_footer
     assert !compact.show_summary && !compact.show_status
@@ -606,9 +609,9 @@ test "selection feedback preserves viewport and context at standard height" {
     let _ = app.draw { mut v => draw(mut v, state) }
     assert app.contains("1 marked")
     assert app.contains("12 tabs")
-    assert app.contains("Manual order")
+    assert app.contains("Manual")
     assert rls_resize(mut state, 44u32, 24u32) == .Redraw
-    assert tab_list_viewport_rows(state) == before
+    assert tab_list_viewport_rows(state) == 20u64
     assert rls_resize(mut state, 80u32, 24u32) == .Redraw
     assert tab_list_viewport_rows(state) == before
     assert rls_press(mut state, ' ') == .Redraw
@@ -617,7 +620,7 @@ test "selection feedback preserves viewport and context at standard height" {
     assert !app.contains("1 marked")
     assert !app.contains("Selection cleared")
     set_status(mut state, .Error, "Example error")
-    assert tab_list_viewport_rows(state) == before
+    assert tab_list_viewport_rows(state) == 20u64
     let _ = app.draw { mut v => draw(mut v, state) }
     assert app.contains("Example error")
 }
@@ -911,35 +914,35 @@ test "selection lifecycle reconciliation and resize keep visible identity consis
     assert tui.lint_layout(r120.rt.view.decl, r120.rt.laid).len() == 0u64
 }
 
-test "standard 80 column target layout preserves body capacity and removes legacy labels" {
+test "standard 80 column target layout folds summary into active header context" {
     let state = rls_mock_state()
     let app = tui.TestApp.new<Msg>(80u16, 24u16)
     let _ = app.draw { mut v => draw(mut v, state) }
     assert app.row(0u64).contains("BloodyTabs")
     assert app.row(0u64).contains("Tabs")
     assert app.row(0u64).contains("Tabs")
-    assert app.row(0u64).contains("Domains")
-    assert app.row(0u64).contains("Groups")
-    assert app.row(0u64).contains("Resources")
+    assert !app.row(0u64).contains("Domains")
+    assert !app.row(0u64).contains("Groups")
+    assert !app.row(0u64).contains("Resources")
     assert app.row(0u64).contains("Mock Chromium")
+    assert app.row(0u64).contains("12 tabs · 2 windows")
+    assert app.row(0u64).contains("Manual order")
     assert !app.row(0u64).contains("BLOODYTABS")
-    assert app.row(1u64).contains("12 tabs · 2 windows")
-    assert app.row(1u64).contains("Manual order")
     assert !app.text().contains("LINK ")
     assert !app.text().contains("SORT ")
     assert !app.text().contains("SOURCE ")
     assert !app.text().contains("SEL ")
-    assert app.row(2u64).contains("Title")
-    assert app.row(2u64).contains("Domain")
-    assert app.row(2u64).contains("State")
-    assert !app.row(2u64).contains("G")
-    assert !app.row(2u64).contains("Idx")
-    assert app.row(3u64).contains("Window 1 · Active")
-    assert app.row(3u64).contains("8 tabs")
-    assert app.row(3u64).contains("2 pinned")
-    assert app.row(4u64).contains("Blood Language Guide")
-    assert app.row(4u64).contains("docs.blood-lang.org")
-    assert app.row(4u64).contains("Active")
+    assert app.row(1u64).contains("Title")
+    assert app.row(1u64).contains("Domain")
+    assert app.row(1u64).contains("State")
+    assert !app.row(1u64).contains("G")
+    assert !app.row(1u64).contains("Idx")
+    assert app.row(2u64).contains("Window 1 · Active")
+    assert app.row(2u64).contains("8 tabs")
+    assert app.row(2u64).contains("2 pinned")
+    assert app.row(3u64).contains("Blood Language Guide")
+    assert app.row(3u64).contains("docs.blood-lang.org")
+    assert app.row(3u64).contains("Active")
     let footer = app.row(23u64)
     assert footer.contains("/ Search")
     assert footer.contains("Space Mark")
@@ -949,7 +952,7 @@ test "standard 80 column target layout preserves body capacity and removes legac
     assert footer.contains("? Help")
     assert footer.contains("q Quit")
     assert !footer.contains("j/k Rows")
-    assert tab_list_viewport_rows(state) == 20u64
+    assert tab_list_viewport_rows(state) == 21u64
     assert tui.lint_layout(app.rt.view.decl, app.rt.laid).len() == 0u64
 }
 

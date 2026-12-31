@@ -29,8 +29,9 @@ def footer_line(s):
 
 
 def summary_line(s):
-    lines = s.text().splitlines()
-    return lines[1] if len(lines) > 1 else ""
+    # At standard 80–99 columns the summary context is folded into the
+    # active-view header; narrower/wider layouts retain the separate row.
+    return text_line_with(s.text(), "Manual order") or text_line_with(s.text(), " tabs · ")
 
 
 def search_and_filter_scenario():

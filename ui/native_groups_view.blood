@@ -54,9 +54,14 @@ pub fn draw_native_groups_header(mut v: tui.View<Msg>, state: AppState) {
     v.row_keyed("ng_header", width: .Fill, height: .fixed(1), background: raised_surface(th), gap: 1) { mut v =>
         let title = if width >= 40u16 { "Native groups" } else { "Groups" }
         let title_w = text_cells(title)
-        let status_w = text_cells(state.native_groups_view.groups_label)
+        let status = if width < 28u16 && state.native_groups_view.groups.len() == 0u64 && state.tabs.len() > 0u64 {
+            "No groups"
+        } else {
+            state.native_groups_view.groups_label.clone()
+        }
+        let status_w = text_cells(status)
         v.text(title, width: .fixed(title_w.to_u16()), height: .fixed(1), foreground: accent_text(th), bold: true)
-        v.text_untrusted(state.native_groups_view.groups_label, width: .fixed(status_w.to_u16()), height: .fixed(1), cut: .Right, foreground: primary_text(th))
+        v.text_untrusted(status, width: .fixed(status_w.to_u16()), height: .fixed(1), cut: .Right, foreground: primary_text(th))
         if state.native_groups_view.groups.len() == 0u64 && state.tabs.len() > 0u64 {
             let help = ng_empty_groups_help(state)
             if layout_fits(width.to_u64(), title_w + 1u64 + status_w, 1u64, text_cells(help)) {
