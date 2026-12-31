@@ -493,16 +493,32 @@ test "command_response supports optional tab_group_id and preserves legacy omiss
     ng_assert_invalid_message("{\"version\":1,\"request_id\":42,\"payload\":{\"type\":\"command_response\",\"ok\":true,\"tab_group_id\":\"\"}}")
 }
 
-test "snapshot fast-path fallback preserves exact behavior for group payloads" {
-    let cases: [str] = [
+test "snapshot fast path parses native group payloads with exact validation fallback" {
+    // Current Chromium/Firefox adapters include `groups` on every snapshot and
+    // `group_id` on grouped tabs. These valid shapes must stay on the strict
+    // single-pass decoder instead of falling back to the DOM parser.
+    let fast_cases: [str] = [
         "{\"version\":1,\"payload\":{\"type\":\"tab_snapshot\",\"tabs\":[],\"groups\":[]}}",
+        "{\"version\":1,\"payload\":{\"type\":\"tab_snapshot\",\"tabs\":[],\"groups\":null}}",
         "{\"version\":1,\"payload\":{\"type\":\"tab_snapshot\",\"tabs\":[],\"groups\":[{\"id\":\"g1\",\"browser_id\":\"b1\",\"window_id\":\"w1\"}]}}",
         "{\"version\":1,\"payload\":{\"type\":\"tab_snapshot\",\"tabs\":[{\"id\":\"t1\",\"browser_id\":\"b1\",\"window_id\":\"w1\",\"group_id\":\"g1\"}]}}",
+        "{\"version\":1,\"payload\":{\"type\":\"tab_snapshot\",\"tabs\":[{\"id\":\"t1\",\"browser_id\":\"b1\",\"window_id\":\"w1\",\"group_id\":null,\"title\":null,\"metrics\":null}],\"groups\":[{\"id\":\"g1\",\"browser_id\":\"b1\",\"window_id\":\"w1\",\"title\":\"Work\",\"color\":\"purple\",\"collapsed\":true}]}}",
+    ]
+    for text in fast_cases {
+        assert fast_snapshot_envelope(text) is .Some(_)
+        assert decode_message(text) == decode_message_generic(text)
+    }
+    let fallback_cases: [str] = [
         "{\"version\":1,\"payload\":{\"type\":\"tab_snapshot\",\"tabs\":[{\"id\":\"t1\",\"browser_id\":\"b1\",\"window_id\":\"w1\",\"group_id\":\"\"}]}}",
         "{\"version\":1,\"payload\":{\"type\":\"tab_snapshot\",\"tabs\":[],\"groups\":[{\"id\":\"g1\",\"browser_id\":\"b1\",\"window_id\":\"w1\",\"extra\":1}]}}",
+        "{\"version\":1,\"payload\":{\"type\":\"tab_snapshot\",\"tabs\":[],\"groups\":[{\"id\":\"\",\"browser_id\":\"b1\",\"window_id\":\"w1\"}]}}",
+        "{\"version\":1,\"payload\":{\"type\":\"tab_snapshot\",\"tabs\":[],\"groups\":[{\"id\":\"g1\",\"browser_id\":\"b1\",\"window_id\":\"w1\",\"color\":\"chartreuse\"}]}}",
+        "{\"version\":1,\"payload\":{\"type\":\"tab_snapshot\",\"tabs\":[],\"groups\":\"bad\"}}",
+        "{\"version\":1,\"payload\":{\"type\":\"tab_snapshot\",\"tabs\":[],\"groups\":[],\"groups\":[]}}",
         "{\"version\":1,\"payload\":{\"type\":\"tab_snapshot\",\"tabs\":[{\"id\":\"t1\",\"browser_id\":\"b1\",\"window_id\":\"w1\",\"group_id\":\"g1\"}]},\"extra\":true}",
     ]
-    for text in cases {
+    for text in fallback_cases {
+        assert fast_snapshot_envelope(text) is .None
         assert decode_message(text) == decode_message_generic(text)
     }
 }

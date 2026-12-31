@@ -571,7 +571,9 @@ def make_synthetic_snapshot(browser_id, count, prefix):
         })
     return {
         "version": 1,
-        "payload": {"type": "tab_snapshot", "tabs": tabs},
+        # Mirror the current adapters: `groups` is present on every snapshot
+        # (empty array when none), which must stay on the strict fast decoder.
+        "payload": {"type": "tab_snapshot", "tabs": tabs, "groups": []},
     }
 
 

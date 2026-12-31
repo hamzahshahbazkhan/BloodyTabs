@@ -574,6 +574,107 @@ priv fn fast_favicon(mut p: std.json.Pull) -> FaviconMetadata fails { std.json.B
     FaviconMetadata { url, mime_type, width, height }
 }
 
+priv fn fast_group_color(text: str) -> TabGroupColor fails { SnapshotFastMiss } {
+    if text == "grey" {
+        .Grey
+    } else if text == "blue" {
+        .Blue
+    } else if text == "red" {
+        .Red
+    } else if text == "yellow" {
+        .Yellow
+    } else if text == "green" {
+        .Green
+    } else if text == "pink" {
+        .Pink
+    } else if text == "purple" {
+        .Purple
+    } else if text == "cyan" {
+        .Cyan
+    } else if text == "orange" {
+        .Orange
+    } else {
+        fail SnapshotFastMiss.Miss
+    }
+}
+
+priv fn fast_tab_group(mut p: std.json.Pull) -> NativeTabGroup fails { std.json.Bad, SnapshotFastMiss } {
+    p.enter_object()?
+    let id: Option<str> = .None
+    let browser_id: Option<str> = .None
+    let window_id: Option<str> = .None
+    let title: Option<str> = .None
+    let color: Option<TabGroupColor> = .None
+    let collapsed: Option<bool> = .None
+    let seen = 0u8
+    while true {
+        let raw = match p.next_field_key()? {
+            .Some(key) => key
+            .None => break
+        }
+        let field = if std.json.key_eq(raw, "id") {
+            0u8
+        } else if std.json.key_eq(raw, "browser_id") {
+            1u8
+        } else if std.json.key_eq(raw, "window_id") {
+            2u8
+        } else if std.json.key_eq(raw, "title") {
+            3u8
+        } else if std.json.key_eq(raw, "color") {
+            4u8
+        } else if std.json.key_eq(raw, "collapsed") {
+            5u8
+        } else {
+            fail SnapshotFastMiss.Miss
+        }
+        let bit = 1u8 << field
+        if (seen & bit) != 0u8 {
+            fail SnapshotFastMiss.Miss
+        }
+        seen |= bit
+        if field == 0u8 {
+            id = .Some(p.read_str()?)
+        } else if field == 1u8 {
+            browser_id = .Some(p.read_str()?)
+        } else if field == 2u8 {
+            window_id = .Some(p.read_str()?)
+        } else if field == 3u8 {
+            title = fast_optional_str(mut p)?
+        } else if field == 4u8 {
+            let raw_color = fast_optional_str(mut p)?
+            color = match raw_color {
+                .Some(text) => .Some(fast_group_color(text)?)
+                .None => .None
+            }
+        } else {
+            collapsed = fast_optional_bool(mut p)?
+        }
+    }
+    let group_id = match id {
+        .Some(value) => value
+        .None => fail SnapshotFastMiss.Miss
+    }
+    let group_browser_id = match browser_id {
+        .Some(value) => value
+        .None => fail SnapshotFastMiss.Miss
+    }
+    let group_window_id = match window_id {
+        .Some(value) => value
+        .None => fail SnapshotFastMiss.Miss
+    }
+    if group_id.len() == 0u64 || group_browser_id.len() == 0u64 || group_window_id.len() == 0u64 {
+        fail SnapshotFastMiss.Miss
+    }
+    NativeTabGroup {
+        id: group_id
+        browser_id: group_browser_id
+        window_id: group_window_id
+        title
+        color
+        collapsed
+    }
+}
+
 priv fn fast_tab(mut p: std.json.Pull) -> Tab fails { std.json.Bad, SnapshotFastMiss } {
     p.enter_object()?
     let id: Option<str> = .None
@@ -590,6 +691,7 @@ priv fn fast_tab(mut p: std.json.Pull) -> Tab fails { std.json.Bad, SnapshotFast
     let audible: Option<bool> = .None
     let loading: Option<bool> = .None
     let last_accessed_ms: Option<u64> = .None
+    let group_id: Option<str> = .None
     let seen = 0u16
     while true {
         let raw = match p.next_field_key()? {
@@ -626,6 +728,8 @@ priv fn fast_tab(mut p: std.json.Pull) -> Tab fails { std.json.Bad, SnapshotFast
             13u64
         } else if std.json.key_eq(raw, "metrics") {
             14u64
+        } else if std.json.key_eq(raw, "group_id") {
+            15u64
         } else {
             fail SnapshotFastMiss.Miss
         }
@@ -674,6 +778,8 @@ priv fn fast_tab(mut p: std.json.Pull) -> Tab fails { std.json.Bad, SnapshotFast
             }
         } else if field == 13u64 {
             last_accessed_ms = fast_optional_u64(mut p)?
+        } else if field == 15u64 {
+            group_id = fast_optional_str(mut p)?
         } else {
             let value = fast_optional_bool(mut p)?
             if field == 8u64 {
@@ -714,15 +820,22 @@ priv fn fast_tab(mut p: std.json.Pull) -> Tab fails { std.json.Bad, SnapshotFast
         loading
         last_accessed_ms
         metrics: .None
-        group_id: .None
+        group_id
     }
 }
 
-priv fn fast_tab_snapshot_tabs(mut p: std.json.Pull) -> Vec<Tab> fails { std.json.Bad, SnapshotFastMiss } {
+priv struct FastSnapshotPayload {
+    tabs: Vec<Tab>
+    groups: Option<Vec<NativeTabGroup>>
+}
+
+priv fn fast_tab_snapshot_payload(mut p: std.json.Pull) -> FastSnapshotPayload fails { std.json.Bad, SnapshotFastMiss } {
     p.enter_object()?
     let kind: Option<str> = .None
     let seen_tabs = false
+    let seen_groups = false
     let tabs: Vec<Tab> = Vec.with_capacity<Tab>(16u64)
+    let groups: Option<Vec<NativeTabGroup>> = .None
     while true {
         let raw = match p.next_field_key()? {
             .Some(key) => key
@@ -754,6 +867,32 @@ priv fn fast_tab_snapshot_tabs(mut p: std.json.Pull) -> Vec<Tab> fails { std.jso
                 }
                 tabs.push(fast_tab(mut p)?)
             }
+        } else if std.json.key_eq(raw, "groups") {
+            if seen_groups {
+                fail SnapshotFastMiss.Miss
+            }
+            seen_groups = true
+            let value_kind = p.peek_kind()?
+            if value_kind is .Null {
+                p.read_null()?
+            } else if value_kind is .Array {
+                let parsed_groups: Vec<NativeTabGroup> = Vec.with_capacity<NativeTabGroup>(4u64)
+                p.enter_array()?
+                while true {
+                    let elem = p.next_elem_kind()?
+                    let elem_kind = match elem {
+                        .Some(k) => k
+                        .None => break
+                    }
+                    if !(elem_kind is .Object) {
+                        fail SnapshotFastMiss.Miss
+                    }
+                    parsed_groups.push(fast_tab_group(mut p)?)
+                }
+                groups = .Some(parsed_groups)
+            } else {
+                fail SnapshotFastMiss.Miss
+            }
         } else {
             fail SnapshotFastMiss.Miss
         }
@@ -765,7 +904,7 @@ priv fn fast_tab_snapshot_tabs(mut p: std.json.Pull) -> Vec<Tab> fails { std.jso
     if !seen_tabs || !is_snapshot {
         fail SnapshotFastMiss.Miss
     }
-    tabs
+    FastSnapshotPayload { tabs, groups }
 }
 
 priv fn fast_snapshot_envelope(text: str) -> Option<Envelope> {
@@ -784,7 +923,7 @@ priv fn fast_snapshot_envelope(text: str) -> Option<Envelope> {
         }
         p.enter_object()?
         let version: Option<u64> = .None
-        let payload: Option<Vec<Tab>> = .None
+        let payload: Option<FastSnapshotPayload> = .None
         let request_id: Option<u64> = .None
         let sequence: Option<u64> = .None
         let seen = 0u8
@@ -822,7 +961,7 @@ priv fn fast_snapshot_envelope(text: str) -> Option<Envelope> {
                 if !(kind is .Object) {
                     fail SnapshotFastMiss.Miss
                 }
-                payload = .Some(fast_tab_snapshot_tabs(mut p)?)
+                payload = .Some(fast_tab_snapshot_payload(mut p)?)
             } else if field == 2u8 {
                 request_id = fast_optional_u64(mut p)?
             } else if field == 3u8 {
@@ -846,18 +985,25 @@ priv fn fast_snapshot_envelope(text: str) -> Option<Envelope> {
         if !supported {
             fail SnapshotFastMiss.Miss
         }
-        let tabs = match payload {
+        let parsed_payload = match payload {
             .Some(value) => value
             .None => fail SnapshotFastMiss.Miss
         }
+        let FastSnapshotPayload { tabs, groups } = parsed_payload
         for tab in tabs {
             if tab.id.len() == 0u64 || tab.browser_id.len() == 0u64 || tab.window_id.len() == 0u64 {
                 fail SnapshotFastMiss.Miss
             }
+            match tab.group_id {
+                .Some(group_id) => if group_id.len() == 0u64 {
+                    fail SnapshotFastMiss.Miss
+                }
+                .None => ()
+            }
         }
         .Ok(Envelope {
             version: PROTOCOL_VERSION
-            payload: .TabSnapshot { tabs, groups: .None }
+            payload: .TabSnapshot { tabs, groups }
             request_id
             sequence
             error: .None

@@ -1935,6 +1935,47 @@ state and keeps forwarding protocol frames bidirectionally.
   `client_hello` is authoritative. Events after reconnect and during snapshot
   delivery continue through the normal protocol/correlation rules.
 
+### Phase 3.1 startup regression: native-group snapshot fast path
+
+The native-group adapter work (commit `8759e8a`, when Chromium and Firefox
+adapters began sending `groups` on every `tab_snapshot` and `group_id` on
+grouped tabs) regressed real snapshot ingest. The strict single-pass
+`fast_snapshot_envelope` decoder only accepted the old `type`/`tabs` payload
+and tab fields through `metrics`, so every real adapter snapshot missed the
+fast path and fell back to the DOM parser in both the native host and the TUI.
+The synthetic startup fixture had omitted `groups`, so it did not exercise the
+real adapter shape.
+
+The fast decoder now parses optional `groups` (absent, null or array), native
+group metadata (`id`/`browser_id`/`window_id`/`title`/`color`/`collapsed`) and
+optional tab `group_id`, while retaining generic fallback for malformed or
+unknown shapes and exact validation. Direct release `decode_message` timings
+on adapter-shaped payloads with `groups: []` (representative run):
+
+| Tabs | Before | After | Speedup |
+| ---: | ---: | ---: | ---: |
+| 100 | 323 µs | 104 µs | 3.1× |
+| 1,000 | 3.19 ms | 1.01 ms | 3.1× |
+| 5,000 | 17.57 ms | 5.22 ms | 3.4× |
+| 10,000 | 35.97 ms | 11.05 ms | 3.3× |
+
+Synthetic startup audit (`startup_latency_audit.py --suite synthetic`, updated
+so its fixture mirrors the real adapters with `groups: []`; median of four
+alternating runs, ms from TUI launch; initial frame unchanged within noise):
+
+| Tabs/instance | Before initial | After initial | Before first populated | After first populated |
+| ---: | ---: | ---: | ---: | ---: |
+| 10 | 3.90 | 4.36 | 5.94 | 5.76 |
+| 100 | 4.44 | 4.18 | 6.97 | 6.32 |
+| 1,000 | 6.93 | 10.62 | 31.21 | 25.05 |
+| 5,000 | 4.28 | 4.33 | 58.40 | 28.77 |
+
+Regression protection: `tests/protocol/native_group_protocol_tests.blood`
+asserts valid group payloads stay on `fast_snapshot_envelope` (empty/null/
+populated groups, grouped tabs) and malformed cases still fall back to the
+generic decoder with identical results; the synthetic startup fixture now
+always carries `groups: []`.
+
 
 ## Milestone 12 Phase 2 native group measurements
 
