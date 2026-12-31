@@ -1096,7 +1096,7 @@ priv fn move_group_has_pending_op(state: AppState, browser_id: str, group_id: st
     false
 }
 
-/// Full Flat move destinations: windows, existing native groups and
+/// Full move destinations: windows, existing native groups and
 /// `+ New Group` for a uniform same-browser/same-window selection, with
 /// `+ New Window` kept last. Mixed-browser or multi-window selections keep
 /// window destinations only so cross-browser/cross-window group APIs never
@@ -1452,18 +1452,13 @@ pub fn open_move_overlay_for_ids(mut state: AppState, raw_ids: Vec<str>) -> bool
     }
     let source_window = state.tabs[index].window_id.clone()
     let source_title = tab_title(state, source_id)
-    let include_groups = state.view_mode is .Flat
-    let targets = if include_groups {
-        build_move_targets_for_selection(
-            state,
-            source_browser,
-            source_window,
-            ids.view_of(),
-            true,
-        )
-    } else {
-        build_move_targets_for(state, source_browser, source_window)
-    }
+    let targets = build_move_targets_for_selection(
+        state,
+        source_browser,
+        source_window,
+        ids.view_of(),
+        true,
+    )
     if targets.len() == 0u64 {
         set_status(mut state, .Error, "No move destinations available")
         return true
@@ -1627,19 +1622,14 @@ pub fn refresh_move_targets(mut state: AppState) {
     } else {
         Option.None
     }
-    let include_groups = state.view_mode is .Flat
     let selected_ids = state.move_selected_ids.clone()
-    let targets = if include_groups {
-        build_move_targets_for_selection(
-            state,
-            source_browser,
-            source_window,
-            selected_ids.view_of(),
-            true,
-        )
-    } else {
-        build_move_targets_for(state, source_browser, source_window)
-    }
+    let targets = build_move_targets_for_selection(
+        state,
+        source_browser,
+        source_window,
+        selected_ids.view_of(),
+        true,
+    )
     if targets.len() == 0u64 {
         close_move_overlay(mut state)
         set_status(mut state, .Error, "Move cancelled: no move destinations available")

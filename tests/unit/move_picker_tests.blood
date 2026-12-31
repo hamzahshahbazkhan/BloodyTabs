@@ -416,6 +416,45 @@ test "single-window empty and unsupported new-window picker cases" {
     assert empty.status_message.contains("No tab selected")
 }
 
+test "group destinations are available from hierarchy views through the shared move picker" {
+    let tabs: Vec<Tab> = Vec.with_capacity<Tab>(2u64)
+    tabs.push(mp_tab("source", "window-1", 0u64, "Source", false, true))
+    let grouped = mp_tab("grouped", "window-1", 1u64, "Grouped", false, false)
+    grouped.group_id = .Some("group-work")
+    tabs.push(grouped)
+    let state = mp_state(move tabs)
+    state.native_groups.push(NativeTabGroup {
+        id: "group-work"
+        browser_id: MOCK_BROWSER_ID
+        window_id: "window-1"
+        title: .Some("Work")
+        color: .Some(.Blue)
+        collapsed: .Some(false)
+    })
+    rebuild_native_group_indices(mut state)
+
+    state.view_mode = .DomainTree
+    assert open_move_overlay_for_ids(mut state, ["source"])
+    let found_tree_group = false
+    for target in state.move_targets {
+        if target.is_group && target.group_id == "group-work" {
+            found_tree_group = true
+        }
+    }
+    assert found_tree_group
+    close_move_overlay(mut state)
+
+    state.view_mode = .NativeGroups
+    assert open_move_overlay_for_ids(mut state, ["source"])
+    let found_native_group = false
+    for target in state.move_targets {
+        if target.is_group && target.group_id == "group-work" {
+            found_native_group = true
+        }
+    }
+    assert found_native_group
+}
+
 test "single and bulk moves skip tabs already in destination and report it" {
     // Direct single-tab skip.
     let tabs: Vec<Tab> = Vec.with_capacity<Tab>(2u64)

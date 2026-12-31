@@ -643,7 +643,7 @@ test "domain tree group move opens existing move picker and sequences all domain
     assert state.move_open
     assert state.move_selected_ids.len() == 2u64
     assert state.move_source_window == "w1"
-    assert state.move_targets.len() == 2u64
+    assert state.move_targets.len() == 3u64
     assert state.move_targets[0u64].window_id == "w2"
     assert dt_press(mut state, terminal.KEY_ENTER) == .Redraw
     assert !state.move_open

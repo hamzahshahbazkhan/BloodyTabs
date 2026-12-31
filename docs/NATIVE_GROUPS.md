@@ -571,13 +571,16 @@ added in this milestone.
   tabs close. Explicit marks/visual selection keeps the generic selected-tabs
   wording; cancellation preserves selection and the confirmation context is
   cleared on completion/disconnect/closure.
-- **Flat move destinations:** the Flat move picker (`m`) can add selected tabs
-  to an existing same-browser/same-window native group or create `+ New Group`
+- **Move destinations:** the shared move picker (`m`) in Flat, Domain Tree,
+  Native Groups and search Actions can add selected tabs to an existing
+  same-browser/same-window native group or create `+ New Group`
   using the existing `add_tabs_to_group`/`create_tab_group` commands. Labels
   show `GROUP <title>` (or `GROUP [badge] <title>` in multi-browser sessions);
   mixed-window/cross-browser selections and ambiguous/pending/metadata-invalid
-  groups are omitted. Native Groups retains its full create/add/remove/rename/
-  color/native-fold/remove-group workflows.
+  group destinations are omitted. Window and new-window targets remain
+  available where the selection and adapter support them. Native Groups also
+  retains its full create/add/remove/rename/color/native-fold/remove-group
+  workflows.
 - **Whole-group move probe:** `tabGroups.move` was probed in
   `tests/integration/operation_capability_probe.py` (M20 Phase 3). Chromium and
   Firefox moved whole groups between windows preserving group ID/members/order
