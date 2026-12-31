@@ -137,6 +137,11 @@ priv fn hct_row_containing(app: tui.TestApp<Msg>, height: u16, needle: str) -> s
     ""
 }
 
+priv fn hct_text_cell_start(row: str, needle: str) -> u64 {
+    let byte_pos = row.find(needle) ?? std.u64.MAX
+    if byte_pos == std.u64.MAX { std.u64.MAX } else { text_cells(row[0u64..byte_pos]) }
+}
+
 test "hierarchy prefix helpers and fold glyphs are deterministic and unambiguous" {
     // M20 Phase 2: indentation-only hierarchy with no continuous connector lines.
     assert hierarchy_fold_glyph(false) == "-"
@@ -180,7 +185,7 @@ test "domain tree renders indentation markers stable right markers and long labe
     }
     let app = tui.TestApp.new<Msg>(100u16, 30u16)
     let _ = app.draw { mut v => draw(mut v, state) }
-    assert app.contains("DOMAIN TREE")
+    assert app.contains("Domain tree")
     assert !app.contains("└")
     assert !app.contains("├")
     assert app.contains("▸ - ")
@@ -308,7 +313,7 @@ test "native groups hierarchy depth connectors group headers metadata and empty/
 
     let app = tui.TestApp.new<Msg>(150u16, 30u16)
     let _ = app.draw { mut v => draw(mut v, state) }
-    assert app.contains("NATIVE GROUPS")
+    assert app.contains("Native groups")
     assert app.contains("▸ - [chr1] Chromium Alpha With A Long Profile Name")
     assert app.contains("- [ffx2] Firefox Bravo With Another Long Profile Name")
     assert app.contains("  - WINDOW chr1:w10")
@@ -322,6 +327,14 @@ test "native groups hierarchy depth connectors group headers metadata and empty/
     assert !app.contains("└")
     assert !app.contains("│")
     assert app.contains("0 tabs")
+    let browser_count_row = hct_row_containing(app, 30u16, "Chromium Alpha")
+    let window_count_row = hct_row_containing(app, 30u16, "WINDOW chr1:w10")
+    let group_count_row = hct_row_containing(app, 30u16, "Long Work Group Name")
+    let browser_count_pos = hct_text_cell_start(browser_count_row, "3 groups · 5 tabs")
+    let window_count_pos = hct_text_cell_start(window_count_row, "2 groups · 3 tabs")
+    let group_count_pos = hct_text_cell_start(group_count_row, "2 tabs")
+    assert browser_count_pos == window_count_pos
+    assert window_count_pos == group_count_pos
     assert !app.text().contains("▸ ▾")
     assert !app.text().contains("▸ ▸")
     assert !app.text().contains("0 groups ·")
@@ -331,6 +344,10 @@ test "native groups hierarchy depth connectors group headers metadata and empty/
     // while retaining the parent cursor and only marks its own browser tabs.
     assert native_groups_move_to_node(mut state, a_g1)
     assert state.native_groups_view.selected_key == native_group_view_key("chr-a", "w10", "g1")
+    let before_mark = tui.TestApp.new<Msg>(150u16, 30u16)
+    let _ = before_mark.draw { mut v => draw(mut v, state) }
+    let unmarked_group_row = hct_row_containing(before_mark, 30u16, "Long Work Group Name")
+    let unmarked_title_pos = hct_text_cell_start(unmarked_group_row, "Long Work Group Name")
     assert hct_press(mut state, ' ') == .Redraw
     assert state.marked.len() == 2u64
     assert state.marked.contains("a1") && state.marked.contains("a2")
@@ -338,6 +355,8 @@ test "native groups hierarchy depth connectors group headers metadata and empty/
     let marked = tui.TestApp.new<Msg>(150u16, 30u16)
     let _ = marked.draw { mut v => draw(mut v, state) }
     let group_line = hct_row_containing(marked, 30u16, "Long Work Group Name")
+    let marked_title_pos = hct_text_cell_start(group_line, "Long Work Group Name")
+    assert marked_title_pos == unmarked_title_pos
     assert group_line.contains("▸      - Long Work Group Name")
     assert !group_line.contains("[chr1] Long Work Group Name")
     assert !group_line.contains("├")
@@ -421,7 +440,8 @@ test "multi browser hierarchy keeps composite identity and responsive layouts li
         assert !tree.text().contains("▸ ▾")
         assert !tree.text().contains("▸ ▸")
         if heights[i] >= 5u16 {
-            assert tree.contains("TREE")
+            let tree_title = if sizes[i] >= 40u16 { "Domain tree" } else { "Tree" }
+            assert tree.contains(tree_title)
         }
         assert set_view_mode(mut state, .NativeGroups)
     let _ = native_groups_expand_all(mut state)
@@ -431,7 +451,8 @@ test "multi browser hierarchy keeps composite identity and responsive layouts li
         assert !native.text().contains("▸ ▾")
         assert !native.text().contains("▸ ▸")
         if heights[i] >= 5u16 {
-            assert native.contains("GROUPS")
+            let native_title = if sizes[i] >= 40u16 { "Native groups" } else { "Groups" }
+            assert native.contains(native_title)
         }
         assert set_view_mode(mut state, .Flat)
         state.resource_view = false

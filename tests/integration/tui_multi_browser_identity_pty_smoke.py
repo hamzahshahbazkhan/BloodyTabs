@@ -413,7 +413,7 @@ def main():
 
         # Domain Tree: cached [badge] group/leaf labels, b hint, filter state.
         send(b"t")
-        wait_for("DOMAIN TREE")
+        wait_for("Domain tree")
         wait_for("[chr1] shared.test")
         wait_for("[ffx2] shared.test")
         assert "b filter" in footer_line(), footer_line()
@@ -434,7 +434,7 @@ def main():
 
         # Native Groups hierarchy: browser boundary identity, indentation and footer.
         send(b"T")
-        wait_for("NATIVE GROUPS")
+        wait_for("Native groups")
         send(b"L")
         wait_for("[chr1] Chromium Alpha Profile")
         wait_for("[ffx2] Firefox Bravo Profile")

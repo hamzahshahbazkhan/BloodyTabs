@@ -152,7 +152,7 @@ def mode_footer_scenario():
     try:
         s.wait_for("12 tabs")
         s.send(b"t")
-        s.wait_for("DOMAIN TREE")
+        s.wait_for("Domain tree")
         s.send(b"L")
         footer = footer_line(s)
         assert "j/k move" in footer and "h/l fold" in footer
@@ -168,7 +168,7 @@ def mode_footer_scenario():
         assert "…" not in footer_line(s)
 
         s.resize(rows=24, cols=80)
-        s.wait_for("DOMAIN TREE")
+        s.wait_for("Domain tree")
         s.wait_for("●")
         footer = footer_line(s)
         assert "x Close" in footer and "Esc Clear" in footer and "…" not in footer
@@ -189,7 +189,7 @@ def mode_footer_scenario():
         s.resize(rows=24, cols=100)
         s.wait_for("Mock Chromium")
         s.send(b"T")
-        s.wait_for("NATIVE GROUPS")
+        s.wait_for("Native groups")
         s.send(b"L")
         footer = footer_line(s)
         assert "j/k move" in footer and "h/l fold" in footer
@@ -214,7 +214,7 @@ def mode_footer_scenario():
         s.wait_for("1 marked")
 
         s.resize(rows=12, cols=44)
-        s.wait_for("NATIVE GROUPS")
+        s.wait_for("Native groups")
         footer = footer_line(s)
         assert "x Close" in footer and "? Help" in footer
         assert "…" not in footer

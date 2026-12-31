@@ -215,6 +215,12 @@ test "responsive layout tiers footer cursor and selection markers are determinis
     assert selection_leaf_marker(.Mark) == "●"
     assert selection_leaf_marker(.Visual) == "●"
     assert selection_leaf_marker(.None) == " "
+    assert hierarchy_marker_cell_width(80u16) == tree_marker_cell_width(80u16)
+    assert hierarchy_marker_cell_width(40u16) == native_marker_cell_width(40u16)
+    assert hierarchy_count_cell_width(80u16) == 18u64
+    assert hierarchy_count_cell_width(60u16) == 18u64
+    assert hierarchy_count_cell_width(56u16) == 12u64
+    assert hierarchy_count_cell_width(44u16) == 0u64
 }
 
 test "footer adapts by whole-hint priority across widths and modal states" {

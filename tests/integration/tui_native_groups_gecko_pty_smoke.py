@@ -261,7 +261,7 @@ def search_select_tab(s, query, title):
     s.send(b"\x1b[H")
     s.send(b"\x1b[F")
     exit_search_preserving_marks(s, query)
-    s.wait_for("NATIVE GROUPS")
+    s.wait_for("Native groups")
 
 
 def select_group(s, title):
@@ -276,7 +276,7 @@ def select_group(s, title):
     s.send(b"\x1b[B")
     s.send(b"\x1b")
     wait_query_idle(s)
-    s.wait_for("NATIVE GROUPS")
+    s.wait_for("Native groups")
 
 
 def mark_tab(s, query, title):
@@ -290,7 +290,7 @@ def enter_native_groups(s, reconnect=False):
     s.wait_for("BloodyTabs", seconds=25.0 if reconnect else 15.0)
     s.wait_for("tabs")
     s.send(b"T")
-    s.wait_for("NATIVE GROUPS")
+    s.wait_for("Native groups")
     s.drain(0.25)
     s.send(b"L")
 

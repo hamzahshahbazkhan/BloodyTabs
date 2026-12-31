@@ -79,7 +79,7 @@ def main():
         wait_for("Mock Chromium")
         # Enter Domain Tree Mode: separate view with registrable groups.
         send(b"t")
-        wait_for("DOMAIN TREE")
+        wait_for("Domain tree")
         wait_for("12 domains")
         wait_for("blood-lang.org")
         # Legacy interaction flow uses a fully expanded baseline; default
@@ -125,15 +125,15 @@ def main():
         send(b"m")
         wait_for("MOVE 1 TAB TO")
         send(b"\x1b")
-        wait_for("DOMAIN TREE")
+        wait_for("Domain tree")
         # Esc in tree returns to flat list; existing flat view remains intact.
         send(b"\x1b")
         wait_for("12 tabs")
         wait_for("Idx")
-        wait_absent("DOMAIN TREE")
+        wait_absent("Domain tree")
         # t toggles back to tree, then t returns to flat.
         send(b"t")
-        wait_for("DOMAIN TREE")
+        wait_for("Domain tree")
         send(b"t")
         wait_for("Idx")
         send(b"q")

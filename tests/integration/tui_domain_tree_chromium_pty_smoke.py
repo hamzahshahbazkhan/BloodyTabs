@@ -254,7 +254,7 @@ def main():
 
         # Enter Domain Tree: 127.0.0.1 groups all four ports; about: is explicit scheme bucket.
         send(b"t")
-        wait_for("DOMAIN TREE")
+        wait_for("Domain tree")
         wait_for("2 domains")
         wait_for("127.0.0.1")
         wait_for("4 tabs")
@@ -313,7 +313,7 @@ def main():
         send(b"t")
         wait_for("1 tab")
         wait_for("Idx")
-        wait_absent("DOMAIN TREE")
+        wait_absent("Domain tree")
         send(b"q")
         drain(0.5)
         waited, status = os.waitpid(pid, os.WNOHANG)

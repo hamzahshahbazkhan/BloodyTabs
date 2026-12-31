@@ -155,7 +155,7 @@ def mock_scenario():
 
         # Native group close confirmation states group scope; Esc preserves it.
         s.send(b"T")
-        s.wait_for("NATIVE GROUPS")
+        s.wait_for("Native groups")
         s.wait_for("Mock Chromium")
         s.send(b"L")
         s.wait_for("WINDOW 1")
@@ -335,7 +335,7 @@ def bridge_scenario():
 
         # Native footer gating + explicit group/window/domain close scopes.
         send(b"T")
-        wait_for("NATIVE GROUPS")
+        wait_for("Native groups")
         wait_for("[chr1] Chromium Alpha")
         wait_for("[ffx2] Firefox Bravo")
         assert "create" not in footer_text(), footer_text()
@@ -373,7 +373,7 @@ def bridge_scenario():
 
         # Domain Tree group scope includes browser ownership.
         send(b"t")
-        wait_for("DOMAIN TREE")
+        wait_for("Domain tree")
         wait_for("[chr1] shared.test")
         send(b"x")
         wait_for("Close 4 tabs in domain [chr1] shared.test?")

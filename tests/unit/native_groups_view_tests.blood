@@ -527,7 +527,7 @@ test "native groups empty states rendering narrow layout and sanitization" {
     rebuild_native_groups_view(mut no_tabs)
     let app = tui.TestApp.new<Msg>(90u16, 24u16)
     let _ = app.draw { mut v => draw(mut v, no_tabs) }
-    assert app.contains("NATIVE GROUPS")
+    assert app.contains("Native groups")
     assert app.contains("No tabs exist")
     assert !app.contains("Browser disconnected")
     assert !app.contains("Group support unavailable")
@@ -575,9 +575,17 @@ test "native groups empty states rendering narrow layout and sanitization" {
     let app4 = tui.TestApp.new<Msg>(90u16, 24u16)
     let _ = app4.draw { mut v => draw(mut v, ungrouped) }
     assert app4.contains("No native groups")
+    assert app4.contains("expand window for ungrouped tabs · c create")
     assert app4.contains("Evil")
     assert !app4.text().contains("\u{1b}")
     assert tui.lint_layout(app4.rt.view.decl, app4.rt.laid).len() == 0u64
+    let no_create_caps = Capabilities.full()
+    no_create_caps.tab_group_create = false
+    ungrouped.browsers[0u64].capabilities = .Some(no_create_caps)
+    let app4_limited = tui.TestApp.new<Msg>(90u16, 24u16)
+    let _ = app4_limited.draw { mut v => draw(mut v, ungrouped) }
+    assert app4_limited.contains("expand window for ungrouped tabs")
+    assert !app4_limited.contains("c create")
     // Search with no matches.
     ungrouped.query = "no-such-group"
     rebuild_visible(mut ungrouped)

@@ -159,7 +159,7 @@ def search_select_tab(s, needle):
     s.send(b"\x1b[H")
     s.send(b"\x1b[F")
     s.send(b"\x1b")
-    s.wait_for("NATIVE GROUPS")
+    s.wait_for("Native groups")
 
 
 def select_group_named(s, name):
@@ -171,7 +171,7 @@ def select_group_named(s, name):
     s.send(b"\x1b[B")
     s.send(b"\x1b[B")
     s.send(b"\x1b")
-    s.wait_for("NATIVE GROUPS")
+    s.wait_for("Native groups")
 
 
 def move_short_resize_scenario():
@@ -298,7 +298,7 @@ def help_short_scenario():
         s.send(b"x")
         s.send(b"/")
         assert "Keyboard shortcuts" in s.text()
-        assert "DOMAIN TREE" not in s.text()
+        assert "Domain tree" not in s.text()
         # Esc closes even though shortcuts are clipped.
         s.send(b"\x1b")
         s.wait_absent("Keyboard shortcuts")
@@ -342,7 +342,7 @@ def add_picker_short_scenario():
     try:
         s.wait_for("12 tabs")
         s.send(b"T")
-        s.wait_for("NATIVE GROUPS")
+        s.wait_for("Native groups")
         s.wait_for("No native groups")
         search_select_tab(s, "github")
         s.send(b" ")

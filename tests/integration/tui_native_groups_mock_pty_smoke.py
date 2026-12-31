@@ -121,7 +121,7 @@ def select_group_named(s, name):
     s.send(b"\x1b[B")
     s.send(b"\x1b[B")
     s.send(b"\x1b")
-    s.wait_for("NATIVE GROUPS")
+    s.wait_for("Native groups")
 
 
 def select_single_tab(s, needle):
@@ -132,7 +132,7 @@ def select_single_tab(s, needle):
     s.send(b"\x1b[H")
     s.send(b"\x1b[F")
     s.send(b"\x1b")
-    s.wait_for("NATIVE GROUPS")
+    s.wait_for("Native groups")
 
 
 def main():
@@ -146,20 +146,20 @@ def main():
 
         # Mode switching: Flat -> Domain Tree (t) -> Native Groups (T) -> Flat (T)
         s.send(b"t")
-        s.wait_for("DOMAIN TREE")
+        s.wait_for("Domain tree")
         s.send(b"T")
-        s.wait_for("NATIVE GROUPS")
+        s.wait_for("Native groups")
         s.wait_for("No native groups")
         # Existing regression flow uses the fully expanded baseline.
         s.send(b"L")
         s.wait_for("WINDOW 1")
-        assert "GROUPS" in s.screen.text()
+        assert "Native groups" in s.screen.text()
         s.send(b"T")
         s.wait_for("Idx")
-        s.wait_absent("NATIVE GROUPS")
+        s.wait_absent("Native groups")
         # Back to Native Groups for real feature checks.
         s.send(b"T")
-        s.wait_for("NATIVE GROUPS")
+        s.wait_for("Native groups")
 
         # TUI hierarchy navigation and expansion/collapse (Browser/Window/Group/Tab).
         s.send(b"j")  # Browser -> Window1
@@ -190,7 +190,7 @@ def main():
         s.send(b" ")
         s.wait_for("2 marked")
         s.send(b"T")
-        s.wait_for("NATIVE GROUPS")
+        s.wait_for("Native groups")
         s.send(b"L")
 
         # Group creation dialog: title + color, then authoritative confirmation.
@@ -258,7 +258,7 @@ def main():
         s.wait_for("Idx")
         s.wait_for("Hacker News")
         s.send(b"T")
-        s.wait_for("NATIVE GROUPS")
+        s.wait_for("Native groups")
 
         # Remove group confirmation: Escape cancels, Enter ungroups all and keeps tabs open.
         select_group_named(s, "Projects")
@@ -295,12 +295,12 @@ def main():
         try:
             narrow.wait_for("Window 1")
             narrow.send(b"T")
-            narrow.wait_for("NATIVE GROUPS")
+            narrow.wait_for("Native groups")
             narrow.send(b"j")
             narrow.send(b"?")
             narrow.wait_for("Native Groups shortcuts")
             narrow.send(b"?")
-            narrow.wait_for("NATIVE GROUPS")
+            narrow.wait_for("Native groups")
             narrow.send(b"q")
             narrow.drain(0.4)
             narrow.close()

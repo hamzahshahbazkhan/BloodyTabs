@@ -81,7 +81,7 @@ def mode_help_footer_scenario():
 
         # Domain Tree help includes the Native Groups switch and scroll legend.
         s.send(b"t")
-        s.wait_for("DOMAIN TREE")
+        s.wait_for("Domain tree")
         s.wait_for("T groups")
         s.send(b"?")
         s.wait_for("Domain Tree shortcuts")
@@ -96,7 +96,7 @@ def mode_help_footer_scenario():
 
         # Native Groups footer/help expose active-selection and filter keys.
         s.send(b"T")
-        s.wait_for("NATIVE GROUPS")
+        s.wait_for("Native groups")
         s.wait_for("x p s m w act")
         s.wait_for("n/b sort/filter")
         s.send(b"?")

@@ -294,7 +294,7 @@ def main():
         wait_for("2/2 connected")
         wait_for("3 tabs")
         send(b"T")
-        wait_for("NATIVE GROUPS")
+        wait_for("Native groups")
         send(b"L")  # fully expanded baseline; default collapsed covered by Phase 2
         wait_for("Chromium Alpha")
         wait_for("Firefox Bravo")
@@ -310,7 +310,7 @@ def main():
         send(b"\x1b[B")
         send(b"\x1b[B")
         send(b"\x1b")
-        wait_for("NATIVE GROUPS")
+        wait_for("Native groups")
 
         # Failed metadata update must not optimistically change the label and
         # must report an explicit error.
@@ -342,7 +342,7 @@ def main():
         send(b"\x1b[B")
         send(b"\x1b[B")
         send(b"\x1b")
-        wait_for("NATIVE GROUPS")
+        wait_for("Native groups")
         send(b" ")
         wait_for("1 marked")
         send(b"d")
@@ -359,12 +359,12 @@ def main():
         # Clear selection: Escape clears independent marks while staying in
         # Native Groups, then Escape returns to the flat list.
         send(b"\x1b")
-        wait_until(lambda _t: "1 marked" not in screen.text() and "NATIVE GROUPS" in screen.text(), "mark cleared while error persists")
+        wait_until(lambda _t: "1 marked" not in screen.text() and "Native groups" in screen.text(), "mark cleared while error persists")
         assert "remove simulated failure" in screen.text()
         send(b"\x1b")
         wait_for("Idx")
         send(b"T")
-        wait_for("NATIVE GROUPS")
+        wait_for("Native groups")
 
         # Filter to Firefox B using browser filter cycle (all -> A -> B).
         send(b"b")

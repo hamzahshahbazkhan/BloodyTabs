@@ -627,13 +627,14 @@ hierarchy:
   the `▸` cursor. Leaf rows use
   one marked/unmarked marker (`●` for Space marks and visual range; blank when
   unmarked; parent rows show `●` when any descendant is marked). Help includes
-  “Marks and legend” rows, and at ≥100
-  columns the header shows `G grouped · U ungrouped · ? unknown` alongside the
-  TUI fold note; both remain readable under `NO_COLOR`/monochrome terminals.
+  “Marks and legend” rows. Headers stay brief; the help view explains
+  `G grouped · U ungrouped · ? unknown` and the TUI fold controls. These cues
+  remain readable under `NO_COLOR`/monochrome terminals.
   Group/browser/window counts omit redundant `0 groups` when no groups exist;
-  group counts show from 56 columns and member status from 60 columns. Parent
-  descendant mark/visual counts sit on the right side so labels do not shift
-  when marks/visual mode begin; collapsed parents retain those counts. CJK/
+  all parent counts share a right-aligned column from 60 columns. Narrower
+  count columns show tab totals without group counts. Fixed parent marker slots
+  keep labels stable when marking begins; collapsed parents retain their
+  descendant marker. CJK/
   emoji/combining labels are measured by terminal cell width for responsive
   layout.
 - Browser footer action hints are dynamically capability- and context-gated;

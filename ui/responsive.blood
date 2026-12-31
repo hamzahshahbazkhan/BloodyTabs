@@ -443,6 +443,13 @@ pub fn selection_marker_text(marked: u64, visual: u64, cell_w: u64) -> str {
 }
 
 pub fn tree_marker_cell_width(width: u16) -> u64 {
+    hierarchy_marker_cell_width(width)
+}
+
+/// Shared parent marker slot across domain and native hierarchy rows. Keeping
+/// this slot present even when no descendants are marked prevents columns
+/// from moving when selection changes.
+pub fn hierarchy_marker_cell_width(width: u16) -> u64 {
     if width >= 70u16 {
         7u64
     } else if width >= 40u16 {
@@ -455,14 +462,18 @@ pub fn tree_marker_cell_width(width: u16) -> u64 {
 }
 
 pub fn native_marker_cell_width(width: u16) -> u64 {
-    if width >= 40u16 {
-        7u64
-    } else if width >= 32u16 {
-        4u64
-    } else if width >= 24u16 {
-        3u64
+    hierarchy_marker_cell_width(width)
+}
+
+/// All hierarchy parent counts share the same right edge and column width.
+/// Smaller terminals omit the count column before it can crowd the label.
+pub fn hierarchy_count_cell_width(width: u16) -> u64 {
+    if width >= 60u16 {
+        18u64
+    } else if width >= 52u16 {
+        12u64
     } else {
-        1u64
+        0u64
     }
 }
 

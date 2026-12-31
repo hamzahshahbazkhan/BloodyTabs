@@ -117,7 +117,7 @@ def mock_scenario():
         # Domain Tree: default groups collapsed, indentation-only, filter reveal
         # and Actions key isolation, H/L all controls.
         s.send(b"t")
-        s.wait_for("DOMAIN TREE")
+        s.wait_for("Domain tree")
         s.wait_for("12 domains")
         s.wait_for("blood-lang.org")
         assert "Blood Language Guide" not in s.text(), s.text()
@@ -144,7 +144,7 @@ def mock_scenario():
         s.wait_for("Search  github")
         s.wait_for("1 of 12 domains")
         s.send(b"\x1b")
-        s.wait_for("DOMAIN TREE")
+        s.wait_for("Domain tree")
         s.wait_for("12 domains")
         s.wait_for("Blood Language Guide")
         # Actions L expanded all branches without touching the isolated query.
@@ -165,7 +165,7 @@ def mock_scenario():
         # Native Groups: default browser-only collapsed rows, H/L all branches,
         # filter auto-reveal and restoration; no connector lines.
         s.send(b"T")
-        s.wait_for("NATIVE GROUPS")
+        s.wait_for("Native groups")
         s.wait_for("Mock Chromium")
         s.wait_absent("WINDOW 1")
         for glyph in ("├", "└", "│"):
@@ -181,7 +181,7 @@ def mock_scenario():
         s.wait_for("WINDOW 1")
         assert "Blood Language Guide" not in s.text(), s.text()
         s.send(b"\x1b")
-        s.wait_for("NATIVE GROUPS")
+        s.wait_for("Native groups")
         s.wait_absent("WINDOW 1")
         s.send(b"L")
         s.wait_for("Blood Language Guide")
@@ -382,7 +382,7 @@ def bridge_scenario():
 
         # Domain Tree default collapsed + manual expansion restored after filter.
         send(b"t")
-        wait_for("DOMAIN TREE")
+        wait_for("Domain tree")
         wait_for("[chr1] shared.test")
         wait_for("[ffx2] shared.test")
         wait_for("Alpha Shared One", present=False)
@@ -396,7 +396,7 @@ def bridge_scenario():
         wait_for("Bravo Shared One")
         wait_for("Alpha Shared One", present=False)
         send(b"\x1b")
-        wait_for("DOMAIN TREE")
+        wait_for("Domain tree")
         wait_for("Alpha Shared One")
         wait_for("Bravo Shared One", present=False)
         for glyph in ("├", "└", "│"):
@@ -407,7 +407,7 @@ def bridge_scenario():
         # Native Groups default collapsed, boundary labels, filter reveal/restore,
         # H/L all controls and no repeated browser prefix on groups/tabs.
         send(b"T")
-        wait_for("NATIVE GROUPS")
+        wait_for("Native groups")
         wait_for("[chr1] Chromium Alpha Profile")
         wait_for("[ffx2] Firefox Bravo Profile")
         wait_for("WINDOW chr1:10", present=False)
@@ -419,7 +419,7 @@ def bridge_scenario():
         wait_for("Alpha Shared One", present=False)
         assert "[ffx2] Work" not in screen.text(), screen.text()
         send(b"\x1b")
-        wait_for("NATIVE GROUPS")
+        wait_for("Native groups")
         wait_for("Bravo Shared One", present=False)
         wait_for("WINDOW chr1:10", present=False)
         send(b"L")

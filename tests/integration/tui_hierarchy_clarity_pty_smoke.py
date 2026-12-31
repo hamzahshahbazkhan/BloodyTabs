@@ -212,7 +212,7 @@ def main():
         # Native Groups at 150x30: indentation-only hierarchy, boundary browser
         # identity and metadata (legacy flow uses fully expanded baseline).
         send(b"T")
-        wait_for("NATIVE GROUPS")
+        wait_for("Native groups")
         send(b"L")
         wait_for("▸ - [chr1] Chromium Alpha With A Very Long Profile Name")
         wait_for("- [ffx2] Firefox Bravo With Another Long Profile Name")
@@ -244,7 +244,7 @@ def main():
         send(b"\x1b[B")
         send(b"\x1b[B")
         send(b"\x1b")
-        wait_for("NATIVE GROUPS")
+        wait_for("Native groups")
         wait_until(
             lambda _t: "Long Work Group Name" in selected_line() and "[chr1]" not in selected_line(),
             "Chromium group selected",
@@ -285,14 +285,14 @@ def main():
         wait_until(lambda _t: "VISUAL" not in screen.text() and "2 marked" in screen.text(), "visual cancelled keeps marks")
         send(b"h")
         send(b" ")
-        wait_until(lambda _t: "2 marked" not in screen.text() and "NATIVE GROUPS" in screen.text(), "group marks cleared")
+        wait_until(lambda _t: "2 marked" not in screen.text() and "Native groups" in screen.text(), "group marks cleared")
         wait_until(lambda _t: "▸      - Long Work Group Name" in selected_line(), "group still selected")
         assert_no_double_arrows()
 
         # Domain Tree: indentation-only, marks, default-collapsed expand/collapse,
         # filter/restore, and responsive checks at every required size.
         send(b"t")
-        wait_for("DOMAIN TREE")
+        wait_for("Domain tree")
         wait_for("[chr1] verylongshareddomain.test")
         wait_for("[ffx2] verylongshareddomain.test")
         wait_for("[chr1] loose.test")
@@ -324,19 +324,19 @@ def main():
         type_text("shared")
         wait_for("2 of 5 domains")
         send(b"\x1b")
-        wait_for("DOMAIN TREE")
+        wait_for("Domain tree")
         wait_for("5 domains")
         assert_no_double_arrows()
 
         tree_sizes = [
-            (24, 100, "DOMAIN TREE", True),
-            (24, 80, "DOMAIN TREE", None),
-            (20, 60, "DOMAIN TREE", None),
-            (12, 44, "DOMAIN TREE", None),
-            (24, 20, "TREE", None),
-            (5, 20, "TREE", None),
-            (7, 80, "DOMAIN TREE", None),
-            (5, 80, "DOMAIN TREE", None),
+            (24, 100, "Domain tree", True),
+            (24, 80, "Domain tree", None),
+            (20, 60, "Domain tree", None),
+            (12, 44, "Domain tree", None),
+            (24, 20, "Tree", None),
+            (5, 20, "Tree", None),
+            (7, 80, "Domain tree", None),
+            (5, 80, "Domain tree", None),
             (4, 80, None, None),
             (3, 80, None, None),
         ]
@@ -348,7 +348,7 @@ def main():
             assert_no_double_arrows()
             assert "▸ ▾" not in screen.text() and "▸ ▸" not in screen.text(), screen.text()
         resize(24, 100)
-        wait_for("DOMAIN TREE")
+        wait_for("Domain tree")
         wait_for("T Groups")
         resize(24, 80)
         wait_for("T Groups")
@@ -361,23 +361,23 @@ def main():
         assert "j/k move" in footer and "h/l fold" in footer and "? help" not in footer, footer
         assert "…" not in footer, footer
         resize(24, 100)
-        wait_for("DOMAIN TREE")
+        wait_for("Domain tree")
 
         # Native Groups responsive sweep back from a known top selection.
         resize(30, 150)
         send(b"T")
-        wait_for("NATIVE GROUPS")
+        wait_for("Native groups")
         send(b"\x1b[H")
         wait_until(lambda _t: "▸ - [chr1]" in selected_line(), "browser selected at top")
         native_sizes = [
-            (24, 100, "NATIVE GROUPS"),
-            (24, 80, "NATIVE GROUPS"),
-            (20, 60, "NATIVE GROUPS"),
-            (12, 44, "NATIVE GROUPS"),
-            (24, 20, "GROUPS"),
-            (5, 20, "GROUPS"),
-            (7, 80, "NATIVE GROUPS"),
-            (5, 80, "NATIVE GROUPS"),
+            (24, 100, "Native groups"),
+            (24, 80, "Native groups"),
+            (20, 60, "Native groups"),
+            (12, 44, "Native groups"),
+            (24, 20, "Groups"),
+            (5, 20, "Groups"),
+            (7, 80, "Native groups"),
+            (5, 80, "Native groups"),
             (4, 80, None),
             (3, 80, None),
         ]
@@ -390,16 +390,16 @@ def main():
                 wait_for("WINDOW")
             assert_no_double_arrows()
         resize(20, 60)
-        wait_for("NATIVE GROUPS")
+        wait_for("Native groups")
         wait_for("3 groups · 5 tabs")
         wait_for("2 tabs")
         wait_for("Alpha Shared Group Tab One")
         assert "├" not in screen.text() and "│" not in screen.text(), screen.text()
         resize(12, 44)
-        wait_for("NATIVE GROUPS")
+        wait_for("Native groups")
         assert_no_double_arrows()
         resize(24, 100)
-        wait_for("NATIVE GROUPS")
+        wait_for("Native groups")
         wait_for("j/k move")
 
         # Shared Flat/Resource presentation remains layout-safe after hierarchy.

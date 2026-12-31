@@ -340,7 +340,7 @@ def main():
         # never mutates physical browser order (Manual order stays identical).
         manual_before = sorted(expected_name_asc, key=lambda title: screen.text().find(title))
         send(b"t")
-        wait_for("DOMAIN TREE")
+        wait_for("Domain tree")
         send(b"n")
         wait_for("Tab count ↓")
         send(b"t")
@@ -358,7 +358,7 @@ def main():
         send(b"n")
         wait_for("Domain ↑")
         send(b"t")
-        wait_for("DOMAIN TREE")
+        wait_for("Domain tree")
         wait_for("Manual order")
         assert "Domain ↑" not in screen.text()
 
@@ -367,7 +367,7 @@ def main():
         send(b"n")
         wait_for("Tab count ↓")
         send(b"T")
-        wait_for("NATIVE GROUPS")
+        wait_for("Native groups")
         wait_for("Manual order")
         assert "Tab count" not in screen.text()
         for label in ("Name A-Z", "Name Z-A", "Recently used ↓", "Oldest first ↑", "Pinned first", "Active first", "Manual order"):
@@ -378,7 +378,7 @@ def main():
         wait_for("5 tabs")
         wait_for("Manual order")
         send(b"t")
-        wait_for("DOMAIN TREE")
+        wait_for("Domain tree")
         wait_for("Manual order")
 
         # Return to Flat and make GitHub Issues the previously selected/active

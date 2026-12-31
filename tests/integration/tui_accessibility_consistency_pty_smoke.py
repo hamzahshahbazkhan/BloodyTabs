@@ -215,11 +215,10 @@ def normal_accessibility_scenario():
         s.wait_for("▸ / ★")
         s.send(b"?")
 
-        # Native Groups header + Help expose G/U/? and fold/mark legends.
+        # The header stays uncluttered; Help exposes membership and mark legends.
         s.send(b"T")
-        s.wait_for("NATIVE GROUPS")
-        s.wait_for("G grouped · U ungrouped · ? unknown")
-        s.wait_for("U")
+        s.wait_for("Native groups")
+        assert "G grouped · U ungrouped · ? unknown" not in s.screen.text()
         s.send(b"?")
         s.wait_for("Native Groups shortcuts")
         s.send(b"\x1b[6~")

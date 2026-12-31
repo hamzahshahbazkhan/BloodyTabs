@@ -287,7 +287,7 @@ def bridge_scenario():
         # Domain Tree: visual range over visible tab leaves, cancel preserves
         # independent Space mark.
         send(b"t")
-        wait_for("DOMAIN TREE")
+        wait_for("Domain tree")
         send(b"L")
         wait_for("[chr1] shared.test")
         wait_for("[ffx2] shared.test")
@@ -303,7 +303,7 @@ def bridge_scenario():
         wait_for("VISUAL · 3 marked")
         wait_until(lambda _t: "●" in selected_line_helper(screen), "marked visual leaf row")
         send(b"\x1b")
-        wait_until(lambda t: "1 marked" in t and "VISUAL" not in t and "DOMAIN TREE" in t, "visual cancel preserves mark in tree")
+        wait_until(lambda t: "1 marked" in t and "VISUAL" not in t and "Domain tree" in t, "visual cancel preserves mark in tree")
 
         # Move to Firefox leaf, mark duplicate raw tab id, then pin both marks.
         send(b"j")  # Firefox group row
@@ -327,7 +327,7 @@ def bridge_scenario():
         b.send({"version": 1, "request_id": cmd_b["request_id"], "payload": {"type": "command_response", "ok": True}})
         wait_for("Pinned 2 tabs")
         wait_until(lambda t: " marked" not in t, "selection consumed after pin completion")
-        assert "DOMAIN TREE" in screen.text()
+        assert "Domain tree" in screen.text()
         # Esc clears/keeps view predictably: no marks/query -> Flat.
         send(b"\x1b")
         wait_for("Idx")

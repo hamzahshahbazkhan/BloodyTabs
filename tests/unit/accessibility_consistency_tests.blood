@@ -318,7 +318,7 @@ test "leaf marks and visual ranges share one marked/unmarked shape without color
     assert tui.lint_layout(native.rt.view.decl, native.rt.laid).len() == 0u64
 }
 
-test "help legends and native header explain marks visuals and membership" {
+test "help legends explain marks visuals and native membership" {
     let flat = flat_help_rows()
     assert act_has_key(flat, "●")
     assert act_has_desc(flat, "Marked tab/group/window (Space/visual toggle; blank unmarked)")
@@ -342,7 +342,7 @@ test "help legends and native header explain marks visuals and membership" {
     assert set_view_mode(mut state, .NativeGroups)
     let wide = tui.TestApp.new<Msg>(150u16, 30u16)
     let _ = wide.draw { mut v => draw(mut v, state) }
-    assert wide.contains("G grouped · U ungrouped · ? unknown")
+    assert !wide.contains("G grouped · U ungrouped · ? unknown")
     assert tui.lint_layout(wide.rt.view.decl, wide.rt.laid).len() == 0u64
 
     assert act_press(mut state, '?') == .Redraw

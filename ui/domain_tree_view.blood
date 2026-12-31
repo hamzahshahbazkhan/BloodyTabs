@@ -15,15 +15,11 @@ pub fn draw_domain_tree_header(mut v: tui.View<Msg>, state: AppState) {
     let th = v.theme()
     let width = v.width()
     v.row_keyed("tree_header", width: .Fill, height: .fixed(1), background: raised_surface(th), gap: 1) { mut v =>
-        if width >= 40u16 {
-            v.text("DOMAIN TREE", foreground: accent_text(th), bold: true)
-        } else {
-            v.text("TREE", foreground: accent_text(th), bold: true)
-        }
-        v.text_untrusted(state.domain_tree.domains_label, width: .Fill, height: .fixed(1), cut: .Right, foreground: primary_text(th))
-        if width >= 70u16 {
-            v.text("domains contain tabs · indentation shows nesting", foreground: muted_text(th), dim: true)
-        }
+        let title = if width >= 40u16 { "Domain tree" } else { "Tree" }
+        let title_w = text_cells(title)
+        let status_w = text_cells(state.domain_tree.domains_label)
+        v.text(title, width: .fixed(title_w.to_u16()), height: .fixed(1), foreground: accent_text(th), bold: true)
+        v.text_untrusted(state.domain_tree.domains_label, width: .fixed(status_w.to_u16()), height: .fixed(1), cut: .Right, foreground: primary_text(th))
     }
 }
 
@@ -87,8 +83,8 @@ pub fn draw_domain_tree_body(mut v: tui.View<Msg>, state: AppState, body_rows: u
     let th = v.theme()
     let width = v.width()
     let compact_indent = layout_metrics(width).tiny
-    let show_markers = state.marked.len() > 0u64 || state.visual_active
-    let marker_w = tree_marker_cell_width(width)
+    let marker_w = hierarchy_marker_cell_width(width)
+    let count_w = hierarchy_count_cell_width(width)
     let start = tree_scroll_start(state, body_rows)
     let end = std.num.min<u64>(start + body_rows, total)
     v.col_keyed("tree_body", width: .Fill, height: .Fill, gap: 0) { mut v =>
@@ -101,7 +97,12 @@ pub fn draw_domain_tree_body(mut v: tui.View<Msg>, state: AppState, body_rows: u
                 let collapsed = !expanded
                 let fold = hierarchy_fold_glyph(collapsed)
                 let fold_fg = if collapsed { warning_text(th) } else { accent_text(th) }
-                let marker = if show_markers { selection_marker_text(group.marked_tabs, group.visual_tabs, marker_w) } else { "" }
+                let marker = selection_marker_text(group.marked_tabs, group.visual_tabs, marker_w)
+                let count_text = if count_w >= 18u64 {
+                    group.counts_text.clone()
+                } else {
+                    native_group_format_tabs_count(group.visible_tabs, group.total_tabs)
+                }
                 v.indexed(pos) { mut v =>
                     v.row_keyed("tree_group", width: .Fill, height: .fixed(1), gap: 1, selected: chosen, background: if chosen { tui.Color.default() } else { raised_surface(th) }, hover_background: if chosen { tui.Color.default() } else { overlay_surface(th) }) { mut v =>
                         v.text(cursor_glyph(chosen, false), width: .fixed(1), height: .fixed(1), foreground: cursor_color(th), bold: true)
@@ -117,14 +118,12 @@ pub fn draw_domain_tree_body(mut v: tui.View<Msg>, state: AppState, body_rows: u
                             primary_text(th)
                         }
                         v.text_untrusted(group_label, width: .Fill, height: .fixed(1), cut: .Right, foreground: group_fg, bold: true)
-                        if show_markers {
-                            v.text_untrusted(marker, width: .fixed(marker_w.to_u16()), height: .fixed(1), cut: .Right, foreground: selection_marker_color(group.visual_tabs > 0u64, th), bold: group.marked_tabs > 0u64 || group.visual_tabs > 0u64)
-                        }
-                        if width >= 44u16 {
-                            v.text_untrusted(group.counts_text, width: .fixed(18), height: .fixed(1), cut: .Right, foreground: accent_text(th), bold: chosen)
-                        }
+                        v.text_untrusted(marker, width: .fixed(marker_w.to_u16()), height: .fixed(1), cut: .Right, foreground: selection_marker_color(group.visual_tabs > 0u64, th), bold: group.marked_tabs > 0u64 || group.visual_tabs > 0u64)
                         if width >= 96u16 {
                             v.text_untrusted(group.meta_text, width: .fixed(32), height: .fixed(1), cut: .Right, foreground: warning_text(th))
+                        }
+                        if count_w > 0u64 {
+                            v.text_untrusted(count_text, width: .fixed(count_w.to_u16()), height: .fixed(1), cut: .Right, foreground: accent_text(th), bold: chosen)
                         }
                     }
                 }

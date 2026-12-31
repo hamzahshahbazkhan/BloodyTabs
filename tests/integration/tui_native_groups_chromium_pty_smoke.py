@@ -287,7 +287,7 @@ def enter_native_groups(s, tabs_count_hint):
     s.wait_for("Chromium")
     s.wait_for("tabs")
     s.send(b"T")
-    s.wait_for("NATIVE GROUPS")
+    s.wait_for("Native groups")
     s.wait_for(f"{tabs_count_hint} tabs")
     s.drain(0.25)
     s.send(b"L")
@@ -317,7 +317,7 @@ def search_select_tab(s, query, title):
     s.send(b"\x1b[H")
     s.send(b"\x1b[F")
     exit_search_preserving_marks(s, query)
-    s.wait_for("NATIVE GROUPS")
+    s.wait_for("Native groups")
 
 
 def select_group(s, title):
@@ -332,7 +332,7 @@ def select_group(s, title):
     s.send(b"\x1b[B")
     s.send(b"\x1b")
     wait_query_idle(s)
-    s.wait_for("NATIVE GROUPS")
+    s.wait_for("Native groups")
 
 
 def mark_tab(s, query, title):
@@ -579,7 +579,7 @@ def run_multi_profile(root):
         tui.wait_for("Profile A One")
         tui.wait_for("Profile B One")
         tui.send(b"T")
-        tui.wait_for("NATIVE GROUPS")
+        tui.wait_for("Native groups")
         tui.wait_for("Chromium")
 
         # Filter to first profile, mark its two tabs and create shared title.

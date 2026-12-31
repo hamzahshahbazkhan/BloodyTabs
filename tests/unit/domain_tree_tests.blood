@@ -314,7 +314,7 @@ test "domain tree renders hierarchy responsive layout and empty states without l
     assert set_view_mode(mut state, .DomainTree)
     let app = tui.TestApp.new<Msg>(100u16, 30u16)
     let _ = app.draw { mut v => draw(mut v, state) }
-    assert app.contains("DOMAIN TREE")
+    assert app.contains("Domain tree")
     assert app.contains("2 domains")
     assert app.contains("example.com")
     assert app.contains("2 tabs")
