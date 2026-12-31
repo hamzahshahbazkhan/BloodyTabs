@@ -560,7 +560,6 @@ pub fn toggle_mark_tab(mut state: AppState, tab_id: str) -> bool {
         set_status(mut state, .Error, "Tab no longer exists")
         return true
     }
-    let title = tab_title(state, tab_id)
     let removed = false
     let i = 0u64
     while i < state.marked.len() {
@@ -581,10 +580,8 @@ pub fn toggle_mark_tab(mut state: AppState, tab_id: str) -> bool {
     }
     if count == 0u64 {
         set_status(mut state, .Info, "Selection cleared")
-    } else if removed {
-        set_status(mut state, .Info, "Deselected ${title} · ${count} selected")
     } else {
-        set_status(mut state, .Info, "Selected ${title} · ${count} selected")
+        set_status(mut state, .Info, "${count} selected")
     }
     refresh_selection_visibility_counts(mut state)
     true
