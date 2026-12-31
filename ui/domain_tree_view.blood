@@ -14,15 +14,15 @@ priv fn tree_scroll_start(state: AppState, body_rows: u64) -> u64 {
 pub fn draw_domain_tree_header(mut v: tui.View<Msg>, state: AppState) {
     let th = v.theme()
     let width = v.width()
-    v.row_keyed("tree_header", width: .Fill, height: .fixed(1), background: th.raised, padding: .x(1), gap: 1) { mut v =>
+    v.row_keyed("tree_header", width: .Fill, height: .fixed(1), background: raised_surface(th), padding: .x(1), gap: 1) { mut v =>
         if width >= 40u16 {
-            v.text("DOMAIN TREE", foreground: th.accent.foreground, bold: true)
+            v.text("DOMAIN TREE", foreground: accent_text(th), bold: true)
         } else {
-            v.text("TREE", foreground: th.accent.foreground, bold: true)
+            v.text("TREE", foreground: accent_text(th), bold: true)
         }
-        v.text_untrusted(state.domain_tree.domains_label, width: .Fill, height: .fixed(1), cut: .Right, foreground: th.text.foreground)
+        v.text_untrusted(state.domain_tree.domains_label, width: .Fill, height: .fixed(1), cut: .Right, foreground: primary_text(th))
         if width >= 70u16 {
-            v.text("domains contain tabs · indentation shows nesting", foreground: th.faint.foreground, dim: true)
+            v.text("domains contain tabs · indentation shows nesting", foreground: muted_text(th), dim: true)
         }
     }
 }
@@ -33,25 +33,25 @@ priv fn draw_tree_empty(mut v: tui.View<Msg>, state: AppState) {
         if state.search_error.len() > 0u64 {
             v.row(width: .Fill, height: .fixed(1)) { mut v =>
                 v.rich { mut v =>
-                    v.span("Invalid filter: ", tui.Style { foreground: th.danger.foreground, bold: true })
-                    v.span(safe_text(state.search_error), tui.Style { foreground: th.warn.foreground, bold: true })
+                    v.span("Invalid filter: ", strong_role_style(.Error, th))
+                    v.span(safe_text(state.search_error), strong_role_style(.Warning, th))
                 }
             }
-            v.text(search_syntax_hint(), width: .Fill, height: .fixed(1), cut: .Right, foreground: th.faint.foreground, dim: true)
+            v.text(search_syntax_hint(), width: .Fill, height: .fixed(1), cut: .Right, foreground: muted_text(th), dim: true)
         } else if state.tabs.len() == 0u64 {
-            v.text("No tabs to group", foreground: th.text.foreground, bold: true)
-            v.text("Open tabs or return to the flat list with Esc or t.", foreground: th.faint.foreground, dim: true)
+            v.text("No tabs to group", foreground: primary_text(th), bold: true)
+            v.text("Open tabs or return to the flat list with Esc or t.", foreground: muted_text(th), dim: true)
         } else if state.query.len() > 0u64 {
-            v.text("No domains or tabs match the current filter", foreground: th.text.foreground, bold: true)
-            v.text("Try another title, domain, or status; Esc clears the filter.", foreground: th.faint.foreground, dim: true)
-            v.text(search_syntax_hint(), width: .Fill, height: .fixed(1), cut: .Right, foreground: th.faint.foreground, dim: true)
+            v.text("No domains or tabs match the current filter", foreground: primary_text(th), bold: true)
+            v.text("Try another title, domain, or status; Esc clears the filter.", foreground: muted_text(th), dim: true)
+            v.text(search_syntax_hint(), width: .Fill, height: .fixed(1), cut: .Right, foreground: muted_text(th), dim: true)
         } else {
-            v.text("No domains available", foreground: th.text.foreground, bold: true)
+            v.text("No domains available", foreground: primary_text(th), bold: true)
         }
         if filters_active(state) && effective_selection_count(state) > 0u64 {
             let kept = selection_summary_text(state, true)
             kept.push(" kept · Esc clears filter")
-            v.text(kept, width: .Fill, height: .fixed(1), cut: .Right, foreground: th.warn.foreground, dim: true)
+            v.text(kept, width: .Fill, height: .fixed(1), cut: .Right, foreground: warning_text(th), dim: true)
         }
     }
 }
@@ -64,7 +64,7 @@ pub fn draw_domain_tree_body(mut v: tui.View<Msg>, state: AppState, body_rows: u
     }
     let th = v.theme()
     let width = v.width()
-    let compact_indent = width < 40u16
+    let compact_indent = layout_metrics(width).tiny
     let show_markers = state.marked.len() > 0u64 || state.visual_active
     let marker_w = tree_marker_cell_width(width)
     let start = tree_scroll_start(state, body_rows)
@@ -78,10 +78,10 @@ pub fn draw_domain_tree_body(mut v: tui.View<Msg>, state: AppState, body_rows: u
                 let expanded = domain_tree_group_effectively_expanded(state, group.id)
                 let collapsed = !expanded
                 let fold = hierarchy_fold_glyph(collapsed)
-                let fold_fg = if collapsed { th.warn.foreground } else { th.accent.foreground }
+                let fold_fg = if collapsed { warning_text(th) } else { accent_text(th) }
                 let marker = if show_markers { selection_marker_text(group.marked_tabs, group.visual_tabs, marker_w) } else { "" }
                 v.indexed(pos) { mut v =>
-                    v.row_keyed("tree_group", width: .Fill, height: .fixed(1), gap: 1, padding: .x(1), selected: chosen, background: if chosen { tui.Color.default() } else { th.raised }, hover_background: if chosen { tui.Color.default() } else { th.overlay }) { mut v =>
+                    v.row_keyed("tree_group", width: .Fill, height: .fixed(1), gap: 1, padding: .x(1), selected: chosen, background: if chosen { tui.Color.default() } else { raised_surface(th) }, hover_background: if chosen { tui.Color.default() } else { overlay_surface(th) }) { mut v =>
                         v.text(cursor_glyph(chosen, false), width: .fixed(1), height: .fixed(1), foreground: cursor_color(th), bold: true)
                         v.text(fold, width: .fixed(1), height: .fixed(1), foreground: fold_fg, bold: true)
                         let group_label = if group.display_label.len() > 0u64 {
@@ -92,17 +92,17 @@ pub fn draw_domain_tree_body(mut v: tui.View<Msg>, state: AppState, body_rows: u
                         let group_fg = if state.browsers.len() > 1u64 {
                             browser_instance_color(state, group.browser_id, th)
                         } else {
-                            th.text.foreground
+                            primary_text(th)
                         }
                         v.text_untrusted(group_label, width: .Fill, height: .fixed(1), cut: .Right, foreground: group_fg, bold: true)
                         if show_markers {
-                            v.text_untrusted(marker, width: .fixed(marker_w.to_u16()), height: .fixed(1), cut: .Right, foreground: if group.visual_tabs > 0u64 { th.danger.foreground } else { th.warn.foreground }, bold: group.marked_tabs > 0u64 || group.visual_tabs > 0u64)
+                            v.text_untrusted(marker, width: .fixed(marker_w.to_u16()), height: .fixed(1), cut: .Right, foreground: selection_marker_color(group.visual_tabs > 0u64, th), bold: group.marked_tabs > 0u64 || group.visual_tabs > 0u64)
                         }
                         if width >= 44u16 {
-                            v.text_untrusted(group.counts_text, width: .fixed(18), height: .fixed(1), cut: .Right, foreground: th.accent.foreground, bold: chosen)
+                            v.text_untrusted(group.counts_text, width: .fixed(18), height: .fixed(1), cut: .Right, foreground: accent_text(th), bold: chosen)
                         }
                         if width >= 96u16 {
-                            v.text_untrusted(group.meta_text, width: .fixed(32), height: .fixed(1), cut: .Right, foreground: th.warn.foreground)
+                            v.text_untrusted(group.meta_text, width: .fixed(32), height: .fixed(1), cut: .Right, foreground: warning_text(th))
                         }
                     }
                 }
@@ -125,15 +125,15 @@ pub fn draw_domain_tree_body(mut v: tui.View<Msg>, state: AppState, body_rows: u
                 let branch = hierarchy_prefix(node.branch, 1u8, compact_indent)
                 let branch_w = text_cells(branch).to_u16()
                 v.indexed(pos) { mut v =>
-                    v.row_keyed("tree_tab", width: .Fill, height: .fixed(1), gap: 1, padding: .x(1), selected: chosen, hover_background: if chosen { tui.Color.default() } else { th.overlay }) { mut v =>
+                    v.row_keyed("tree_tab", width: .Fill, height: .fixed(1), gap: 1, padding: .x(1), selected: chosen, hover_background: if chosen { tui.Color.default() } else { overlay_surface(th) }) { mut v =>
                         v.text(cursor_glyph(chosen, false), width: .fixed(1), height: .fixed(1), foreground: cursor_color(th), bold: true)
-                        v.text(branch, width: .fixed(branch_w), height: .fixed(1), foreground: th.faint.foreground, dim: true)
-                        v.text(leaf_marker, width: .fixed(1), height: .fixed(1), foreground: if visual { th.danger.foreground } else { th.warn.foreground }, bold: marked || visual)
+                        v.text(branch, width: .fixed(branch_w), height: .fixed(1), foreground: muted_text(th), dim: true)
+                        v.text(leaf_marker, width: .fixed(1), height: .fixed(1), foreground: selection_marker_color(visual, th), bold: marked || visual)
                         v.text(pin_glyph(row.pinned, false), width: .fixed(1), height: .fixed(1), foreground: pin_color(th), bold: true)
                         let leaf_title = row_display_title(state, row)
-                        v.text_untrusted(leaf_title, width: .Fill, height: .fixed(1), cut: .Right, foreground: th.text.foreground, bold: chosen)
+                        v.text_untrusted(leaf_title, width: .Fill, height: .fixed(1), cut: .Right, foreground: primary_text(th), bold: chosen)
                         if width >= 80u16 {
-                            v.text_untrusted(row.domain, width: .fixed(24), height: .fixed(1), cut: .Right, foreground: th.quiet.foreground)
+                            v.text_untrusted(row.domain, width: .fixed(24), height: .fixed(1), cut: .Right, foreground: secondary_text(th))
                         }
                         if width >= 60u16 {
                             v.text(status_text(row.status), width: .fixed(9), height: .fixed(1), cut: .Right, foreground: tab_status_color(row.status, th), bold: tab_status_live(row.status))

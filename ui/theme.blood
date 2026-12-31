@@ -1,0 +1,130 @@
+namespace bloodytabs
+
+/// Semantic text/ink roles shared by every renderer. Roles resolve through the
+/// terminal theme so custom, light, limited-color and monochrome terminals keep
+/// readable contrast without hard-coded foreground/background pairs.
+@derive(Copy, Eq, Show)
+pub enum TextRole {
+    Primary
+    Secondary
+    Muted
+    Accent
+    Success
+    Warning
+    Error
+    Link
+    Focus
+    Mark
+    VisualMark
+    Active
+    Sleeping
+    Audible
+    Loading
+    Pinned
+}
+
+/// Semantic surface roles. Renderers select a role instead of referring to
+/// individual theme fields directly.
+@derive(Copy, Eq, Show)
+pub enum SurfaceRole {
+    Base
+    Sunken
+    Raised
+    Overlay
+    Selected
+}
+
+pub fn text_role_color(role: TextRole, th: tui.Theme) -> tui.Color {
+    match role {
+        .Primary => th.text.foreground
+        .Secondary => th.quiet.foreground
+        .Muted => th.faint.foreground
+        .Accent => th.accent.foreground
+        .Success => th.ok.foreground
+        .Warning => th.warn.foreground
+        .Error => th.danger.foreground
+        .Link => th.link.foreground
+        .Focus => th.accent.foreground
+        .Mark => th.warn.foreground
+        .VisualMark => th.danger.foreground
+        .Active => th.ok.foreground
+        .Sleeping => th.faint.foreground
+        .Audible => th.accent.foreground
+        .Loading => th.warn.foreground
+        .Pinned => th.warn.foreground
+    }
+}
+
+pub fn surface_role_color(role: SurfaceRole, th: tui.Theme) -> tui.Color {
+    match role {
+        .Base => th.base
+        .Sunken => th.sunken
+        .Raised => th.raised
+        .Overlay => th.overlay
+        .Selected => th.selected
+    }
+}
+
+pub fn primary_text(th: tui.Theme) -> tui.Color { text_role_color(.Primary, th) }
+pub fn secondary_text(th: tui.Theme) -> tui.Color { text_role_color(.Secondary, th) }
+pub fn muted_text(th: tui.Theme) -> tui.Color { text_role_color(.Muted, th) }
+pub fn accent_text(th: tui.Theme) -> tui.Color { text_role_color(.Accent, th) }
+pub fn success_text(th: tui.Theme) -> tui.Color { text_role_color(.Success, th) }
+pub fn warning_text(th: tui.Theme) -> tui.Color { text_role_color(.Warning, th) }
+pub fn error_text(th: tui.Theme) -> tui.Color { text_role_color(.Error, th) }
+pub fn link_text(th: tui.Theme) -> tui.Color { text_role_color(.Link, th) }
+
+pub fn base_surface(th: tui.Theme) -> tui.Color { surface_role_color(.Base, th) }
+pub fn sunken_surface(th: tui.Theme) -> tui.Color { surface_role_color(.Sunken, th) }
+pub fn raised_surface(th: tui.Theme) -> tui.Color { surface_role_color(.Raised, th) }
+pub fn overlay_surface(th: tui.Theme) -> tui.Color { surface_role_color(.Overlay, th) }
+pub fn selected_surface(th: tui.Theme) -> tui.Color { surface_role_color(.Selected, th) }
+pub fn border_color(th: tui.Theme) -> tui.Color { th.border }
+pub fn focus_border_color(th: tui.Theme) -> tui.Color { th.border_focus }
+
+/// Typography helpers for rich inline spans and styled labels. Strong and muted
+/// variants intentionally only change weight/dim; the role owns the colour.
+pub fn role_style(role: TextRole, th: tui.Theme) -> tui.Style {
+    tui.Style { foreground: text_role_color(role, th) }
+}
+
+pub fn strong_role_style(role: TextRole, th: tui.Theme) -> tui.Style {
+    tui.Style { foreground: text_role_color(role, th), bold: true }
+}
+
+pub fn muted_role_style(role: TextRole, th: tui.Theme) -> tui.Style {
+    tui.Style { foreground: text_role_color(role, th), dim: true }
+}
+
+pub fn status_text_role(kind: StatusKind) -> TextRole {
+    match kind {
+        .Info => .Accent
+        .Pending => .Warning
+        .Success => .Success
+        .Warning => .Warning
+        .Error => .Error
+    }
+}
+
+pub fn status_text_color(kind: StatusKind, th: tui.Theme) -> tui.Color {
+    text_role_color(status_text_role(kind), th)
+}
+
+pub fn tab_status_role(status: TabStatus) -> TextRole {
+    match status {
+        .Active => .Active
+        .Idle => .Primary
+        .Sleeping => .Sleeping
+        .Audible => .Audible
+        .Loading => .Loading
+        .Unknown => .Muted
+    }
+}
+
+pub fn selection_marker_color(visual: bool, th: tui.Theme) -> tui.Color {
+    if visual {
+        text_role_color(.VisualMark, th)
+    } else {
+        text_role_color(.Mark, th)
+    }
+}

@@ -21,6 +21,111 @@ test "shared chrome width reserves padding without underflow" {
     assert chrome_content_width(80u16) == 76u64
 }
 
+test "shared symbols provide complete ascii fallbacks" {
+    assert brand_title(false) == "◆ BLOODYTABS"
+    assert brand_title(true) == "BLOODYTABS"
+    assert window_bar_glyph(false) == "▌"
+    assert window_bar_glyph(true) == "|"
+    assert sort_suffix(true, false) == " ↑"
+    assert sort_suffix(false, false) == " ↓"
+    assert sort_suffix(true, true) == " ^"
+    assert sort_suffix(false, true) == " v"
+    assert feedback_symbol(.Info, false) == "•"
+    assert feedback_symbol(.Info, true) == "."
+    assert feedback_symbol(.Pending, false) == "…"
+    assert feedback_symbol(.Pending, true) == "~"
+    assert feedback_symbol(.Success, false) == "✓"
+    assert feedback_symbol(.Success, true) == "+"
+    assert feedback_symbol(.Warning, false) == "!"
+    assert feedback_symbol(.Warning, true) == "!"
+    assert feedback_symbol(.Error, false) == "✗"
+    assert feedback_symbol(.Error, true) == "x"
+    assert text_cells(brand_title(false)) == 12u64
+    assert text_cells(window_bar_glyph(false)) == 1u64
+    assert text_cells(feedback_symbol(.Success, false)) == 1u64
+}
+
+test "semantic theme roles and typography helpers resolve consistently" {
+    let th = tui.Theme.dark(terminal.ColorDepth.Truecolor)
+    assert tui.Color.raw(text_role_color(.Primary, th)) == tui.Color.raw(th.text.foreground)
+    assert tui.Color.raw(text_role_color(.Secondary, th)) == tui.Color.raw(th.quiet.foreground)
+    assert tui.Color.raw(text_role_color(.Muted, th)) == tui.Color.raw(th.faint.foreground)
+    assert tui.Color.raw(text_role_color(.Accent, th)) == tui.Color.raw(th.accent.foreground)
+    assert tui.Color.raw(text_role_color(.Success, th)) == tui.Color.raw(th.ok.foreground)
+    assert tui.Color.raw(text_role_color(.Warning, th)) == tui.Color.raw(th.warn.foreground)
+    assert tui.Color.raw(text_role_color(.Error, th)) == tui.Color.raw(th.danger.foreground)
+    assert tui.Color.raw(text_role_color(.Focus, th)) == tui.Color.raw(th.accent.foreground)
+    assert tui.Color.raw(text_role_color(.Mark, th)) == tui.Color.raw(th.warn.foreground)
+    assert tui.Color.raw(text_role_color(.VisualMark, th)) == tui.Color.raw(th.danger.foreground)
+    assert tui.Color.raw(text_role_color(.Active, th)) == tui.Color.raw(th.ok.foreground)
+    assert tui.Color.raw(text_role_color(.Sleeping, th)) == tui.Color.raw(th.faint.foreground)
+    assert tui.Color.raw(text_role_color(.Audible, th)) == tui.Color.raw(th.accent.foreground)
+    assert tui.Color.raw(text_role_color(.Loading, th)) == tui.Color.raw(th.warn.foreground)
+    assert tui.Color.raw(text_role_color(.Pinned, th)) == tui.Color.raw(th.warn.foreground)
+    assert tui.Color.raw(surface_role_color(.Base, th)) == tui.Color.raw(th.base)
+    assert tui.Color.raw(surface_role_color(.Sunken, th)) == tui.Color.raw(th.sunken)
+    assert tui.Color.raw(surface_role_color(.Raised, th)) == tui.Color.raw(th.raised)
+    assert tui.Color.raw(surface_role_color(.Overlay, th)) == tui.Color.raw(th.overlay)
+    assert tui.Color.raw(surface_role_color(.Selected, th)) == tui.Color.raw(th.selected)
+    assert role_style(.Primary, th).bold == false
+    assert role_style(.Primary, th).dim == false
+    assert strong_role_style(.Accent, th).bold == true
+    assert muted_role_style(.Muted, th).dim == true
+    assert status_text_role(.Info) is .Accent
+    assert status_text_role(.Pending) is .Warning
+    assert status_text_role(.Success) is .Success
+    assert status_text_role(.Warning) is .Warning
+    assert status_text_role(.Error) is .Error
+    assert tab_status_role(.Active) is .Active
+    assert tab_status_role(.Sleeping) is .Sleeping
+    assert tab_status_role(.Audible) is .Audible
+    assert cursor_color(th).raw == accent_text(th).raw
+
+    let mono = tui.Theme.dark(terminal.ColorDepth.Mono)
+    assert tui.Color.raw(text_role_color(.Accent, mono)) == tui.Color.raw(mono.accent.foreground)
+    assert tui.Color.raw(selection_marker_color(false, mono)) == tui.Color.raw(mono.warn.foreground)
+    assert tui.Color.raw(selection_marker_color(true, mono)) == tui.Color.raw(mono.danger.foreground)
+}
+
+test "limited-color palette roles fall back to semantic theme colors" {
+    let c16 = tui.Theme.dark(terminal.ColorDepth.C16)
+    assert tui.Color.raw(native_group_foreground(.Some(.Red), c16)) == tui.Color.raw(error_text(c16))
+    assert tui.Color.raw(native_group_foreground(.Some(.Green), c16)) == tui.Color.raw(success_text(c16))
+    assert tui.Color.raw(native_group_foreground(.Some(.Yellow), c16)) == tui.Color.raw(warning_text(c16))
+    assert tui.Color.raw(native_group_foreground(.None, c16)) == tui.Color.raw(secondary_text(c16))
+    let multi = act_unicode_state()
+    let fallback = browser_instance_color(multi, "chr-a", c16)
+    let allowed = tui.Color.raw(fallback) == tui.Color.raw(link_text(c16))
+        || tui.Color.raw(fallback) == tui.Color.raw(success_text(c16))
+        || tui.Color.raw(fallback) == tui.Color.raw(warning_text(c16))
+        || tui.Color.raw(fallback) == tui.Color.raw(accent_text(c16))
+    assert allowed
+    let mono = tui.Theme.dark(terminal.ColorDepth.Mono)
+    assert tui.Color.raw(browser_instance_color(multi, "chr-a", mono)) == tui.Color.raw(primary_text(mono))
+}
+
+test "layout metrics share width tiers padding and safe budget math" {
+    assert screen_padding().left == 1u8 && screen_padding().right == 1u8
+    let tiny = layout_metrics(20u16)
+    assert tiny.tier is .Tiny && tiny.tiny && tiny.compact
+    assert tiny.content_w == 16u64
+    let compact = layout_metrics(44u16)
+    assert compact.tier is .Compact && compact.compact && !compact.tiny
+    let standard = layout_metrics(60u16)
+    assert standard.tier is .Standard && !standard.compact && !standard.tiny
+    let wide = layout_metrics(140u16)
+    assert wide.tier is .Wide && !wide.compact && !wide.tiny
+    assert layout_remaining(10u64, 4u64) == 6u64
+    assert layout_remaining(4u64, 4u64) == 0u64
+    assert layout_remaining(3u64, 8u64) == 0u64
+    assert layout_fits(10u64, 4u64, 1u64, 5u64)
+    assert !layout_fits(10u64, 4u64, 1u64, 6u64)
+    assert !layout_fits(5u64, 8u64, 1u64, 1u64)
+    assert layout_item_budget(12u64, 4u64, 2u64) == 6u64
+    assert layout_item_budget(4u64, 4u64, 2u64) == 0u64
+    assert layout_item_budget(3u64, 8u64, 1u64) == 0u64
+}
+
 test "native group colors retain a readable monochrome fallback" {
     let mono = tui.Theme.dark(terminal.ColorDepth.Mono)
     assert tui.Color.raw(native_group_foreground(.Some(.Red), mono)) == tui.Color.raw(mono.text.foreground)

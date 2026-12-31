@@ -11,32 +11,82 @@ pub enum WidthTier {
     Tiny,
 }
 
-/// Shared glyphs keep cursor and pin markers consistent across views. The
-/// ASCII variants are available for a future terminal preference.
-pub fn cursor_glyph(selected: bool, ascii: bool) -> str {
+/// Shared glyphs keep cursor, pin, selection and chrome markers consistent
+/// across views. Every symbol has an ASCII equivalent for constrained glyph
+/// environments; no Nerd Font is required.
+priv fn cursor_glyph(selected: bool, ascii: bool) -> str {
     if !selected { " " } else if ascii { ">" } else { "▸" }
 }
 
-pub fn pin_glyph(pinned: bool, ascii: bool) -> str {
+priv fn pin_glyph(pinned: bool, ascii: bool) -> str {
     if !pinned { " " } else if ascii { "*" } else { "★" }
 }
 
-pub fn mark_glyph(marked: bool, ascii: bool) -> str {
+priv fn mark_glyph(marked: bool, ascii: bool) -> str {
     if !marked { " " } else if ascii { "o" } else { "●" }
+}
+
+pub fn brand_title(ascii: bool) -> str {
+    if ascii { "BLOODYTABS" } else { "◆ BLOODYTABS" }
+}
+
+pub fn window_bar_glyph(ascii: bool) -> str {
+    if ascii { "|" } else { "▌" }
+}
+
+/// Static sort-direction suffix so header text needs no per-frame allocation.
+priv fn sort_suffix(ascending: bool, ascii: bool) -> str {
+    if ascending {
+        if ascii { " ^" } else { " ↑" }
+    } else {
+        if ascii { " v" } else { " ↓" }
+    }
+}
+
+pub fn feedback_symbol(kind: StatusKind, ascii: bool) -> str {
+    match kind {
+        .Info => if ascii { "." } else { "•" }
+        .Pending => if ascii { "~" } else { "…" }
+        .Success => if ascii { "+" } else { "✓" }
+        .Warning => "!"
+        .Error => if ascii { "x" } else { "✗" }
+    }
+}
+
+pub const ROOT_PAD_X: u16 = 1u16
+
+/// Root horizontal padding shared by layout calculations and the root renderer.
+pub fn screen_padding() -> tui.Insets {
+    tui.Insets.x(ROOT_PAD_X.to_u8())
 }
 
 /// Space available after the root and row horizontal padding.
 pub fn chrome_content_width(width: u16) -> u64 {
-    if width > 4u16 { (width - 4u16).to_u64() } else { 0u64 }
+    let inset = ROOT_PAD_X * 2u16
+    if width > inset + 2u16 { (width - inset - 2u16).to_u64() } else { 0u64 }
 }
 
 /// Semantic presentation roles inherit the terminal's configured theme.
-pub fn cursor_color(th: tui.Theme) -> tui.Color { th.accent.foreground }
-pub fn pin_color(th: tui.Theme) -> tui.Color { th.warn.foreground }
+pub fn cursor_color(th: tui.Theme) -> tui.Color { text_role_color(.Focus, th) }
+pub fn pin_color(th: tui.Theme) -> tui.Color { text_role_color(.Pinned, th) }
 
 /// Native group colors are supplemental to the textual membership marker.
 pub fn native_group_foreground(color: Option<TabGroupColor>, th: tui.Theme) -> tui.Color {
-    if th.depth is .Mono { return th.text.foreground }
+    if th.depth is .Mono { return primary_text(th) }
+    if th.depth is .C16 {
+        return match color {
+            .Some(.Grey) => secondary_text(th)
+            .Some(.Blue) => link_text(th)
+            .Some(.Red) => error_text(th)
+            .Some(.Yellow) => warning_text(th)
+            .Some(.Green) => success_text(th)
+            .Some(.Pink) => error_text(th)
+            .Some(.Purple) => accent_text(th)
+            .Some(.Cyan) => link_text(th)
+            .Some(.Orange) => warning_text(th)
+            .None => secondary_text(th)
+        }
+    }
     match color {
         .Some(.Grey) => tui.Color.rgb(158u8, 158u8, 158u8)
         .Some(.Blue) => tui.Color.rgb(122u8, 162u8, 247u8)
@@ -47,19 +97,12 @@ pub fn native_group_foreground(color: Option<TabGroupColor>, th: tui.Theme) -> t
         .Some(.Purple) => tui.Color.rgb(187u8, 154u8, 247u8)
         .Some(.Cyan) => tui.Color.rgb(86u8, 182u8, 194u8)
         .Some(.Orange) => tui.Color.rgb(255u8, 158u8, 100u8)
-        .None => th.quiet.foreground
+        .None => secondary_text(th)
     }
 }
 
 pub fn tab_status_color(status: TabStatus, th: tui.Theme) -> tui.Color {
-    match status {
-        .Active => th.ok.foreground
-        .Idle => th.text.foreground
-        .Sleeping => th.faint.foreground
-        .Audible => th.accent.foreground
-        .Loading => th.warn.foreground
-        .Unknown => th.faint.foreground
-    }
+    text_role_color(tab_status_role(status), th)
 }
 
 pub fn tab_status_live(status: TabStatus) -> bool {
@@ -83,6 +126,47 @@ pub fn width_tier(width: u16) -> WidthTier {
     } else {
         .Tiny
     }
+}
+
+/// Shared horizontal layout budget derived once per renderer from the current
+/// terminal width. Keeps width tiers, root padding and content widths aligned
+/// across header, summary, footer and hierarchy renderers.
+@derive(Copy, Eq, Show)
+pub struct LayoutMetrics {
+    pub width: u16
+    pub content_w: u64
+    pub tier: WidthTier
+    pub compact: bool
+    pub tiny: bool
+}
+
+pub fn layout_metrics(width: u16) -> LayoutMetrics {
+    let tier = width_tier(width)
+    LayoutMetrics {
+        width
+        content_w: chrome_content_width(width)
+        tier
+        compact: tier is .Compact || tier is .Tiny
+        tiny: tier is .Tiny
+    }
+}
+
+pub fn layout_remaining(avail: u64, used: u64) -> u64 {
+    if avail > used { avail - used } else { 0u64 }
+}
+
+pub fn layout_fits(avail: u64, used: u64, gap: u64, item_w: u64) -> bool {
+    if used > avail || gap > avail - used {
+        return false
+    }
+    item_w <= avail - used - gap
+}
+
+pub fn layout_item_budget(avail: u64, used: u64, gap: u64) -> u64 {
+    if used > avail || gap > avail - used {
+        return 0u64
+    }
+    avail - used - gap
 }
 
 /// Terminal cell width for UI strings. Uses the terminal library's Unicode
@@ -319,12 +403,23 @@ pub fn hierarchy_prefix(branch: u8, depth: u8, compact: bool) -> str {
 /// single-browser views return ordinary theme foreground colors.
 pub fn browser_instance_color(state: AppState, browser_id: str, th: tui.Theme) -> tui.Color {
     if th.depth is .Mono {
-        return th.text.foreground
+        return primary_text(th)
     }
     if state.browsers.len() <= 1u64 {
-        return th.accent.foreground
+        return accent_text(th)
     }
-    match browser_color_slot(state, browser_id) {
+    let slot = browser_color_slot(state, browser_id)
+    if th.depth is .C16 {
+        return match slot {
+            0u8 => link_text(th)
+            1u8 => success_text(th)
+            2u8 => warning_text(th)
+            3u8 => accent_text(th)
+            4u8 => link_text(th)
+            _ => warning_text(th)
+        }
+    }
+    match slot {
         0u8 => tui.Color.rgb(122u8, 162u8, 247u8)
         1u8 => tui.Color.rgb(158u8, 206u8, 106u8)
         2u8 => tui.Color.rgb(224u8, 175u8, 104u8)
