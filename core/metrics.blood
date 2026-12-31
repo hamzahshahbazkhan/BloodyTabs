@@ -249,6 +249,18 @@ priv fn compare_process_keys(a: ProcessSortKey, b: ProcessSortKey) -> Ordering {
 }
 
 pub fn rebuild_process_order(mut state: AppState) {
+    let selected_pid: Option<u64> = match state.metrics {
+        .Some(metrics) => if state.process_selected < state.process_order.len() {
+            let selected_index = state.process_order[state.process_selected]
+            if selected_index < metrics.processes.len() { .Some(metrics.processes[selected_index].pid) } else { .None }
+        } else { .None }
+        .None => .None
+    }
+    rebuild_process_order_preserving(mut state, selected_pid)
+}
+
+priv fn rebuild_process_order_preserving(mut state: AppState, selected_pid: Option<u64>) {
+    let had_process_selection = state.process_order.len() > 0u64
     state.process_order.clear()
     let sort = state.process_sort
     let now_ms = state.now_ms
@@ -304,8 +316,26 @@ pub fn rebuild_process_order(mut state: AppState) {
     for key in keys {
         state.process_order.push(key.index)
     }
-    if state.process_selected >= n {
-        state.process_selected = n - 1u64
+    match selected_pid {
+        .Some(pid) => {
+            let found = false
+            for pos in 0..state.process_order.len() {
+                let idx = state.process_order[pos]
+                match state.metrics {
+                    .Some(metrics) => if metrics.processes[idx].pid == pid {
+                        state.process_selected = pos
+                        found = true
+                        break
+                    }
+                    .None => ()
+                }
+            }
+            if !found && state.process_selected >= n { state.process_selected = n - 1u64 }
+        }
+        .None => {
+            if !had_process_selection { state.process_selected = 0u64 }
+            else if state.process_selected >= n { state.process_selected = n - 1u64 }
+        }
     }
 }
 
@@ -363,8 +393,16 @@ pub fn apply_metrics_snapshot_for(
         if !state.connected || !metrics_supported(state) {
             return false
         }
+        if state.metrics is .None { state.process_selected = 0u64 }
+        let selected_pid: Option<u64> = match state.metrics {
+            .Some(previous) => if state.process_selected < state.process_order.len() {
+                let selected_index = state.process_order[state.process_selected]
+                if selected_index < previous.processes.len() { .Some(previous.processes[selected_index].pid) } else { .None }
+            } else { .None }
+            .None => .None
+        }
         state.metrics = .Some(metrics)
-        rebuild_process_order(mut state)
+        rebuild_process_order_preserving(mut state, selected_pid)
         return true
     }
     let target = if source_browser_id.len() > 0u64 {
@@ -377,11 +415,19 @@ pub fn apply_metrics_snapshot_for(
             if !state.browsers[index].connected || !browser_metrics_supported(state, target) {
                 return false
             }
+            if state.metrics is .None { state.process_selected = 0u64 }
+            let selected_pid: Option<u64> = match state.metrics {
+                .Some(previous) => if state.process_selected < state.process_order.len() {
+                    let selected_index = state.process_order[state.process_selected]
+                    if selected_index < previous.processes.len() { .Some(previous.processes[selected_index].pid) } else { .None }
+                } else { .None }
+                .None => .None
+            }
             state.browsers[index].metrics = .Some(metrics.clone())
             if state.browsers.len() == 1u64 || target == state.browser_id {
                 state.metrics = .Some(metrics)
                 if state.resource_view || state.browsers.len() == 1u64 {
-                    rebuild_process_order(mut state)
+                    rebuild_process_order_preserving(mut state, selected_pid)
                 }
             }
             true

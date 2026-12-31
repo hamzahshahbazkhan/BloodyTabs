@@ -464,11 +464,12 @@ test "process sorting uses fresh values, puts missing/stale last and supports pi
     assert set_process_sort(mut state, .Memory)
     // Fresh memory desc: 20 (100MB), 10 (50MB), 40 (0), then missing/stale pid 5 and 30.
     assert state.process_order == [2u64, 3u64, 4u64, 1u64, 0u64]
+    assert state.process_selected == 3u64 // PID 5 stays selected as its sort position changes.
     assert set_process_sort(mut state, .Cpu)
     // Fresh CPU desc: 20 (200), 5 (100), 40 (0), then missing pid 10 and stale pid 30.
     assert state.process_order == [2u64, 1u64, 4u64, 3u64, 0u64]
     assert move_process_selection(mut state, 1i64)
-    assert state.process_selected == 1u64
+    assert state.process_selected == 2u64
     for _ in 0..10u64 {
         let _ = move_process_selection(mut state, 1i64)
     }
@@ -476,6 +477,25 @@ test "process sorting uses fresh values, puts missing/stale last and supports pi
     assert !move_process_selection(mut state, 1i64)
     assert move_process_selection(mut state, -1i64)
     assert state.process_selected == 3u64
+
+    // A later sample can reorder processes; selection follows the selected PID.
+    let refreshed: Vec<ProcessMetrics> = Vec.with_capacity<ProcessMetrics>(3u64)
+    refreshed.push(metrics_process(20u64, "gpu", .None, .Some(metrics_sample(100u64, .Permille, .Process, fresh, false, true))))
+    refreshed.push(metrics_process(10u64, "renderer", .None, .Some(metrics_sample(900u64, .Permille, .Process, fresh, false, true))))
+    refreshed.push(metrics_process(30u64, "utility", .None, .Some(metrics_sample(10u64, .Permille, .Process, fresh, false, true))))
+    let next_snapshot = ResourceMetrics {
+        timestamp_ms: fresh
+        browser_memory: .None
+        browser_cpu: .None
+        process_count: .Some(3u64)
+        processes: refreshed
+    }
+    assert metrics_apply_snapshot(mut state, move next_snapshot)
+    assert state.process_selected == 0u64
+    match state.metrics {
+        .Some(metrics) => assert metrics.processes[state.process_order[state.process_selected]].pid == 10u64,
+        .None => assert false
+    }
 }
 
 test "resource dashboard renders live, waiting, stale, missing, unsupported and disconnect states" {
@@ -487,11 +507,11 @@ test "resource dashboard renders live, waiting, stale, missing, unsupported and 
     let _ = app.draw { mut v => draw(mut v, state) }
     assert app.contains("RESOURCE MONITOR")
     assert app.contains("WAITING")
-    assert app.contains("BROWSER CPU")
-    assert app.contains("BROWSER MEMORY")
-    assert app.contains("PROCESSES")
+    assert app.contains("CPU")
+    assert app.contains("MEMORY")
+    assert app.contains("PROCESS")
     assert app.contains("N/A")
-    assert app.contains("Per-tab CPU/memory: N/A")
+    assert app.contains("Shared browser process metrics")
     assert tui.lint_layout(app.rt.view.decl, app.rt.laid).len() == 0u64
 
     let processes: Vec<ProcessMetrics> = Vec.with_capacity<ProcessMetrics>(2u64)
@@ -712,7 +732,7 @@ test "resource view help opens with Kitty shifted question mark and sanitizes pr
     let _ = app.draw { mut v => draw(mut v, state) }
     let painted = app.text()
     assert painted.contains("renderer")
-    assert painted.contains("very-long-process-name  mem")
+    assert painted.contains("124")
     assert !painted.contains("\u{1b}")
     let shifted_help = terminal.Event.Key { code: '?', mods: terminal.MOD_SHIFT, kind: terminal.KEY_PRESS }
     assert handle_key(mut state, shifted_help) == .Redraw

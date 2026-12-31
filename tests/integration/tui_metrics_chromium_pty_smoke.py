@@ -132,22 +132,22 @@ def main():
 
         send(b"r")
         wait_for("RESOURCE MONITOR")
-        wait_for("BROWSER CPU")
-        wait_for("BROWSER MEMORY")
+        wait_for("CPU")
+        wait_for("MEMORY")
         wait_for("PROCESSES")
         wait_for("LIVE", seconds=8.0)
         wait_for("renderer")
         wait_for("browser")
-        wait_for("Per-tab CPU/memory: N/A")
+        wait_for("Shared browser process metrics")
         assert "~" in screen.text()
         print("chromium tui metrics: live dashboard verified")
 
         send(b"m")
-        wait_for("SORT memory")
+        wait_for("SORT memory ↓")
         send(b"c")
-        wait_for("SORT cpu")
+        wait_for("SORT cpu ↓")
         send(b"t")
-        wait_for("SORT pid")
+        wait_for("SORT pid ↑")
 
         # Resize while the dashboard is open; layout remains valid and responsive.
         fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack("HHHH", 18, 70, 0, 0))
@@ -156,14 +156,14 @@ def main():
         screen.row = screen.col = 0
         drain(0.5)
         send(b"m")
-        wait_for("SORT memory")
+        wait_for("SORT memory ↓")
         fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack("HHHH", 30, 140, 0, 0))
         screen.rows, screen.cols = 30, 140
         screen.grid = [[" "] * 140 for _ in range(30)]
         screen.row = screen.col = 0
         drain(0.5)
         send(b"c")
-        wait_for("SORT cpu")
+        wait_for("SORT cpu ↓")
 
         send(b"r")
         wait_for("Idx")

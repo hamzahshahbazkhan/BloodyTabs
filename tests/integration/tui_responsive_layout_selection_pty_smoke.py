@@ -233,7 +233,7 @@ def mode_footer_scenario():
         s.resize(rows=12, cols=44)
         s.wait_for("RESOURCE")
         s.wait_for("CPU")
-        s.wait_for("MEM")
+        s.wait_for("RAM")
         footer = footer_line(s)
         assert "r/Esc tabs" in footer and "j/k select" in footer
         assert "b filter" in footer and "? help" in footer
