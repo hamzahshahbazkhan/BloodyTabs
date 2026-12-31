@@ -289,7 +289,7 @@ def main():
 
         # Move tab-3 to window-2 through the overlay.
         send(b"m")
-        wait_for(b"MOVE 1 TAB TO")
+        wait_for(b"Move 1 tab")
         wait_for(b"WINDOW 2")
         send(b"\r")
         wait_for(b"Moved Hacker News")
