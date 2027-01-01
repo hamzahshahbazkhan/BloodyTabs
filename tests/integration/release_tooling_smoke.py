@@ -496,6 +496,8 @@ def test_packaging(versions):
                 assert member.uname == "" and member.gname == ""
                 assert "bugs.md" not in member.name
                 assert ".gitattributes" not in member.name
+                assert "DEEPSEEK_UI_REDESIGN.md" not in member.name
+                assert "/examples/" not in member.name
                 assert ".git/" not in member.name
                 assert "/tests/" not in member.name
                 assert "__pycache__" not in member.name
@@ -506,6 +508,17 @@ def test_packaging(versions):
                 or name.endswith("/THIRD_PARTY_NOTICES.md")
             ]
             assert notice_members == [f"{bundle_root}/THIRD_PARTY_NOTICES.md"], notice_members
+            internal_docs = (
+                "M14_CROSS_INSTANCE_AND_WORKSPACE_INVESTIGATION.md",
+                "M15_ZEN_SNAPSHOT_RECONCILIATION_AUDIT.md",
+                "M16_CROSS_BROWSER_RELIABILITY_AUDIT.md",
+                "M17_END_TO_END_RELIABILITY_AUDIT.md",
+                "M18_RELEASE_READINESS_AUDIT.md",
+                "M19_TUI_USABILITY_INVESTIGATION.md",
+                "M20_PRODUCT_DIRECTION_INVESTIGATION.md",
+            )
+            for internal_doc in internal_docs:
+                assert not any(name.endswith("/" + internal_doc) for name in names), internal_doc
             for required in (
                 f"{bundle_root}/bloodytabs",
                 f"{bundle_root}/bloodytabs-host",

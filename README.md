@@ -219,6 +219,28 @@ supported.
 
 ## Installation
 
+### Quick start (Linux)
+
+From a source checkout, build BloodyTabs and its native host, load the browser
+extension, then register the host for that browser:
+
+```sh
+blood check
+blood build
+blood build bloodytabs.host.main -o bloodytabs-host
+# Chromium: load adapters/chromium at chrome://extensions (Developer mode)
+./scripts/install-chromium-host.sh
+./scripts/check-installation.sh --chromium
+./bloodytabs --multi
+```
+
+For Firefox or Zen, load `adapters/firefox` as a temporary add-on and use
+`install-firefox-host.sh` or `install-zen-host.sh` plus the matching diagnostic
+selection. Firefox permanent installs require a signed XPI. To run without a
+browser, use `./bloodytabs --mock`. See the browser setup sections below and
+[docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) when a browser does not
+connect.
+
 ### Prerequisites
 
 - Linux x86-64 (current verified platform)
