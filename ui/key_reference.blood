@@ -257,7 +257,7 @@ priv fn native_help_rows() -> [HelpEntry; 44] {
     ]
 }
 
-priv fn resource_help_rows() -> [HelpEntry; 21] {
+priv fn resource_help_rows() -> [HelpEntry; 22] {
     [
         HelpEntry { key: "", description: "Resource view" , category: "Views" }
         HelpEntry { key: "Esc", description: "Return to tab list" , category: "Views" }
@@ -275,10 +275,11 @@ priv fn resource_help_rows() -> [HelpEntry; 21] {
         HelpEntry { key: "LIVE / STALE", description: "Metric freshness from host sample" , category: "Resources" }
         HelpEntry { key: "WAITING", description: "No metrics sample received yet" , category: "Resources" }
         HelpEntry { key: "DISCONNECTED", description: "Selected browser is offline" , category: "Resources" }
-        HelpEntry { key: "UNSUPPORTED", description: "Adapter does not report metrics" , category: "Resources" }
+        HelpEntry { key: "UNAVAILABLE", description: "This browser does not report host metrics" , category: "Resources" }
         HelpEntry { key: "~ / stale", description: "Estimated or stale metric value" , category: "Resources" }
         HelpEntry { key: "N/A", description: "Unavailable / no process values" , category: "Resources" }
-        HelpEntry { key: "note", description: "Shared process CPU/RSS, not per-tab" , category: "Resources" }
+        HelpEntry { key: "CPU/core", description: "Browser CPU divided per core; host process metrics, not per-tab" , category: "Resources" }
+        HelpEntry { key: "RSS", description: "Resident memory; estimated browser totals stay separate per profile" , category: "Resources" }
         HelpEntry { key: "q / ^C", description: "Quit BloodyTabs" , category: "Tab actions" }
     ]
 }

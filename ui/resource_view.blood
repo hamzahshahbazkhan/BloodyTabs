@@ -7,7 +7,7 @@ priv fn selected_resource_connected(state: AppState) -> bool {
 
 priv fn resource_status_label(state: AppState) -> str {
     if !selected_resource_connected(state) { return "DISCONNECTED" }
-    if !metrics_supported(state) { return "UNSUPPORTED" }
+    if !metrics_supported(state) { return "UNAVAILABLE" }
     match state.metrics {
         .Some(metrics) => if metrics_fresh(metrics, state.now_ms) { "LIVE" } else { "STALE" }
         .None => "WAITING"
@@ -51,20 +51,6 @@ priv fn format_optional_bytes(sample: Option<MetricSample>, now_ms: u64) -> str 
     }
 }
 
-priv fn browser_cpu_label(state: AppState) -> str {
-    match state.metrics {
-        .Some(metrics) => format_optional_cpu(metrics.browser_cpu, state.now_ms)
-        .None => "N/A"
-    }
-}
-
-priv fn browser_memory_label(state: AppState) -> str {
-    match state.metrics {
-        .Some(metrics) => format_optional_bytes(metrics.browser_memory, state.now_ms)
-        .None => "N/A"
-    }
-}
-
 priv fn browser_instance_cpu_label(state: AppState, browser_id: str) -> str {
     match browser_metrics(state, browser_id) {
         .Some(metrics) => format_optional_cpu(metrics.browser_cpu, state.now_ms)
@@ -89,33 +75,13 @@ priv fn browser_instance_process_count(state: AppState, browser_id: str) -> str 
     }
 }
 
-priv fn process_count_label(state: AppState) -> str {
-    match state.metrics {
-        .Some(metrics) => match metrics.process_count {
-            .Some(count) => { let label = ""; std.text.push_u64(mut label, count); label }
-            .None => "N/A"
-        }
-        .None => "N/A"
-    }
-}
-
 priv fn updated_label(state: AppState) -> str {
     match state.metrics {
         .Some(metrics) => {
             let age = metric_age_ms(metrics.timestamp_ms, state.now_ms)
-            let label = format_metric_age(age)
-            if !metrics_fresh(metrics, state.now_ms) { label.push(" · STALE") }
-            label
+            format_metric_age(age)
         }
         .None => "N/A"
-    }
-}
-
-priv fn process_sort_column(sort: ProcessSort) -> str {
-    match sort {
-        .Pid => "pid ↑"
-        .Memory => "memory ↓"
-        .Cpu => "cpu ↓"
     }
 }
 
@@ -140,19 +106,20 @@ priv fn process_column_widths(width: u16) -> (u64, u64, u64, u64) {
     if width >= 92u16 { (7u64, 14u64, 10u64, 8u64) }
     else if width >= 66u16 { (7u64, 12u64, 9u64, 8u64) }
     else if width >= 48u16 { (6u64, 10u64, 8u64, 7u64) }
+    else if width >= 32u16 { (5u64, 8u64, 7u64, 6u64) }
     else { (0u64, 12u64, 8u64, 7u64) }
 }
 
 priv fn process_header_line(width: u16, sort: ProcessSort) -> str {
     let (pid_w, name_w, mem_w, cpu_w) = process_column_widths(width)
     let line = "  "
-    if pid_w > 0u64 { line.push(pad_left("PID", pid_w)); line.push("  ") }
+    if pid_w > 0u64 { line.push(pad_left(if sort is .Pid { "PID ↑" } else { "PID" }, pid_w)); line.push("  ") }
     line.push(pad_right("PROCESS", name_w))
     line.push("  ")
-    let mem_header = if sort is .Memory { "RAM ↓" } else { "RAM" }
-    line.push(pad_left(mem_header, mem_w))
-    line.push("  ")
     line.push(pad_left(if sort is .Cpu { "CPU ↓" } else { "CPU" }, cpu_w))
+    line.push("  ")
+    let mem_header = if sort is .Memory { "RSS ↓" } else { "RSS" }
+    line.push(pad_left(mem_header, mem_w))
     line
 }
 
@@ -170,93 +137,104 @@ priv fn format_process_line(process: ProcessMetrics, selected: bool, now_ms: u64
     let name = ui.tokens.fit(safe_text(process.process_type), name_w, .Middle)
     line.push(pad_right(name, name_w))
     line.push("  ")
-    line.push(pad_left(format_optional_bytes(process.memory, now_ms), mem_w))
-    line.push("  ")
     line.push(pad_left(format_optional_cpu(process.cpu, now_ms), cpu_w))
+    line.push("  ")
+    line.push(pad_left(format_optional_bytes(process.memory, now_ms), mem_w))
+    line
+}
+
+priv fn resource_browser_status(browser: BrowserInstance, state: AppState) -> str {
+    if !browser.connected { return "OFFLINE" }
+    if !browser_metrics_supported(state, browser.id) { return "UNAVAILABLE" }
+    match browser.metrics {
+        .Some(metrics) => if metrics_fresh(metrics, state.now_ms) { "LIVE" } else { "STALE" }
+        .None => "WAITING"
+    }
+}
+
+priv fn resource_browser_name(browser: BrowserInstance, state: AppState) -> str {
+    let label = if browser.safe_name.len() > 0u64 { browser.safe_name.clone() } else { browser.name.clone() }
+    let out = safe_text(label)
+    if state.browsers.len() > 1u64 {
+        out.push(" [")
+        out.push(browser_badge_code(state, browser.id))
+        out.push("]")
+    }
+    out
+}
+
+priv fn browser_roster_line(browser: BrowserInstance, selected: bool, state: AppState, width: u16, ascii: bool) -> str {
+    let line = ""
+    line.push(cursor_glyph(selected, ascii))
+    line.push(" ")
+    let name_w = if width >= 92u16 { 39u64 } else if width >= 64u16 { width.to_u64() - 44u64 } else { 8u64 }
+    if width < 42u16 {
+        line.push(ui.tokens.fit(resource_browser_name(browser, state), 5u64, .Middle))
+        line.push(" ")
+        line.push(pad_left(browser_instance_cpu_label(state, browser.id), 5u64))
+        line.push(" ")
+        line.push(pad_left(browser_instance_memory_label(state, browser.id), 6u64))
+        return line
+    }
+    line.push(pad_right(ui.tokens.fit(resource_browser_name(browser, state), name_w, .Middle), name_w))
+    line.push("  ")
+    line.push(pad_left(browser_instance_cpu_label(state, browser.id), if width >= 42u16 { 8u64 } else { 5u64 }))
+    line.push("  ")
+    line.push(pad_left(browser_instance_memory_label(state, browser.id), if width >= 42u16 { 10u64 } else { 6u64 }))
+    line.push("  ")
+    line.push(pad_left(browser_instance_process_count(state, browser.id), 4u64))
+    line.push("  ")
+    line.push(resource_browser_status(browser, state))
     line
 }
 
 priv fn draw_resource_dashboard(mut v: tui.View<Msg>, state: AppState, body_rows: u64) {
     let th = v.theme()
     let width = v.width()
-    let compact = width_tier(width) is .Compact || width_tier(width) is .Tiny
-    let show_browser_overview = state.browsers.len() > 1u64
-    let overview_rows = if show_browser_overview { state.browsers.len() + 1u64 } else { 0u64 }
+    let multi = state.browsers.len() > 1u64
+    let selected_id = current_browser_id(state)
+    let selected_index = match browser_find_index(state, selected_id) { .Some(index) => index, .None => 0u64 }
+    let roster_limit = if state.browsers.len() > 0u64 && body_rows >= 5u64 { std.num.min<u64>(state.browsers.len(), if body_rows >= 10u64 { 3u64 } else if body_rows >= 7u64 { 2u64 } else { 1u64 }) } else { 0u64 }
     v.col_keyed("resource_body", width: .Fill, height: .Fill, gap: 0) { mut v =>
         if body_rows >= 1u64 {
             let status = resource_status_label(state)
             v.row_keyed("res_title", width: .Fill, height: .fixed(1), background: raised_surface(th), gap: 1) { mut v =>
                 v.text(if width >= 60u16 { "RESOURCE MONITOR" } else if width >= 32u16 { "RESOURCES" } else { "RES" }, foreground: accent_text(th), bold: true)
                 if state.browsers.len() > 0u64 {
-                    if width >= 70u16 { v.text_untrusted(browser_safe_name(state, current_browser_id(state)), foreground: accent_text(th), bold: true) }
-                    else if width >= 28u16 { v.text_untrusted(browser_badge_code(state, current_browser_id(state)), foreground: accent_text(th), bold: true) }
+                    if width >= 60u16 {
+                        let name_budget = if width >= 88u16 { width.to_u64() - 48u64 } else { width.to_u64() - 24u64 }
+                        v.text_untrusted(ui.tokens.fit(resource_browser_name(state.browsers[selected_index], state), name_budget, .Middle), foreground: accent_text(th), bold: true)
+                    } else if width >= 28u16 {
+                        v.text_untrusted(browser_badge_code(state, selected_id), foreground: accent_text(th), bold: true)
+                    }
                 }
                 v.text(status, foreground: resource_status_color(status, th), bold: true)
-                if width >= 80u16 { v.spacer(.Fill, .fixed(1)); v.text_untrusted(safe_text(state.source_label), foreground: muted_text(th), dim: true) }
+                if width >= 88u16 { v.spacer(.Fill, .fixed(1)); v.text(updated_label(state), foreground: muted_text(th), dim: true) }
             }
         }
-        if body_rows >= 2u64 {
-            let cpu = browser_cpu_label(state)
-            let mem = browser_memory_label(state)
-            let count = process_count_label(state)
-            v.row_keyed("res_metrics", width: .Fill, height: .fixed(1), gap: 2) { mut v =>
-                v.rich(width: .Fill, height: .fixed(1), cut: .Right) { mut v =>
-                    v.span("CPU/core ", strong_role_style(.Secondary, th)); v.span(cpu, strong_role_style(.Primary, th))
-                    v.span(if compact { "  RAM " } else { "    MEMORY " }, strong_role_style(.Secondary, th)); v.span(mem, strong_role_style(.Primary, th))
-                    if width >= 65u16 { v.span("    PROCESSES ", strong_role_style(.Secondary, th)); v.span(count, strong_role_style(.Primary, th)) }
-                }
-            }
-        }
-        if show_browser_overview && body_rows >= 3u64 {
-            v.row_keyed("res_browser_overview_title", width: .Fill, height: .fixed(1), background: raised_surface(th)) { mut v =>
-                v.text("BROWSERS · separate totals (not summed)", foreground: secondary_text(th), bold: true)
+        if roster_limit > 0u64 {
+            v.row_keyed("res_browser_header", width: .Fill, height: .fixed(1), background: raised_surface(th)) { mut v =>
+                v.text(if width >= 42u16 { "BROWSER / PROFILE                         CPU/CORE        RSS   PROC  STATE" } else { "BROWSER   CPU   RSS   #  STATE" }, width: .Fill, height: .fixed(1), cut: .Right, foreground: secondary_text(th), bold: true)
             }
             for i in 0..state.browsers.len() {
-                if 3u64 + i >= body_rows { break }
+                if selected_index < roster_limit && i >= roster_limit { continue }
+                if selected_index >= roster_limit && i >= roster_limit && i != selected_index { continue }
                 let browser = state.browsers[i]
-                let id = browser.id.clone()
-                let name = if browser.safe_name.len() > 0u64 { browser.safe_name.clone() } else { browser.name.clone() }
-                let status = if !browser.connected { "OFFLINE" }
-                    else if !browser_metrics_supported(state, id) { "UNSUPPORTED" }
-                    else { match browser.metrics {
-                        .Some(metrics) => if metrics_fresh(metrics, state.now_ms) { "LIVE" } else { "STALE" }
-                        .None => "WAITING"
-                    } }
-                let line = ""
-                line.push(safe_text(name))
-                line.push("  ")
-                line.push(status)
-                line.push("  CPU/core ")
-                line.push(browser_instance_cpu_label(state, id))
-                line.push("  RAM ")
-                line.push(browser_instance_memory_label(state, id))
-                line.push("  ")
-                line.push(browser_instance_process_count(state, id))
-                line.push(" proc")
-                v.row_keyed("res_browser_overview", width: .Fill, height: .fixed(1)) { mut v =>
-                    v.text_untrusted(line, width: .Fill, height: .fixed(1), cut: .Right, foreground: primary_text(th))
+                let is_selected = browser.id == selected_id
+                v.row_keyed("res_browser_row", width: .Fill, height: .fixed(1), selected: is_selected) { mut v =>
+                    v.text_untrusted(browser_roster_line(browser, is_selected, state, width, state.ascii_markers), width: .Fill, height: .fixed(1), cut: .Right, foreground: if is_selected { accent_text(th) } else { primary_text(th) }, bold: is_selected)
                 }
             }
         }
-        if body_rows >= 3u64 {
-            v.row_keyed("res_freshness", width: .Fill, height: .fixed(1)) { mut v =>
-                let updated = updated_label(state)
-                let sort = process_sort_column(state.process_sort)
-                v.rich(width: .Fill, height: .fixed(1), cut: .Right) { mut v =>
-                    if width < 65u16 { v.span("PROC ", strong_role_style(.Secondary, th)); v.span(process_count_label(state), role_style(.Primary, th)); v.span("  ", role_style(.Primary, th)) }
-                    v.span("UPDATED ", strong_role_style(.Secondary, th)); v.span(updated, role_style(.Primary, th))
-                    v.span("    SORT ", strong_role_style(.Secondary, th)); v.span(sort, strong_role_style(.Accent, th))
-                }
-            }
-        }
-        if body_rows >= 4u64 {
+        let table_header_rows = 1u64 + if roster_limit > 0u64 { 1u64 + roster_limit } else { 0u64 }
+        let have_process_header = body_rows > table_header_rows
+        if have_process_header {
             v.row_keyed("res_table_header", width: .Fill, height: .fixed(1), background: raised_surface(th)) { mut v =>
                 v.text(process_header_line(width, state.process_sort), width: .Fill, height: .fixed(1), cut: .Right, foreground: secondary_text(th), bold: true)
             }
         }
         let n = state.process_order.len()
-        let reserved_note = if body_rows >= 12u64 { 1u64 } else { 0u64 }
-        let reserved = 4u64 + overview_rows + reserved_note
+        let reserved = table_header_rows + if have_process_header { 1u64 } else { 0u64 }
         let list_rows = if body_rows > reserved { body_rows - reserved } else { 0u64 }
         if list_rows > 0u64 {
             if n == 0u64 || state.metrics is .None {
@@ -279,11 +257,6 @@ priv fn draw_resource_dashboard(mut v: tui.View<Msg>, state: AppState, body_rows
                         v.text_untrusted(label, width: .Fill, height: .fixed(1), cut: .Right, foreground: primary_text(th), bold: selected)
                     }
                 }
-            }
-        }
-        if body_rows >= 12u64 {
-            v.row_keyed("res_note", width: .Fill, height: .fixed(1)) { mut v =>
-                v.text("Shared browser process metrics · CPU per core · Per-tab CPU/memory unavailable", width: .Fill, height: .fixed(1), cut: .Right, foreground: muted_text(th), dim: true)
             }
         }
     }

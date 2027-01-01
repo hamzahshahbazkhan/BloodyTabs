@@ -508,10 +508,10 @@ test "resource dashboard renders live, waiting, stale, missing, unsupported and 
     assert app.contains("RESOURCE MONITOR")
     assert app.contains("WAITING")
     assert app.contains("CPU")
-    assert app.contains("MEMORY")
+    assert app.contains("RSS")
     assert app.contains("PROCESS")
     assert app.contains("N/A")
-    assert app.contains("Shared browser process metrics")
+    assert app.contains("CPU/CORE")
     assert tui.lint_layout(app.rt.view.decl, app.rt.laid).len() == 0u64
 
     let processes: Vec<ProcessMetrics> = Vec.with_capacity<ProcessMetrics>(2u64)
@@ -620,7 +620,7 @@ test "resource dashboard renders live, waiting, stale, missing, unsupported and 
     assert unsupported_state.resource_view
     assert unsupported_state.outbound.len() == 0u64
     let _ = app.draw { mut v => draw(mut v, unsupported_state) }
-    assert app.contains("UNSUPPORTED")
+    assert app.contains("UNAVAILABLE")
     assert app.contains("not supported by this adapter")
     assert tui.lint_layout(app.rt.view.decl, app.rt.laid).len() == 0u64
 }
@@ -659,7 +659,9 @@ test "resource dashboard shows separate metrics for every connected browser inst
             processes: firefox_processes
         } }
     })
-    let zen_processes: Vec<ProcessMetrics> = Vec.with_capacity<ProcessMetrics>(0u64)
+    let zen_processes: Vec<ProcessMetrics> = Vec.with_capacity<ProcessMetrics>(2u64)
+    zen_processes.push(metrics_process(88u64, "renderer", .Some(metrics_sample(80u64 * 1048576u64, .Bytes, .Process, 1000u64, false, true)), .Some(metrics_sample(40u64, .Permille, .Process, 1000u64, false, true))))
+    zen_processes.push(metrics_process(89u64, "gpu", .Some(metrics_sample(30u64 * 1048576u64, .Bytes, .Process, 1000u64, false, true)), .Some(metrics_sample(10u64, .Permille, .Process, 1000u64, false, true))))
     assert apply_envelope_from(mut state, "zen-profile", Envelope {
         version: PROTOCOL_VERSION
         payload: .MetricsSnapshot { metrics: ResourceMetrics {
@@ -670,15 +672,33 @@ test "resource dashboard shows separate metrics for every connected browser inst
             processes: zen_processes
         } }
     })
+    state.browser_id = "zen-profile"
+    sync_legacy_browser_mirror(mut state)
     assert set_resource_view(mut state, true)
     let app = tui.TestApp.new<Msg>(110u16, 34u16)
     let _ = app.draw { mut v => draw(mut v, state) }
-    assert app.contains("BROWSERS")
-    assert app.contains("not summed")
-    assert app.contains("Firefox Work")
+    assert app.contains("BROWSER / PROFILE")
     assert app.contains("Zen Personal")
+    assert app.contains("Firefox Work")
+    assert app.contains("renderer")
     assert app.contains("400.0 MB")
     assert app.contains("700.0 MB")
+    assert app.contains("80.0 MB")
+    assert app.contains("4.0%")
+    assert tui.lint_layout(app.rt.view.decl, app.rt.laid).len() == 0u64
+
+    // Browser cycling selects the owner shown in the title while j/k remains
+    // available for process navigation and retains the selected row.
+    assert metrics_press(mut state, 'b') == .Redraw
+    let _ = app.draw { mut v => draw(mut v, state) }
+    assert app.contains("Firefox Work")
+    assert metrics_press(mut state, 'b') == .Redraw
+    assert metrics_press(mut state, 'j') == .Redraw
+    assert state.process_selected == 1u64
+    assert metrics_press(mut state, 'b') == .Redraw
+    assert state.process_selected == 1u64
+    let _ = app.draw { mut v => draw(mut v, state) }
+    assert app.contains("Zen Personal")
     assert tui.lint_layout(app.rt.view.decl, app.rt.laid).len() == 0u64
 }
 

@@ -1581,7 +1581,7 @@ priv fn draw_footer_fallback(mut v: tui.View<Msg>, text: str, th: tui.Theme) {
 }
 
 priv fn footer_roster_text(state: AppState, width: u16) -> str {
-    if state.browsers.len() <= 1u64 || width < 14u16 {
+    if state.resource_view || state.browsers.len() <= 1u64 || width < 14u16 {
         return ""
     }
     // Leave two cells beside the roster so footer packing never collides with

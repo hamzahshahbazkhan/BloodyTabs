@@ -329,7 +329,7 @@ def lifecycle_and_soak():
             s.send(b"4")
             s.wait_for("RESOURCE MONITOR")
             s.wait_for("LIVE")
-            s.send(b"4")
+            s.send(b"\x1b")
             s.wait_until(lambda t: "RESOURCE MONITOR" not in t and "12 tabs" in t, "stress resource closed")
         for _ in range(15):
             s.send(b"G")
@@ -564,14 +564,14 @@ def input_responsiveness():
         for _ in range(5):
             resource_open_samples.append(
                 s.measure(
-                    b"r",
+                    b"4",
                     lambda t: "RESOURCE MONITOR" in t and "LIVE" in t,
                     "resource open",
                 )
             )
             resource_close_samples.append(
                 s.measure(
-                    b"r",
+                    b"\x1b",
                     lambda t: "RESOURCE MONITOR" not in t and "12 tabs" in t,
                     "resource close",
                 )
