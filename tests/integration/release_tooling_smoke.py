@@ -74,6 +74,19 @@ def make_fake_host(path):
 
 
 def test_shell_and_metadata():
+    # CI must keep Blood's bootstrap script out of the checkout root, where it
+    # would overwrite BloodyTabs' own install.sh before this suite runs.
+    workflows = [REPO / ".github/workflows/ci.yml", REPO / ".github/workflows/release.yml"]
+    for workflow_path in workflows:
+        if not workflow_path.exists():
+            continue
+        workflow = workflow_path.read_text(encoding="utf-8")
+        if "tools/install/install.sh" in workflow:
+            assert 'installer="$RUNNER_TEMP/blood-install.sh"' in workflow, workflow_path
+            assert ' -o "$installer"' in workflow, workflow_path
+            assert 'sh "$installer" --version "$BLOOD_VERSION"' in workflow, workflow_path
+            assert "curl -fsSLO https://github.com/anomalyco/blood/raw/HEAD/tools/install/install.sh" not in workflow, workflow_path
+
     scripts = sorted(SCRIPTS.glob("*.sh")) + sorted((SCRIPTS / "lib").glob("*.sh"))
     assert scripts, "no shell scripts found"
     for script in scripts:
