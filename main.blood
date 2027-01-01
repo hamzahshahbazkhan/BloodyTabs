@@ -7,7 +7,7 @@ enum AdapterMode {
 }
 
 priv fn usage() -> str {
-    "BloodyTabs 0.1.0\n\nUsage:\n  bloodytabs [--mock | --multi | --chromium] [--socket PATH]\n  bloodytabs --help\n\nAdapters:\n  --mock       Use the built-in synthetic mock adapter (default)\n  --multi      Connect to browser native-host bridges (Chromium/Firefox/Zen)\n  --chromium   Legacy alias for --multi\n\nEnvironment:\n  BLOODYTABS_ADAPTER=mock|multi|chromium\n  BLOODYTABS_SOCKET=/path/to/bridge.sock\n  BLOODYTABS_DISCONNECT_GRACE_MS=30000\n  BLOODYTABS_MAX_BRIDGE_CONNECTIONS=16\n  BLOODYTABS_MAX_BRIDGE_QUEUED_BYTES=2097152\n"
+    "BloodyTabs 0.1.0\n\nUsage:\n  bloodytabs [--multi | --mock | --chromium] [--socket PATH]\n  bloodytabs --help\n\nAdapters:\n  --multi      Connect to browser native-host bridges (default)\n  --mock       Use the built-in synthetic mock adapter instead\n  --chromium   Legacy alias for --multi\n\nEnvironment:\n  BLOODYTABS_ADAPTER=mock|multi|chromium\n  BLOODYTABS_SOCKET=/path/to/bridge.sock\n  BLOODYTABS_DISCONNECT_GRACE_MS=30000\n  BLOODYTABS_MAX_BRIDGE_CONNECTIONS=16\n  BLOODYTABS_MAX_BRIDGE_QUEUED_BYTES=2097152\n"
 }
 
 priv fn configured_terminal_caps() -> terminal.Caps needs { std.sys.Env } {
@@ -29,7 +29,7 @@ priv fn parse_mode(args: Vec<str>) -> AdapterMode needs { std.sys.Env } {
         } else {
             AdapterMode.Mock
         }
-        .None => AdapterMode.Mock
+        .None => AdapterMode.Chromium
     }
     for i in 0..args.len() {
         if args[i] == "--chromium" || args[i] == "--multi" || args[i] == "--multi-browser" {

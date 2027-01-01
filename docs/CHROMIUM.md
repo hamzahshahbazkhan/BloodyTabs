@@ -159,23 +159,24 @@ permissions, content scripts or browser UI are added.
 
 ## Launch BloodyTabs
 
-Mock mode (default, no browser needed):
+Browser bridge mode is the default and connects to Chromium, Firefox, or Zen
+native hosts. `--multi` explicitly selects the same mode; `--chromium` remains
+a legacy alias:
+
+```sh
+cd /home/friday/Projects/BloodyTabs
+./bloodytabs
+# explicit mode and legacy alias:
+./bloodytabs --multi
+./bloodytabs --chromium
+```
+
+Mock mode runs without a browser when explicitly selected:
 
 ```sh
 cd /home/friday/Projects/BloodyTabs
 ./bloodytabs --mock
 # or: blood run -- --mock
-```
-
-Multi-browser bridge mode (`--chromium` remains a legacy alias; the same
-socket also accepts Firefox/Zen native hosts):
-
-```sh
-cd /home/friday/Projects/BloodyTabs
-./bloodytabs --multi
-# legacy alias:
-./bloodytabs --chromium
-# or: BLOODYTABS_ADAPTER=multi ./bloodytabs
 ```
 
 Multiple Chromium profiles can run simultaneously with the same native-host
