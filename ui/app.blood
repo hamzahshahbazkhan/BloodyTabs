@@ -1519,8 +1519,6 @@ priv fn footer_hint_key(state: AppState, fallback: str) -> view str from { state
     if fallback == "s" { return configured_key_label(state, "sleep_wake", fallback) }
     if fallback == "m" { return configured_key_label(state, "move", fallback) }
     if fallback == "i" { return configured_key_label(state, "details", fallback) }
-    if fallback == "m/s" { return state.footer_move_sleep_key }
-    if fallback == "x p s m" { return state.footer_selection_action_keys }
     if fallback == "n/b" || fallback == "n/N" { return state.footer_sort_filter_key }
     fallback
 }
@@ -1806,11 +1804,11 @@ priv fn draw_normal_flat_footer(mut v: tui.View<Msg>, state: AppState, width: u1
             draw_footer_hints_split(mut v, state, hints, allowed, 6u64, mut cursor, th)
         } else if width >= 112u16 {
             let hints = flat_multi_wide_footer_hints(state)
-            let allowed: [bool; 9] = [true, true, can_mark, can_open, true, can_move || can_sleep_wake, true, true, true]
+            let allowed: [bool; 10] = [true, true, can_mark, can_open, true, can_move, can_sleep_wake, true, true, true]
             draw_footer_hints_split(mut v, state, hints, allowed, 7u64, mut cursor, th)
         } else {
             let hints = flat_multi_footer_hints(state)
-            let allowed: [bool; 9] = [true, true, can_mark, can_open, true, can_move || can_sleep_wake, true, true, true]
+            let allowed: [bool; 9] = [true, true, can_mark, can_open, can_move, can_sleep_wake, true, true, true]
             draw_footer_hints_split(mut v, state, hints, allowed, 6u64, mut cursor, th)
         }
     } else if width < 14u16 {
@@ -1825,11 +1823,11 @@ priv fn draw_normal_flat_footer(mut v: tui.View<Msg>, state: AppState, width: u1
         draw_footer_hints_split(mut v, state, hints, allowed, 4u64, mut cursor, th)
     } else if width >= 96u16 {
         let hints = flat_wide_footer_hints(state)
-        let allowed: [bool; 8] = [true, can_mark, can_open, true, can_move || can_sleep_wake, true, true, true]
+        let allowed: [bool; 9] = [true, can_mark, can_open, true, can_move, can_sleep_wake, true, true, true]
         draw_footer_hints_split(mut v, state, hints, allowed, 6u64, mut cursor, th)
     } else {
         let hints = flat_footer_hints(state)
-        let allowed: [bool; 8] = [true, can_mark, can_open, true, can_move || can_sleep_wake, true, true, true]
+        let allowed: [bool; 8] = [true, can_mark, can_open, can_move, can_sleep_wake, true, true, true]
         draw_footer_hints_split(mut v, state, hints, allowed, 5u64, mut cursor, th)
     }
 }

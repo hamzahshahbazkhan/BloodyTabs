@@ -59,6 +59,7 @@ def footer_and_layout_scenario():
         footer = footer_line(s)
         assert "/ Search" in footer and "? Help" in footer and "Space Mark" in footer
         assert "n/N Sort" in footer and "w Wake" not in footer
+        assert "m Move" in footer and "s Sleep" in footer
         assert "…" not in footer
         assert "…" not in line_with(s, "12 tabs")
 
@@ -67,7 +68,7 @@ def footer_and_layout_scenario():
         assert "Search tabs" not in s.text()
         footer = footer_line(s)
         assert "/ Search" in footer and "Space Mark" in footer and "n/N Sort" in footer
-        assert "? Help" in footer and "m / s Sleep" not in footer and "…" not in footer
+        assert "? Help" in footer and "m Move" not in footer and "s Sleep" not in footer and "…" not in footer
         summary = line_with(s, "12 tabs")
         assert "12 tabs · 2 windows" in summary and "Manual order" in summary
 
@@ -77,7 +78,7 @@ def footer_and_layout_scenario():
         footer = footer_line(s)
         assert "/ Search" in footer and "Space Mark" in footer
         assert "Enter Activate" in footer and "? Help" in footer
-        assert "m / s Sleep" not in footer and "n/N Sort" not in footer and "q Quit" not in footer and "…" not in footer
+        assert "m Move" not in footer and "s Sleep" not in footer and "n/N Sort" not in footer and "q Quit" not in footer and "…" not in footer
         summary = line_with(s, "12 tabs")
         assert "12 tabs · 2 windows" in summary and "Manual" in summary and "…" not in summary
 
@@ -195,7 +196,9 @@ def mode_footer_scenario():
         footer = footer_line(s)
         assert "j/k move" in footer and "h/l Fold/Expand" in footer
         assert "Esc/1–4 tabs/views" in footer and "Space mark" in footer
-        assert "v visual" in footer and "x p s m" in footer
+        assert "v visual" in footer and "x p s m" not in footer, footer
+        if "s Sleep" in footer:
+            assert "m move" in footer, footer
         assert "…" not in footer
 
         # Mark and visual selections are both visible in Native Groups.

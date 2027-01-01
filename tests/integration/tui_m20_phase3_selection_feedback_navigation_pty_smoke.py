@@ -44,7 +44,7 @@ def command_bar_and_selection_scenario():
     try:
         s.wait_for("12 tabs")
         footer = footer_line(s)
-        for label in ("/ Search", "Space Mark", "Enter Open", "m/s Sleep", "n Sort", "? Help", "q Quit"):
+        for label in ("/ Search", "Space Mark", "Enter Activate", "m Move", "s Sleep", "n/N Sort", "? Help"):
             assert label in footer, footer
         assert "w Wake" not in footer
 
@@ -92,7 +92,7 @@ def command_bar_and_selection_scenario():
         s.send(b"\x1b")
         s.wait_until(lambda t: "1 marked" not in t and "Filter  github" in t, "mark cleared before filter")
         filter_row = line_with(s, "Filter  github")
-        for label in ("/ Edit", "Space Mark", "Enter Open", "Esc Clear filter"):
+        for label in ("/ Edit", "Space Mark", "Enter Activate", "Esc Clear filter"):
             assert label in filter_row, filter_row
         s.send(b"\x1b")
         s.wait_for("12 tabs")

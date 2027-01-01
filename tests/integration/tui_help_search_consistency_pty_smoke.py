@@ -126,7 +126,7 @@ def mode_help_footer_scenario():
         # Native Groups footer/help expose active-selection and filter keys.
         s.send(b"3")
         s.wait_for("Native groups")
-        s.wait_for("x p s m Sleep/Wake")
+        s.wait_for("s Sleep")
         s.wait_for("n/N sort")
         s.wait_for("b browser")
         s.send(b"?")

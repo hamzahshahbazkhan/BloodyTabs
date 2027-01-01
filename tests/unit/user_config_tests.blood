@@ -57,20 +57,19 @@ test "footer key hints follow configured keys and preserve defaults" {
     let defaults = AppState.new()
     assert footer_hint_key(defaults, "/") == "/"
     assert footer_hint_key(defaults, "Space") == "Space"
-    assert footer_hint_key(defaults, "m/s") == "m / s"
+    assert footer_hint_key(defaults, "m") == "m"
+    assert footer_hint_key(defaults, "s") == "s"
     let state = AppState.new()
     state.keymap.insert("search", "f")
     state.keymap.insert("mark", ",")
     state.keymap.insert("sort_next", "o")
     state.keymap.insert("move", "M")
     state.keymap.insert("sleep_wake", "S")
-    state.footer_move_sleep_key = "M/S"
-    state.footer_selection_action_keys = "x p S M"
     state.footer_sort_filter_key = "o/b"
     assert footer_hint_key(state, "/") == "f"
     assert footer_hint_key(state, "Space") == ","
-    assert footer_hint_key(state, "m/s") == "M/S"
-    assert footer_hint_key(state, "x p s m") == "x p S M"
+    assert footer_hint_key(state, "m") == "M"
+    assert footer_hint_key(state, "s") == "S"
     assert footer_hint_key(state, "n/b") == "o/b"
 }
 

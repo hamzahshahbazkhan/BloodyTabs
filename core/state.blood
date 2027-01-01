@@ -188,8 +188,6 @@ pub struct RecentTab {
 pub struct AppState {
     pub ascii_markers: bool,
     pub keymap: Map<str, str>,
-    pub footer_move_sleep_key: str,
-    pub footer_selection_action_keys: str,
     pub footer_sort_filter_key: str,
     pub browser_colors: Map<str, tui.Color>,
     pub window_colors: Map<str, tui.Color>,
@@ -333,8 +331,6 @@ pub fn AppState.new() -> AppState {
     let state = AppState {
         ascii_markers: false
         keymap: Map.new<str, str>()
-        footer_move_sleep_key: "m / s"
-        footer_selection_action_keys: "x p s m"
         footer_sort_filter_key: "n/N"
         browser_colors: Map.new<str, tui.Color>()
         window_colors: Map.new<str, tui.Color>()

@@ -150,8 +150,6 @@ fn run_app() -> u8 needs {
     state.browser_colors = user_config.browser_colors
     state.window_colors = user_config.window_colors
     state.custom_theme_colors = user_config.custom_theme_colors
-    state.footer_move_sleep_key = "${configured_key_label(state, "move", "m")} / ${configured_key_label(state, "sleep_wake", "s")}"
-    state.footer_selection_action_keys = "x p ${configured_key_label(state, "sleep_wake", "s")} ${configured_key_label(state, "move", "m")}"
     state.footer_sort_filter_key = "${configured_key_label(state, "sort_next", "n")}/${configured_key_label(state, "sort_picker", "N")}"
 
     let status = match mode {
