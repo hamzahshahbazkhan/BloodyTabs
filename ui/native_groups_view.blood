@@ -145,7 +145,7 @@ pub fn draw_native_groups_body(mut v: tui.View<Msg>, state: AppState, body_rows:
     }
     let th = v.theme()
     let width = v.width()
-    let marker_w = hierarchy_marker_cell_width(width)
+    let marker_w = native_marker_cell_width(width)
     let count_w = hierarchy_count_cell_width(width)
     let compact_indent = layout_metrics(width).tiny
     let start = ng_scroll_start(state, body_rows)

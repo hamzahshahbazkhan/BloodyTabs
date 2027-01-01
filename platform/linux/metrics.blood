@@ -120,7 +120,7 @@ priv fn collect_task_children(pid: u64, excluded_pid: u64, mut pids: Vec<u64>) n
     let tasks: Vec<std.sys.DirEntry> = try {
         std.sys.Fs.list(task_path)?
     } catch {
-        error => Vec.with_capacity<std.sys.DirEntry>(0u64)
+        std.sys.IoError { .. } => Vec.with_capacity<std.sys.DirEntry>(0u64)
     }
     for task in tasks {
         match parse_decimal_u64(task.name) {

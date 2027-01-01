@@ -2503,7 +2503,7 @@ pub fn draw(mut v: tui.View<Msg>, state: AppState) {
     if state.sort_picker_open && total_rows > 0u16 {
         draw_sort_picker(mut v, state)
     }
-    if state.details_open && total_rows > 0u16 {
+    if tab_details_active(state) && total_rows > 0u16 {
         draw_tab_details_overlay(mut v, state)
     }
     if state.help_visible && total_rows > 0u16 {

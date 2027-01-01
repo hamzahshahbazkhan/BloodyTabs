@@ -948,7 +948,7 @@ priv fn handle_key_inner(mut state: AppState, ev: terminal.Event) -> tui.Action 
         } else {
             .None
         }
-    } else if state.details_open {
+    } else if tab_details_active(state) {
         if key_is(ev, terminal.KEY_ESCAPE) || key_is(ev, 'i') {
             close_tab_details(mut state)
             .Redraw

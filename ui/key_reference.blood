@@ -425,13 +425,11 @@ priv fn help_folded_contains(haystack: str, needle: str) -> bool {
     if needle.len() > haystack.len() { return false }
     let last = haystack.len() - needle.len()
     for start in 0..=last {
-        let matched = true
-        for offset in 0..needle.len() {
+        let matched = for offset in 0..needle.len() {
             if help_ascii_lower(haystack.byte(start + offset)) != help_ascii_lower(needle.byte(offset)) {
-                matched = false
-                break
+                break false
             }
-        }
+        } else { true }
         if matched { return true }
     }
     false

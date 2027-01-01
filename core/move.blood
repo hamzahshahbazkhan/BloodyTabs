@@ -1056,10 +1056,17 @@ priv fn move_push_new_window_target(
     })
 }
 
-pub fn build_move_targets_for(state: AppState, browser_id: str, source_window: str) -> Vec<MoveTarget> {
+pub fn build_move_targets_for(
+    state: AppState,
+    browser_id: str,
+    source_window: str,
+    include_new_window: bool = true,
+) -> Vec<MoveTarget> {
     let caps = browser_capabilities(state, browser_id)
     let targets = build_move_window_targets_for(state, browser_id, source_window)
-    move_push_new_window_target(mut targets, state, browser_id, caps)
+    if include_new_window {
+        move_push_new_window_target(mut targets, state, browser_id, caps)
+    }
     targets
 }
 
@@ -1111,7 +1118,7 @@ pub fn build_move_targets_for_selection(
     include_groups: bool,
 ) -> Vec<MoveTarget> {
     let caps = browser_capabilities(state, browser_id)
-    let targets = build_move_window_targets_for(state, browser_id, source_window)
+    let targets = build_move_targets_for(state, browser_id, source_window, false)
     let connected = browser_is_connected(state, browser_id)
     let uniform = ids.len() > 0u64
     let first_group_id = ""

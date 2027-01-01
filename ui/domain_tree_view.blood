@@ -83,7 +83,7 @@ pub fn draw_domain_tree_body(mut v: tui.View<Msg>, state: AppState, body_rows: u
     let th = v.theme()
     let width = v.width()
     let compact_indent = layout_metrics(width).tiny
-    let marker_w = hierarchy_marker_cell_width(width)
+    let marker_w = tree_marker_cell_width(width)
     let count_w = hierarchy_count_cell_width(width)
     let start = tree_scroll_start(state, body_rows)
     let end = std.num.min<u64>(start + body_rows, total)
