@@ -57,7 +57,7 @@ test "footer key hints follow configured keys and preserve defaults" {
     let defaults = AppState.new()
     assert footer_hint_key(defaults, "/") == "/"
     assert footer_hint_key(defaults, "Space") == "Space"
-    assert footer_hint_key(defaults, "m/s") == "m/s"
+    assert footer_hint_key(defaults, "m/s") == "m / s"
     let state = AppState.new()
     state.keymap.insert("search", "f")
     state.keymap.insert("mark", ",")

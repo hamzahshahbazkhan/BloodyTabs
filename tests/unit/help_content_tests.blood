@@ -134,7 +134,7 @@ test "key reference help rows cover documented mode keys without wrong-mode comm
     assert !hc_has_desc(resource, "Activate selected tab")
     assert !hc_has_desc(resource, "Close selected tab")
     assert !hc_has_desc(resource, "Toggle Domain Tree")
-    assert hc_has_desc(resource, "Cycle browser-instance filter")
+    assert hc_has_desc(resource, "Cycle browser filter")
 }
 
 test "mode footer hints and search copy are centralized and consistent" {
@@ -150,18 +150,18 @@ test "mode footer hints and search copy are centralized and consistent" {
     assert hc_has_hint(marked_footer_hints(state), "x", "Close")
     assert hc_has_hint(marked_filtered_footer_hints(state), "Esc", "Clear marks")
     assert hc_has_hint(filtered_footer_hints(), "Esc", "Clear filter")
-    assert hc_has_hint(filtered_multi_footer_hints(), "b", "Filter")
+    assert hc_has_hint(filtered_multi_footer_hints(), "b", "Browser")
     assert hc_has_hint(visual_footer_hints(), "j/k", "Extend")
-    assert hc_has_hint(visual_multi_footer_hints(), "b", "Filter")
+    assert hc_has_hint(visual_multi_footer_hints(), "b", "Browser")
     assert hc_has_hint(tree_footer_hints_clear(state), "1–4", "views")
-    assert hc_has_hint(tree_footer_hints_clear(state), "b", "filter")
+    assert hc_has_hint(tree_footer_hints_clear(state), "b", "Browser filter")
     assert hc_has_hint(tree_footer_hints_filtered(state), "Esc", "clear")
-    assert hc_has_hint(tree_footer_hints_filtered(state), "b", "filter")
+    assert hc_has_hint(tree_footer_hints_filtered(state), "b", "browser")
     assert hc_has_hint(native_primary_footer_hints(), "v", "visual")
     assert hc_has_hint(native_secondary_footer_hints(state), "x p s m", "Sleep/Wake")
-    assert hc_has_hint(native_secondary_footer_hints(state), "n/b", "sort/filter")
+    assert hc_has_hint(native_secondary_footer_hints(state), "n/N", "sort")
     assert hc_has_hint(native_primary_footer_hints(), "Esc/1–4", "tabs/views")
-    assert hc_has_hint(resource_footer_hints(), "b", "filter")
+    assert hc_has_hint(resource_footer_hints(), "b", "Browser")
     assert hc_has_hint(resource_footer_hints(), "m", "memory")
     assert hc_has_hint(resource_footer_hints(), "c", "cpu")
     assert hc_has_hint(resource_footer_hints(), "t", "pid")
@@ -265,7 +265,7 @@ test "help renders mode-specific content and responsive compact fallbacks" {
     let _ = resource.draw { mut v => draw(mut v, state) }
     assert resource.contains("Resource monitor shortcuts")
     assert resource.contains("Sort by memory")
-    assert resource.contains("Cycle browser-instance filter")
+    assert resource.contains("Cycle browser filter")
     assert resource.contains("j/k")
     assert !resource.contains("Activate selected tab")
     assert !resource.contains("Toggle Domain Tree view")
@@ -274,7 +274,7 @@ test "help renders mode-specific content and responsive compact fallbacks" {
     for _ in 0..3 { assert hc_press(mut state, terminal.KEY_TAB) == .Redraw }
     let resource_filter = tui.TestApp.new<Msg>(110u16, 24u16)
     let _ = resource_filter.draw { mut v => draw(mut v, state) }
-    assert resource_filter.contains("Cycle browser-instance filter")
+    assert resource_filter.contains("Cycle browser filter")
     assert !resource_filter.contains("Sort by memory")
     assert hc_press(mut state, terminal.KEY_ESCAPE) == .Redraw
     assert !state.help_visible && state.resource_view
@@ -452,7 +452,7 @@ test "Help search preserves key case, folds descriptions and Escape owns cancell
     assert state.help_scroll == 1u64
     hc_type(mut state, "BROWSER")
     assert state.help_query == "BROWSER"
-    assert help_entry_matches(state, HelpEntry { key: "b", description: "Cycle browser-instance filter", category: "Search and filters" })
+    assert help_entry_matches(state, HelpEntry { key: "b", description: "Cycle browser filter", category: "Search and filters" })
     assert !help_entry_matches(state, HelpEntry { key: "t", description: "PID", category: "Sorting" })
     state.help_query = "t"
     assert help_entry_matches(state, HelpEntry { key: "t", description: "PID", category: "Sorting" })

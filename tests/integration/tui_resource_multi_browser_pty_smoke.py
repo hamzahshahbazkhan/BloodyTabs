@@ -156,6 +156,7 @@ def main():
         assert os.path.exists(sock_path), "TUI bridge socket did not appear"
         profiles = [
             ("chr-work", "Chromium Work", "chromium", 4100, 400, 123),
+            ("chr-home", "Chromium Personal", "chromium", 8100, 520, 73),
             ("ffx-personal", "Firefox Personal", "firefox", 5200, 720, 88),
             ("zen-lab", "Zen Lab", "zen", 6300, 560, 61),
         ]
@@ -176,30 +177,54 @@ def main():
             }})
         drain(0.3)
         send(b"4")
-        wait_for("RESOURCE MONITOR")
+        wait_for("RESOURCE MONITOR Chromium Work")
         wait_for("Firefox Personal")
         wait_for("LIVE")
         wait_for("renderer")
         if not args.capture_only:
             text = screen.text()
-            assert "Chromium Work" in text and "Zen Lab" in text, text
+            assert "Chromium Work" in text and "Firefox Personal" in text, text
             assert "RSS" in text and "PROC" in text and "STATE" in text, text
-            assert "720.0 MB" in text and "560.0 MB" in text, text
+            assert "←/→ Browser" in text and "b Browser" in text, text
+            assert "720.0 MB" in text, text
             if args.many:
                 assert "Opera Dev" not in text, text
         if args.capture:
             with open(args.capture, "w", encoding="utf-8") as f:
                 f.write(screen.text() + "\n")
 
-        # b selects a profile while j/k continues to navigate its processes.
+        # Arrows select adjacent profiles directly and return to the same
+        # browser instance; j/k remains process navigation, while b keeps its
+        # existing tab browser-filter cycle.
+        send(b"\x1b[C")
+        wait_for("RESOURCE MONITOR Chromium Personal")
+        send(b"\x1b[D")
+        wait_for("RESOURCE MONITOR Chromium Work")
+        send(b"\x1b[C")
+        wait_for("RESOURCE MONITOR Chromium Personal")
+        send(b"\x1b[C")
+        wait_for("RESOURCE MONITOR Firefox Personal")
+        send(b"\x1b[C")
+        wait_for("RESOURCE MONITOR Zen Lab")
+        assert "Zen Lab" in screen.text(), "selected fourth profile scrolled into roster"
+        send(b"\x1b[D")
+        wait_for("RESOURCE MONITOR Firefox Personal")
+        send(b"\x1b[D")
+        wait_for("RESOURCE MONITOR Chromium Personal")
+        send(b"\x1b[D")
+        wait_for("RESOURCE MONITOR Chromium Work")
+
         send(b"b")
-        wait_for("Chromium Work")
+        wait_for("RESOURCE MONITOR Chromium Work")
         send(b"j")
         send(b"b")
-        wait_for("Firefox Personal")
+        wait_for("RESOURCE MONITOR Chromium Personal")
         send(b"j")
         send(b"b")
-        wait_for("Zen Lab")
+        wait_for("RESOURCE MONITOR Firefox Personal")
+        send(b"j")
+        send(b"b")
+        wait_for("RESOURCE MONITOR Zen Lab")
         if args.many:
             send(b"b")
             wait_for("Opera Dev")

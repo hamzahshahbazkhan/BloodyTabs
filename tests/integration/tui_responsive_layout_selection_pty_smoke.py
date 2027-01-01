@@ -35,9 +35,9 @@ def footer_and_layout_scenario():
     try:
         s.wait_for("12 tabs")
         s.wait_for("Mock Chromium")
-        s.wait_for("Domains")
-        s.wait_for("Groups")
-        s.wait_for("Resources")
+        s.wait_for("2.Domains")
+        s.wait_for("3.Groups")
+        s.wait_for("4.Resources")
         footer = footer_line(s)
         assert "/ Search" in footer and "Space Mark" in footer and "q Quit" in footer
         assert "w Wake" not in footer and "…" not in footer
@@ -45,10 +45,11 @@ def footer_and_layout_scenario():
 
         s.resize(rows=24, cols=100)
         s.wait_for("Manual order")
-        s.wait_for("Enter Open")
+        s.wait_for("Enter Activate")
         footer = footer_line(s)
         assert "/ Search" in footer and "? Help" in footer and "q Quit" in footer
-        assert "Space Mark" in footer and "n Sort" in footer and "? Help" in footer
+        assert "Space Mark" in footer and "n/N Sort" in footer and "? Help" in footer
+        assert "i Details" in footer
         assert "j/k Rows" not in footer and "…" not in footer
         assert "Mock data" in s.text()
 
@@ -57,7 +58,7 @@ def footer_and_layout_scenario():
         assert "Search tabs" not in s.text()
         footer = footer_line(s)
         assert "/ Search" in footer and "? Help" in footer and "Space Mark" in footer
-        assert "n Sort" in footer and "q Quit" in footer and "w Wake" not in footer
+        assert "n/N Sort" in footer and "w Wake" not in footer
         assert "…" not in footer
         assert "…" not in line_with(s, "12 tabs")
 
@@ -65,8 +66,8 @@ def footer_and_layout_scenario():
         s.wait_for("Mock Chromium")
         assert "Search tabs" not in s.text()
         footer = footer_line(s)
-        assert "/ Search" in footer and "Space Mark" in footer and "m/s Sleep" in footer
-        assert "? Help" in footer and "n Sort" not in footer and "…" not in footer
+        assert "/ Search" in footer and "Space Mark" in footer and "n/N Sort" in footer
+        assert "? Help" in footer and "m / s Sleep" not in footer and "…" not in footer
         summary = line_with(s, "12 tabs")
         assert "12 tabs · 2 windows" in summary and "Manual order" in summary
 
@@ -75,8 +76,8 @@ def footer_and_layout_scenario():
         s.wait_for("Manual")
         footer = footer_line(s)
         assert "/ Search" in footer and "Space Mark" in footer
-        assert "Enter Open" in footer and "? Help" in footer
-        assert "m/s Sleep" not in footer and "n Sort" not in footer and "q Quit" not in footer and "…" not in footer
+        assert "Enter Activate" in footer and "? Help" in footer
+        assert "m / s Sleep" not in footer and "n/N Sort" not in footer and "q Quit" not in footer and "…" not in footer
         summary = line_with(s, "12 tabs")
         assert "12 tabs · 2 windows" in summary and "Manual" in summary and "…" not in summary
 
@@ -155,7 +156,7 @@ def mode_footer_scenario():
         s.wait_for("Domain tree")
         s.send(b"L")
         footer = footer_line(s)
-        assert "j/k move" in footer and "h/l fold" in footer
+        assert "j/k move" in footer and "h/l Fold/Expand" in footer
         assert "Esc tabs" in footer and "1–4 views" in footer
         assert "? help" in footer and "…" not in footer
 
@@ -192,7 +193,7 @@ def mode_footer_scenario():
         s.wait_for("Native groups")
         s.send(b"L")
         footer = footer_line(s)
-        assert "j/k move" in footer and "h/l fold" in footer
+        assert "j/k move" in footer and "h/l Fold/Expand" in footer
         assert "Esc/1–4 tabs/views" in footer and "Space mark" in footer
         assert "v visual" in footer and "x p s m" in footer
         assert "…" not in footer
@@ -226,17 +227,17 @@ def mode_footer_scenario():
         s.send(b"4")
         s.wait_for("RESOURCE MONITOR")
         footer = footer_line(s)
-        assert "Esc tabs" in footer and "j/k select" in footer
-        assert "b filter" in footer and "m memory" in footer
+        assert "Esc tabs" in footer and "←/→ Browser" in footer
+        assert "b Browser" in footer and "j/k select" in footer and "m memory" in footer
         assert "? help" in footer and "…" not in footer
 
         s.resize(rows=12, cols=44)
         s.wait_for("RESOURCE")
         s.wait_for("CPU")
-        s.wait_for("RAM")
+        s.wait_for("RSS")
         footer = footer_line(s)
-        assert "Esc tabs" in footer and "j/k select" in footer
-        assert "b filter" in footer and "? help" in footer
+        assert "Esc tabs" in footer and "←/→ Browser" in footer
+        assert "b Browser" in footer and "? help" in footer
         assert "Enter open" not in footer and "…" not in footer
 
         s.send(b"\x1b")

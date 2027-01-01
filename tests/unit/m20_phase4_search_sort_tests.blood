@@ -693,11 +693,10 @@ test "Phase 4 help and wide footer document sorting shortcuts" {
     let state = p4_mock_state()
     let normal80 = tui.TestApp.new<Msg>(80u16, 24u16)
     let _ = normal80.draw { mut v => draw(mut v, state) }
-    assert !normal80.row(23u64).contains("N Choose")
-    assert normal80.row(23u64).contains("n Sort")
+    assert normal80.row(23u64).contains("n/N Sort")
     let wide = tui.TestApp.new<Msg>(120u16, 24u16)
     let _ = wide.draw { mut v => draw(mut v, state) }
-    assert wide.row(23u64).contains("N Choose")
+    assert wide.row(23u64).contains("n/N Sort")
     assert tui.lint_layout(wide.rt.view.decl, wide.rt.laid).len() == 0u64
     let views = false
     for row in flat_help {

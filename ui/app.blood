@@ -229,7 +229,9 @@ priv fn draw_header(mut v: tui.View<Msg>, state: AppState, show_state: bool, ter
         sel_text = if width >= 40u16 { selection_summary_text(state, false) } else { selection_summary_compact_text(state) }
         sel_w = text_cells(sel_text)
     }
-    if show_header_sel && show_brand && brand_w + 1u64 + right_w + 2u64 + sel_w > avail {
+    let active_nav_w = if active_tabs { 6u64 } else if active_domains { 9u64 } else if active_groups { 8u64 } else if active_resources { 11u64 } else { 0u64 }
+    let merged_header_need = brand_w + 1u64 + active_nav_w + 2u64 + count_reserve + right_w + 2u64 + sel_w
+    if show_header_sel && show_brand && (brand_w + 1u64 + right_w + 2u64 + sel_w > avail || (merge_summary && merged_header_need > avail)) {
         show_brand = false
     }
     let win_ctx_w = text_cells(window_context)
@@ -237,9 +239,9 @@ priv fn draw_header(mut v: tui.View<Msg>, state: AppState, show_state: bool, ter
     let sel_reserve = if show_header_sel && sel_w > 0u64 { 2u64 + sel_w } else { 0u64 }
     let nav_base = if show_brand { brand_w } else { 0u64 }
     let nav_space = layout_remaining(avail, nav_base + right_w + win_reserve + sel_reserve + count_reserve + 1u64)
-    let nav_full_w = text_cells("Tabs   Domains   Groups   Resources")
-    let nav_short_w = text_cells("Tabs  Domains  Groups  Resources")
-    let nav_tight_w = text_cells("Tabs Domains Groups Resources")
+    let nav_full_w = text_cells("1.Tabs   2.Domains   3.Groups   4.Resources")
+    let nav_short_w = text_cells("1.Tabs  2.Domains  3.Groups  4.Resources")
+    let nav_tight_w = text_cells("1.Tabs 2.Domains 3.Groups 4.Resources")
     let nav_mode = 0u8
     let show_tabs = false
     let show_domains = false
@@ -261,35 +263,35 @@ priv fn draw_header(mut v: tui.View<Msg>, state: AppState, show_state: bool, ter
         } else if nav_space >= 6u64 {
             let budget = nav_space - 2u64
             let chosen_w = 0u64
-            if active_tabs && 4u64 <= budget {
+            if active_tabs && 6u64 <= budget {
                 show_tabs = true
-                chosen_w = 4u64
-            } else if active_domains && 7u64 <= budget {
-                show_domains = true
-                chosen_w = 7u64
-            } else if active_groups && 6u64 <= budget {
-                show_groups = true
                 chosen_w = 6u64
-            } else if active_resources && 9u64 <= budget {
-                show_resources = true
+            } else if active_domains && 9u64 <= budget {
+                show_domains = true
                 chosen_w = 9u64
+            } else if active_groups && 8u64 <= budget {
+                show_groups = true
+                chosen_w = 8u64
+            } else if active_resources && 11u64 <= budget {
+                show_resources = true
+                chosen_w = 11u64
             }
             if chosen_w > 0u64 {
-                if !show_tabs && chosen_w + 2u64 + 4u64 <= budget {
+                if !show_tabs && chosen_w + 2u64 + 6u64 <= budget {
                     show_tabs = true
-                    chosen_w += 2u64 + 4u64
-                }
-                if !show_domains && chosen_w + 2u64 + 7u64 <= budget {
-                    show_domains = true
-                    chosen_w += 2u64 + 7u64
-                }
-                if !show_groups && chosen_w + 2u64 + 6u64 <= budget {
-                    show_groups = true
                     chosen_w += 2u64 + 6u64
                 }
-                if !show_resources && chosen_w + 2u64 + 9u64 <= budget {
-                    show_resources = true
+                if !show_domains && chosen_w + 2u64 + 9u64 <= budget {
+                    show_domains = true
                     chosen_w += 2u64 + 9u64
+                }
+                if !show_groups && chosen_w + 2u64 + 8u64 <= budget {
+                    show_groups = true
+                    chosen_w += 2u64 + 8u64
+                }
+                if !show_resources && chosen_w + 2u64 + 11u64 <= budget {
+                    show_resources = true
+                    chosen_w += 2u64 + 11u64
                 }
                 if chosen_w > 0u64 {
                     nav_mode = 4u8
@@ -317,32 +319,32 @@ priv fn draw_header(mut v: tui.View<Msg>, state: AppState, show_state: bool, ter
                     let nav_drawn = false
                     if nav_mode == 4u8 {
                         if show_tabs {
-                            v.span("Tabs", if active_tabs { active_style } else { inactive_style })
+                            v.span("1.Tabs", if active_tabs { active_style } else { inactive_style })
                             nav_drawn = true
                         }
                         if show_domains {
                             if nav_drawn { v.span("  ", sep_style) }
-                            v.span("Domains", if active_domains { active_style } else { inactive_style })
+                            v.span("2.Domains", if active_domains { active_style } else { inactive_style })
                             nav_drawn = true
                         }
                         if show_groups {
                             if nav_drawn { v.span("  ", sep_style) }
-                            v.span("Groups", if active_groups { active_style } else { inactive_style })
+                            v.span("3.Groups", if active_groups { active_style } else { inactive_style })
                             nav_drawn = true
                         }
                         if show_resources {
                             if nav_drawn { v.span("  ", sep_style) }
-                            v.span("Resources", if active_resources { active_style } else { inactive_style })
+                            v.span("4.Resources", if active_resources { active_style } else { inactive_style })
                             nav_drawn = true
                         }
                     } else {
-                        v.span("Tabs", if active_tabs { active_style } else { inactive_style })
+                        v.span("1.Tabs", if active_tabs { active_style } else { inactive_style })
                         v.span(nav_sep, sep_style)
-                        v.span("Domains", if active_domains { active_style } else { inactive_style })
+                        v.span("2.Domains", if active_domains { active_style } else { inactive_style })
                         v.span(nav_sep, sep_style)
-                        v.span("Groups", if active_groups { active_style } else { inactive_style })
+                        v.span("3.Groups", if active_groups { active_style } else { inactive_style })
                         v.span(nav_sep, sep_style)
-                        v.span("Resources", if active_resources { active_style } else { inactive_style })
+                        v.span("4.Resources", if active_resources { active_style } else { inactive_style })
                     }
                 }
                 if count_w > 0u64 {
@@ -786,7 +788,7 @@ priv fn draw_filter_bar(mut v: tui.View<Msg>, state: AppState, th: tui.Theme) {
                 KeyHint { key: "j/k", label: "Extend" },
                 KeyHint { key: "v", label: "Finish" },
                 KeyHint { key: "Esc", label: "Cancel" },
-                KeyHint { key: "b", label: "Filter" },
+                KeyHint { key: "b", label: "Browser filter" },
                 KeyHint { key: "?", label: "Help" },
             ]
             let priority: [u8; 5] = [2u8, 0u8, 1u8, 3u8, 4u8]
@@ -820,7 +822,7 @@ priv fn draw_filter_bar(mut v: tui.View<Msg>, state: AppState, th: tui.Theme) {
                 KeyHint { key: "p", label: "Pin" },
                 KeyHint { key: "m", label: "Move" },
                 KeyHint { key: "Esc", label: "Clear marks" },
-                KeyHint { key: "b", label: "Filter" },
+                KeyHint { key: "b", label: "Browser filter" },
                 KeyHint { key: "?", label: "Help" },
             ]
             let priority: [u8; 7] = [4u8, 0u8, 1u8, 3u8, 2u8, 5u8, 6u8]
@@ -859,9 +861,9 @@ priv fn draw_filter_bar(mut v: tui.View<Msg>, state: AppState, th: tui.Theme) {
         let hints: [KeyHint; 6] = [
             KeyHint { key: "/", label: "Edit" },
             KeyHint { key: "Space", label: "Mark" },
-            KeyHint { key: "Enter", label: "Open" },
+            KeyHint { key: "Enter", label: "Activate" },
             KeyHint { key: "Esc", label: "Clear filter" },
-            KeyHint { key: "b", label: "Filter" },
+            KeyHint { key: "b", label: "Browser filter" },
             KeyHint { key: "?", label: "Help" },
         ]
         let priority: [u8; 6] = [3u8, 0u8, 1u8, 2u8, 4u8, 5u8]
@@ -875,7 +877,7 @@ priv fn draw_filter_bar(mut v: tui.View<Msg>, state: AppState, th: tui.Theme) {
         let hints: [KeyHint; 5] = [
             KeyHint { key: "/", label: "Edit" },
             KeyHint { key: "Space", label: "Mark" },
-            KeyHint { key: "Enter", label: "Open" },
+            KeyHint { key: "Enter", label: "Activate" },
             KeyHint { key: "Esc", label: "Clear filter" },
             KeyHint { key: "?", label: "Help" },
         ]
@@ -1519,7 +1521,7 @@ priv fn footer_hint_key(state: AppState, fallback: str) -> view str from { state
     if fallback == "i" { return configured_key_label(state, "details", fallback) }
     if fallback == "m/s" { return state.footer_move_sleep_key }
     if fallback == "x p s m" { return state.footer_selection_action_keys }
-    if fallback == "n/b" { return state.footer_sort_filter_key }
+    if fallback == "n/b" || fallback == "n/N" { return state.footer_sort_filter_key }
     fallback
 }
 
@@ -1804,20 +1806,30 @@ priv fn draw_normal_flat_footer(mut v: tui.View<Msg>, state: AppState, width: u1
             draw_footer_hints_split(mut v, state, hints, allowed, 6u64, mut cursor, th)
         } else if width >= 112u16 {
             let hints = flat_multi_wide_footer_hints(state)
-            let allowed: [bool; 9] = [true, true, can_mark, can_open, can_move || can_sleep_wake, true, true, true, true]
+            let allowed: [bool; 9] = [true, true, can_mark, can_open, true, can_move || can_sleep_wake, true, true, true]
             draw_footer_hints_split(mut v, state, hints, allowed, 7u64, mut cursor, th)
         } else {
             let hints = flat_multi_footer_hints(state)
-            let allowed: [bool; 8] = [true, true, can_mark, can_open, can_move || can_sleep_wake, true, true, true]
+            let allowed: [bool; 9] = [true, true, can_mark, can_open, true, can_move || can_sleep_wake, true, true, true]
             draw_footer_hints_split(mut v, state, hints, allowed, 6u64, mut cursor, th)
         }
+    } else if width < 14u16 {
+        let hints = flat_ultra_footer_hints()
+        let _ = draw_footer_hints_fit(mut v, state, hints, mut cursor, th)
+    } else if width < 28u16 {
+        let hints = flat_tiny_footer_hints()
+        let _ = draw_footer_hints_fit(mut v, state, hints, mut cursor, th)
+    } else if width < 60u16 {
+        let hints = flat_narrow_footer_hints()
+        let allowed: [bool; 4] = [true, can_mark, can_open, true]
+        draw_footer_hints_split(mut v, state, hints, allowed, 4u64, mut cursor, th)
     } else if width >= 96u16 {
         let hints = flat_wide_footer_hints(state)
-        let allowed: [bool; 8] = [true, can_mark, can_open, can_move || can_sleep_wake, true, true, true, true]
+        let allowed: [bool; 8] = [true, can_mark, can_open, true, can_move || can_sleep_wake, true, true, true]
         draw_footer_hints_split(mut v, state, hints, allowed, 6u64, mut cursor, th)
     } else {
         let hints = flat_footer_hints(state)
-        let allowed: [bool; 7] = [true, can_mark, can_open, can_move || can_sleep_wake, true, true, true]
+        let allowed: [bool; 8] = [true, can_mark, can_open, true, can_move || can_sleep_wake, true, true, true]
         draw_footer_hints_split(mut v, state, hints, allowed, 5u64, mut cursor, th)
     }
 }

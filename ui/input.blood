@@ -1017,7 +1017,11 @@ priv fn handle_key_inner(mut state: AppState, ev: terminal.Event) -> tui.Action 
     } else if direct_view_navigation(mut state, ev) is .Some(action) {
         action
     } else if state.resource_view {
-        if key_is(ev, 'b') {
+        if key_is(ev, terminal.KEY_LEFT) {
+            if select_resource_browser(mut state, -1i64) { .Redraw } else { .None }
+        } else if key_is(ev, terminal.KEY_RIGHT) {
+            if select_resource_browser(mut state, 1i64) { .Redraw } else { .None }
+        } else if key_is(ev, 'b') {
             let _ = cycle_browser_filter(mut state)
             .Redraw
         } else if key_is(ev, terminal.KEY_ESCAPE) {

@@ -601,7 +601,7 @@ test "multi browser filter keeps marks selection visual views and footers intact
     let visual = tui.TestApp.new<Msg>(100u16, 24u16)
     let _ = visual.draw { mut v => draw(mut v, state) }
     assert visual.contains("VISUAL")
-    assert visual.contains("b Filter")
+    assert visual.contains("b Browser")
     assert visual.contains("BROWSER Chromium Profile A (on) · 2 hidden")
     assert tui.lint_layout(visual.rt.view.decl, visual.rt.laid).len() == 0u64
     let _ = mbi_press(mut state, terminal.KEY_ESCAPE)
@@ -613,7 +613,7 @@ test "multi browser filter keeps marks selection visual views and footers intact
     let tree = tui.TestApp.new<Msg>(100u16, 24u16)
     let _ = tree.draw { mut v => draw(mut v, state) }
     assert tree.contains("BROWSER Chromium Profile A (on) · 2 hidden")
-    assert tree.contains("b Filter")
+    assert tree.contains("b Browser")
     assert tree.contains("[chr1]")
     assert !tree.contains("[ffx2] shared.test")
     assert !tree.contains("Bravo Shared")
@@ -631,7 +631,7 @@ test "multi browser filter keeps marks selection visual views and footers intact
     assert native.contains("WIN")
     assert native.contains("WINDOW chr1:1")
     assert native.contains("Filter  Alpha")
-    assert native.contains("b Filter")
+    assert native.contains("b Browser")
     assert tui.lint_layout(native.rt.view.decl, native.rt.laid).len() == 0u64
 
     // Resource view retains the filter indicator and b footer at narrow widths.
@@ -640,12 +640,12 @@ test "multi browser filter keeps marks selection visual views and footers intact
     let res = tui.TestApp.new<Msg>(80u16, 24u16)
     let _ = res.draw { mut v => draw(mut v, state) }
     assert res.contains("BROWSER Chromium Profile A (on) · 2 hidden")
-    assert res.contains("b filter")
+    assert res.contains("b Browser")
     assert tui.lint_layout(res.rt.view.decl, res.rt.laid).len() == 0u64
     let res44 = tui.TestApp.new<Msg>(44u16, 12u16)
     let _ = res44.draw { mut v => draw(mut v, state) }
     assert res44.contains("B:chr1 2 hidden")
-    assert res44.contains("b filter")
+    assert res44.contains("b Browser")
     assert !res44.row(0u64).contains("…")
     assert !res44.row(1u64).contains("…")
     assert tui.lint_layout(res44.rt.view.decl, res44.rt.laid).len() == 0u64

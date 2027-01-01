@@ -699,6 +699,20 @@ test "resource dashboard shows separate metrics for every connected browser inst
     assert state.process_selected == 1u64
     let _ = app.draw { mut v => draw(mut v, state) }
     assert app.contains("Zen Personal")
+    state.browser_filter_id = "firefox-profile"
+    state.browser_id = "firefox-profile"
+    assert metrics_press(mut state, terminal.KEY_RIGHT) == .Redraw
+    assert state.browser_id == "zen-profile"
+    assert state.browser_filter_id == "firefox-profile"
+    assert metrics_press(mut state, terminal.KEY_RIGHT) == .Redraw
+    assert state.browser_id == "firefox-profile"
+    assert state.browser_filter_id == "firefox-profile"
+    assert state.process_order.len() == 0u64
+    assert metrics_press(mut state, terminal.KEY_LEFT) == .Redraw
+    assert state.browser_id == "zen-profile"
+    assert state.process_order.len() == 2u64
+    assert set_resource_view(mut state, false)
+    assert state.browser_filter_id == "firefox-profile"
     assert tui.lint_layout(app.rt.view.decl, app.rt.laid).len() == 0u64
 }
 

@@ -195,6 +195,8 @@ priv fn draw_resource_dashboard(mut v: tui.View<Msg>, state: AppState, body_rows
     let selected_id = current_browser_id(state)
     let selected_index = match browser_find_index(state, selected_id) { .Some(index) => index, .None => 0u64 }
     let roster_limit = if state.browsers.len() > 0u64 && body_rows >= 5u64 { std.num.min<u64>(state.browsers.len(), if body_rows >= 10u64 { 3u64 } else if body_rows >= 7u64 { 2u64 } else { 1u64 }) } else { 0u64 }
+    let roster_start = if roster_limit > 0u64 && selected_index >= roster_limit { std.num.min<u64>(selected_index, state.browsers.len() - roster_limit) } else { 0u64 }
+    let roster_end = roster_start + roster_limit
     v.col_keyed("resource_body", width: .Fill, height: .Fill, gap: 0) { mut v =>
         if body_rows >= 1u64 {
             let status = resource_status_label(state)
@@ -216,9 +218,7 @@ priv fn draw_resource_dashboard(mut v: tui.View<Msg>, state: AppState, body_rows
             v.row_keyed("res_browser_header", width: .Fill, height: .fixed(1), background: raised_surface(th)) { mut v =>
                 v.text(if width >= 42u16 { "BROWSER / PROFILE                         CPU/CORE        RSS   PROC  STATE" } else { "BROWSER   CPU   RSS   #  STATE" }, width: .Fill, height: .fixed(1), cut: .Right, foreground: secondary_text(th), bold: true)
             }
-            for i in 0..state.browsers.len() {
-                if selected_index < roster_limit && i >= roster_limit { continue }
-                if selected_index >= roster_limit && i >= roster_limit && i != selected_index { continue }
+            for i in roster_start..roster_end {
                 let browser = state.browsers[i]
                 let is_selected = browser.id == selected_id
                 v.row_keyed("res_browser_row", width: .Fill, height: .fixed(1), selected: is_selected) { mut v =>

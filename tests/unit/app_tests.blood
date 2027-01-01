@@ -53,7 +53,7 @@ test "initial screen renders branded header, full table, count, and key bar" {
     assert !app.contains("2.4%")
     assert app.contains("Active")
     assert app.contains("▸")
-    assert app.contains("m/s Sleep")
+    assert app.contains("m / s Sleep")
     assert !app.contains("j/k Rows")
     assert app.contains("Search")
     assert app.contains("Sort")

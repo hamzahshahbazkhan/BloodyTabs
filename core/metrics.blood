@@ -224,6 +224,36 @@ pub fn set_resource_view(mut state: AppState, enabled: bool) -> bool {
     true
 }
 
+/// Move the Resource dashboard directly between browser instances while
+/// preserving the tab browser filter for when the user returns to the list.
+pub fn select_resource_browser(mut state: AppState, delta: i64) -> bool {
+    let n = state.browsers.len()
+    if n < 2u64 { return false }
+    let current = match browser_find_index(state, current_browser_id(state)) {
+        .Some(index) => index
+        .None => 0u64
+    }
+    let target = if delta < 0i64 {
+        if current == 0u64 { n - 1u64 } else { current - 1u64 }
+    } else {
+        if current + 1u64 >= n { 0u64 } else { current + 1u64 }
+    }
+    if target == current { return false }
+    let instance = state.browsers[target]
+    state.browser_id = instance.id.clone()
+    state.browser_label = instance.name.clone()
+    state.adapter_label = instance.adapter_name.clone()
+    state.capabilities = instance.capabilities
+    state.focused_window = instance.focused_window.clone()
+    state.last_error = instance.last_error.clone()
+    state.metrics = instance.metrics.clone()
+    state.metrics_sampling_active = instance.metrics_sampling_active
+    state.process_selected = 0u64
+    rebuild_process_order(mut state)
+    let _ = sync_metrics_subscription(mut state)
+    true
+}
+
 @derive(Copy)
 struct ProcessSortKey {
     index: u64,

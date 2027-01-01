@@ -255,10 +255,9 @@ pub struct FooterCursor {
     pub gap: u64,
 }
 
-/// Compact widths keep hints dense; normal/wide command bars use three cells
-/// between whole key hints for faster visual scanning.
+/// Keep one clear separator between complete hints at every width.
 pub fn footer_hint_gap(width: u16) -> u64 {
-    if width >= 60u16 { 3u64 } else { 1u64 }
+    if width >= 60u16 { 2u64 } else { 1u64 }
 }
 
 pub fn footer_cursor(width: u16) -> FooterCursor {
