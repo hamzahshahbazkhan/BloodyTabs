@@ -267,6 +267,14 @@ uninstallation work after the extracted bundle is removed:
 ~/.local/bin/bloodytabs-install --chromium --uninstall
 ```
 
+When the name is free, the installer also creates `~/.local/bin/btb` as a
+symlink to `bloodytabs`. An existing file or symlink named `btb` is left alone
+on install, upgrade, and uninstall. The installer does not edit shell profiles
+or change `PATH`: if `~/.local/bin` is not already on `PATH`, run
+`~/.local/bin/btb` directly or add `export PATH="$HOME/.local/bin:$PATH"` to
+your shell configuration yourself. With `--prefix DIR`, the shortcut is at
+`DIR/.local/bin/btb` and is not added to the normal user PATH.
+
 After uninstalling, remove the extension separately from the browser's
 extensions page. The adapter files are retained at the stable path for that
 step and for future installs.

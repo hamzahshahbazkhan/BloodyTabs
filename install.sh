@@ -14,6 +14,7 @@ APP="$ROOT_DIR/bloodytabs"
 BIN_DIR="${HOME:-}/.local/bin"
 DATA_DIR="${HOME:-}/.local/share/bloodytabs"
 STATE_FILE="$DATA_DIR/installed.sha256"
+BTB_OWNED=0
 
 usage() {
   cat <<'EOF'
@@ -42,9 +43,11 @@ Options:
 From a source checkout, install builds missing application/host binaries.
 An extracted release bundle already contains them. The app, host, and a stable
 `bloodytabs-install` command are installed under ~/.local; native-host manifests
-point to the persistent host. Existing unrelated files and symlinks are never
-overwritten or removed. After install, run `bloodytabs-install --check` or
-`bloodytabs-install --uninstall` even after deleting the extracted bundle.
+point to the persistent host. A `btb` symlink to `bloodytabs` is created in the
+same bin directory when that name is free. Existing files or symlinks named
+`btb` are preserved. The installer does not edit shell profiles or change PATH.
+After install, run `bloodytabs-install --check` or `bloodytabs-install
+--uninstall` even after deleting the extracted bundle.
 EOF
 }
 
@@ -121,6 +124,7 @@ hash_file() {
 }
 
 verify_receipt() {
+  BTB_OWNED=0
   managed="bloodytabs bloodytabs-host bloodytabs-install install.sh scripts/install-chromium-host.sh scripts/install-firefox-host.sh scripts/install-zen-host.sh scripts/lib/host-install-common.sh adapters/chromium/manifest.json adapters/chromium/background.js adapters/firefox/manifest.json adapters/firefox/background.js"
   if [ ! -e "$STATE_FILE" ] && [ ! -L "$STATE_FILE" ]; then
     for name in $managed; do
@@ -162,6 +166,27 @@ verify_receipt() {
       return 1
     fi
   done
+  btb_count=$(awk '$2 == "btb" { count++ } END { print count + 0 }' "$STATE_FILE")
+  if [ "$btb_count" -gt 1 ]; then
+    printf 'error: installation receipt has duplicate btb entries\n' >&2
+    return 1
+  fi
+  if [ "$btb_count" -eq 1 ]; then
+    BTB_OWNED=1
+    expected=$(awk '$2 == "btb" { print $1 }' "$STATE_FILE")
+    btb_path="$BIN_DIR/btb"
+    if [ -e "$btb_path" ] || [ -L "$btb_path" ]; then
+      if [ ! -L "$btb_path" ] || [ "$(readlink -- "$btb_path")" != bloodytabs ]; then
+        printf 'error: installed btb shortcut was changed; refusing to replace/remove it: %s\n' "$btb_path" >&2
+        return 1
+      fi
+      actual=$(hash_file "$btb_path") || return 1
+      if [ "$actual" != "$expected" ]; then
+        printf 'error: installed btb shortcut target changed; refusing to replace/remove it: %s\n' "$btb_path" >&2
+        return 1
+      fi
+    fi
+  fi
 }
 
 ensure_directory() {
@@ -221,6 +246,9 @@ write_receipt() {
   for name in bloodytabs bloodytabs-host bloodytabs-install; do
     hash_file "$BIN_DIR/$name" | awk -v n="$name" '{ print $1 "  " n }' >> "$temporary"
   done
+  if [ "$BTB_OWNED" -eq 1 ]; then
+    hash_file "$BIN_DIR/btb" | awk '{ print $1 "  btb" }' >> "$temporary"
+  fi
   for name in install.sh scripts/install-chromium-host.sh scripts/install-firefox-host.sh scripts/install-zen-host.sh scripts/lib/host-install-common.sh adapters/chromium/manifest.json adapters/chromium/background.js adapters/firefox/manifest.json adapters/firefox/background.js; do
     hash_file "$DATA_DIR/$name" | awk -v n="$name" '{ print $1 "  " n }' >> "$temporary"
   done
@@ -294,6 +322,20 @@ exec "$launcher_dir/../share/bloodytabs/install.sh" --prefix "$install_home" "$@
 EOF
   chmod 0755 "$launcher_tmp"
   mv -f -- "$launcher_tmp" "$BIN_DIR/bloodytabs-install"
+  btb_path="$BIN_DIR/btb"
+  if [ "$BTB_OWNED" -eq 1 ]; then
+    if [ ! -e "$btb_path" ] && [ ! -L "$btb_path" ]; then
+      ln -s -- bloodytabs "$btb_path" || exit 1
+    elif [ ! -L "$btb_path" ] || [ "$(readlink -- "$btb_path")" != bloodytabs ]; then
+      printf 'error: refusing to replace changed btb shortcut: %s\n' "$btb_path" >&2
+      exit 1
+    fi
+  elif [ ! -e "$btb_path" ] && [ ! -L "$btb_path" ]; then
+    ln -s -- bloodytabs "$btb_path" || exit 1
+    BTB_OWNED=1
+  else
+    printf 'Preserving existing btb command at %s\n' "$btb_path"
+  fi
   write_receipt || exit 1
   APP="$BIN_DIR/bloodytabs"
   HOST="$BIN_DIR/bloodytabs-host"
@@ -316,6 +358,9 @@ if [ "$FIREFOX" -eq 1 ] || [ "$ZEN" -eq 1 ]; then
 fi
 
 if [ "$ACTION" = install ]; then
+  if [ "$BTB_OWNED" -eq 1 ]; then
+    printf 'Optional command: %s/btb (add %s to PATH if needed)\n' "$BIN_DIR" "$BIN_DIR"
+  fi
   printf '\nNext: load the matching extension from %s/adapters/chromium or\n' "$DATA_DIR"
   printf '%s/adapters/firefox.\n' "$DATA_DIR"
   printf 'For Chromium open chrome://extensions and enable Developer mode.\n'
@@ -325,6 +370,9 @@ if [ "$ACTION" = install ]; then
 fi
 
 if [ "$ACTION" = uninstall ]; then
+  if [ "$BTB_OWNED" -eq 1 ] && [ -L "$BIN_DIR/btb" ] && [ "$(readlink -- "$BIN_DIR/btb")" = bloodytabs ]; then
+    rm -f -- "$BIN_DIR/btb"
+  fi
   rm -f -- "$BIN_DIR/bloodytabs" "$BIN_DIR/bloodytabs-host" "$BIN_DIR/bloodytabs-install" "$STATE_FILE"
   printf 'Removed BloodyTabs app, native host, installer command, and selected registrations.\n'
 fi
