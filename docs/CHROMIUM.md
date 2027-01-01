@@ -123,7 +123,11 @@ chmod 0644 "${XDG_CONFIG_HOME:-$HOME/.config}/chromium/NativeMessagingHosts/com.
 1. Open `chromium` and navigate to `chrome://extensions`.
 2. Enable **Developer mode**.
 3. Click **Load unpacked**.
-4. Select `/home/friday/Projects/BloodyTabs/adapters/chromium`.
+4. Select `$HOME/.local/share/bloodytabs/adapters/chromium`, the persistent
+   unpacked copy created by the installer. With `--prefix DIR`, select
+   `DIR/.local/share/bloodytabs/adapters/chromium`. If the installer is not
+   used, the repository's `adapters/chromium` directory is suitable for
+   development.
 5. Verify the extension ID is `hbifdeolpkkkidgfmiolfhppbjnjjbeb`.
 6. Restart Chromium if the native host manifest was installed after Chromium
    started, or simply let the adapter reconnect.
