@@ -486,9 +486,12 @@ def test_installers():
         run([unified, "--chromium", "--firefox", "--prefix", unified_prefix], cwd=work, expect=0)
         chromium_path = unified_prefix / ".config/chromium/NativeMessagingHosts/com.bloodytabs.host.json"
         gecko_path = unified_prefix / ".mozilla/native-messaging-hosts/com.bloodytabs.host.json"
+        btb_path = unified_prefix / ".local/bin/btb"
         assert chromium_path.is_file() and gecko_path.is_file()
         assert read_text_json(chromium_path)["path"] == str((unified_prefix / ".local/bin/bloodytabs-host").resolve())
         assert (unified_prefix / ".local/bin/bloodytabs").is_file()
+        assert btb_path.is_symlink() and os.readlink(btb_path) == "bloodytabs"
+        assert btb_path.resolve() == (unified_prefix / ".local/bin/bloodytabs").resolve()
         assert (unified_prefix / ".local/bin/bloodytabs-install").is_file()
         app_target = unified_prefix / ".local/bin/bloodytabs"
         original_app = app_target.read_bytes()
@@ -499,15 +502,60 @@ def test_installers():
         assert app_target.read_text(encoding="utf-8") == "user-modified\n"
         app_target.write_bytes(original_app)
         run([unified, "--chromium", "--firefox", "--prefix", unified_prefix], cwd=work, expect=0)
+        assert btb_path.is_symlink() and os.readlink(btb_path) == "bloodytabs"
         installed_env = clean_env(unified_prefix)
         installed_env["XDG_CONFIG_HOME"] = str(unified_prefix / ".config")
         installed_cli = unified_prefix / ".local/bin/bloodytabs-install"
         run([installed_cli, "--chromium", "--firefox", "--check"], env=installed_env, cwd=work, expect=0)
         run([installed_cli, "--chromium", "--firefox", "--uninstall"], env=installed_env, cwd=work, expect=0)
         assert not chromium_path.exists() and not gecko_path.exists()
+        assert not btb_path.exists() and not btb_path.is_symlink()
         assert not (unified_prefix / ".local/bin/bloodytabs").exists()
         assert not (unified_prefix / ".local/bin/bloodytabs-host").exists()
         assert not (unified_prefix / ".local/bin/bloodytabs-install").exists()
+
+        # A normal install derives bin/config paths from HOME and creates the
+        # same shortcut without changing any shell profile.
+        normal_home = work / "normal-home"
+        normal_home.mkdir()
+        normal_env = clean_env(normal_home)
+        run([unified, "--chromium"], env=normal_env, cwd=work, expect=0)
+        normal_btb = normal_home / ".local/bin/btb"
+        assert normal_btb.is_symlink() and os.readlink(normal_btb) == "bloodytabs"
+        run([unified, "--chromium"], env=normal_env, cwd=work, expect=0)
+        assert normal_btb.is_symlink() and os.readlink(normal_btb) == "bloodytabs"
+        run([unified, "--chromium", "--check"], env=normal_env, cwd=work, expect=0)
+        run([unified, "--chromium", "--uninstall"], env=normal_env, cwd=work, expect=0)
+        assert not normal_btb.exists() and not normal_btb.is_symlink()
+
+        # Existing user-owned btb files and symlinks are never claimed or
+        # removed during install, upgrade, check, or uninstall.
+        for collision in ("file", "symlink"):
+            collision_prefix = work / f"btb-collision-{collision}"
+            collision_bin = collision_prefix / ".local/bin"
+            collision_bin.mkdir(parents=True)
+            collision_btb = collision_bin / "btb"
+            collision_target = work / f"btb-sentinel-{collision}"
+            collision_target.write_text("keep this user command\n", encoding="utf-8")
+            if collision == "file":
+                collision_btb.write_text("keep this user command\n", encoding="utf-8")
+            else:
+                collision_btb.symlink_to(collision_target)
+            original_link = os.readlink(collision_btb) if collision_btb.is_symlink() else None
+            for flags in (
+                ["--chromium", "--prefix", collision_prefix],
+                ["--chromium", "--prefix", collision_prefix],
+                ["--chromium", "--prefix", collision_prefix, "--check"],
+            ):
+                run([unified, *flags], cwd=work, expect=0)
+            run([unified, "--chromium", "--prefix", collision_prefix, "--uninstall"], cwd=work, expect=0)
+            if collision == "file":
+                assert collision_btb.is_file() and not collision_btb.is_symlink()
+                assert collision_btb.read_text(encoding="utf-8") == "keep this user command\n"
+            else:
+                assert collision_btb.is_symlink() and os.readlink(collision_btb) == original_link
+                assert collision_target.read_text(encoding="utf-8") == "keep this user command\n"
+
         unsafe_prefix = work / "unsafe-prefix"
         unsafe_bin = unsafe_prefix / ".local/bin"
         unsafe_bin.mkdir(parents=True)
