@@ -15,7 +15,7 @@ usage: package-extensions.sh [--out DIR]
 Package the Chromium and shared Firefox/Zen extension source directories into
 deterministic unsigned ZIP archives under DIR (default: <repo>/dist).
 
-Each archive contains only the adapter's manifest.json and background.js, with
+Each archive contains the manifest, background script and PNG icons, with
 fixed entry order, timestamps, and permissions. Development/test files and
 unrelated repository files are never included. This script validates manifest
 JSON, manifest/extension version consistency, and archive contents. It does
@@ -79,7 +79,8 @@ from pathlib import Path
 
 repo = Path(sys.argv[1]).resolve()
 out_dir = Path(sys.argv[2]).resolve()
-allowed = ("background.js", "manifest.json")
+icons = {str(size): f"icon-{size}.png" for size in (16, 32, 48, 64, 96, 128)}
+allowed = ("background.js", "manifest.json", *icons.values())
 adapters = (
     ("chromium", "bloodytabs-chromium-extension"),
     ("firefox", "bloodytabs-firefox-zen-extension"),
@@ -111,6 +112,16 @@ for folder, archive_prefix in adapters:
         manifest = json.loads(manifest_text)
     except json.JSONDecodeError as exc:
         fail(f"invalid JSON in {manifest_path}: {exc}")
+    if manifest.get("icons") != icons:
+        fail(f"unexpected icon map in {manifest_path}")
+    for size, filename in icons.items():
+        icon = adapter_dir / filename
+        if icon.is_symlink() or not icon.is_file():
+            fail(f"missing or symlinked icon: {icon}")
+        with icon.open("rb") as stream:
+            header = stream.read(24)
+        if header != b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR" + int(size).to_bytes(4, "big") * 2:
+            fail(f"expected {size}x{size} PNG: {icon}")
     version = manifest.get("version")
     if not isinstance(version, str) or not re.fullmatch(r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)", version):
         fail(f"manifest version is not SemVer in {manifest_path}: {version!r}")

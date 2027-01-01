@@ -82,7 +82,7 @@ Use `MAJOR.MINOR.PATCH`:
   actual release distribution requires explicit approval.
 - Deterministic local packaging tooling is provided:
   - `scripts/package-extensions.sh --out DIR` creates reproducible unsigned
-    extension ZIP archives containing only `manifest.json` and `background.js`
+    extension ZIP archives containing only `manifest.json`, `background.js` and PNG icons
     for Chromium and shared Firefox/Zen. These archives are not signed XPIs.
   - `scripts/package-release.sh --out DIR` requires built `bloodytabs` and
     `bloodytabs-host`, validates versions, refuses to run while the `LICENSE`

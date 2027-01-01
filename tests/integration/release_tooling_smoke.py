@@ -589,7 +589,9 @@ def test_packaging(versions):
             assert a.read_bytes() == b.read_bytes(), f"non-deterministic package: {name}"
             assert sha256(a) == sha256(b)
             with zipfile.ZipFile(a) as archive:
-                assert archive.namelist() == ["background.js", "manifest.json"]
+                icons = {str(n): f"icon-{n}.png" for n in (16, 32, 48, 64, 96, 128)}
+                assert json.loads(archive.read("manifest.json"))["icons"] == icons
+                assert archive.namelist() == ["background.js", "manifest.json", *icons.values()]
                 for info in archive.infolist():
                     assert info.date_time == (1980, 1, 1, 0, 0, 0)
                     assert info.compress_type == zipfile.ZIP_STORED
@@ -638,6 +640,7 @@ def test_packaging(versions):
         shutil.copy2(REPO / "package.blood", fixture / "package.blood")
         shutil.copytree(REPO / "adapters" / "chromium", fixture / "adapters" / "chromium")
         shutil.copytree(REPO / "adapters" / "firefox", fixture / "adapters" / "firefox")
+        shutil.copytree(REPO / "branding", fixture / "branding")
         shutil.copytree(REPO / "docs", fixture / "docs")
         for name in (
             "LICENSE",
@@ -758,6 +761,7 @@ def test_packaging(versions):
                 f"{bundle_root}/LICENSE",
                 f"{bundle_root}/THIRD_PARTY_NOTICES.md",
                 f"{bundle_root}/README.md",
+                f"{bundle_root}/branding/wordmark.svg",
                 f"{bundle_root}/install.sh",
                 f"{bundle_root}/CHANGELOG.md",
                 f"{bundle_root}/SECURITY.md",
@@ -780,6 +784,10 @@ def test_packaging(versions):
         run([extracted_bundle / "scripts/install-chromium-host.sh", "--help"], expect=0)
         extracted_prefix = work / "extracted-prefix"
         run([extracted_bundle / "install.sh", "--all", "--prefix", extracted_prefix], cwd=work, expect=0)
+        for browser in ("chromium", "firefox"):
+            installed = extracted_prefix / ".local/share/bloodytabs/adapters" / browser
+            for filename in icons.values():
+                assert (installed / filename).read_bytes() == (REPO / "adapters" / browser / filename).read_bytes()
         persistent_manifest = extracted_prefix / ".config/chromium/NativeMessagingHosts/com.bloodytabs.host.json"
         assert read_text_json(persistent_manifest)["path"] == str((extracted_prefix / ".local/bin/bloodytabs-host").resolve())
         assert (extracted_prefix / ".local/bin/bloodytabs").is_file()
@@ -794,7 +802,20 @@ def test_packaging(versions):
         extracted_bundle2.parent.mkdir(parents=True)
         with tarfile.open(rel1 / tar_name, "r:gz") as archive:
             archive.extractall(extracted_bundle2.parent)
-        run([extracted_bundle2 / "install.sh", "--all", "--prefix", extracted_prefix], cwd=work, expect=0)
+        # Pre-branding receipts lack icons. Preserve files the user added.
+        data = extracted_prefix / ".local/share/bloodytabs"
+        receipt = data / "installed.sha256"
+        receipt.write_text("".join(line for line in receipt.read_text().splitlines(True) if "/icon-" not in line))
+        for icon in data.glob("adapters/*/icon-*.png"):
+            icon.unlink()
+        collision = data / "adapters/chromium/icon-16.png"
+        collision.write_bytes(b"user file")
+        upgrade = [extracted_bundle2 / "install.sh", "--all", "--prefix", extracted_prefix]
+        assert run(upgrade, cwd=work, expect=None).returncode != 0
+        assert collision.read_bytes() == b"user file"
+        collision.unlink()
+        run(upgrade, cwd=work, expect=0)
+        assert collision.read_bytes() == (REPO / "adapters/chromium/icon-16.png").read_bytes()
         shutil.rmtree(extracted_bundle2)
         run([persistent_cli, "--all", "--check"], env=persistent_env, cwd=work, expect=0)
         run([persistent_cli, "--all", "--uninstall"], env=persistent_env, cwd=work, expect=0)

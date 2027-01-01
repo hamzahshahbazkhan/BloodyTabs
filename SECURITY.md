@@ -45,7 +45,7 @@ Reports are handled on a best-effort basis.
   check/uninstall modes verify a recognized BloodyTabs manifest before acting.
   Uninstall leaves host binaries, extensions, profiles, and directories intact.
 - Local release packaging scripts package only explicit allowlisted project
-  files; extension archives contain only `manifest.json` and `background.js`.
+  files; extension archives contain only `manifest.json`, `background.js` and PNG icons.
   The project `LICENSE` is finalized MIT (Copyright (c) 2026 Hamzah Shahbaz
   Khan), and release-bundle packaging requires `THIRD_PARTY_NOTICES.md` while
   retaining refusal safety checks for placeholder/missing/empty notices.

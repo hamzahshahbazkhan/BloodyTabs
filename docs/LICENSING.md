@@ -87,7 +87,7 @@ license texts from the pinned sources:
 ## Packaging integration
 
 - `scripts/package-extensions.sh` packages only project-authored
-  `manifest.json` and `background.js` from Chromium and shared Firefox/Zen
+  `manifest.json`, `background.js` and PNG icons from Chromium and shared Firefox/Zen
   adapters into deterministic unsigned ZIP archives. No third-party JS is
   included; archives are not signed XPIs.
 - `scripts/package-release.sh` retains safety gates: it refuses if `LICENSE`

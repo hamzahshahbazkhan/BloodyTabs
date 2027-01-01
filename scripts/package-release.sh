@@ -132,6 +132,7 @@ BUNDLE_NAME="bloodytabs-${APP_VERSION}-linux-${ARCH_NAME}"
 BUNDLE_DIR="$STAGE_DIR/$BUNDLE_NAME"
 TAR_NAME="$BUNDLE_NAME.tar.gz"
 mkdir -p \
+  "$BUNDLE_DIR/branding" \
   "$BUNDLE_DIR/docs" \
   "$BUNDLE_DIR/adapters/chromium" \
   "$BUNDLE_DIR/adapters/firefox" \
@@ -166,6 +167,8 @@ copy_executable_script() {
 
 copy_release_file "LICENSE" "LICENSE"
 copy_release_file "THIRD_PARTY_NOTICES.md" "THIRD_PARTY_NOTICES.md"
+copy_release_file "branding/wordmark.svg" "branding/wordmark.svg"
+copy_release_file "branding/bloodytabs.svg" "branding/bloodytabs.svg"
 copy_release_file "README.md" "README.md"
 copy_release_file "CHANGELOG.md" "CHANGELOG.md"
 copy_release_file "SECURITY.md" "SECURITY.md"
@@ -180,6 +183,7 @@ for DOC in \
   NATIVE_GROUPS \
   PERFORMANCE \
   PLATFORM \
+  PRIVACY \
   PROTOCOL \
   SEARCH \
   TESTING \
@@ -189,10 +193,12 @@ for DOC in \
   copy_release_file "docs/$DOC.md" "docs/$DOC.md"
 done
 
-copy_release_file "adapters/chromium/manifest.json" "adapters/chromium/manifest.json"
-copy_release_file "adapters/chromium/background.js" "adapters/chromium/background.js"
-copy_release_file "adapters/firefox/manifest.json" "adapters/firefox/manifest.json"
-copy_release_file "adapters/firefox/background.js" "adapters/firefox/background.js"
+for adapter in chromium firefox; do
+  for file in manifest.json background.js icon-16.png icon-32.png icon-48.png icon-64.png icon-96.png icon-128.png; do
+    path="adapters/$adapter/$file"
+    copy_release_file "$path" "$path"
+  done
+done
 
 copy_executable_script "install.sh" "install.sh"
 copy_executable_script "scripts/install-chromium-host.sh" "scripts/install-chromium-host.sh"
