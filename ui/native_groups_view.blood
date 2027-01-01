@@ -270,7 +270,7 @@ pub fn draw_native_groups_body(mut v: tui.View<Msg>, state: AppState, body_rows:
                     let prefix = hierarchy_prefix(node.branch, node.depth, compact_indent)
                     let prefix_w = text_cells(prefix).to_u16()
                     v.indexed(pos) { mut v =>
-                        v.row_keyed("ng_tab", width: .Fill, height: .fixed(1), gap: 1, selected: chosen, hover_background: hover) { mut v =>
+                        v.row_keyed("ng_tab", width: .Fill, height: .fixed(1), gap: 1, selected: chosen, background: if chosen { selected_surface(th) } else { tui.Color.default() }, hover_background: hover) { mut v =>
                             v.text(cursor_glyph(chosen, state.ascii_markers), width: .fixed(1), height: .fixed(1), foreground: cursor_color(th), bold: true)
                             if prefix_w > 0u16 {
                                 v.text(prefix, width: .fixed(prefix_w), height: .fixed(1), foreground: muted_text(th), dim: true)
@@ -279,7 +279,7 @@ pub fn draw_native_groups_body(mut v: tui.View<Msg>, state: AppState, body_rows:
                             v.text(pin_glyph(row.pinned, state.ascii_markers), width: .fixed(1), height: .fixed(1), foreground: pin_color(th), bold: true)
                             v.text(ng_membership_marker(row.group_membership), width: .fixed(1), height: .fixed(1), foreground: if row.group_membership is .Unknown { error_text(th) } else { secondary_text(th) }, bold: row.group_membership is .Unknown)
                             let title = row_display_title(state, row)
-                            v.text_untrusted(title, width: .Fill, height: .fixed(1), cut: .Right, foreground: primary_text(th), bold: chosen)
+                            v.text_untrusted(title, width: .Fill, height: .fixed(1), cut: .Right, foreground: primary_text(th))
                             if width >= 92u16 {
                                 v.text_untrusted(row.domain, width: .fixed(22), height: .fixed(1), cut: .Right, foreground: secondary_text(th))
                             }

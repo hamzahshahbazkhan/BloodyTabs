@@ -1219,7 +1219,7 @@ priv fn draw_tab_row(
     let marker_color = selection_marker_color(visual, th)
     let hover_bg = if selected { tui.Color.default() } else { overlay_surface(th) }
     v.indexed(tab_index) { mut v =>
-        v.row_keyed("row", width: .Fill, height: .fixed(1), gap: 1, selected: selected, hover_background: hover_bg) { mut v =>
+        v.row_keyed("row", width: .Fill, height: .fixed(1), gap: 1, selected: selected, background: if selected { selected_surface(th) } else { tui.Color.default() }, hover_background: hover_bg) { mut v =>
             v.text(cursor_glyph(selected, state.ascii_markers), width: .fixed(1), height: .fixed(1), foreground: cursor_color(th), bold: true)
             v.text(marker_glyph, width: .fixed(1), height: .fixed(1), foreground: marker_color, bold: independent || visual)
             if cols.show_pin {
@@ -1242,7 +1242,7 @@ priv fn draw_tab_row(
                 v.text(row.index_label, width: .fixed(4), height: .fixed(1), foreground: if selected { primary_text(th) } else { secondary_text(th) }, align: .End)
             }
             let row_title = row_display_title(state, row)
-            v.text_untrusted(row_title, width: .Fill, height: .fixed(1), cut: .Right, foreground: primary_text(th), bold: selected)
+            v.text_untrusted(row_title, width: .Fill, height: .fixed(1), cut: .Right, foreground: primary_text(th))
             if cols.show_domain {
                 v.text_untrusted(row.domain, width: .fixed(cols.domain_w), height: .fixed(1), cut: .Right, foreground: secondary_text(th))
             }
@@ -1276,7 +1276,7 @@ priv fn draw_window_header(
     let th = v.theme()
     let width = v.width()
     let section = state.window_sections[section_index]
-    let background = if section.active { selected_surface(th) } else { sunken_surface(th) }
+    let background = sunken_surface(th)
     let bar_fg = if section.active { accent_text(th) } else { secondary_text(th) }
     let node_index = state.tabs.len() + line_pos
     v.indexed(node_index) { mut v =>
