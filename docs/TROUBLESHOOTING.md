@@ -225,7 +225,7 @@ upload releases:
 ```
 
 `package-extensions.sh` produces deterministic unsigned extension ZIPs
-containing only `manifest.json` and `background.js`. `package-release.sh`
+containing only `manifest.json`, `background.js` and PNG icons. `package-release.sh`
 requires built binaries, a finalized `LICENSE`, and a readable non-empty
 `THIRD_PARTY_NOTICES.md`; it retains refusal gates if the copyright-holder
 placeholder is present or if `THIRD_PARTY_NOTICES.md` is missing/empty.

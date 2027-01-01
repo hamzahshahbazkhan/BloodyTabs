@@ -123,9 +123,16 @@ hash_file() {
   sha256sum -- "$1" | awk '{print $1}'
 }
 
+SUPPORT_FILES="install.sh scripts/install-chromium-host.sh scripts/install-firefox-host.sh scripts/install-zen-host.sh scripts/lib/host-install-common.sh"
+for adapter in chromium firefox; do
+  for file in manifest.json background.js icon-16.png icon-32.png icon-48.png icon-64.png icon-96.png icon-128.png; do
+    SUPPORT_FILES="$SUPPORT_FILES adapters/$adapter/$file"
+  done
+done
+
 verify_receipt() {
   BTB_OWNED=0
-  managed="bloodytabs bloodytabs-host bloodytabs-install install.sh scripts/install-chromium-host.sh scripts/install-firefox-host.sh scripts/install-zen-host.sh scripts/lib/host-install-common.sh adapters/chromium/manifest.json adapters/chromium/background.js adapters/firefox/manifest.json adapters/firefox/background.js"
+  managed="bloodytabs bloodytabs-host bloodytabs-install $SUPPORT_FILES"
   if [ ! -e "$STATE_FILE" ] && [ ! -L "$STATE_FILE" ]; then
     for name in $managed; do
       case "$name" in
@@ -144,6 +151,14 @@ verify_receipt() {
     return 1
   fi
   for name in $managed; do
+    # Older installs have no icons. Never overwrite an untracked file.
+    case "$name" in
+      adapters/*/icon-*.png)
+        if ! awk -v n="$name" '$2 == n { found=1 } END { exit !found }' "$STATE_FILE" &&
+           [ ! -e "$DATA_DIR/$name" ] && [ ! -L "$DATA_DIR/$name" ]; then
+          continue
+        fi ;;
+    esac
     expected=$(awk -v n="$name" '$2 == n { print $1; count++ } END { if (count != 1) exit 1 }' "$STATE_FILE") || {
       printf 'error: installation receipt is invalid for %s\n' "$name" >&2
       return 1
@@ -217,7 +232,7 @@ copy_owned_file() {
 
 install_support_files() {
   ensure_directory "$DATA_DIR" || return 1
-  for relative in install.sh scripts/install-chromium-host.sh scripts/install-firefox-host.sh scripts/install-zen-host.sh scripts/lib/host-install-common.sh adapters/chromium/manifest.json adapters/chromium/background.js adapters/firefox/manifest.json adapters/firefox/background.js; do
+  for relative in $SUPPORT_FILES; do
     source="$ROOT_DIR/$relative"
     destination="$DATA_DIR/$relative"
     if [ ! -f "$source" ] || [ -L "$source" ]; then
@@ -249,7 +264,7 @@ write_receipt() {
   if [ "$BTB_OWNED" -eq 1 ]; then
     hash_file "$BIN_DIR/btb" | awk '{ print $1 "  btb" }' >> "$temporary"
   fi
-  for name in install.sh scripts/install-chromium-host.sh scripts/install-firefox-host.sh scripts/install-zen-host.sh scripts/lib/host-install-common.sh adapters/chromium/manifest.json adapters/chromium/background.js adapters/firefox/manifest.json adapters/firefox/background.js; do
+  for name in $SUPPORT_FILES; do
     hash_file "$DATA_DIR/$name" | awk -v n="$name" '{ print $1 "  " n }' >> "$temporary"
   done
   chmod 0644 "$temporary"

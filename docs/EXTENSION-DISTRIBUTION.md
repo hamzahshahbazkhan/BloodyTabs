@@ -72,7 +72,7 @@ manifests together. No Chrome Web Store item ID is asserted by this repository.
 ## Package and activation checklist
 
 `scripts/package-extensions.sh` creates deterministic unsigned ZIP archives
-containing only each manifest and background script. It does not create a
+containing only each manifest, background script and PNG icons. It does not create a
 signed Firefox XPI or submit/publish anything.
 
 Before an actual listing is activated, the maintainer still needs to:

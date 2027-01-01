@@ -38,7 +38,7 @@ Artifact applicability:
   inspection found no evidence of Unicode/IDNA, terminal/tui, subcell,
   notcurses, or Ghostty components in this binary.
 - **Chromium/Firefox/Zen extension ZIPs:** contain only project-authored
-  `manifest.json` and `background.js`; no third-party JavaScript or assets
+  `manifest.json`, `background.js` and PNG icons; no third-party JavaScript or assets
   were found. No third-party component in this file is included in those
   extension archives.
 - **Source repository:** project-authored code/docs plus `package.lock`;
@@ -428,5 +428,5 @@ is Copyright (c) 2026 Hamzah Shahbaz Khan. `scripts/package-release.sh`
 requires a readable non-empty `THIRD_PARTY_NOTICES.md`, includes it exactly
 once alongside `LICENSE` in release bundles, and keeps deterministic packaging
 and safety checks. Extension ZIPs contain only project-authored
-`manifest.json` and `background.js`; distribute `LICENSE` and this notice
+`manifest.json`, `background.js` and PNG icons; distribute `LICENSE` and this notice
 alongside any separate extension distribution.
