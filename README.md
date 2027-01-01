@@ -221,23 +221,25 @@ supported.
 
 ### Quick start (Linux)
 
-From a source checkout, build BloodyTabs and its native host, load the browser
-extension, then register the host for that browser:
+From a source checkout or extracted Linux release bundle, select a browser and
+run the unified installer. It builds the native host when needed, then registers
+only the selected browser's native messaging manifest:
 
 ```sh
-blood check
-blood build
-blood build bloodytabs.host.main -o bloodytabs-host
-# Chromium: load adapters/chromium at chrome://extensions (Developer mode)
-./scripts/install-chromium-host.sh
-./scripts/check-installation.sh --chromium
+./install.sh --chromium
+# or: ./install.sh --firefox / ./install.sh --zen / ./install.sh --all
 ./bloodytabs --multi
 ```
 
-For Firefox or Zen, load `adapters/firefox` as a temporary add-on and use
-`install-firefox-host.sh` or `install-zen-host.sh` plus the matching diagnostic
-selection. Firefox permanent installs require a signed XPI. To run without a
-browser, use `./bloodytabs --mock`. See the browser setup sections below and
+Load the extension separately: Chromium uses Developer mode at
+`chrome://extensions`; Firefox/Zen use `about:debugging` to load
+`adapters/firefox` as a temporary add-on. Firefox permanent installs require a
+signed XPI. Verify or remove selected registrations with `./install.sh
+--chromium --check` or `./install.sh --chromium --uninstall`. For isolated
+testing, add `--prefix /tmp/bloodytabs-test` to each command; this keeps
+registrations under that directory. To preview an install use
+`./install.sh --chromium --dry-run`. To run without a browser, use
+`./bloodytabs --mock`. See the browser setup sections below and
 [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) when a browser does not
 connect.
 

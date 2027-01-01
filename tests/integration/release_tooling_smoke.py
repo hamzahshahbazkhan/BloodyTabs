@@ -79,6 +79,7 @@ def test_shell_and_metadata():
     for script in scripts:
         run(["sh", "-n", script], expect=0)
     for name in (
+        "install.sh",
         "check-installation.sh",
         "install-chromium-host.sh",
         "install-firefox-host.sh",
@@ -86,7 +87,7 @@ def test_shell_and_metadata():
         "package-extensions.sh",
         "package-release.sh",
     ):
-        path = SCRIPTS / name
+        path = (REPO / name) if name == "install.sh" else (SCRIPTS / name)
         assert path.exists(), path
         assert os.access(path, os.X_OK), f"script not executable: {path}"
 
@@ -329,6 +330,28 @@ def test_installers():
         run([SCRIPTS / "install-chromium-host.sh", host_rel], env=relative_env, cwd=work, expect=0)
         assert (work / "relative-profile" / "NativeMessagingHosts" / "com.bloodytabs.host.json").is_file()
 
+        # Unified entry point uses only an explicit isolated prefix and supports
+        # fresh install, idempotent upgrade, check, and safe uninstall.
+        unified_prefix = work / "unified-prefix"
+        unified = REPO / "install.sh"
+        run([unified, "--chromium", "--firefox", "--prefix", unified_prefix,
+             "--host", host], cwd=work, expect=0)
+        chromium_path = unified_prefix / ".config/chromium/NativeMessagingHosts/com.bloodytabs.host.json"
+        gecko_path = unified_prefix / ".mozilla/native-messaging-hosts/com.bloodytabs.host.json"
+        assert chromium_path.is_file() and gecko_path.is_file()
+        run([unified, "--chromium", "--firefox", "--prefix", unified_prefix,
+             "--host", host], cwd=work, expect=0)
+        run([unified, "--chromium", "--firefox", "--prefix", unified_prefix,
+             "--check"], cwd=work, expect=0)
+        run([unified, "--chromium", "--firefox", "--prefix", unified_prefix,
+             "--uninstall"], cwd=work, expect=0)
+        assert not chromium_path.exists() and not gecko_path.exists()
+        dry_prefix = work / "dry-prefix"
+        dry_output = run([unified, "--chromium", "--prefix", dry_prefix,
+                          "--dry-run"], cwd=work, expect=0).stdout
+        assert "install-chromium-host.sh" in dry_output
+        assert not dry_prefix.exists()
+
 
 def test_packaging(versions):
     with tempfile.TemporaryDirectory(prefix="m18-package-tests-") as temp:
@@ -391,6 +414,7 @@ def test_packaging(versions):
         fixture = work / "fixture-repo"
         (fixture / "adapters").mkdir(parents=True)
         shutil.copytree(SCRIPTS, fixture / "scripts")
+        shutil.copy2(REPO / "install.sh", fixture / "install.sh")
         shutil.copy2(REPO / "package.blood", fixture / "package.blood")
         shutil.copytree(REPO / "adapters" / "chromium", fixture / "adapters" / "chromium")
         shutil.copytree(REPO / "adapters" / "firefox", fixture / "adapters" / "firefox")
@@ -514,6 +538,7 @@ def test_packaging(versions):
                 f"{bundle_root}/LICENSE",
                 f"{bundle_root}/THIRD_PARTY_NOTICES.md",
                 f"{bundle_root}/README.md",
+                f"{bundle_root}/install.sh",
                 f"{bundle_root}/CHANGELOG.md",
                 f"{bundle_root}/SECURITY.md",
                 f"{bundle_root}/docs/TROUBLESHOOTING.md",
@@ -530,6 +555,14 @@ def test_packaging(versions):
         extracted_bundle = work / "extracted" / bundle_root
         assert (extracted_bundle / "THIRD_PARTY_NOTICES.md").read_text(encoding="utf-8") == fixture_notice
         assert os.access(extracted_bundle / "scripts/install-chromium-host.sh", os.X_OK)
+        assert os.access(extracted_bundle / "install.sh", os.X_OK)
+        run([extracted_bundle / "install.sh", "--help"], expect=0)
+        extracted_prefix = work / "extracted-prefix"
+        run([extracted_bundle / "install.sh", "--all", "--prefix", extracted_prefix], cwd=work, expect=0)
+        run([extracted_bundle / "install.sh", "--all", "--prefix", extracted_prefix,
+             "--check"], cwd=work, expect=0)
+        run([extracted_bundle / "install.sh", "--all", "--prefix", extracted_prefix,
+             "--uninstall"], cwd=work, expect=0)
         run([extracted_bundle / "scripts/install-chromium-host.sh", "--help"], expect=0)
         bundle_env = clean_env(work / "bundle-home")
         bundle_env["BLOODTABS_CHROMIUM_PROFILE"] = str(work / "bundle-profile")

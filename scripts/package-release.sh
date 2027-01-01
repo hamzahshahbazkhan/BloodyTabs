@@ -194,6 +194,7 @@ copy_release_file "adapters/chromium/background.js" "adapters/chromium/backgroun
 copy_release_file "adapters/firefox/manifest.json" "adapters/firefox/manifest.json"
 copy_release_file "adapters/firefox/background.js" "adapters/firefox/background.js"
 
+copy_executable_script "install.sh" "install.sh"
 copy_executable_script "scripts/install-chromium-host.sh" "scripts/install-chromium-host.sh"
 copy_executable_script "scripts/install-firefox-host.sh" "scripts/install-firefox-host.sh"
 copy_executable_script "scripts/install-zen-host.sh" "scripts/install-zen-host.sh"
