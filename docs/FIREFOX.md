@@ -51,9 +51,15 @@ browser-independent protocol conventions.
 - `browser_specific_settings.gecko.id` is fixed to
   `bloodytabs@bloodytabs.dev`, required for native-messaging allow-list matching
   and stable storage identity.
+- The declared Firefox minimum is `140.0`. The manifest marks
+  `browsingActivity` as required because tab URLs, titles, identifiers, and
+  state are sent to the local native host for the extension's primary tab
+  management function. Firefox 140+ provides the built-in data collection
+  consent flow. This is a compatibility increase from the previously declared
+  minimum `128.0`; see [extension distribution preparation](EXTENSION-DISTRIBUTION.md).
 - Permissions: `tabs`, `tabGroups`, `nativeMessaging`, `storage`, `alarms`,
-  `sessions`. `tabGroups` is required for native group metadata/updates/events;
-  existing permissions and background.scripts remain unchanged.
+  `sessions`. `tabGroups` supports native group metadata/updates/events;
+  `sessions` supports user-requested recently closed tab restore.
 - No content scripts or host permissions are required; no page content is read
   or injected.
 

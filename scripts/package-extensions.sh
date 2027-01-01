@@ -68,6 +68,8 @@ mkdir -p -- "$OUT_DIR"
 
 python3 - "$REPO_DIR" "$OUT_DIR" <<'PY'
 import json
+import base64
+import hashlib
 import os
 import re
 import sys
@@ -120,12 +122,30 @@ for folder, archive_prefix in adapters:
     if folder == "chromium":
         if manifest.get("background", {}).get("service_worker") != "background.js":
             fail(f"Chromium background.service_worker must be background.js in {manifest_path}")
+        try:
+            key = base64.b64decode(manifest.get("key", ""), validate=True)
+        except (ValueError, TypeError):
+            fail(f"Chromium manifest key is missing or invalid in {manifest_path}")
+        digest = hashlib.sha256(key).digest()[:16]
+        extension_id = "".join(chr(97 + (byte >> 4)) + chr(97 + (byte & 15)) for byte in digest)
+        installer_text = read_text(repo / "scripts" / "install-chromium-host.sh")
+        installer_match = re.search(r'^EXTENSION_ID="([a-p]{32})"$', installer_text, re.MULTILINE)
+        if not installer_match or installer_match.group(1) != extension_id:
+            fail("Chromium manifest key ID does not match the native-host installer allowlist")
     else:
         if manifest.get("background", {}).get("scripts") != ["background.js"]:
             fail(f"Firefox/Zen background.scripts must be ['background.js'] in {manifest_path}")
         gecko = manifest.get("browser_specific_settings", {}).get("gecko", {})
         if gecko.get("id") != "bloodytabs@bloodytabs.dev":
             fail(f"unexpected Gecko extension id in {manifest_path}: {gecko.get('id')!r}")
+        min_version = gecko.get("strict_min_version", "")
+        if not isinstance(min_version, str) or not re.fullmatch(r"[0-9]+(?:\.[0-9]+)*", min_version):
+            fail(f"Firefox/Zen minimum version is missing or invalid in {manifest_path}")
+        min_parts = tuple(int(part) for part in min_version.split("."))
+        if min_parts < (140, 0):
+            fail(f"Firefox/Zen minimum must be 140.0 or later for built-in data consent in {manifest_path}")
+        if gecko.get("data_collection_permissions", {}).get("required") != ["browsingActivity"]:
+            fail(f"Firefox/Zen required data declaration must be browsingActivity in {manifest_path}")
 
     archive_name = f"{archive_prefix}-{version}.zip"
     archive_path = out_dir / archive_name
