@@ -74,11 +74,25 @@ def make_fake_host(path):
 
 
 def test_shell_and_metadata():
+    # CI must keep Blood's bootstrap script out of the checkout root, where it
+    # would overwrite BloodyTabs' own install.sh before this suite runs.
+    workflows = [REPO / ".github/workflows/ci.yml", REPO / ".github/workflows/release.yml"]
+    for workflow_path in workflows:
+        if not workflow_path.exists():
+            continue
+        workflow = workflow_path.read_text(encoding="utf-8")
+        if "tools/install/install.sh" in workflow:
+            assert 'installer="$RUNNER_TEMP/blood-install.sh"' in workflow, workflow_path
+            assert ' -o "$installer"' in workflow, workflow_path
+            assert 'sh "$installer" --version "$BLOOD_VERSION"' in workflow, workflow_path
+            assert "curl -fsSLO https://github.com/anomalyco/blood/raw/HEAD/tools/install/install.sh" not in workflow, workflow_path
+
     scripts = sorted(SCRIPTS.glob("*.sh")) + sorted((SCRIPTS / "lib").glob("*.sh"))
     assert scripts, "no shell scripts found"
     for script in scripts:
         run(["sh", "-n", script], expect=0)
     for name in (
+        "install.sh",
         "check-installation.sh",
         "install-chromium-host.sh",
         "install-firefox-host.sh",
@@ -86,7 +100,7 @@ def test_shell_and_metadata():
         "package-extensions.sh",
         "package-release.sh",
     ):
-        path = SCRIPTS / name
+        path = (REPO / name) if name == "install.sh" else (SCRIPTS / name)
         assert path.exists(), path
         assert os.access(path, os.X_OK), f"script not executable: {path}"
 
@@ -329,6 +343,58 @@ def test_installers():
         run([SCRIPTS / "install-chromium-host.sh", host_rel], env=relative_env, cwd=work, expect=0)
         assert (work / "relative-profile" / "NativeMessagingHosts" / "com.bloodytabs.host.json").is_file()
 
+        # Unified entry point uses only an explicit isolated prefix and supports
+        # fresh install, idempotent upgrade, check, and safe uninstall.
+        unified_prefix = work / "unified-prefix"
+        unified_repo = work / "unified-source"
+        unified_repo.mkdir()
+        shutil.copy2(REPO / "install.sh", unified_repo / "install.sh")
+        shutil.copytree(SCRIPTS, unified_repo / "scripts")
+        shutil.copytree(REPO / "adapters", unified_repo / "adapters")
+        make_fake_host(unified_repo / "bloodytabs")
+        make_fake_host(unified_repo / "bloodytabs-host")
+        unified = unified_repo / "install.sh"
+        run([unified, "--chromium", "--firefox", "--prefix", unified_prefix], cwd=work, expect=0)
+        chromium_path = unified_prefix / ".config/chromium/NativeMessagingHosts/com.bloodytabs.host.json"
+        gecko_path = unified_prefix / ".mozilla/native-messaging-hosts/com.bloodytabs.host.json"
+        assert chromium_path.is_file() and gecko_path.is_file()
+        assert read_text_json(chromium_path)["path"] == str((unified_prefix / ".local/bin/bloodytabs-host").resolve())
+        assert (unified_prefix / ".local/bin/bloodytabs").is_file()
+        assert (unified_prefix / ".local/bin/bloodytabs-install").is_file()
+        app_target = unified_prefix / ".local/bin/bloodytabs"
+        original_app = app_target.read_bytes()
+        app_target.write_text("user-modified\n", encoding="utf-8")
+        changed = run([unified, "--chromium", "--firefox", "--prefix", unified_prefix],
+                      cwd=work, expect=None)
+        assert changed.returncode != 0 and "was changed" in changed.stderr
+        assert app_target.read_text(encoding="utf-8") == "user-modified\n"
+        app_target.write_bytes(original_app)
+        run([unified, "--chromium", "--firefox", "--prefix", unified_prefix], cwd=work, expect=0)
+        installed_env = clean_env(unified_prefix)
+        installed_env["XDG_CONFIG_HOME"] = str(unified_prefix / ".config")
+        installed_cli = unified_prefix / ".local/bin/bloodytabs-install"
+        run([installed_cli, "--chromium", "--firefox", "--check"], env=installed_env, cwd=work, expect=0)
+        run([installed_cli, "--chromium", "--firefox", "--uninstall"], env=installed_env, cwd=work, expect=0)
+        assert not chromium_path.exists() and not gecko_path.exists()
+        assert not (unified_prefix / ".local/bin/bloodytabs").exists()
+        assert not (unified_prefix / ".local/bin/bloodytabs-host").exists()
+        assert not (unified_prefix / ".local/bin/bloodytabs-install").exists()
+        unsafe_prefix = work / "unsafe-prefix"
+        unsafe_bin = unsafe_prefix / ".local/bin"
+        unsafe_bin.mkdir(parents=True)
+        sentinel = work / "unrelated-binary"
+        sentinel.write_text("keep this\n", encoding="utf-8")
+        (unsafe_bin / "bloodytabs").symlink_to(sentinel)
+        unsafe = run([unified, "--chromium", "--prefix", unsafe_prefix], cwd=work, expect=None)
+        assert unsafe.returncode != 0 and "unrecognized file" in unsafe.stderr
+        assert (unsafe_bin / "bloodytabs").is_symlink()
+        assert sentinel.read_text(encoding="utf-8") == "keep this\n"
+        dry_prefix = work / "dry-prefix"
+        dry_output = run([unified, "--chromium", "--prefix", dry_prefix,
+                          "--dry-run"], cwd=work, expect=0).stdout
+        assert "install-chromium-host.sh" in dry_output
+        assert not dry_prefix.exists()
+
 
 def test_packaging(versions):
     with tempfile.TemporaryDirectory(prefix="m18-package-tests-") as temp:
@@ -391,6 +457,7 @@ def test_packaging(versions):
         fixture = work / "fixture-repo"
         (fixture / "adapters").mkdir(parents=True)
         shutil.copytree(SCRIPTS, fixture / "scripts")
+        shutil.copy2(REPO / "install.sh", fixture / "install.sh")
         shutil.copy2(REPO / "package.blood", fixture / "package.blood")
         shutil.copytree(REPO / "adapters" / "chromium", fixture / "adapters" / "chromium")
         shutil.copytree(REPO / "adapters" / "firefox", fixture / "adapters" / "firefox")
@@ -514,6 +581,7 @@ def test_packaging(versions):
                 f"{bundle_root}/LICENSE",
                 f"{bundle_root}/THIRD_PARTY_NOTICES.md",
                 f"{bundle_root}/README.md",
+                f"{bundle_root}/install.sh",
                 f"{bundle_root}/CHANGELOG.md",
                 f"{bundle_root}/SECURITY.md",
                 f"{bundle_root}/docs/TROUBLESHOOTING.md",
@@ -530,22 +598,32 @@ def test_packaging(versions):
         extracted_bundle = work / "extracted" / bundle_root
         assert (extracted_bundle / "THIRD_PARTY_NOTICES.md").read_text(encoding="utf-8") == fixture_notice
         assert os.access(extracted_bundle / "scripts/install-chromium-host.sh", os.X_OK)
+        assert os.access(extracted_bundle / "install.sh", os.X_OK)
+        run([extracted_bundle / "install.sh", "--help"], expect=0)
         run([extracted_bundle / "scripts/install-chromium-host.sh", "--help"], expect=0)
-        bundle_env = clean_env(work / "bundle-home")
-        bundle_env["BLOODTABS_CHROMIUM_PROFILE"] = str(work / "bundle-profile")
-        run(
-            [
-                extracted_bundle / "scripts/install-chromium-host.sh",
-                extracted_bundle / "bloodytabs-host",
-            ],
-            env=bundle_env,
-            cwd=work,
-            expect=0,
-        )
-        installed = read_text_json(
-            work / "bundle-profile/NativeMessagingHosts/com.bloodytabs.host.json"
-        )
-        assert installed["path"] == str((extracted_bundle / "bloodytabs-host").resolve())
+        extracted_prefix = work / "extracted-prefix"
+        run([extracted_bundle / "install.sh", "--all", "--prefix", extracted_prefix], cwd=work, expect=0)
+        persistent_manifest = extracted_prefix / ".config/chromium/NativeMessagingHosts/com.bloodytabs.host.json"
+        assert read_text_json(persistent_manifest)["path"] == str((extracted_prefix / ".local/bin/bloodytabs-host").resolve())
+        assert (extracted_prefix / ".local/bin/bloodytabs").is_file()
+        persistent_env = clean_env(extracted_prefix)
+        persistent_env["XDG_CONFIG_HOME"] = str(extracted_prefix / ".config")
+        persistent_cli = extracted_prefix / ".local/bin/bloodytabs-install"
+        shutil.rmtree(extracted_bundle)
+        run([persistent_cli, "--all", "--check"], env=persistent_env, cwd=work, expect=0)
+        # A later extracted version can upgrade the persistent install, after
+        # which check and uninstall still work when that extraction is deleted.
+        extracted_bundle2 = work / "extracted-again" / bundle_root
+        extracted_bundle2.parent.mkdir(parents=True)
+        with tarfile.open(rel1 / tar_name, "r:gz") as archive:
+            archive.extractall(extracted_bundle2.parent)
+        run([extracted_bundle2 / "install.sh", "--all", "--prefix", extracted_prefix], cwd=work, expect=0)
+        shutil.rmtree(extracted_bundle2)
+        run([persistent_cli, "--all", "--check"], env=persistent_env, cwd=work, expect=0)
+        run([persistent_cli, "--all", "--uninstall"], env=persistent_env, cwd=work, expect=0)
+        assert not (extracted_prefix / ".local/bin/bloodytabs").exists()
+        assert not (extracted_prefix / ".local/bin/bloodytabs-host").exists()
+        assert not (extracted_prefix / ".local/bin/bloodytabs-install").exists()
 
 
 def iter_local_links(text):
