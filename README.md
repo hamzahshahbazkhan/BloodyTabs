@@ -1,4 +1,4 @@
-# BloodyTabs
+# <img src="branding/bloodytabs.svg" width="40" height="40" align="absmiddle" alt=""> BloodyTabs
 
 BloodyTabs is a lightweight, keyboard-driven terminal application for managing
 real browser tabs. It is written primarily in [Blood](https://blood-lang.org)
