@@ -94,6 +94,37 @@ Use `MAJOR.MINOR.PATCH`:
   - Neither script creates Git tags, publishes, or uploads artifacts. Release
     packaging currently targets Linux; macOS and Windows are unsupported and
     unverified.
+- `.github/workflows/release.yml` validates a pushed `v`-prefixed strict
+  SemVer tag against `package.blood`, requires its exact commit to be reachable
+  from `main`, runs the release checks and builds both Linux binaries, then
+  packages the bundle and checksums. A valid tag creates a **draft** GitHub
+  release with generated notes; prerelease tags (for example `v0.2.0-rc.1`)
+  receive GitHub's prerelease flag. The workflow never publishes a release.
+- To exercise the release build without creating a GitHub release, use
+  **Actions → Application release → Run workflow** on a commit in `main`.
+  `workflow_dispatch` always runs the same checks and puts files in a
+  short-lived Actions artifact only. Download and inspect that artifact; no
+  draft or published release is created.
+- For an actual candidate, first finish the release checklist and update
+  `package.blood` to the intended exact SemVer, including any prerelease
+  suffix. From a clean checkout of that commit on `main`, push an annotated
+  matching tag, such as `git tag -a v0.2.0-rc.1 -m 'BloodyTabs v0.2.0-rc.1'`
+  followed by `git push origin v0.2.0-rc.1`. The workflow rejects mismatched
+  tags and tags whose commit is not on `main`; it refuses to replace an
+  existing release. Review the generated draft, notes, archive contents and
+  `SHA256SUMS`. Publishing remains a separate deliberate maintainer action in
+  the GitHub draft release page after the required release approval. There is
+  no automatic publication or fallback when protection is unconfigured.
+- The workflow's write permission is limited to the draft-release job;
+  build and manual dry-run jobs only need read access. Actions are pinned to
+  full commit SHAs. Keep GitHub's normal branch/tag protections in place and
+  do not push a release tag until maintainers request the release.
+- Distribution starts with reviewed GitHub Release drafts and a separately
+  submitted Firefox/Zen package for Mozilla Add-ons review and signing. The
+  generated Firefox/Zen ZIP is unsigned and does not publish or install a
+  permanent listing. Mozilla submission needs its own maintainer review and
+  credentials; this workflow does not contact Mozilla. AUR and Chrome Web
+  Store publication are deferred.
 - Packaging excludes Git metadata, tests, profiles, caches, secrets, and
   unrelated/user files. Verify package contents and checksums before any
   explicit publication decision.
@@ -129,5 +160,5 @@ Use `MAJOR.MINOR.PATCH`:
 9. Publish only after explicit request; do not force-push or rewrite tags.
 
 Automation supports application/extension/toolchain version consistency with
-`scripts/check-version.sh` and local deterministic packaging; full automated
-tagging/publishing is intentionally not enabled in Milestone 18.
+`scripts/check-version.sh`, local deterministic packaging and draft-only GitHub
+Actions release automation; automatic publication is intentionally disabled.

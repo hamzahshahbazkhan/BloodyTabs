@@ -1,0 +1,144 @@
+name: Application release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: bloodytabs-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Validate and package Linux release
+    runs-on: ubuntu-latest
+    env:
+      BLOOD_VERSION: "0.0.23"
+      TMPDIR: ${{ runner.temp }}/bloodytabs-tmp
+    steps:
+      - name: Checkout candidate
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Verify candidate is on main
+        run: |
+          git fetch --no-tags origin main
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main
+
+      - name: Validate release tag
+        if: github.event_name == 'push'
+        run: python3 scripts/validate-release-tag.py "$GITHUB_REF_NAME"
+
+      - name: Install build prerequisites
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ca-certificates curl git python3 nodejs tar clang lld
+          mkdir -p "$TMPDIR"
+
+      - name: Install pinned Blood toolchain
+        run: |
+          installer="$RUNNER_TEMP/blood-install.sh"
+          curl -fsSL https://github.com/anomalyco/blood/raw/HEAD/tools/install/install.sh -o "$installer"
+          sh "$installer" --version "$BLOOD_VERSION"
+          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+
+      - name: Validate package versions and source syntax
+        run: |
+          ./scripts/check-version.sh --toolchain "$BLOOD_VERSION"
+          for script in scripts/*.sh scripts/lib/*.sh; do sh -n "$script"; done
+          node --check adapters/chromium/background.js
+          node --check adapters/firefox/background.js
+
+      - name: Resolve dependencies and run Blood checks
+        run: |
+          blood pkg lock
+          blood check
+          blood test
+          blood lint
+
+      - name: Build application and native host
+        run: |
+          blood build
+          blood build bloodytabs.host.main -o bloodytabs-host
+
+      - name: Run release smoke checks
+        run: |
+          python3 tests/integration/release_tooling_smoke.py
+          python3 tests/integration/protocol_compat_smoke.py
+          python3 tests/integration/native_host_pipe_smoke.py ./bloodytabs-host
+          python3 tests/integration/tui_mock_pty_smoke.py
+
+      - name: Package binaries, extensions, and checksums
+        run: ./scripts/package-release.sh --out "$RUNNER_TEMP/release"
+
+      - name: Upload dry-run artifacts
+        if: github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: bloodytabs-release-dry-run-${{ github.sha }}
+          path: ${{ runner.temp }}/release/*
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload release candidate artifacts
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: bloodytabs-release-${{ github.ref_name }}
+          path: ${{ runner.temp }}/release/*
+          if-no-files-found: error
+          retention-days: 14
+
+  draft:
+    name: Create draft release
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download packaged artifacts
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: bloodytabs-release-${{ github.ref_name }}
+          path: release
+
+      - name: Refuse to replace an existing release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          status=$(curl -sS -o /dev/null -w '%{http_code}' \
+            -H "Authorization: Bearer $GH_TOKEN" \
+            -H 'Accept: application/vnd.github+json' \
+            "https://api.github.com/repos/$GITHUB_REPOSITORY/releases/tags/$RELEASE_TAG")
+          case "$status" in
+            404) ;;
+            200) echo "release $RELEASE_TAG already exists; refusing to overwrite" >&2; exit 1 ;;
+            *) echo "release lookup returned HTTP $status; refusing to continue" >&2; exit 1 ;;
+          esac
+
+      - name: Create draft with generated notes
+        uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3.0.4
+        with:
+          draft: true
+          prerelease: ${{ contains(github.ref_name, '-') }}
+          generate_release_notes: true
+          body: |
+            ## Installation
+
+            **Chromium:** Download the `bloodytabs-chromium-extension-*.zip` asset and extract it to a local folder. Open `chrome://extensions`, enable **Developer mode**, select **Load unpacked**, and choose the extracted folder. Keep that folder in place; Chrome loads the extension from it.
+
+            **Firefox and Zen:** The shared extension ZIP is unsigned and is for temporary development installation only. Submit it separately to Mozilla Add-ons for review and Mozilla signing before permanent installation; this workflow does not submit or publish it.
+
+            The Linux application bundle includes `SHA256SUMS`. Review the checksums and platform notes before installation.
+          files: release/*
+          fail_on_unmatched_files: true
+          overwrite_files: false

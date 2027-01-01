@@ -53,8 +53,8 @@ FIREFOX_MANIFEST_VERSION=$(sed -n 's/^[[:space:]]*"version": "\([^"]*\)".*/\1/p'
 FIREFOX_JS_VERSION=$(sed -n "s/^const EXTENSION_VERSION = '\([^']*\)';$/\\1/p" "$ROOT/adapters/firefox/background.js" | head -n 1)
 TOOLCHAIN_VERSION=$(sed -n 's/^[[:space:]]*toolchain: "\([^"]*\)".*/\1/p' "$ROOT/package.blood" | head -n 1)
 
-if ! valid_semver "$APP_VERSION"; then
-    echo "error: package.blood version is not SemVer: '$APP_VERSION'" >&2
+if ! python3 "$SCRIPT_DIR/validate-release-tag.py" "v$APP_VERSION" --package "$ROOT/package.blood" >/dev/null 2>&1; then
+    echo "error: package.blood version is not strict release SemVer: '$APP_VERSION'" >&2
     exit 1
 fi
 if ! valid_semver "$MANIFEST_VERSION"; then

@@ -325,6 +325,12 @@ overview.
   (which still refuses an unresolved placeholder or missing/empty notice
   file). Neither script tags, publishes, or uploads anything.
 
+Release automation validates SemVer tags against `package.blood`, builds and
+packages from commits reachable from `main`, then creates a draft release for
+maintainer review. Run the manual workflow for a build-only dry run; it uploads
+temporary Actions artifacts and does not create a release. See
+[docs/VERSIONING.md](docs/VERSIONING.md) for tag, dry-run and draft review steps.
+
 ## Usage
 
 Mock mode (no browser required, default):
