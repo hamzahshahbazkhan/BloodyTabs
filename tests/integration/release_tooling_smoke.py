@@ -145,6 +145,65 @@ def test_shell_and_metadata():
     }
 
 
+def test_release_tags(app_version):
+    validator = SCRIPTS / "validate-release-tag.py"
+    assert validator.exists(), validator
+    with tempfile.TemporaryDirectory(prefix="bloodytabs-release-tag-") as temporary:
+        package = Path(temporary) / "package.blood"
+        package.write_text(
+            f'Package {{\n    version: "{app_version}"\n}}\n', encoding="utf-8"
+        )
+        for tag in (f"v{app_version}",):
+            run([sys.executable, validator, tag, "--package", package], expect=0)
+        for tag in (
+            app_version,
+            f"v{app_version}-rc.1",
+            "v01.2.3",
+            "v1.2.3-01",
+            "v1.2.3-",
+            "v1.2.3+build.1",
+        ):
+            result = run(
+                [sys.executable, validator, tag, "--package", package], expect=None
+            )
+            assert result.returncode != 0, f"invalid release tag accepted: {tag}"
+
+        prerelease_package = Path(temporary) / "prerelease.package.blood"
+        prerelease_package.write_text(
+            'Package {\n    version: "1.2.3-rc.1"\n}\n', encoding="utf-8"
+        )
+        run(
+            [sys.executable, validator, "v1.2.3-rc.1", "--package", prerelease_package],
+            expect=0,
+        )
+
+
+def test_release_workflow():
+    workflow = (REPO / ".github/workflows/release.yml").read_text(encoding="utf-8")
+    assert "actions/checkout@" in workflow
+    assert "actions/upload-artifact@" in workflow
+    assert "actions/download-artifact@" in workflow
+    assert "softprops/action-gh-release@" in workflow
+    for action in (
+        "actions/checkout@",
+        "actions/upload-artifact@",
+        "actions/download-artifact@",
+        "softprops/action-gh-release@",
+    ):
+        reference = re.search(re.escape(action) + r"([0-9a-f]+)", workflow)
+        assert reference and len(reference.group(1)) == 40, f"action not pinned to full SHA: {action}"
+    assert "github.event_name == 'workflow_dispatch'" in workflow
+    assert "github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')" in workflow
+    assert "draft: true" in workflow
+    assert "generate_release_notes: true" in workflow
+    assert "overwrite_files: false" in workflow
+    assert "chrome://extensions" in workflow
+    assert "Load unpacked" in workflow
+    assert "contents: write" in workflow
+    assert "blood build bloodytabs.host.main -o bloodytabs-host" in workflow
+    assert "git merge-base --is-ancestor \"$GITHUB_SHA\" origin/main" in workflow
+
+
 def exercise_installer(script, wrapper_script, manifest_path, env, work, allowed_key, allowed_value, host_name):
     created = manifest_path.parent / "unrelated-user-file.txt"
     manifest_path.parent.mkdir(parents=True, exist_ok=True)
@@ -656,6 +715,8 @@ def test_docs(versions):
 
 def main():
     versions = test_shell_and_metadata()
+    test_release_tags(versions["app"])
+    test_release_workflow()
     test_installers()
     test_packaging(versions)
     test_docs(versions)
