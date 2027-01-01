@@ -195,6 +195,9 @@ def test_release_tags(app_version):
 
 def test_release_workflow():
     workflow = (REPO / ".github/workflows/release.yml").read_text(encoding="utf-8")
+    assert 'TMPDIR: ${{ runner.temp }}' not in workflow
+    assert 'temp_dir="$RUNNER_TEMP/bloodytabs-tmp"' in workflow
+    assert 'echo "TMPDIR=$temp_dir" >> "$GITHUB_ENV"' in workflow
     assert "actions/checkout@" in workflow
     assert "actions/upload-artifact@" in workflow
     assert "actions/download-artifact@" in workflow
