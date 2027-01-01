@@ -134,6 +134,22 @@ class PtyTui:
             f"{self.name}: timed out waiting for {needle!r}; screen:\n{self.screen.text()}"
         )
 
+    def wait_browser_connected(self, browser_name, seconds=20.0):
+        # The header now identifies a live browser with a solid connection dot
+        # and its name (for example, "● Chromium"). A cached/offline instance
+        # uses the hollow dot, so accepting the browser name alone could make
+        # this startup smoke pass before the native host is connected.
+        connected = re.compile(rf"(?:●|\*)\s+{re.escape(browser_name)}(?:\s|$)")
+        end = time.time() + seconds
+        while time.time() < end:
+            if any(connected.search(line) for line in self.screen.text().splitlines()):
+                return
+            self.drain(0.1)
+        raise AssertionError(
+            f"{self.name}: timed out waiting for live {browser_name} connection; "
+            f"screen:\n{self.screen.text()}"
+        )
+
     def close(self):
         if self.closed:
             return
@@ -456,11 +472,20 @@ class Flow:
     def verify_tui_snapshot(self, marker_title, label):
         tui = PtyTui(self.root, self.home, self.env["BLOODYTABS_SOCKET"], f"{self.name}-{label}")
         browser = self.new_browser_session(self.env["BLOODYTABS_SOCKET"], label)
+        browser_name = {
+            "chromium": "Chromium",
+            "firefox": "Firefox",
+            "zen": "Zen Browser",
+        }[self.kind]
         try:
             browser.start()
-            tui.wait_for("connected", 25.0)
+            tui.wait_browser_connected(browser_name, 25.0)
             browser.add_marker_tab(marker_title)
             tui.wait_for(marker_title, 20.0)
+            # The marker is opened after the connection indicator appears. Check
+            # the indicator again after it is rendered so an offline cached tab
+            # cannot satisfy the snapshot assertion.
+            tui.wait_browser_connected(browser_name, 1.0)
             self.steps.append(f"{label}: browser connected and TUI received marker snapshot {marker_title!r}")
         finally:
             browser.stop()
