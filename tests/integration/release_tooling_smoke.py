@@ -103,6 +103,8 @@ def test_shell_and_metadata():
         path = (REPO / name) if name == "install.sh" else (SCRIPTS / name)
         assert path.exists(), path
         assert os.access(path, os.X_OK), f"script not executable: {path}"
+    assert os.access(REPO / "bootstrap.sh", os.X_OK), "bootstrap.sh is not executable"
+    run(["sh", "-n", REPO / "bootstrap.sh"], expect=0)
 
     package = (REPO / "package.blood").read_text(encoding="utf-8")
     app_version = re.search(r'^\s*version: "([^"]+)"', package, re.M).group(1)
@@ -193,6 +195,9 @@ def test_release_tags(app_version):
 
 def test_release_workflow():
     workflow = (REPO / ".github/workflows/release.yml").read_text(encoding="utf-8")
+    assert 'TMPDIR: ${{ runner.temp }}' not in workflow
+    assert 'temp_dir="$RUNNER_TEMP/bloodytabs-tmp"' in workflow
+    assert 'echo "TMPDIR=$temp_dir" >> "$GITHUB_ENV"' in workflow
     assert "actions/checkout@" in workflow
     assert "actions/upload-artifact@" in workflow
     assert "actions/download-artifact@" in workflow
@@ -342,6 +347,71 @@ def exercise_installer(script, wrapper_script, manifest_path, env, work, allowed
     run([script, "--unknown-option"], env=env, cwd=work, expect=2)
     run([script, "--uninstall", host1], env=env, cwd=work, expect=1)
     run([script, "--host"], env=env, cwd=work, expect=2)
+
+
+def test_bootstrap():
+    with tempfile.TemporaryDirectory(prefix="bootstrap-smoke-") as temp:
+        work = Path(temp)
+        fake_bin = work / "bin"
+        fake_bin.mkdir()
+        payload = work / "payload"
+        payload.mkdir()
+        archive_name = "bloodytabs-1.2.3-beta.1-linux-x86_64.tar.gz"
+        bundle_name = archive_name.removesuffix(".tar.gz")
+        bundle = work / bundle_name
+        bundle.mkdir()
+        installer = bundle / "install.sh"
+        installer.write_text('#!/bin/sh\nprintf "%s\\n" "$@" > "$BOOTSTRAP_ARGS"\n', encoding="utf-8")
+        installer.chmod(0o755)
+        archive = payload / archive_name
+        with tarfile.open(archive, "w:gz") as output:
+            output.add(bundle, arcname=bundle_name)
+        digest = sha256(archive)
+        (payload / "SHA256SUMS").write_text(f"{digest}  {archive_name}\n", encoding="ascii")
+        release = {
+            "tag_name": "v1.2.3-beta.1",
+            "prerelease": True,
+            "assets": [
+                {"name": archive_name, "browser_download_url": f"https://github.com/test/releases/{archive_name}"},
+                {"name": "SHA256SUMS", "browser_download_url": "https://github.com/test/releases/SHA256SUMS"},
+            ],
+        }
+        (payload / "release.json").write_text(json.dumps(release), encoding="utf-8")
+        fake_curl = fake_bin / "curl"
+        fake_curl.write_text(
+            "#!/bin/sh\n"
+            "out= url=\n"
+            "while [ $# -gt 0 ]; do\n"
+            "  case $1 in -o) out=$2; shift 2 ;; -*) shift ;; *) url=$1; shift ;; esac\n"
+            "done\n"
+            "[ \"${BOOTSTRAP_FAILURE:-}\" != unavailable ] || exit 22\n"
+            "case $url in */releases/tags/v1.2.3-beta.1) source=$BOOTSTRAP_FIXTURE/release.json ;; */SHA256SUMS) source=$BOOTSTRAP_FIXTURE/SHA256SUMS ;; */*.tar.gz) source=$BOOTSTRAP_FIXTURE/$(basename \"$url\") ;; *) exit 2 ;; esac\n"
+            "cp \"$source\" \"$out\"\n",
+            encoding="utf-8",
+        )
+        fake_curl.chmod(0o755)
+        fake_id = fake_bin / "id"
+        fake_id.write_text("#!/bin/sh\nprintf '1000\\n'\n", encoding="utf-8")
+        fake_id.chmod(0o755)
+        args_file = work / "args"
+        env = clean_env(work / "home")
+        env.update(
+            {
+                "PATH": f"{fake_bin}:{env['PATH']}",
+                "BOOTSTRAP_FIXTURE": str(payload),
+                "BOOTSTRAP_ARGS": str(args_file),
+            }
+        )
+        run([REPO / "bootstrap.sh", "--version", "1.2.3-beta.1", "--all", "--dry-run"], env=env)
+        assert args_file.read_text(encoding="utf-8").splitlines() == ["--all", "--dry-run"]
+
+        (payload / "SHA256SUMS").write_text(f"{'0' * 64}  {archive_name}\n", encoding="ascii")
+        result = run([REPO / "bootstrap.sh", "--version", "1.2.3-beta.1", "--all"], env=env, expect=None)
+        assert result.returncode != 0 and "SHA-256 verification failed" in result.stderr
+
+        env["BOOTSTRAP_FAILURE"] = "unavailable"
+        result = run([REPO / "bootstrap.sh", "--version", "1.2.3-beta.1", "--all"], env=env, expect=None)
+        assert result.returncode != 0 and "could not fetch" in result.stderr, result.stderr
 
 
 def test_installers():
@@ -731,6 +801,7 @@ def main():
     test_release_tags(versions["app"])
     test_release_workflow()
     test_installers()
+    test_bootstrap()
     test_packaging(versions)
     test_docs(versions)
     print(

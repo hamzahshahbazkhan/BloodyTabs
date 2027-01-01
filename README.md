@@ -219,6 +219,22 @@ supported.
 
 ## Installation
 
+### Download bootstrap (Linux x86-64)
+
+Inspect the bootstrap script, then run it with the browser selection you want:
+
+```sh
+curl -fsSLo bootstrap.sh https://github.com/hamzahshahbazkhan/BloodyTabs/raw/main/bootstrap.sh
+less bootstrap.sh
+sh bootstrap.sh --chromium
+```
+
+It selects the latest stable release by default, checks the downloaded bundle
+against its exact `SHA256SUMS` entry, then passes the remaining options to the
+bundle's `install.sh`. Select a pre-release explicitly with
+`sh bootstrap.sh --version 0.2.0-beta.1 --all`. The installer supports
+`--dry-run` and `--prefix DIR` for review and isolated setup.
+
 ### Quick start (Linux)
 
 From a source checkout or extracted Linux release bundle, select a browser and

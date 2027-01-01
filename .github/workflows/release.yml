@@ -19,13 +19,18 @@ jobs:
     runs-on: ubuntu-latest
     env:
       BLOOD_VERSION: "0.0.23"
-      TMPDIR: ${{ runner.temp }}/bloodytabs-tmp
     steps:
       - name: Checkout candidate
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           fetch-depth: 0
           persist-credentials: false
+
+      - name: Configure private temporary directory
+        run: |
+          temp_dir="$RUNNER_TEMP/bloodytabs-tmp"
+          mkdir -p "$temp_dir"
+          echo "TMPDIR=$temp_dir" >> "$GITHUB_ENV"
 
       - name: Verify candidate is on main
         run: |
