@@ -44,8 +44,9 @@ jobs:
 
       - name: Install pinned Blood toolchain
         run: |
-          curl -fsSLO https://github.com/anomalyco/blood/raw/HEAD/tools/install/install.sh
-          sh install.sh --version "$BLOOD_VERSION"
+          installer="$RUNNER_TEMP/blood-install.sh"
+          curl -fsSL https://github.com/anomalyco/blood/raw/HEAD/tools/install/install.sh -o "$installer"
+          sh "$installer" --version "$BLOOD_VERSION"
           echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
 
       - name: Validate package versions and source syntax
