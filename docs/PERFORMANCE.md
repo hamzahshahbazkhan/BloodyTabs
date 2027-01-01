@@ -30,6 +30,66 @@ blood test --release -k "window sections rendering" --show-output
 METRICS_TEST_INTERVAL_MS=2000 python3 tests/integration/chromium_metrics_smoke.py
 ```
 
+### Small reproducible startup baseline
+
+`benchmarks/run.py` reruns the existing mock PTY baseline and synthetic
+host/TUI startup audit independently three times, then reports medians. The
+mock rows measure TUI startup to its mock fixture, idle CPU/RSS, and input to
+render. Synthetic rows measure the TUI initial frame and first populated frame
+from launch; the host is started in the audit pipeline. Results label the
+initial-to-populated interval separately. The 1-instance rows use 100, 1000,
+and 5000 tabs; 2-instance rows are included as a scaling comparison. There are
+no timing gates. Optional JSON contains metadata and every raw trial.
+
+Use fresh binaries from the source revision being recorded. Set a short temp
+root for the synthetic audit so Unix socket paths remain within platform
+limits. To verify reproducibility on the same revision, run the sequence twice
+and save separate raw JSON files:
+
+```sh
+mkdir -p .codex-tmp /tmp/opencode
+TMPDIR="$PWD/.codex-tmp" blood build
+TMPDIR="$PWD/.codex-tmp" blood build bloodytabs.host.main -o bloodytabs-host
+TMPDIR=/tmp/opencode python3 benchmarks/run.py --json-out /tmp/opencode/baseline-1.json
+TMPDIR="$PWD/.codex-tmp" blood build
+TMPDIR="$PWD/.codex-tmp" blood build bloodytabs.host.main -o bloodytabs-host
+TMPDIR=/tmp/opencode python3 benchmarks/run.py --json-out /tmp/opencode/baseline-2.json
+```
+
+The runner records commit, dirty state, machine/OS, Blood version and build
+command/flag defaults, trial counts, and the two PTY sizes (mock 140×30;
+synthetic 160×36). To run
+the existing optional real Chromium startup cases, including warm repeated
+TUI launches, use:
+
+```sh
+TMPDIR=/tmp/opencode python3 tests/integration/startup_latency_audit.py --suite real --real-tabs 0,10,100 --repeats 3
+```
+
+#### Reference run (2027-01-01)
+
+Two fresh TUI/host builds on commit `7116564` (worktree dirty), Blood 0.0.23,
+Arch Linux x86-64 / Linux 7.3.11, default build flags. Each column is the
+median of three independent trials. The first two rows are mock TUI only; the
+synthetic rows include the launched native host and snapshot transport.
+
+| Mock TUI only | Fresh build 1 | Fresh build 2 |
+| --- | ---: | ---: |
+| Startup to mock fixture | 12.8 ms | 12.8 ms |
+| Idle CPU / RSS | 0.00% / 5.27 MB | 0.00% / 5.28 MB |
+| Input-to-render average / p95 | 1.81 / 1.94 ms | 1.83 / 2.07 ms |
+
+| Synthetic whole pipeline, 1 instance | Initial TUI frame | Populated frame | Initial-to-populated gap |
+| --- | ---: | ---: | ---: |
+| 100 tabs, build 1 / build 2 | 3.95 / 3.98 ms | 6.61 / 6.44 ms | 2.29 / 2.40 ms |
+| 1000 tabs, build 1 / build 2 | 4.84 / 4.28 ms | 10.75 / 10.21 ms | 5.92 / 6.05 ms |
+| 5000 tabs, build 1 / build 2 | 4.53 / 4.41 ms | 30.77 / 31.15 ms | 26.31 / 26.18 ms |
+
+The two fresh-build passes are close for mock startup and the 5000-tab
+synthetic case; smaller synthetic sizes show millisecond-scale scheduling
+variance. These are measured reference values, not timing gates. Raw trials
+and metadata were saved outside the repository under `/tmp/opencode`.
+
 ## Interactive mock TUI baseline
 
 `performance_baseline.py` launches the real `bloodytabs --mock` binary in a
