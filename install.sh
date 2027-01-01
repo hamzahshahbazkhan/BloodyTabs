@@ -10,6 +10,10 @@ ZEN=0
 PREFIX=""
 DRY_RUN=0
 HOST="$ROOT_DIR/bloodytabs-host"
+APP="$ROOT_DIR/bloodytabs"
+BIN_DIR="${HOME:-}/.local/bin"
+DATA_DIR="${HOME:-}/.local/share/bloodytabs"
+STATE_FILE="$DATA_DIR/installed.sha256"
 
 usage() {
   cat <<'EOF'
@@ -36,8 +40,11 @@ Options:
   -h, --help       Show this help
 
 From a source checkout, install builds missing application/host binaries.
-An extracted release bundle already contains them. Existing unrelated files
-and symlinks are never overwritten or removed.
+An extracted release bundle already contains them. The app, host, and a stable
+`bloodytabs-install` command are installed under ~/.local; native-host manifests
+point to the persistent host. Existing unrelated files and symlinks are never
+overwritten or removed. After install, run `bloodytabs-install --check` or
+`bloodytabs-install --uninstall` even after deleting the extracted bundle.
 EOF
 }
 
@@ -83,10 +90,143 @@ if [ -n "$PREFIX" ]; then
   fi
   HOME=$PREFIX
   XDG_CONFIG_HOME=$PREFIX/.config
+  BIN_DIR="$PREFIX/.local/bin"
+  DATA_DIR="$PREFIX/.local/share/bloodytabs"
+  STATE_FILE="$DATA_DIR/installed.sha256"
   export HOME XDG_CONFIG_HOME
   unset BLOODYTABS_CHROMIUM_PROFILE BLOODYTABS_FIREFOX_HOME
   printf 'Using isolated install prefix: %s\n' "$PREFIX"
 fi
+if [ -z "${HOME:-}" ]; then
+  printf 'error: HOME is not set; use --prefix DIR or set HOME\n' >&2
+  exit 1
+fi
+for directory in "$HOME/.local" "$HOME/.local/bin" "$HOME/.local/share" "$DATA_DIR"; do
+  if [ -L "$directory" ]; then
+    printf 'error: refusing to follow symlink directory: %s\n' "$directory" >&2
+    exit 1
+  fi
+done
+
+# Installed entry point and archive entry point both use the persistent support
+# files for check/uninstall once an installation receipt exists.
+if [ "$ACTION" != install ] && [ -f "$STATE_FILE" ] && [ ! -L "$STATE_FILE" ]; then
+  ROOT_DIR=$DATA_DIR
+  HOST="$BIN_DIR/bloodytabs-host"
+  APP="$BIN_DIR/bloodytabs"
+fi
+
+hash_file() {
+  sha256sum -- "$1" | awk '{print $1}'
+}
+
+verify_receipt() {
+  managed="bloodytabs bloodytabs-host bloodytabs-install install.sh scripts/install-chromium-host.sh scripts/install-firefox-host.sh scripts/install-zen-host.sh scripts/lib/host-install-common.sh adapters/chromium/manifest.json adapters/chromium/background.js adapters/firefox/manifest.json adapters/firefox/background.js"
+  if [ ! -e "$STATE_FILE" ] && [ ! -L "$STATE_FILE" ]; then
+    for name in $managed; do
+      case "$name" in
+        bloodytabs|bloodytabs-host|bloodytabs-install) path="$BIN_DIR/$name" ;;
+        *) path="$DATA_DIR/$name" ;;
+      esac
+      if [ -e "$path" ] || [ -L "$path" ]; then
+        printf 'error: refusing to replace unrecognized file: %s\n' "$path" >&2
+        return 1
+      fi
+    done
+    return 0
+  fi
+  if [ -L "$STATE_FILE" ] || [ ! -f "$STATE_FILE" ] || [ ! -r "$STATE_FILE" ]; then
+    printf 'error: installation receipt is not a readable regular file: %s\n' "$STATE_FILE" >&2
+    return 1
+  fi
+  for name in $managed; do
+    expected=$(awk -v n="$name" '$2 == n { print $1; count++ } END { if (count != 1) exit 1 }' "$STATE_FILE") || {
+      printf 'error: installation receipt is invalid for %s\n' "$name" >&2
+      return 1
+    }
+    case "$name" in
+      bloodytabs|bloodytabs-host|bloodytabs-install) path="$BIN_DIR/$name" ;;
+      *) path="$DATA_DIR/$name" ;;
+    esac
+    executable=0
+    case "$name" in
+      bloodytabs|bloodytabs-host|bloodytabs-install|*.sh) executable=1 ;;
+    esac
+    if [ -L "$path" ] || [ ! -f "$path" ] || { [ "$executable" -eq 1 ] && [ ! -x "$path" ]; }; then
+      printf 'error: installed file is missing, has invalid permissions, or is a symlink: %s\n' "$path" >&2
+      return 1
+    fi
+    actual=$(hash_file "$path") || return 1
+    if [ "$actual" != "$expected" ]; then
+      printf 'error: installed file was changed; refusing to replace/remove it: %s\n' "$path" >&2
+      return 1
+    fi
+  done
+}
+
+ensure_directory() {
+  directory=$1
+  if [ -L "$directory" ]; then
+    printf 'error: refusing to use symlink directory: %s\n' "$directory" >&2
+    return 1
+  fi
+  if [ -e "$directory" ] && [ ! -d "$directory" ]; then
+    printf 'error: path is not a directory: %s\n' "$directory" >&2
+    return 1
+  fi
+  mkdir -p -- "$directory"
+}
+
+copy_owned_file() {
+  source=$1
+  destination=$2
+  if [ -L "$destination" ] || { [ -e "$destination" ] && [ ! -f "$destination" ]; }; then
+    printf 'error: refusing to replace non-regular file or symlink: %s\n' "$destination" >&2
+    return 1
+  fi
+  temporary="$destination.tmp.$$"
+  cp -- "$source" "$temporary" || return 1
+  chmod 0755 "$temporary" || { rm -f -- "$temporary"; return 1; }
+  mv -f -- "$temporary" "$destination"
+}
+
+install_support_files() {
+  ensure_directory "$DATA_DIR" || return 1
+  for relative in install.sh scripts/install-chromium-host.sh scripts/install-firefox-host.sh scripts/install-zen-host.sh scripts/lib/host-install-common.sh adapters/chromium/manifest.json adapters/chromium/background.js adapters/firefox/manifest.json adapters/firefox/background.js; do
+    source="$ROOT_DIR/$relative"
+    destination="$DATA_DIR/$relative"
+    if [ ! -f "$source" ] || [ -L "$source" ]; then
+      printf 'error: required installer support file missing or symlinked: %s\n' "$source" >&2
+      return 1
+    fi
+    ensure_directory "$(dirname -- "$destination")" || return 1
+    if [ -L "$destination" ] || { [ -e "$destination" ] && [ ! -f "$destination" ]; }; then
+      printf 'error: refusing to replace non-regular installer support file or symlink: %s\n' "$destination" >&2
+      return 1
+    fi
+    temporary="$destination.tmp.$$"
+    cp -- "$source" "$temporary" || return 1
+    case "$relative" in
+      *.sh) chmod 0755 "$temporary" ;;
+      *) chmod 0644 "$temporary" ;;
+    esac
+    mv -f -- "$temporary" "$destination"
+  done
+}
+
+write_receipt() {
+  ensure_directory "$DATA_DIR" || return 1
+  temporary="$STATE_FILE.tmp.$$"
+  : > "$temporary"
+  for name in bloodytabs bloodytabs-host bloodytabs-install; do
+    hash_file "$BIN_DIR/$name" | awk -v n="$name" '{ print $1 "  " n }' >> "$temporary"
+  done
+  for name in install.sh scripts/install-chromium-host.sh scripts/install-firefox-host.sh scripts/install-zen-host.sh scripts/lib/host-install-common.sh adapters/chromium/manifest.json adapters/chromium/background.js adapters/firefox/manifest.json adapters/firefox/background.js; do
+    hash_file "$DATA_DIR/$name" | awk -v n="$name" '{ print $1 "  " n }' >> "$temporary"
+  done
+  chmod 0644 "$temporary"
+  mv -f -- "$temporary" "$STATE_FILE"
+}
 
 run() {
   LABEL=$1
@@ -101,17 +241,18 @@ run() {
 }
 
 if [ "$ACTION" = install ]; then
+  verify_receipt || exit 1
   if [ "$HOST" != "$ROOT_DIR/bloodytabs-host" ] && [ ! -x "$HOST" ] && [ "$DRY_RUN" -eq 0 ]; then
     printf 'error: host binary missing or not executable: %s\n' "$HOST" >&2
     exit 1
   fi
-  if { [ ! -x "$HOST" ] || [ ! -x "$ROOT_DIR/bloodytabs" ]; } && [ -f "$ROOT_DIR/package.blood" ]; then
+  if { [ ! -x "$HOST" ] || [ ! -x "$APP" ]; } && [ -f "$ROOT_DIR/package.blood" ]; then
     if [ ! -f "$ROOT_DIR/package.blood" ] || ! command -v blood >/dev/null 2>&1; then
       printf 'error: application or host binary missing and Blood is unavailable\n' >&2
       printf 'Install Blood, then run: blood build && blood build bloodytabs.host.main -o bloodytabs-host\n' >&2
       exit 1
     fi
-    if [ ! -x "$ROOT_DIR/bloodytabs" ]; then
+    if [ ! -x "$APP" ]; then
       if [ "$DRY_RUN" -eq 1 ]; then
         printf '  (cd %s && blood build)\n' "$ROOT_DIR"
       else
@@ -125,10 +266,38 @@ if [ "$ACTION" = install ]; then
         (cd "$ROOT_DIR" && blood build bloodytabs.host.main -o bloodytabs-host)
       fi
     fi
-  elif [ ! -x "$HOST" ] && [ "$DRY_RUN" -eq 0 ]; then
-    printf 'error: host binary missing: %s\n' "$HOST" >&2
+  elif { [ ! -x "$HOST" ] || [ ! -x "$APP" ]; } && [ "$DRY_RUN" -eq 0 ]; then
+    printf 'error: application or host binary missing in release bundle\n' >&2
     exit 1
   fi
+fi
+
+if [ "$ACTION" != install ]; then
+  verify_receipt || exit 1
+fi
+
+if [ "$ACTION" = install ] && [ "$DRY_RUN" -eq 0 ]; then
+  ensure_directory "$HOME/.local" || exit 1
+  ensure_directory "$BIN_DIR" || exit 1
+  ensure_directory "$HOME/.local/share" || exit 1
+  install_support_files || exit 1
+  copy_owned_file "$APP" "$BIN_DIR/bloodytabs" || exit 1
+  copy_owned_file "$HOST" "$BIN_DIR/bloodytabs-host" || exit 1
+  launcher_tmp="$BIN_DIR/bloodytabs-install.tmp.$$"
+  cat > "$launcher_tmp" <<'EOF'
+#!/bin/sh
+set -eu
+launcher_path=$(command -v -- "$0")
+launcher_dir=$(CDPATH= cd -- "$(dirname -- "$launcher_path")" && pwd -P)
+install_home=$(CDPATH= cd -- "$launcher_dir/../.." && pwd -P)
+exec "$launcher_dir/../share/bloodytabs/install.sh" --prefix "$install_home" "$@"
+EOF
+  chmod 0755 "$launcher_tmp"
+  mv -f -- "$launcher_tmp" "$BIN_DIR/bloodytabs-install"
+  write_receipt || exit 1
+  APP="$BIN_DIR/bloodytabs"
+  HOST="$BIN_DIR/bloodytabs-host"
+  ROOT_DIR="$DATA_DIR"
 fi
 
 if [ "$CHROMIUM" -eq 1 ]; then
@@ -147,9 +316,15 @@ if [ "$FIREFOX" -eq 1 ] || [ "$ZEN" -eq 1 ]; then
 fi
 
 if [ "$ACTION" = install ]; then
-  printf '\nNext: load the matching extension from adapters/chromium or adapters/firefox.\n'
+  printf '\nNext: load the matching extension from %s/adapters/chromium or\n' "$DATA_DIR"
+  printf '%s/adapters/firefox.\n' "$DATA_DIR"
   printf 'For Chromium open chrome://extensions and enable Developer mode.\n'
   printf 'For Firefox use about:debugging to load the temporary add-on; permanent\n'
   printf 'Firefox installation requires a signed XPI. Then run ./install.sh --check with\n'
   printf 'the same browser selection.\n'
+fi
+
+if [ "$ACTION" = uninstall ]; then
+  rm -f -- "$BIN_DIR/bloodytabs" "$BIN_DIR/bloodytabs-host" "$BIN_DIR/bloodytabs-install" "$STATE_FILE"
+  printf 'Removed BloodyTabs app, native host, installer command, and selected registrations.\n'
 fi

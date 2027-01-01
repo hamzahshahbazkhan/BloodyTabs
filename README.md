@@ -222,24 +222,43 @@ supported.
 ### Quick start (Linux)
 
 From a source checkout or extracted Linux release bundle, select a browser and
-run the unified installer. It builds the native host when needed, then registers
+run the unified installer. It builds missing binaries in a source checkout,
+installs the app and host persistently under `~/.local/bin`, then registers
 only the selected browser's native messaging manifest:
 
 ```sh
 ./install.sh --chromium
 # or: ./install.sh --firefox / ./install.sh --zen / ./install.sh --all
-./bloodytabs --multi
+~/.local/bin/bloodytabs --multi
 ```
 
-Load the extension separately: Chromium uses Developer mode at
-`chrome://extensions`; Firefox/Zen use `about:debugging` to load
-`adapters/firefox` as a temporary add-on. Firefox permanent installs require a
-signed XPI. Verify or remove selected registrations with `./install.sh
---chromium --check` or `./install.sh --chromium --uninstall`. For isolated
-testing, add `--prefix /tmp/bloodytabs-test` to each command; this keeps
-registrations under that directory. To preview an install use
-`./install.sh --chromium --dry-run`. To run without a browser, use
-`./bloodytabs --mock`. See the browser setup sections below and
+Load the extension separately from its persistent install location:
+
+- Chromium: open `chrome://extensions`, enable Developer mode, choose **Load
+  unpacked**, and select `~/.local/share/bloodytabs/adapters/chromium`. Its
+  extension ID stays `hbifdeolpkkkidgfmiolfhppbjnjjbeb`. Reload it from this
+  stable path after updates.
+- Firefox and Zen: open `about:debugging` and load
+  `~/.local/share/bloodytabs/adapters/firefox` as a temporary add-on. Firefox
+  permanent installs require a signed XPI.
+
+The installer also persists a `bloodytabs-install` command and its
+support files under `~/.local/share/bloodytabs`, so verification and
+uninstallation work after the extracted bundle is removed:
+
+```sh
+~/.local/bin/bloodytabs-install --chromium --check
+~/.local/bin/bloodytabs-install --chromium --uninstall
+```
+
+After uninstalling, remove the extension separately from the browser's
+extensions page. The adapter files are retained at the stable path for that
+step and for future installs.
+
+For isolated testing, add `--prefix /tmp/bloodytabs-test` to installation; this
+keeps binaries, manifests, and support files under that directory. To preview
+an install use `./install.sh --chromium --dry-run`. To run without a browser,
+use `~/.local/bin/bloodytabs --mock`. See the browser setup sections below and
 [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) when a browser does not
 connect.
 
