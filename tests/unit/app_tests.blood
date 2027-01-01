@@ -483,6 +483,8 @@ test "help remains visible recoverable and isolated at very short heights and re
     assert press_key(mut state, 'q') == .Redraw
     assert state.help_query == "q"
     assert state.help_visible
+    assert press_key(mut state, terminal.KEY_BACKSPACE) == .Redraw
+    assert state.help_query == ""
     assert press_key(mut state, terminal.KEY_ESCAPE) == .Redraw
     assert !state.help_searching && state.help_query == ""
 

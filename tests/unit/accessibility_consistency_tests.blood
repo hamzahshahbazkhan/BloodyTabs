@@ -346,7 +346,8 @@ test "help legends explain marks visuals and native membership" {
     assert tui.lint_layout(wide.rt.view.decl, wide.rt.laid).len() == 0u64
 
     assert act_press(mut state, '?') == .Redraw
-    assert act_press(mut state, terminal.KEY_PAGE_DOWN) == .Redraw
+    state.help_category = 8u64
+    state.help_scroll = 0u64
     let help = tui.TestApp.new<Msg>(150u16, 40u16)
     let _ = help.draw { mut v => draw(mut v, state) }
     assert help.contains("Marks and legend")

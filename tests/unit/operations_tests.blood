@@ -902,7 +902,7 @@ test "help overlay documents every implemented shortcut" {
     assert ops_press(mut state, '?') == .Redraw
     let _ = app.draw { mut v => draw(mut v, state) }
     assert app.contains("Keyboard shortcuts")
-    assert app.contains("Activate selected tab")
+    assert app.contains("Activate the selected tab")
     assert app.contains("Close selected tab or marked tabs")
     assert app.contains("Pin or unpin selected tab")
     assert app.contains("Move tab to window or native group")
@@ -913,9 +913,12 @@ test "help overlay documents every implemented shortcut" {
     assert app.contains("Priority: close modal")
     assert app.contains("In search: act on results")
     assert handle_key(mut state, terminal.Event.Key { code: terminal.KEY_TAB, mods: terminal.MOD_SHIFT, kind: terminal.KEY_PRESS }) == .Redraw
+    assert state.help_category == 3u64
+    assert help_category_at(state, state.help_category) == "Selection"
+    assert help_entry_matches(state, flat_help_rows()[15u64])
     let _ = app.draw { mut v => draw(mut v, state) }
-    assert app.contains("Visual range marks tabs (●); repeat unmarks range")
-    assert app.contains("Toggle mark on tab/group/window (● marked)")
+    assert app.contains("Visual range marks tabs")
+    assert app.contains("Toggle mark on tab/group/window")
     assert tui.lint_layout(app.rt.view.decl, app.rt.laid).len() == 0u64
 }
 

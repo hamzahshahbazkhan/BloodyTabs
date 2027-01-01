@@ -2008,11 +2008,22 @@ priv fn draw_status(mut v: tui.View<Msg>, state: AppState) {
     }
 }
 
-priv fn draw_help_line(mut v: tui.View<Msg>, key: str, description: str, key_w: u64, height: u64, th: tui.Theme) {
-    let desc_w = if v.width().to_u64() > key_w + 2u64 { v.width().to_u64() - key_w - 2u64 } else { 1u64 }
+priv fn draw_help_line(mut v: tui.View<Msg>, key: str, description: str, layout: HelpLayout, skip: u64, count: u64, th: tui.Theme) {
+    let key_w = layout.key_w
+    let desc_w = if layout.content_w > key_w + 2u64 { layout.content_w - key_w - 2u64 } else { 1u64 }
     let key_at = 0u64
     let desc_at = 0u64
-    for _ in 0..height {
+    for _ in 0..skip {
+        if key_at < key.len() {
+            let br = ui.tokens.wrap_break(key, key_at, key.len(), key_w)
+            key_at = if br.next > key_at { br.next } else { key.len() }
+        }
+        if desc_at < description.len() {
+            let br = ui.tokens.wrap_break(description, desc_at, description.len(), desc_w)
+            desc_at = if br.next > desc_at { br.next } else { description.len() }
+        }
+    }
+    for _ in 0..count {
         let key_piece = if key_at < key.len() {
             let br = ui.tokens.wrap_break(key, key_at, key.len(), key_w)
             let piece = key[key_at..br.end].clone()
@@ -2033,6 +2044,7 @@ priv fn draw_help_line(mut v: tui.View<Msg>, key: str, description: str, key_w: 
 }
 
 priv fn help_entry_key(state: AppState, fallback: str) -> view str from { state, fallback } {
+    if state.resource_view { return fallback }
     if fallback == "/" { return configured_key_label(state, "search", fallback) }
     if fallback == "Space" { return configured_key_label(state, "mark", fallback) }
     if fallback == "v" { return configured_key_label(state, "visual", fallback) }
@@ -2044,18 +2056,20 @@ priv fn help_entry_key(state: AppState, fallback: str) -> view str from { state,
     fallback
 }
 
-priv fn draw_help_entry(mut v: tui.View<Msg>, state: AppState, entry: HelpEntry, layout: HelpLayout, th: tui.Theme) {
+priv fn draw_help_entry(mut v: tui.View<Msg>, state: AppState, entry: HelpEntry, layout: HelpLayout, skip: u64, count: u64, th: tui.Theme) {
     if entry.key.len() == 0u64 {
         let at = 0u64
-        let height = help_entry_height(entry, layout)
-        for _ in 0..height {
+        for _ in 0..skip {
+            let br = ui.tokens.wrap_break(entry.description, at, entry.description.len(), layout.content_w)
+            at = if br.next > at { br.next } else { entry.description.len() }
+        }
+        for _ in 0..count {
             let br = ui.tokens.wrap_break(entry.description, at, entry.description.len(), layout.content_w)
             v.text(entry.description[at..br.end], width: .Fill, height: .fixed(1), foreground: accent_text(th), bold: true)
             at = if br.next > at { br.next } else { entry.description.len() }
         }
     } else {
-        let height = help_entry_height(entry, layout)
-        draw_help_line(mut v, help_entry_key(state, entry.key), entry.description, layout.key_w, height, th)
+        draw_help_line(mut v, help_entry_key(state, entry.key), entry.description, layout, skip, count, th)
     }
 }
 
@@ -2113,10 +2127,13 @@ priv fn draw_help_content(
             for entry in rows {
                 if help_entry_matches(state, entry) {
                     let height = help_entry_height(entry, layout)
-                    if offset >= start && offset < visible_end {
-                        draw_help_entry(mut v, state, entry, layout, th)
+                    let entry_end = offset + height
+                    let slice_start = std.num.max<u64>(offset, start)
+                    let slice_end = std.num.min<u64>(entry_end, visible_end)
+                    if slice_start < slice_end {
+                        draw_help_entry(mut v, state, entry, layout, slice_start - offset, slice_end - slice_start, th)
                     }
-                    offset += height
+                    offset = entry_end
                 }
             }
         }

@@ -396,10 +396,10 @@ two conflicting keys to see the startup diagnostic and default behavior.
 | `v` | Toggle visual selection mode; direct `x p s m u J/K` act on range |
 | `n` | Cycle view sort mode (Flat: manual/name/domain/recent ↓/oldest ↑/pinned/active; Tree includes count ↓; Native omits domain/count) |
 | `S` | Open the **Sort tabs** picker for the current supported modes (`j`/`k`, arrows, Home/End, PageUp/PageDown, Enter apply, Esc cancel); ignored in Resource Monitor and text-entry/search editing where `S` is text |
-| `b` | Cycle browser-instance filter (all / each connected/known instance; also in Tree/Resource views) |
+| `b` | Cycle the browser filter (all / each connected or known profile; works in Tabs, Tree, Native Groups, and Resources) |
 | `u` / `U` | `u` undo last close batch from bounded blood history; `U` restore browser's own most-recently-closed entry directly (clears stale tracked history on success); background restore preserves active tab/focus and original placement, with group repair where supported and honest Zen multi-window refusal |
 | `1`–`4` | Switch to Tabs, Domains, Native Groups, or Resources; active browser filter and each view's cursor state are retained |
-| `?` | Toggle mode-specific help overlay (`j/k`/`PgUp`/`PgDn`/Home/End scroll, `?`/`Esc` close) |
+| `?` | Toggle mode-specific help overlay (`j/k`/arrows/`PgUp`/`PgDn`/Home/End scroll; Tab changes categories; `/` searches; Esc exits Help search first) |
 | `Esc` | Priority: modal/overlay → visual range → active marks → persistent query/search editor → view return → quit; clears only the top interaction and preserves unrelated state |
 | `q` / `Ctrl-C` | Quit cleanly and restore terminal |
 

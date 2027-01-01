@@ -62,7 +62,8 @@ priv fn hc_has_hint(hints: [KeyHint], key: str, label: str) -> bool {
 test "key reference help rows cover documented mode keys without wrong-mode commands" {
     let flat = flat_help_rows()
     assert hc_has_key(flat, "j / ↓")
-    assert hc_has_key(flat, "Enter")
+    assert hc_has_key(flat, "Enter · list")
+    assert hc_has_key(flat, "Enter · search")
     assert hc_has_key(flat, "/")
     assert hc_has_key(flat, "b")
     assert hc_has_key(flat, "n")
@@ -85,7 +86,8 @@ test "key reference help rows cover documented mode keys without wrong-mode comm
     assert !hc_has_key(tree, "T")
     assert !hc_has_key(tree, "t")
     assert hc_has_key(tree, "b")
-    assert hc_has_key(tree, "Enter")
+    assert hc_has_key(tree, "Enter · tree")
+    assert hc_has_key(tree, "Enter · search")
     assert hc_has_key(tree, "x")
     assert hc_has_key(tree, "/")
     assert hc_has_desc(tree, "Sleep awake eligible tabs")
@@ -99,7 +101,11 @@ test "key reference help rows cover documented mode keys without wrong-mode comm
     assert hc_has_key(native, "R / C")
     assert hc_has_key(native, "z")
     assert hc_has_key(native, "X")
-    assert hc_has_key(native, "x p s m")
+    assert hc_has_key(native, "x")
+    assert hc_has_key(native, "p")
+    assert hc_has_key(native, "s")
+    assert hc_has_key(native, "m")
+    assert hc_has_key(native, "i")
     assert hc_has_key(native, "v")
     assert hc_has_key(native, "n")
     assert hc_has_key(native, "b")
@@ -231,12 +237,12 @@ test "help categories and wrapped content scroll and clamp after resize" {
     assert state.help_category == 1u64
     assert hc_press(mut state, terminal.KEY_TAB) == .Redraw
     assert state.help_category == 2u64
+    for _ in 0..6 { assert hc_press(mut state, terminal.KEY_TAB) == .Redraw }
     let actions = tui.TestApp.new<Msg>(100u16, 24u16)
     let _ = actions.draw { mut v => draw(mut v, state) }
     assert actions.contains("Quit BloodyTabs")
 
-    assert hc_press_shift(mut state, terminal.KEY_TAB) == .Redraw
-    assert hc_press_shift(mut state, terminal.KEY_TAB) == .Redraw
+    for _ in 0..8 { assert hc_press_shift(mut state, terminal.KEY_TAB) == .Redraw }
     assert hc_press(mut state, terminal.KEY_END) == .Redraw
     assert hc_resize(mut state, 80u32, 4u32) == .Redraw
     assert state.help_scroll == 0u64
@@ -319,7 +325,7 @@ test "help renders mode-specific content and responsive compact fallbacks" {
     let at_44 = tui.TestApp.new<Msg>(44u16, 12u16)
     let _ = at_44.draw { mut v => draw(mut v, narrow) }
     assert at_44.contains("Keyboard shortcuts")
-    assert at_44.contains("[All] · 1/8 Tab cycles")
+    assert at_44.contains("[All] · 1/10 Tab cycles")
     assert at_44.contains("j/k")
     assert tui.lint_layout(at_44.rt.view.decl, at_44.rt.laid).len() == 0u64
     let at_20 = tui.TestApp.new<Msg>(20u16, 5u16)
@@ -443,7 +449,7 @@ test "search hints render consistently across modes and search Enter copy matche
     assert flat_native.status_message == ""
 }
 
-test "Help search preserves key case, folds descriptions and Escape owns cancellation" {
+test "Help search folds keys and descriptions, retains its filter and Escape owns cancellation" {
     let state = hc_state()
     assert hc_press(mut state, '?') == .Redraw
     assert hc_press(mut state, '/') == .Redraw
@@ -457,7 +463,7 @@ test "Help search preserves key case, folds descriptions and Escape owns cancell
     state.help_query = "t"
     assert help_entry_matches(state, HelpEntry { key: "t", description: "PID", category: "Sorting" })
     state.help_query = "T"
-    assert !help_entry_matches(state, HelpEntry { key: "t", description: "PID", category: "Sorting" })
+    assert help_entry_matches(state, HelpEntry { key: "t", description: "PID", category: "Sorting" })
     state.help_query = "pid"
     assert help_entry_matches(state, HelpEntry { key: "x", description: "PID and process", category: "Sorting" })
     state.help_query = "t"
@@ -469,8 +475,10 @@ test "Help search preserves key case, folds descriptions and Escape owns cancell
     assert hc_press(mut state, terminal.KEY_ESCAPE) == .Redraw
     assert state.help_visible
     assert !state.help_searching
-    assert state.help_query == ""
+    assert state.help_query == "zzzz"
     assert hc_press(mut state, '/') == .Redraw
+    assert state.help_query == "zzzz"
+    for _ in 0..4 { assert hc_press(mut state, terminal.KEY_BACKSPACE) == .Redraw }
     assert hc_press(mut state, 0x65E5u32) == .Redraw
     assert state.help_query == "日"
     assert hc_press(mut state, terminal.KEY_BACKSPACE) == .Redraw
@@ -479,4 +487,84 @@ test "Help search preserves key case, folds descriptions and Escape owns cancell
     assert !state.help_searching
     assert hc_press(mut state, terminal.KEY_ESCAPE) == .Redraw
     assert !state.help_visible
+}
+
+test "Help categories match each mode and modal keys bypass user remaps" {
+    let state = hc_state()
+    assert help_category_count(state) == 10u64
+    assert help_category_at(state, 3u64) == "Selection"
+    assert help_category_at(state, 8u64) == "Application"
+    assert help_category_at(state, 9u64) == "Help"
+    assert hc_has_key(flat_help_rows(), "j/k · Help")
+    assert hc_has_key(flat_help_rows(), "Esc / ? · Help")
+
+    assert set_view_mode(mut state, .DomainTree)
+    assert help_category_count(state) == 10u64
+    assert help_category_at(state, 7u64) == "Symbols and legends"
+    assert help_category_at(state, 8u64) == "Application"
+    assert help_category_at(state, 9u64) == "Help"
+    assert hc_has_key(tree_help_rows(), "Enter · tree")
+    assert hc_has_key(tree_help_rows(), "i")
+    assert hc_has_key(tree_help_rows(), "j/k · Help")
+
+    assert set_view_mode(mut state, .NativeGroups)
+    assert help_category_count(state) == 11u64
+    assert help_category_at(state, 7u64) == "Native Groups"
+    assert help_category_at(state, 8u64) == "Symbols and legends"
+    assert help_category_at(state, 9u64) == "Application"
+    assert help_category_at(state, 10u64) == "Help"
+    assert hc_has_key(native_help_rows(), "c")
+    assert hc_has_key(native_help_rows(), "i")
+    assert hc_has_key(native_help_rows(), "Enter · search")
+    assert hc_has_key(native_help_rows(), "Tab · search")
+
+    state.resource_view = true
+    assert help_category_count(state) == 9u64
+    assert help_category_at(state, 2u64) == "Tab actions"
+    assert help_category_at(state, 7u64) == "Application"
+    assert help_category_at(state, 8u64) == "Help"
+    assert hc_has_key(resource_help_rows(), "← / →")
+    assert hc_has_key(resource_help_rows(), "j/k · Help")
+    state.keymap.insert("search", "f")
+    state.keymap.insert("move", "r")
+    assert hc_press(mut state, '?') == .Redraw
+    assert hc_press(mut state, 'f') == .None
+    assert !state.help_searching
+    assert hc_press(mut state, '/') == .Redraw
+    assert hc_press(mut state, 'f') == .Redraw
+    assert state.help_query == "f"
+    assert hc_press(mut state, terminal.KEY_ESCAPE) == .Redraw
+    assert state.help_query == "f"
+    assert hc_press(mut state, terminal.KEY_ESCAPE) == .Redraw
+    assert !state.help_visible
+    assert hc_press(mut state, 'm') == .Redraw
+    assert state.process_sort is .Memory
+}
+
+test "wrapped Help rows remain visible when scrolling through their middle" {
+    let state = hc_state()
+    state.terminal_cols = 50u16
+    set_terminal_rows(mut state, 9u16)
+    state.help_visible = true
+    state.help_query = "sleep awake eligible tabs"
+    let row = HelpEntry { key: "s", description: "Sleep awake eligible tabs, or wake sleeping tabs in background", category: "Tab actions" }
+    let layout = help_layout(state, 50u16, 9u16)
+    assert help_entry_height(row, layout) > 1u64
+    assert help_wrapped_lines("界界", 2u64) == 2u64
+    assert help_wrapped_lines("界界", 4u64) == 1u64
+    let max_scroll = help_max_scroll(state)
+    assert max_scroll > 0u64
+    state.help_scroll = max_scroll
+    let app = tui.TestApp.new<Msg>(50u16, 9u16)
+    let _ = app.draw { mut v => draw(mut v, state) }
+    assert app.contains("background")
+    assert tui.lint_layout(app.rt.view.decl, app.rt.laid).len() == 0u64
+
+    let narrow = hc_state()
+    narrow.terminal_cols = 24u16
+    set_terminal_rows(mut narrow, 24u16)
+    narrow.help_visible = true
+    narrow.help_query = "background"
+    assert help_vertical_viewport_rows(narrow) == 0u64
+    assert help_max_scroll(narrow) == 0u64
 }

@@ -514,7 +514,7 @@ Browser instance
 | `PageUp` / `PageDown` | Move one viewport with overlap |
 | `/` | Existing search/filter editor over the same search/sort caches; filters groups/tabs together; `Tab` enters search result action mode (`ACTIONS`) |
 | `n` | Cycle sort mode for member/ungrouped tabs (manual/name A-Z/Z-A/recent/oldest/pinned/active; omits Flat-only domain/tree count) |
-| `b` | Cycle browser-instance filter (all / each instance) |
+| `b` | Cycle the browser filter (all / each connected or known profile) |
 | `Space` | Mark/unmark all descendant tabs for a Browser/Window/Group node (deduped; second pass unmarks only descendants) or toggle the selected member tab (`●` marked / blank unmarked) |
 | `v` | Start/end visual selection over visible member/ungrouped tab nodes using the same `●` mark; repeat pass over a marked range unmarks it |
 | `Ctrl+Tab` / `]` | Activate next older recently used tab across browser instances (`Ctrl+Shift+Tab` / `[` reverse; brackets fallback for legacy terminals) |

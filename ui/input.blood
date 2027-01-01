@@ -687,7 +687,6 @@ priv fn handle_key_inner(mut state: AppState, ev: terminal.Event) -> tui.Action 
     if state.help_visible && state.help_searching {
         if key_is(ev, terminal.KEY_ESCAPE) {
             state.help_searching = false
-            state.help_query = ""
             state.help_scroll = 0u64
             return .Redraw
         }
@@ -1386,6 +1385,8 @@ pub fn handle_key(mut state: AppState, ev: terminal.Event) -> tui.Action {
 
 priv fn remap_user_key(state: AppState, ev: terminal.Event) -> terminal.Event {
     // Preserve literal text in search/help and native-group title fields.
+    // Help and the resource monitor have their own modal/column key maps.
+    if state.help_visible || state.resource_view { return ev }
     if state.searching && !state.search_action_mode { return ev }
     if state.help_searching { return ev }
     if native_group_overlay_active(state) && native_group_overlay_form_visible(state) { return ev }
