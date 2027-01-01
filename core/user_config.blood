@@ -46,6 +46,29 @@ priv fn config_color(value: str) -> Option<tui.Color> {
     .Some(tui.Color.hex(hex))
 }
 
+/// Tokyo Night Night palette used for the built-in dark theme. User color
+/// overrides are applied afterward, so an existing custom theme remains intact.
+priv fn default_theme(depth: terminal.ColorDepth) -> tui.Theme {
+    let theme = tui.Theme.from(.Dark, depth)
+    theme.base = tui.Color.hex(0x1A1B26u32)
+    theme.sunken = tui.Color.hex(0x16161Eu32)
+    theme.raised = tui.Color.hex(0x292E42u32)
+    theme.overlay = tui.Color.hex(0x222436u32)
+    theme.selected = tui.Color.hex(0x33467Cu32)
+    theme.border = tui.Color.hex(0x3B4261u32)
+    theme.border_focus = tui.Color.hex(0x7AA2F7u32)
+    theme.text.foreground = tui.Color.hex(0xC0CAF5u32)
+    theme.quiet.foreground = tui.Color.hex(0xA9B1D6u32)
+    theme.faint.foreground = tui.Color.hex(0x7982A9u32)
+    theme.accent.foreground = tui.Color.hex(0x7AA2F7u32)
+    theme.ok.foreground = tui.Color.hex(0x9ECE6Au32)
+    theme.warn.foreground = tui.Color.hex(0xE0AF68u32)
+    theme.danger.foreground = tui.Color.hex(0xF7768Eu32)
+    theme.link.foreground = tui.Color.hex(0x73DACAu32)
+    theme.title.foreground = tui.Color.hex(0xE0AF68u32)
+    theme
+}
+
 priv fn config_value(raw: str) -> str {
     let value = raw.trim().clone()
     if value.len() >= 2u64 && value.byte(0u64) == 34u8 && value.byte(value.len() - 1u64) == 34u8 {
@@ -239,7 +262,7 @@ priv fn apply_display_config(mut config: UserConfig, path: str) needs { std.sys.
 
 pub fn load_user_config(depth: terminal.ColorDepth) -> UserConfig needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
     let config = UserConfig {
-        theme: tui.Theme.from(.Dark, depth)
+        theme: default_theme(depth)
         ascii_markers: false
         keymap: Map.new<str, str>()
         browser_colors: Map.new<str, tui.Color>()

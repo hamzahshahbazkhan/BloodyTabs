@@ -7,6 +7,21 @@ test "user theme colors accept only six digit RGB values" {
     assert config_color("#12xz56").is_none()
 }
 
+test "built-in theme uses Tokyo Night surfaces and semantic colors" {
+    let theme = default_theme(.Truecolor)
+    assert theme.base == tui.Color.hex(0x1A1B26u32)
+    assert theme.sunken == tui.Color.hex(0x16161Eu32)
+    assert theme.raised == tui.Color.hex(0x292E42u32)
+    assert theme.selected == tui.Color.hex(0x33467Cu32)
+    assert theme.text.foreground == tui.Color.hex(0xC0CAF5u32)
+    assert theme.quiet.foreground == tui.Color.hex(0xA9B1D6u32)
+    assert theme.accent.foreground == tui.Color.hex(0x7AA2F7u32)
+    assert theme.link.foreground == tui.Color.hex(0x73DACAu32)
+    assert theme.ok.foreground == tui.Color.hex(0x9ECE6Au32)
+    assert theme.title.foreground == tui.Color.hex(0xE0AF68u32)
+    assert theme.danger.foreground == tui.Color.hex(0xF7768Eu32)
+}
+
 test "user semantic colors map onto readable terminal roles" {
     let theme = tui.Theme.from(.Dark, .Truecolor)
     assert apply_user_color(mut theme, "background", "#0B0B0A")
