@@ -245,7 +245,7 @@ only the selected browser's native messaging manifest:
 ```sh
 ./install.sh --chromium
 # or: ./install.sh --firefox / ./install.sh --zen / ./install.sh --all
-~/.local/bin/bloodytabs --multi
+~/.local/bin/bloodytabs
 ```
 
 Load the extension separately from its persistent install location:
@@ -349,20 +349,25 @@ temporary Actions artifacts and does not create a release. See
 
 ## Usage
 
-Mock mode (no browser required, default):
+Browser bridge mode (default):
+
+```sh
+./bloodytabs
+# explicitly select the same mode
+./bloodytabs --multi
+# legacy alias:
+./bloodytabs --chromium
+# optional custom bridge socket shared with browser/native hosts:
+./bloodytabs --multi --socket /tmp/bloodytabs.sock
+```
+
+The default connects to Chromium, Firefox, and Zen native-host bridges. To use
+the built-in synthetic data instead, select mock mode:
 
 ```sh
 ./bloodytabs --mock
 # or
 blood run -- --mock
-```
-
-Multi-browser bridge mode (`--chromium` remains a legacy alias):
-
-```sh
-./bloodytabs --multi
-# optional custom bridge socket shared with browser/native hosts:
-./bloodytabs --multi --socket /tmp/bloodytabs.sock
 ```
 
 If the TUI starts before a browser, it shows offline/disconnected state and
@@ -472,7 +477,7 @@ two conflicting keys to see the startup diagnostic and default behavior.
 
 | Variable | Purpose |
 | --- | --- |
-| `BLOODYTABS_ADAPTER=mock\|multi\|chromium` | Default adapter mode (CLI flags override; `chromium` is a legacy alias for `multi`) |
+| `BLOODYTABS_ADAPTER=mock\|multi\|chromium` | Adapter mode override when no CLI mode is given; unset defaults to `multi`, and `chromium` is a legacy alias for `multi` |
 | `BLOODYTABS_SOCKET=/path/to/sock` | Bridge Unix socket shared by TUI and native host |
 | `BLOODYTABS_METRICS_INTERVAL_MS=<ms>` | Linux host metrics sampling interval (default 2000 ms, clamped 500–60000 ms) |
 | `BLOODYTABS_DISCONNECT_GRACE_MS=<ms>` | Disconnected browser instance grace period before retirement (default 30000 ms, clamped 100–3600000 ms) |

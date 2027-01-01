@@ -69,6 +69,12 @@ def main():
         if not os.path.isfile(executable) or not os.access(executable, os.X_OK):
             print(f"error: missing executable: {executable}", file=sys.stderr)
             return 2
+    help_result = subprocess.run(
+        [TUI_BIN, "--help"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True
+    )
+    assert help_result.returncode == 0, help_result.stderr
+    assert "--multi      Connect to browser native-host bridges (default)" in help_result.stdout
+    assert "--mock       Use the built-in synthetic mock adapter instead" in help_result.stdout
     root = tempfile.mkdtemp(prefix="bt-startup-reconnect-")
     sock_path = os.path.join(root, "bridge.sock")
     trace_path = os.path.join(root, "trace.log")
@@ -114,7 +120,16 @@ def main():
         reader = threading.Thread(target=host_reader, daemon=True)
         reader.start()
 
-        tui1 = TuiProc(TUI_BIN, ["--multi", "--socket", sock_path], sock_path, trace_path, [titles[0]])
+        # The first launch omits the mode flag and clears the environment
+        # override so the test exercises the unset browser-bridge default.
+        tui1 = TuiProc(
+            TUI_BIN,
+            ["--socket", sock_path],
+            sock_path,
+            trace_path,
+            [titles[0]],
+            env_remove=("BLOODYTABS_ADAPTER",),
+        )
         tuis.append(tui1)
         first_pop = tui1.wait_needle(titles[0], timeout=4.0)
         first_ms = (first_pop - tui1.t0) / 1_000_000.0

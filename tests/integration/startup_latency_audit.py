@@ -102,7 +102,7 @@ def trace_ms(value, origin):
 
 
 class TuiProc:
-    def __init__(self, tui_bin, args, sock_path, trace_path, needles=None, env_extra=None):
+    def __init__(self, tui_bin, args, sock_path, trace_path, needles=None, env_extra=None, env_remove=()):
         self.needles = [n.encode("utf-8") for n in (needles or [])]
         self.raw = bytearray()
         self.lock = threading.Lock()
@@ -117,6 +117,8 @@ class TuiProc:
             "BLOODYTABS_SOCKET": sock_path,
             "BLOODYTABS_STARTUP_TRACE": trace_path,
         })
+        for name in env_remove:
+            env.pop(name, None)
         if env_extra:
             env.update(env_extra)
         self.t0 = time.monotonic_ns()
