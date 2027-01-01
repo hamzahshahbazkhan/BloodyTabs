@@ -117,8 +117,10 @@ Use `MAJOR.MINOR.PATCH`:
    temporary profiles/HOME directories for Chromium, Firefox and Zen using the
    scripts and troubleshooting workflow; never test against personal profiles.
 5. Review `docs/PERFORMANCE.md` baseline/regression results where applicable.
-6. Review `ROADMAP.md`/`BUGS.md` status and known limitations, including
-   BUG-056/BUG-057/BUG-065 and unsupported platforms.
+6. Review current browser and platform limitations in `docs/ZEN.md`,
+   `docs/BROWSERS.md`, `docs/PLATFORM.md`, and `docs/TROUBLESHOOTING.md`,
+   including Zen workspace mirroring, inactive-workspace enumeration, and
+   cross-instance move/reorder behavior.
 7. Build local artifacts with `scripts/package-release.sh --out DIR`, inspect
    archive contents/checksums, and verify no generated artifacts are staged.
 8. Verify clean Git working tree except approved release commits; create

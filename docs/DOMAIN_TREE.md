@@ -221,8 +221,7 @@ active, `x`/`p`/`s`/`m` operate on that effective stable-ID selection
 - Benchmarks: `tests/bench/domain_tree_bench_tests.blood` measure cold/warm
   construction, incremental pin update, filter rebuild, navigation, group
   toggle and viewport rendering at 100–10,000 tabs; actual results are recorded
-  in `docs/PERFORMANCE.md`; the M20 Phase 2 comparison is in
-  `docs/M20_PRODUCT_DIRECTION_INVESTIGATION.md` §10.4.
+  in `docs/PERFORMANCE.md`.
 
 ## Known limitations
 

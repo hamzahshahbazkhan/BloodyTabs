@@ -169,8 +169,6 @@ copy_release_file "THIRD_PARTY_NOTICES.md" "THIRD_PARTY_NOTICES.md"
 copy_release_file "README.md" "README.md"
 copy_release_file "CHANGELOG.md" "CHANGELOG.md"
 copy_release_file "SECURITY.md" "SECURITY.md"
-copy_release_file "ROADMAP.md" "ROADMAP.md"
-copy_release_file "BUGS.md" "BUGS.md"
 
 for DOC in \
   ARCHITECTURE \
@@ -183,7 +181,6 @@ for DOC in \
   PERFORMANCE \
   PLATFORM \
   PROTOCOL \
-  ROADMAP_RECONCILIATION \
   SEARCH \
   TESTING \
   TROUBLESHOOTING \

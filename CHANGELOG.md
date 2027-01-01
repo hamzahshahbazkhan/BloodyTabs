@@ -89,7 +89,7 @@ No tagged releases have been published yet. The application package is currently
   `protocol_compat_smoke.py`, `native_host_pipe_smoke.py`,
   `transport_resilience_smoke.py` and `multi_browser_worker_smoke.py`; refreshed
   real-browser/PTY/performance measurements in `docs/PERFORMANCE.md` and
-  backlog status in `BUGS.md`/`ROADMAP.md`. Existing BUG-056 Zen workspace
+  backlog status. Existing Zen workspace
   limitation remains open and BUG-057 cross-instance move/reorder skip
   semantics are preserved; the two limitations recorded at that audit
   (BUG-063 retired disconnected instances retained and BUG-064 bridge
@@ -284,7 +284,7 @@ No tagged releases have been published yet. The application package is currently
   lifecycle/input/soak audit; and a fake-bridge TUI IPC audit for snapshots,
   events, bursts, delayed responses and reconnects. Baseline results,
   identified bottlenecks, limitations and the prioritized M9.2–M9.5 plan are
-  recorded in `docs/PERFORMANCE.md` and `ROADMAP.md`.
+  recorded in `docs/PERFORMANCE.md`.
 - Refined move-window picker with consistent aligned destination rows for
   existing windows and `New Window`, stable destination identity, source/active
   context, cached tab/pinned counts, responsive narrow layouts, full picker
@@ -394,7 +394,7 @@ No tagged releases have been published yet. The application package is currently
   titles/domains/queries/status/process labels are terminal-sanitized, and long
   resource process-type padding is fixed. Added randomized mixed-event/search/
   sort regression coverage, transport resilience smoke coverage and documented
-  remaining audit findings in `BUGS.md`.
+  remaining audit findings.
 - Move picker no longer silently retargets Enter after the selected destination
   window disappears, no longer rebuilds window targets by scanning all tabs,
   and now reports direct single-tab moves to a tab's current window as a clean

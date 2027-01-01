@@ -85,9 +85,9 @@ window-sync/workspace model:
   ID (`runtime.getBrowserInfo().zen` is the only Zen-specific extension
   surface), and `tabs.Tab`/`tabGroups.TabGroup` have no workspace field. The
   internal `gZenWorkspaces` UUIDs/`zen-workspace-id` DOM attributes are not a
-  supported extension contract. See
-  `docs/M14_CROSS_INSTANCE_AND_WORKSPACE_INVESTIGATION.md` and BUG-056/BUG-065
-  for details and recommendations.
+  supported extension contract. The supported API provides no workspace list
+  or workspace identifier, so
+  tabs never observed in an active workspace cannot be enumerated.
 - **M15 snapshot/reconciliation findings (verified on Zen 1.28b):** workspace
   switching emits no `onCreated`/`onRemoved`/`onMoved`/`onDetached`/`onAttached`
   events for existing tabs; it may emit `onActivated` for the workspace's
@@ -114,8 +114,7 @@ window-sync/workspace model:
   the mirror's record (BUG-056); this remains experimental and is not made
   identical to Firefox. Stale queued events from a replaced connection are
   dropped before the new connection's `browser_connected`/snapshot, and
-  negative native indices normalize to `null`. See BUG-070..074 and
-  `docs/M16_CROSS_BROWSER_RELIABILITY_AUDIT.md`.
+  negative native indices normalize to `null`.
 - **Supported inactive-workspace operations (verified on Zen 1.28b):**
   activation switches to the tab's workspace and succeeds; close emits
   `onRemoved`; discard and wake work; updating group metadata and ungrouping

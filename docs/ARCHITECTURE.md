@@ -579,5 +579,5 @@ scratch buffer before the existing 16 MiB `NATIVE_INCOMING_LIMIT` framing check
 (10,000-tab snapshot measured 2,888,349 bytes), so oversized declared lengths
 are rejected without allocating their payload. Accept and outbound routing work
 per poll iteration are bounded (64 accepts/256 frames with immediate continuation
-for outbound backlog), preserving event-driven/idle behavior. See BUGS.md,
-docs/PROTOCOL.md and docs/PERFORMANCE.md.
+for outbound backlog), preserving event-driven/idle behavior. See
+`docs/PROTOCOL.md` and `docs/PERFORMANCE.md`.

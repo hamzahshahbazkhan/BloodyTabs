@@ -652,7 +652,7 @@ for Firefox and Zen.
 | Restore | `sessions` | `sessions`; tab/window metadata where Gecko exposes it |
 | Per-tab metrics | `resource_metrics: false` | `resource_metrics: false`; Linux host `host_metrics: true` |
 | Native groups | `tabGroups` permission; runtime-detected 10 flags; membership updates before create event; group remove via `tabs.ungroup` | Same shared manifest permission/runtime detection; create event before membership; intermediate metadata updates; group remove via `tabs.ungroup` |
-| Group caveats | cross-window create/add rejected before browser APIs; create thread uses validated `windowId` | Same cross-window rejection; Zen default window-sync can mirror groups/tabs into new windows with same raw group ID (unsupported/experimental, BUG-056) |
+| Group caveats | cross-window create/add rejected before browser APIs; create thread uses validated `windowId` | Same cross-window rejection; Zen default window-sync can mirror groups/tabs into new windows with same raw group ID (unsupported/experimental) |
 | Known family caveat | discard can replace local tab ID; cross-window move unpins pinned tabs | Zen default window-sync mirrors windows/tabs; documented experimental gap; Gecko cross-window pinned move preserves pin only at a valid pinned index |
 | Lifecycle/event reliability | Queued events bound to observing connection are dropped after replacement; transient `index:-1` normalized to `null` | Same shared Gecko adapter safeguards; validated move results reject empty/mismatched browser results |
 
@@ -676,8 +676,8 @@ composite `(browser_id, tab_id)` identities; replacement aliases/deferred
 caches never capture a raw ID reused by a live tab; and existing raw selection/
 mark/overlay references are scoped when duplicate raw IDs appear across browser
 instances. Legacy untargeted snapshots without a connection source retain their
-historical first-occurrence fixture semantics. See
-`docs/M17_END_TO_END_RELIABILITY_AUDIT.md` and `BUGS.md` BUG-075..079.
+historical first-occurrence fixture semantics. The ownership and alias
+invariants are covered by the protocol and reliability tests.
 
 
 ## Transport frame and worker resource bounds

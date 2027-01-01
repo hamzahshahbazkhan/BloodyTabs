@@ -401,8 +401,6 @@ def test_packaging(versions):
             "README.md",
             "CHANGELOG.md",
             "SECURITY.md",
-            "ROADMAP.md",
-            "BUGS.md",
         ):
             shutil.copy2(REPO / name, fixture / name)
 
@@ -508,17 +506,8 @@ def test_packaging(versions):
                 or name.endswith("/THIRD_PARTY_NOTICES.md")
             ]
             assert notice_members == [f"{bundle_root}/THIRD_PARTY_NOTICES.md"], notice_members
-            internal_docs = (
-                "M14_CROSS_INSTANCE_AND_WORKSPACE_INVESTIGATION.md",
-                "M15_ZEN_SNAPSHOT_RECONCILIATION_AUDIT.md",
-                "M16_CROSS_BROWSER_RELIABILITY_AUDIT.md",
-                "M17_END_TO_END_RELIABILITY_AUDIT.md",
-                "M18_RELEASE_READINESS_AUDIT.md",
-                "M19_TUI_USABILITY_INVESTIGATION.md",
-                "M20_PRODUCT_DIRECTION_INVESTIGATION.md",
-            )
-            for internal_doc in internal_docs:
-                assert not any(name.endswith("/" + internal_doc) for name in names), internal_doc
+            for retired_doc in ("ROADMAP.md", "BUGS.md", "ROADMAP_RECONCILIATION.md"):
+                assert not any(name.endswith("/" + retired_doc) for name in names), retired_doc
             for required in (
                 f"{bundle_root}/bloodytabs",
                 f"{bundle_root}/bloodytabs-host",
@@ -529,7 +518,6 @@ def test_packaging(versions):
                 f"{bundle_root}/SECURITY.md",
                 f"{bundle_root}/docs/TROUBLESHOOTING.md",
                 f"{bundle_root}/docs/PERFORMANCE.md",
-                f"{bundle_root}/docs/ROADMAP_RECONCILIATION.md",
                 f"{bundle_root}/adapters/chromium/manifest.json",
                 f"{bundle_root}/adapters/firefox/manifest.json",
                 f"{bundle_root}/scripts/install-chromium-host.sh",
@@ -572,8 +560,6 @@ def test_docs(versions):
     markdown_files = [
         REPO / "README.md",
         REPO / "CONTRIBUTING.md",
-        REPO / "ROADMAP.md",
-        REPO / "BUGS.md",
         REPO / "CHANGELOG.md",
         REPO / "SECURITY.md",
         *sorted((REPO / "docs").glob("*.md")),

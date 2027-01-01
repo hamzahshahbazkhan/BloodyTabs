@@ -8,7 +8,7 @@ multiplexes concurrent native-host connections with independent source identity.
 | --- | --- | --- | --- |
 | Chromium | `adapters/chromium/` (MV3 service worker) | Verified real headless Chromium 159.0.8154.112 including native tab groups (`tabGroups` permission, `0.5.0`) | Multiple profiles can connect concurrently; each profile has its own `chromium-*` instance/protocol IDs; duplicate raw group IDs across profiles are browser-scoped. |
 | Firefox | `adapters/firefox/` (MV3 event-page `background.scripts`) | Verified real Firefox 162.0.2 including native tab groups (`tabGroups` permission, `0.2.0`) | Shared Gecko adapter with runtime family detection and intermediate metadata updates. |
-| Zen Browser | `adapters/firefox/` shared package | Basic path + same-window native groups + single-window background restore verified with real Zen 1.28b; **experimental** for default window-sync/workspace mirroring | Mirrored groups/tabs in new windows can share raw group IDs across windows; multi-window `u` restore is refused honestly with an explicit error because workspace/window sync can mirror/place restored tabs wrongly; see `docs/ZEN.md` and BUG-056. |
+| Zen Browser | `adapters/firefox/` shared package | Basic path + same-window native groups + single-window background restore verified with real Zen 1.28b; **experimental** for default window-sync/workspace mirroring | Mirrored groups/tabs in new windows can share raw group IDs across windows; multi-window `u` restore is refused honestly with an explicit error because workspace/window sync can mirror/place restored tabs wrongly; see `docs/ZEN.md`. |
 | Mock | `adapters/mock/` (Blood) | Deterministic test/development fixture | Same v1 JSON protocol and state machine. |
 
 ## Native host registration
@@ -77,8 +77,8 @@ cancel retirement while distinct profiles remain independent. The TUI bridge
 caps live connections (default 16; `BLOODYTABS_MAX_BRIDGE_CONNECTIONS`, clamped
 2–64) and per-connection queued outgoing bytes (default 2 MiB;
 `BLOODYTABS_MAX_BRIDGE_QUEUED_BYTES`, clamped 4 KiB–64 MiB), closing excess or
-stalled peers without evicting healthy browsers. See `docs/ARCHITECTURE.md`,
-`docs/PROTOCOL.md`, and BUGS.md BUG-063/BUG-064.
+stalled peers without evicting healthy browsers. See `docs/ARCHITECTURE.md` and
+`docs/PROTOCOL.md`.
 
 ## Cross-browser reliability notes (M16)
 
@@ -86,11 +86,11 @@ Move validation, pinned-boundary destination targeting, transient negative-index
 normalization and stale-connection event ordering are covered across Chromium,
 Firefox and Zen by `tests/integration/adapter_reliability_mock_smoke.py`,
 `chromium_move_reliability_smoke.py`, `gecko_move_reliability_smoke.py` and the
-architecture report `docs/M16_CROSS_BROWSER_RELIABILITY_AUDIT.md`. Browsers are
+adapter smoke coverage. Browsers are
 not forced to identical move-pinning semantics: Chromium unpins cross-window
 moved pinned tabs, while Firefox/Zen preserve pin only at a valid pinned-block
-index; Zen window-sync mirroring remains the documented experimental gap
-(BUG-056).
+index; Zen window-sync mirroring remains the documented experimental gap in
+`docs/ZEN.md`.
 
 ## Compatibility docs
 

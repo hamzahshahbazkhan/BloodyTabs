@@ -688,8 +688,7 @@ hierarchy:
   mixed 1,000-tab/50-group, 5,000-tab/500-group and two-browser 5,000-tab/
   500-group shapes (cold build, cache rebuild, metadata-only incremental update,
   membership update, search/filter, navigation, fold and viewport render).
-  Actual results are recorded in `docs/PERFORMANCE.md`; the M20 Phase 2
-  comparison is in `docs/M20_PRODUCT_DIRECTION_INVESTIGATION.md` §10.4.
+  Actual results and comparisons are recorded in `docs/PERFORMANCE.md`.
 
 ### Known limitations
 

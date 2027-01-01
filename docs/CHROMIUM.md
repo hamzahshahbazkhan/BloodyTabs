@@ -296,8 +296,7 @@ and awaits correlated responses plus authoritative events or snapshots:
   keeps a newly restored window focused after `windows.update`, a headless
   focus-reporting limitation; pre-existing active tabs remain intact and normal
   headed Chromium uses the same refocus request.) Legacy adapters omitting
-  `restored` metadata fall back to their correlated success response
-  (documented limitation in `BUGS.md`).
+  `restored` metadata fall back to their correlated success response.
 - Discard verification checks `chrome.tabs.discard`'s result and, if Chromium
   replaces the tab ID or returns an ambiguous result, verifies the discarded
   tab in the same window by index/URL before reporting success. Chromium
@@ -325,7 +324,7 @@ and awaits correlated responses plus authoritative events or snapshots:
   `bloodytabs-chromium-extension/0.5.0`; unknown payload types return a
   structured `unknown_message_type` error naming the offending type instead of
   a bare "unknown payload type".
-- BUG-008 workspace focus: only Chromium window focus is implemented; workspace
+- Workspace focus: only Chromium window focus is implemented; workspace
   switching is deferred to a platform adapter. See `docs/PLATFORM.md`.
 
 ### Move validation and lifecycle reliability (M16)
@@ -352,7 +351,7 @@ Verified on real headless Chromium 159.0.8154.112:
 - Cross-window pinned moves follow Chromium's native behavior: Chromium unpins
   a pinned tab when it moves to another window and emits the corresponding
   update; BloodyTabs reflects that authoritative state rather than forcing
-  Firefox-style pin preservation. See BUG-070, BUG-071, BUG-072 and BUG-074.
+  Firefox-style pin preservation.
 
 ## Troubleshooting stale extension or protocol failures
 
@@ -520,10 +519,9 @@ Blood TUI process: bloodytabs --chromium
   (pinned/unpinned), tab-ID replacement, same-window reorder, new-window move,
   `sessions.restore` undo (tab and multi-tab window metadata), peer-index
   reconciliation after middle tab insertion/close, and native group
-  permissions/capabilities/snapshots/events/commands/error paths (`0.5.0`). Milestone 6.1 additionally
-  verified that the user's long-running Chromium had cached an earlier
-  extension build; see `BUGS.md` BUG-013 for that evidence and BUG-015..027 for
-  the follow-up audits and race/lifecycle fixes.
+  permissions/capabilities/snapshots/events/commands/error paths (`0.5.0`).
+  Earlier Chromium testing also identified stale extension caching during
+  development; reload the extension after updating it.
   macOS/Windows native-host installation paths are not implemented yet.
 - Native messaging's browser-to-host limit is larger than the host's practical
   16 MiB safety cap; extremely large snapshots above that cap are rejected and

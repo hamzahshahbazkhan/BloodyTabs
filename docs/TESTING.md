@@ -376,8 +376,8 @@ snapshots, event ordering/intermediate updates, all five group commands,
 cross-window rejection, stale IDs, closures, reconnect, and Zen workspace
 mirroring observations; `native_group_chromium_smoke.py` covers the equivalent
 Chromium behavior plus multi-profile isolation. Zen's verified path and
-experimental window-sync caveats are documented in `docs/ZEN.md` and BUGS.md
-(BUG-056). `multi_browser_worker_smoke.py` drives the real TUI in `--multi`
+experimental window-sync caveats are documented in `docs/ZEN.md`.
+`multi_browser_worker_smoke.py` drives the real TUI in `--multi`
 mode with two concurrent fake native-host bridge connections and verifies
 simultaneous snapshots, browser filter cycling, targeted command routing and
 independent disconnect status. `tui_multi_browser_identity_pty_smoke.py` is the

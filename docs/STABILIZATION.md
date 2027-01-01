@@ -310,7 +310,7 @@ capability/ambiguity design.
 ## 11. Deferred / remaining items
 
 - Action-history popup (`Shift+u`) and general reverse actions remain deferred
-  M13/M21+ features (see `ROADMAP.md`).
+  product features.
 - Whole-group move (`tabGroups.move`), whole-window close command, cross-window
   group moves, and Firefox containers/Zen logical workspaces remain
   deferred/blocked as documented.

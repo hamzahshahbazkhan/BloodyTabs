@@ -16,8 +16,8 @@
   installers, platform collectors, and verification do not exist. Do not
   assume support or create speculative installers for them.
 - **Desktop/window-manager integration:** browser-window focus works where the
-  browser API supports it; OS/compositor workspace switching remains deferred
-  (BUG-008). The core does not call compositor CLIs directly and remains
+  browser API supports it; OS/compositor workspace switching remains deferred.
+  The core does not call compositor CLIs directly and remains
   window-manager/terminal agnostic.
 - **Desktop frontend:** optional Raycast-like frontend remains a future
   direction after M18–M21, not part of current release scope. No Quickshell or
@@ -57,10 +57,9 @@ dependency or core change was added.
 
 ## What is missing
 
-BUG-008 in `BUGS.md` reports that pressing `Enter` activates a tab and focuses
-Chromium, but Hyprland (and other compositors) may keep the user on a different
-workspace. Workspace/window switching is an OS/compositor concern, not a browser
-tab API.
+Pressing `Enter` activates a tab and focuses Chromium, but Hyprland (and other
+compositors) may keep the user on a different workspace. Workspace/window
+switching is an OS/compositor concern, not a browser tab API.
 
 ## Architectural boundary
 
@@ -79,7 +78,7 @@ process/PID, or platform window metadata) without leaking compositor-specific
 commands into `core/state.blood`/`core/events.blood`/`ui/app.blood`.
 
 Historical options for the deferred platform integration (originally planned
-Milestone 14; BUG-008 remains open/deferred; not implemented in M18):
+Milestone 14; this remains open and is not implemented):
 
 - Linux: compositor-specific adapters (Hyprland IPC, KDE KWin, GNOME Shell,
   wlroots-dependent tools) behind one Blood interface, with a no-op fallback.
@@ -101,5 +100,5 @@ integration belongs in a platform adapter/service layer.
 4. Ensure failure to switch workspace does not report tab activation failure.
 
 Workspace switching is not claimed to work; only browser-level window focus is
-implemented and verified. This limitation remains unchanged after M18 and is
-tracked as BUG-008. macOS/Windows support remains unimplemented and unverified.
+implemented and verified. macOS/Windows support remains unimplemented and
+unverified.

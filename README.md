@@ -54,7 +54,7 @@ safe asynchronous operations and minimal runtime overhead.
   Browser-native restore is implemented on Chromium, Firefox and Zen
   single-window sessions; Zen refuses multi-window restore honestly because
   default workspace/window sync can mirror restored tabs across windows and add
-  placeholders (BUG-056). Skipped/unsupported/failed targets are reported and
+  placeholders. Skipped/unsupported/failed targets are reported and
   failed selections remain retryable.
 - **Fuzzy search and filters:** title, URL, domain, browser/window metadata and
   status, with `is:pinned`, `is:active`, `is:idle`, `is:discarded`/`is:sleeping`,
@@ -198,12 +198,12 @@ safe asynchronous operations and minimal runtime overhead.
 | --- | --- |
 | Chromium 159, Linux x86-64 | Supported; verified with real headless Chromium integration tests (including multiple profiles/instances) |
 | Firefox 162.0.2, Linux x86-64 | Supported; verified with real headless Firefox through the shared Gecko adapter |
-| Zen Browser 1.28b, Linux x86-64 | Basic adapter path verified with real Zen; **experimental** for default window-sync/workspace cross-window moves (`docs/ZEN.md`); single-window `u` restore supported/verified in background; multi-window restore refused honestly because default window sync can mirror/place restored tabs wrongly (BUG-056) |
+| Zen Browser 1.28b, Linux x86-64 | Basic adapter path verified with real Zen; **experimental** for default window-sync/workspace cross-window moves (`docs/ZEN.md`); single-window `u` restore supported/verified in background; multi-window restore refused honestly because default window sync can mirror/place restored tabs wrongly |
 | Chromium other versions/platforms | May work, but not currently verified; native-host installation automation is Linux-focused |
 | Mock adapter | Cross-platform development/testing mode |
 | Domain Tree Mode | Implemented in Milestone 10 (multi-browser aware in Milestone 11) |
-| Native browser tab groups | Implemented in Milestone 12 Phases 1–4 (Chromium/Firefox/Zen + mock, separate Native Groups view); Zen window-sync mirroring remains experimental (BUG-056) |
-| Action-history popup | Deferred product feature (originally planned Milestone 13; M20 candidate per `ROADMAP.md`) — not implemented yet |
+| Native browser tab groups | Implemented in Milestone 12 Phases 1–4 (Chromium/Firefox/Zen + mock, separate Native Groups view); Zen window-sync mirroring remains experimental (`docs/ZEN.md`) |
+| Action-history popup | Deferred product feature — not implemented yet |
 
 **Release status:** BloodyTabs is pre-release development software at
 application version `0.1.0`. No release tag or artifact has been published.
@@ -546,10 +546,12 @@ they never touch a personal browser profile. `multi_chromium_profiles_smoke.py`
 verifies two real Chromium profiles connected simultaneously. See
 [docs/BROWSERS.md](docs/BROWSERS.md) and [docs/TESTING.md](docs/TESTING.md).
 
-## Roadmap and bugs
+## Support and limitations
 
-- [ROADMAP.md](ROADMAP.md) — preserved project history and upcoming milestones
-- [BUGS.md](BUGS.md) — reproduced/fixed issues and known limitations
+Current browser behavior and compatibility limits are documented in
+[docs/BROWSERS.md](docs/BROWSERS.md), [docs/PLATFORM.md](docs/PLATFORM.md),
+and [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md). Release requirements
+and supported distribution scope are in [docs/VERSIONING.md](docs/VERSIONING.md).
 
 ## Contributing
 
