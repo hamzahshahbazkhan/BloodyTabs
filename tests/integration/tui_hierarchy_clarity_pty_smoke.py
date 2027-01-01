@@ -232,8 +232,9 @@ def main():
         assert "[ffx2] Long Work Group Name" not in screen.text(), screen.text()
         assert_no_double_arrows()
         assert "0 groups ·" not in screen.text(), screen.text()
-        wait_for("n/b sort/filter")
-        wait_for("h/l fold")
+        wait_for("n/N sort")
+        wait_for("b browser")
+        wait_for("h/l Fold/Expand")
 
         # Select a group with search, mark members, collapse/expand, enter and
         # return from a child, then exercise visual selection and restore group.
@@ -300,7 +301,7 @@ def main():
         for glyph in ("├", "└", "│"):
             assert glyph not in screen.text(), screen.text()
         assert_no_double_arrows()
-        wait_for("b filter")
+        wait_for("b Browser filter")
         send(b" ")
         wait_for("1 marked")
         wait_for("●")
@@ -355,10 +356,10 @@ def main():
         assert "…" not in footer_line(), footer_line()
         resize(20, 60)
         wait_for("j/k move")
-        wait_for("Esc tabs")
+        wait_for("h/l Fold/Expand")
         resize(12, 44)
         footer = footer_line()
-        assert "j/k move" in footer and "h/l fold" in footer and "? help" not in footer, footer
+        assert "j/k move" in footer and "h/l Fold/Expand" in footer and "? help" not in footer, footer
         assert "…" not in footer, footer
         resize(24, 100)
         wait_for("Domain tree")
@@ -407,7 +408,7 @@ def main():
         wait_for("Window chr1:10")
         send(b"4")
         wait_for("RESOURCE MONITOR")
-        wait_for("b filter")
+        wait_for("b Browser")
         for r, c, needle in [(24, 80, "RESOURCE"), (12, 44, "RESOURCE"), (5, 20, "RES")]:
             resize(r, c)
             wait_for(needle)
