@@ -1,6 +1,6 @@
 <h1 align="center"><img src="branding/wordmark.svg" width="380" alt="BloodyTabs"></h1>
 
-<p align="center">Manage tabs across Chromium, Firefox and Zen from one terminal.</p>
+<p align="center">Manage tabs across browsers from one terminal.</p>
 
 Find a tab by title, put a whole domain to sleep or move a selection into a
 new window. BloodyTabs connects to each browser profile through a local
@@ -183,3 +183,102 @@ window labels and remain local to those IDs.
 [Browser compatibility](docs/BROWSERS.md) · [Search filters](docs/SEARCH.md) ·
 [Troubleshooting](docs/TROUBLESHOOTING.md) · [Privacy](docs/PRIVACY.md) ·
 [Performance](docs/PERFORMANCE.md) · [Testing](docs/TESTING.md) · [MIT license](LICENSE)
+
+<details>
+<summary>Architecture and how it works</summary>
+
+### System map
+
+```mermaid
+flowchart TB
+    Start["bloodytabs<br/>main.blood"]
+
+    subgraph App["BloodyTabs application process"]
+        UI["Terminal UI<br/>ui/app.blood · ui/input.blood"]
+        State["AppState and reconciliation<br/>core/state.blood · core/events.blood"]
+        Bridge["Bridge worker and Unix socket<br/>transport/chromium_client.blood · transport/ipc.blood"]
+        UI <-->|keys, messages, redraws| State
+        State <-->|protocol envelopes and commands| Bridge
+    end
+
+    subgraph Profile["Each browser profile"]
+        Browser["Browser APIs"]
+        Adapter["Browser extension adapter<br/>Chromium or shared Firefox/Zen"]
+        Host["Native host process<br/>host_main.blood"]
+        Browser <-->|"tab APIs and browser events"| Adapter
+        Adapter <-->|connectNative and Native Messaging| Host
+    end
+
+    Start -->|starts TUI and bridge listener| UI
+    Bridge <-->|JSON over local Unix socket| Host
+```
+
+### Startup and browser data
+
+Running `bloodytabs` starts the terminal UI and, in the default multi-browser
+mode, a local Unix socket listener with a background bridge worker. The
+`--mock` option uses the in-process mock worker instead. The `--chromium` name
+remains a legacy alias for multi-browser mode.
+
+Each installed browser extension calls `runtime.connectNative`. The browser
+starts `bloodytabs-host`, which speaks length-prefixed Native Messaging over
+standard input/output and connects to the TUI's Unix socket. Chromium uses
+`adapters/chromium/`; Firefox and Zen share `adapters/firefox/`. Each browser
+profile connects as its own browser instance, so multiple profiles can appear
+at once.
+
+Adapters send a `browser_connected` envelope and an initial `tab_snapshot`,
+then send incremental tab, window, group, and connection events. The host
+forwards protocol v1 JSON envelopes to the bridge worker. The worker delivers
+them to the UI thread, where `core/events.blood` validates and reconciles
+browser-scoped state in `AppState`; the UI redraws when that state changes.
+Snapshots establish or refresh authoritative state, while events keep it
+current between snapshots. A disconnected profile retains its cached state
+during the configured grace period; a reconnect with the same browser ID
+resumes that instance, and a different ID stays separate.
+
+### Commands and confirmation
+
+A key or UI action is handled by `ui/input.blood` and `core/operations.blood`.
+The operation records its pending request and target browser, then queues a
+protocol command for the bridge worker. The worker routes it through the
+matching host process and extension to the browser API. The adapter returns a
+`command_response` or `command_failed` envelope; the browser also emits the
+resulting state events. Core reconciliation uses the response and authoritative
+browser updates to complete or fail the pending operation and refresh the UI.
+
+Resource metrics follow a subscription path: opening the resource view asks
+the host to sample; closing it stops sampling. On Linux the host uses the
+collector in `platform/linux/metrics.blood` and returns metric snapshots. The
+dashboard and metric freshness/formatting live in `ui/resource_view.blood` and
+`core/metrics.blood`.
+
+### Where to look
+
+| Area | Main source |
+| --- | --- |
+| TUI startup and event loop | [`main.blood`](https://github.com/hamzahshahbazkhan/BloodyTabs/blob/main/main.blood), [`ui/app.blood`](https://github.com/hamzahshahbazkhan/BloodyTabs/blob/main/ui/app.blood), [`ui/input.blood`](https://github.com/hamzahshahbazkhan/BloodyTabs/blob/main/ui/input.blood) |
+| Domain data and protocol v1 | [`domain/`](https://github.com/hamzahshahbazkhan/BloodyTabs/tree/main/domain), [`protocol/protocol.blood`](https://github.com/hamzahshahbazkhan/BloodyTabs/blob/main/protocol/protocol.blood) |
+| State, reconciliation, and operations | [`core/state.blood`](https://github.com/hamzahshahbazkhan/BloodyTabs/blob/main/core/state.blood), [`core/events.blood`](https://github.com/hamzahshahbazkhan/BloodyTabs/blob/main/core/events.blood), [`core/operations.blood`](https://github.com/hamzahshahbazkhan/BloodyTabs/blob/main/core/operations.blood) |
+| Socket bridge and native host | [`transport/`](https://github.com/hamzahshahbazkhan/BloodyTabs/tree/main/transport), [`host_main.blood`](https://github.com/hamzahshahbazkhan/BloodyTabs/blob/main/host_main.blood) |
+| Browser adapters and mock | [`adapters/chromium/`](https://github.com/hamzahshahbazkhan/BloodyTabs/tree/main/adapters/chromium), [`adapters/firefox/`](https://github.com/hamzahshahbazkhan/BloodyTabs/tree/main/adapters/firefox), [`adapters/mock/`](https://github.com/hamzahshahbazkhan/BloodyTabs/tree/main/adapters/mock) |
+
+The mock worker speaks the same protocol boundary and state flow without a
+browser or socket, which makes it useful for demos and deterministic tests.
+Configuration is read from `$XDG_CONFIG_HOME/bloodytabs/config.toml`, or
+`~/.config/bloodytabs/config.toml` when `XDG_CONFIG_HOME` is unset. The
+`BLOODYTABS_ADAPTER` and `BLOODYTABS_SOCKET` environment variables can select
+the adapter mode and bridge socket; see the Environment variables section
+above.
+
+### Build and packages
+
+`scripts/package-extensions.sh --out DIR` creates deterministic extension ZIPs
+from the two browser adapter directories. A source release build first runs
+`blood build` and `blood build bloodytabs.host.main -o bloodytabs-host`, then
+`scripts/package-release.sh --out DIR` creates the Linux bundle, both extension
+ZIPs, and `SHA256SUMS`. The Firefox/Zen ZIP is unsigned and is not a signed
+XPI; see [browser compatibility](docs/BROWSERS.md),
+[testing](docs/TESTING.md), and [release policy](docs/VERSIONING.md).
+
+</details>
