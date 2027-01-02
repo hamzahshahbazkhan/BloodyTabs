@@ -189,69 +189,86 @@ window labels and remain local to those IDs.
 
 ### System map
 
-```mermaid
-flowchart TB
-    Start["bloodytabs<br/>main.blood"]
+```text
+ARCHITECTURE
 
-    subgraph App["BloodyTabs application process"]
-        UI["Terminal UI<br/>ui/app.blood · ui/input.blood"]
-        State["AppState and reconciliation<br/>core/state.blood · core/events.blood"]
-        Bridge["Bridge worker and Unix socket<br/>transport/chromium_client.blood · transport/ipc.blood"]
-        UI <-->|keys, messages, redraws| State
-        State <-->|protocol envelopes and commands| Bridge
-    end
-
-    subgraph Profile["Each browser profile"]
-        Browser["Browser APIs"]
-        Adapter["Browser extension adapter<br/>Chromium or shared Firefox/Zen"]
-        Host["Native host process<br/>host_main.blood"]
-        Browser <-->|"tab APIs and browser events"| Adapter
-        Adapter <-->|connectNative and Native Messaging| Host
-    end
-
-    Start -->|starts TUI and bridge listener| UI
-    Bridge <-->|JSON over local Unix socket| Host
+BloodyTabs (main.blood)
+├── UI        ui/app.blood + ui/input.blood
+├── Core      core/ + domain/
+├── Protocol  protocol/protocol.blood
+└── Bridge    worker + local Unix socket
+    ├── host ↔ Chromium extension ↔ Chromium APIs
+    ├── host ↔ Gecko extension ↔ Firefox APIs
+    └── host ↔ Gecko extension ↔ Zen APIs
 ```
 
-### Startup and browser data
+The branches illustrate independent browser profiles: each has its own native
+host and browser ID, and every host connects to the same socket. Chromium and
+the shared Firefox/Zen extension call `runtime.connectNative`; the browser
+starts the registered host. Native Messaging uses length-framed stdio. The
+socket bridge and protocol carry versioned envelopes in both directions.
 
-Running `bloodytabs` starts the terminal UI and, in the default multi-browser
-mode, a local Unix socket listener with a background bridge worker. The
-`--mock` option uses the in-process mock worker instead. The `--chromium` name
-remains a legacy alias for multi-browser mode.
+### Data flow: close one tab
 
-Each installed browser extension calls `runtime.connectNative`. The browser
-starts `bloodytabs-host`, which speaks length-prefixed Native Messaging over
-standard input/output and connects to the TUI's Unix socket. Chromium uses
-`adapters/chromium/`; Firefox and Zen share `adapters/firefox/`. Each browser
-profile connects as its own browser instance, so multiple profiles can appear
-at once.
+```text
+DATA FLOW: close one selected tab
 
-Adapters send a `browser_connected` envelope and an initial `tab_snapshot`,
-then send incremental tab, window, group, and connection events. The host
-forwards protocol v1 JSON envelopes to the bridge worker. The worker delivers
-them to the UI thread, where `core/events.blood` validates and reconciles
-browser-scoped state in `AppState`; the UI redraws when that state changes.
-Snapshots establish or refresh authoritative state, while events keep it
-current between snapshots. A disconnected profile retains its cached state
-during the configured grace period; a reconnect with the same browser ID
-resumes that instance, and a different ID stays separate.
+You         Press x
+  |
+  v
+TUI         Dispatch close in ui/input.blood
+  |
+  v
+Core        Save request_id + browser_id + tab_id
+  |
+  v
+Bridge      Route close_tab to the matching host
+  |
+  v
+Host        Forward command over Native Messaging
+  |
+  v
+Extension   Call tabs.remove(local_id)
+  |
+  v
+Browser     Remove tab
+  |
+  v
+Extension   Return command_response + tab_closed
+            (either may arrive first)
+  |
+  v
+Host        Forward both messages over the Unix socket
+  |
+  v
+Core        Reconcile both; finish the pending close
+  |
+  v
+Screen      Redraw from AppState
+```
 
-### Commands and confirmation
+The adapter maps the browser-scoped tab ID to its local ID before calling the
+browser API. Core confirms the pending close only after both the close event
+and successful response arrive; a failed response fails the operation. Other
+tab actions use the same request, routing, response, and event path.
 
-A key or UI action is handled by `ui/input.blood` and `core/operations.blood`.
-The operation records its pending request and target browser, then queues a
-protocol command for the bridge worker. The worker routes it through the
-matching host process and extension to the browser API. The adapter returns a
-`command_response` or `command_failed` envelope; the browser also emits the
-resulting state events. Core reconciliation uses the response and authoritative
-browser updates to complete or fail the pending operation and refresh the UI.
+### Startup, reconnect, and resources
 
-Resource metrics follow a subscription path: opening the resource view asks
-the host to sample; closing it stops sampling. On Linux the host uses the
-collector in `platform/linux/metrics.blood` and returns metric snapshots. The
-dashboard and metric freshness/formatting live in `ui/resource_view.blood` and
-`core/metrics.blood`.
+Running `bloodytabs` defaults to multi-browser mode and starts the TUI with a
+local socket listener and background bridge worker. `--mock` uses an
+in-process deterministic adapter that speaks the same protocol; `--chromium`
+is a legacy alias for multi-browser mode. Adapters send `browser_connected`, an
+initial `tab_snapshot`, then incremental tab, window, group, and connection
+events. `core/events.blood` reconciles these into browser-scoped `AppState`.
+Disconnected profiles keep cached state during the grace period; a reconnect
+with the same browser ID resumes it.
+
+The resource view subscribes to host sampling while open and stops it when
+closed. On Linux, `platform/linux/metrics.blood` collects host process metrics;
+`core/metrics.blood` and `ui/resource_view.blood` maintain and display them.
+User settings are read from `$XDG_CONFIG_HOME/bloodytabs/config.toml`, or
+`~/.config/bloodytabs/config.toml` when that variable is unset. See the
+Environment variables section above for runtime overrides.
 
 ### Where to look
 
@@ -262,14 +279,6 @@ dashboard and metric freshness/formatting live in `ui/resource_view.blood` and
 | State, reconciliation, and operations | [`core/state.blood`](https://github.com/hamzahshahbazkhan/BloodyTabs/blob/main/core/state.blood), [`core/events.blood`](https://github.com/hamzahshahbazkhan/BloodyTabs/blob/main/core/events.blood), [`core/operations.blood`](https://github.com/hamzahshahbazkhan/BloodyTabs/blob/main/core/operations.blood) |
 | Socket bridge and native host | [`transport/`](https://github.com/hamzahshahbazkhan/BloodyTabs/tree/main/transport), [`host_main.blood`](https://github.com/hamzahshahbazkhan/BloodyTabs/blob/main/host_main.blood) |
 | Browser adapters and mock | [`adapters/chromium/`](https://github.com/hamzahshahbazkhan/BloodyTabs/tree/main/adapters/chromium), [`adapters/firefox/`](https://github.com/hamzahshahbazkhan/BloodyTabs/tree/main/adapters/firefox), [`adapters/mock/`](https://github.com/hamzahshahbazkhan/BloodyTabs/tree/main/adapters/mock) |
-
-The mock worker speaks the same protocol boundary and state flow without a
-browser or socket, which makes it useful for demos and deterministic tests.
-Configuration is read from `$XDG_CONFIG_HOME/bloodytabs/config.toml`, or
-`~/.config/bloodytabs/config.toml` when `XDG_CONFIG_HOME` is unset. The
-`BLOODYTABS_ADAPTER` and `BLOODYTABS_SOCKET` environment variables can select
-the adapter mode and bridge socket; see the Environment variables section
-above.
 
 ### Build and packages
 
